@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.actions.VideoClickAction
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.syncproviders.AccountManager
+import com.lagradost.cloudstream3.syncproviders.providers.OpenSubtitlesApi
 import com.lagradost.cloudstream3.utils.txt
 import com.lagradost.runtime.loader.CompatPluginClassLoader
 import com.lagradost.runtime.loader.stubs.ExecutorsStub
@@ -338,6 +339,16 @@ class ExtensionCompatibilityTest {
         }
         val publicIp = InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1))
         assertFalse(URLStub.isPrivateOrLocalAddress(publicIp), "1.1.1.1 must be recognized as public")
+    }
+
+    @Test
+    fun `OpenSubtitlesApi Companion getHeaders gives the official app's request headers`() {
+        // ArabicSiteC calls exactly OpenSubtitlesApi.Companion and Companion.getHeaders()Ljava/util/Map;
+        val companion = OpenSubtitlesApi::class.java.getField("Companion").get(null)
+        val headers = companion.javaClass.getMethod("getHeaders").invoke(companion) as Map<*, *>
+        assertEquals("Cloudstream3 v0.2", headers["user-agent"])
+        assertEquals(OpenSubtitlesApi.API_KEY, headers["Api-Key"])
+        assertEquals("https://api.opensubtitles.com/api/v1", OpenSubtitlesApi.HOST)
     }
 
     @Test
