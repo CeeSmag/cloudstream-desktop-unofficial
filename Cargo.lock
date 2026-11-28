@@ -5021,6 +5021,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin_reply_check"
+version = "0.5.9"
+dependencies = [
+ "app_services",
+ "core_model",
+ "extension_repo",
+ "extension_runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

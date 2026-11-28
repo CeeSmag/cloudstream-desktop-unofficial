@@ -25,6 +25,7 @@ members = [
     "crates/cloudflare_window",
     "crates/webview_runtime",
     "tests/bdd",
+    "tools/plugin_reply_check",
 ]
 # `crates/ui_app` (egui) is reference-only: its font provider turns on fontconfig `dlopen`,
 # which breaks Slint's `fontique` when both are built in one workspace run.

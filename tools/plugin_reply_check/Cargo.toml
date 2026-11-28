@@ -1,0 +1,21 @@
+[package]
+name = "plugin_reply_check"
+description = "Development tool: reads plugin replies and checks streams with the app's own code, for tools/extension_recorder."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "plugin-reply-check"
+path = "src/main.rs"
+
+[dependencies]
+app_services = { path = "../../crates/app_services" }
+core_model = { path = "../../crates/core_model" }
+extension_repo = { path = "../../crates/extension_repo" }
+extension_runtime = { path = "../../crates/extension_runtime" }
+serde_json.workspace = true
+
+[lints]
+workspace = true
