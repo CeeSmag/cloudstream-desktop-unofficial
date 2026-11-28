@@ -10,11 +10,9 @@ import subprocess
 from queue import Empty, Queue
 from threading import Thread
 
+import cargo_build
 from sidecar_env import REPO_ROOT
 from tool_log import log_trace
-
-BUILD_COMMAND = ["cargo", "build", "--quiet", "-p", "plugin_reply_check", "--bin", "plugin-reply-check",
-                 "--message-format=json-render-diagnostics"]
 
 DECODE_TIMEOUT = 30.0
 # Probes take up to 8 s each, twice when a host refuses ranges; three of them, plus a margin.
@@ -22,16 +20,8 @@ CHECK_TIMEOUT = 90.0
 
 
 def build(run=subprocess.run) -> list[str]:
-    """Builds the command once, before the workers start it, and returns how to start it. The
-    executable is started directly, not through `cargo run`: stopping cargo would not stop it."""
-    completed = run(BUILD_COMMAND, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
-    if completed.returncode != 0:
-        raise RuntimeError(f"building plugin-reply-check failed: {completed.stderr.strip()}")
-    for line in completed.stdout.splitlines():
-        message = json.loads(line) if line.startswith("{") else {}
-        if message.get("reason") == "compiler-artifact" and message.get("executable"):
-            return [message["executable"]]
-    raise RuntimeError("cargo built plugin-reply-check but did not say where the executable is")
+    """Builds the command once, before the workers start it, and returns how to start it."""
+    return [cargo_build.executable("plugin_reply_check", "plugin-reply-check", run)]
 
 
 class ReplyChecker:

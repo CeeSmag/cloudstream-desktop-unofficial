@@ -72,7 +72,7 @@ class ClientTest(unittest.TestCase):
 
     def test_build_failure_raises_with_cargo_message(self):
         run = lambda *a, **k: subprocess.CompletedProcess(a, 101, stdout="", stderr="error[E0432]")
-        with self.assertRaisesRegex(RuntimeError, "E0432"):
+        with self.assertRaisesRegex(RuntimeError, "plugin-reply-check failed: error.E0432"):
             reply_check.build(run=run)
 
 

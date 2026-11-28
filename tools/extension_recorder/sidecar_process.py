@@ -13,6 +13,10 @@ from queue import Empty, Queue
 from sidecar_env import java_options, sidecar_launcher
 from tool_log import log_excessive_error, log_trace
 
+# How much longer a call may wait while the viewer solves a Cloudflare check it caused: the
+# sidecar waits 4 minutes for the answer (CloudflareSolver.solveTimeoutMs), plus a margin.
+MAX_EXTRA_WAIT_SECONDS = 300.0
+
 
 class SidecarProcess:
     """A sidecar with its own workspace, laid out as the app's data folder: `<workspace>/sidecar`
@@ -115,7 +119,10 @@ class SidecarProcess:
         with self.history_lock:
             return "".join(self.stderr_history[-max_lines:])
 
-    def call(self, method: str, params: dict | None = None, timeout: float = 30.0) -> tuple[dict, str]:
+    def call(self, method: str, params: dict | None = None, timeout: float = 30.0,
+             keep_waiting=None) -> tuple[dict, str]:
+        """One request; `keep_waiting()` true after `timeout` lets the call wait longer (a check
+        the viewer is solving), up to MAX_EXTRA_WAIT_SECONDS more."""
         if not self.proc or self.proc.poll() is not None:
             self.restart()
 
@@ -150,6 +157,11 @@ class SidecarProcess:
         reader_t = threading.Thread(target=read_stdout, name=f"RpcReader-{self.worker_id}-{req_id}", daemon=True)
         reader_t.start()
         reader_t.join(timeout=timeout)
+        waited = 0.0
+        while (reader_t.is_alive() and keep_waiting is not None and waited < MAX_EXTRA_WAIT_SECONDS
+               and keep_waiting()):
+            reader_t.join(timeout=1.0)
+            waited += 1.0
 
         if reader_t.is_alive():
             recent_err = self.get_recent_stderr_history()

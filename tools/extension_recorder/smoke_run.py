@@ -3,7 +3,9 @@
 For each plugin: download it, load it (untrusted, like an app install) in a fresh sidecar, then
 for each provider it brings run home -> search -> details -> links -> playable (`smoke_steps`).
 Replies are read and streams checked by the app's own code (`reply_check` ->
-tools/plugin_reply_check); Cloudflare questions are declined at once (`cloudflare_watch`).
+tools/plugin_reply_check). A Cloudflare challenge opens the app's verify window for the person
+running the check (`cloudflare_answer`, the default), or is declined at once for unattended runs
+(`--cloudflare decline`, `cloudflare_watch`).
 Report: replies/smoke.md and replies/smoke.json (`smoke_report`).
 
 Limits: the recorder starts the sidecar itself, so on Windows there is no AppContainer or Job
@@ -16,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Queue
 
+import cloudflare_answer
 import reply_check
 import smoke_report
 from api_scan import PLUGINS_DIR, cache_name
@@ -38,32 +41,68 @@ class SmokeRun:
     workers: int
     trusted: bool
     queries: list[str]
+    cloudflare: str = "window"  # "window": open the verify window; "decline": answer no at once
     regional_file: Path = KNOWN_REGIONAL
 
 
 @dataclass
+class Commands:
+    """The tool commands every worker starts (built once, before the workers)."""
+    reply_check: list[str]
+    cloudflare_answer: str = ""
+    verify_window: str = ""
+
+
+@dataclass
 class Worker:
-    """One sidecar with its Cloudflare decliner and its own reply checker."""
+    """One sidecar with its Cloudflare answer (window or decline) and its own reply checker."""
     sidecar: SidecarProcess
-    decliner: CloudflareDecliner
+    cloudflare: object  # CloudflareAnswerer or CloudflareDecliner
     checker: reply_check.ReplyChecker
 
+    def call(self, method: str, params: dict, timeout: float):
+        # While the viewer solves a check this call caused, the call keeps waiting for it.
+        keep_waiting = getattr(self.cloudflare, "is_checking", None)
+        return self.sidecar.call(method, params, timeout=timeout, keep_waiting=keep_waiting)
+
     def context(self, queries: list[str]) -> StepContext:
-        return StepContext(call=lambda method, params, timeout: self.sidecar.call(method, params, timeout=timeout),
-                           checker=self.checker, recent_stderr=self.sidecar.get_recent_stderr_history,
-                           cloudflare_hosts=self.decliner.take_hosts, queries=list(queries))
+        return StepContext(call=self.call, checker=self.checker, recent_stderr=self.sidecar.get_recent_stderr_history,
+                           cloudflare_hosts=self.cloudflare.take_hosts, queries=list(queries))
 
     def stop(self) -> None:
-        self.decliner.stop()
+        self.cloudflare.stop()
         self.checker.stop()
         self.sidecar.stop()
 
 
-def start_worker(worker_id: int, settings: SmokeRun, checker_command: list[str]) -> Worker:
+# Saved Cloudflare passes, shared by every worker and kept between runs: a site is solved once.
+PASSES_DIR = CACHE_DIR / "cloudflare_passes"
+
+
+def cloudflare_for(sidecar: SidecarProcess, commands: Commands):
+    """The window answer when the commands are there, else the decline."""
+    exchange = sidecar.data_dir / "cloudflare"
+    if not commands.cloudflare_answer:
+        return CloudflareDecliner(exchange)
+    return cloudflare_answer.CloudflareAnswerer([
+        commands.cloudflare_answer, "--exchange", str(exchange), "--helper", commands.verify_window,
+        "--profile", str(sidecar.workspace / "cloudflare_browser"), "--passes", str(PASSES_DIR)])
+
+
+def start_worker(worker_id: int, settings: SmokeRun, commands: Commands) -> Worker:
     sidecar = SidecarProcess(settings.sidecar_home, settings.jdk21, CACHE_DIR / f"smoke_{worker_id}", worker_id)
-    decliner = CloudflareDecliner(sidecar.data_dir / "cloudflare")
-    decliner.start()
-    return Worker(sidecar, decliner, reply_check.ReplyChecker(checker_command))
+    answer = cloudflare_for(sidecar, commands)
+    answer.start()
+    return Worker(sidecar, answer, reply_check.ReplyChecker(commands.reply_check))
+
+
+def build_commands(settings: SmokeRun) -> Commands:
+    commands = Commands(reply_check=reply_check.build())
+    if settings.cloudflare == "window":
+        commands.verify_window = cloudflare_answer.verify_window()
+        commands.cloudflare_answer = cloudflare_answer.answer_command()
+        log_info("Cloudflare challenges open the app's verify window: solve them there when one appears")
+    return commands
 
 
 def plugin_record(listing: dict, expected: str | None) -> dict:
@@ -129,13 +168,13 @@ def work_through(worker: Worker, tasks: Queue, settings: SmokeRun, shared: dict)
 
 def run_smoke(plugins: list[dict], settings: SmokeRun) -> int:
     """Runs every plugin; writes the report; returns 1 when one of our bugs was found, else 0."""
-    checker_command = reply_check.build()
+    commands = build_commands(settings)
     shared = {"lock": threading.Lock(), "results": [None] * len(plugins), "total": len(plugins),
               "regional": load_known_regional(settings.regional_file)}
     tasks: Queue = Queue()
     for index, listing in enumerate(plugins):
         tasks.put((index, listing))
-    workers = [start_worker(wid, settings, checker_command) for wid in range(1, max(1, settings.workers) + 1)]
+    workers = [start_worker(wid, settings, commands) for wid in range(1, max(1, settings.workers) + 1)]
     threads = [threading.Thread(target=work_through, args=(worker, tasks, settings, shared), daemon=True,
                                 name=f"Smoke-{wid}") for wid, worker in enumerate(workers, 1)]
     try:

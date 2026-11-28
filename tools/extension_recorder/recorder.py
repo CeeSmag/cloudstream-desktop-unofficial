@@ -51,6 +51,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--untrusted", action="store_true", help="load mode: load untrusted (bytecode verifier on)")
     parser.add_argument("--trusted", action="store_true",
                         help="smoke mode: load trusted (default: untrusted, as the app installs plugins)")
+    parser.add_argument("--cloudflare", choices=["window", "decline"], default="window",
+                        help="smoke mode: open the app's verify window for a Cloudflare challenge (default), "
+                             "or decline it at once (unattended runs)")
     parser.add_argument("--query", action="append", default=[],
                         help="smoke mode: search words to try when the home page offers no title (repeatable)")
     return parser.parse_args(argv)
@@ -98,7 +101,8 @@ def run(args: argparse.Namespace) -> None:
     if args.mode == "smoke":
         log_step("STEP 3/3", f"Using {len(plugins)} video plugins like a viewer")
         sys.exit(run_smoke(plugins, SmokeRun(sidecar_home=sidecar_home, jdk21=jdk21, workers=max(1, args.workers),
-                                              trusted=args.trusted, queries=args.query or DEFAULT_QUERIES)))
+                                              trusted=args.trusted, queries=args.query or DEFAULT_QUERIES,
+                                              cloudflare=args.cloudflare)))
     if args.mode == "scan":
         log_step("STEP 3/3", f"Scanning {len(plugins)} video plugins")
         report = run_scan(plugins, scanner_home, jdk21, workers=max(1, args.workers))

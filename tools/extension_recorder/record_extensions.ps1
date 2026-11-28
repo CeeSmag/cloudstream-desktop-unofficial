@@ -55,6 +55,10 @@
 .PARAMETER Query
     Smoke mode: search words to try when a home page offers no title.
 
+.PARAMETER Cloudflare
+    Smoke mode: window (default) opens the app's verify window when a site sends a Cloudflare
+    challenge, for you to solve; decline answers no at once (unattended runs).
+
 .EXAMPLE
     .\record_extensions.cmd -Mode smoke -OnlyRepo -RepoUrl https://raw.githubusercontent.com/example-owner-b/arabic-repo/refs/heads/main/repo
     # Use every arabic-repo plugin like a viewer
@@ -78,7 +82,9 @@ param(
     [int]$TimeoutSec = 45,
     [switch]$Untrusted,
     [switch]$Trusted,
-    [string[]]$Query = @()
+    [string[]]$Query = @(),
+    [ValidateSet("window", "decline")]
+    [string]$Cloudflare = "window"
 )
 
 $ErrorActionPreference = "Stop"
@@ -132,6 +138,7 @@ if ($Untrusted) {
 if ($Trusted) {
     $Arguments += "--trusted"
 }
+$Arguments += @("--cloudflare", $Cloudflare)
 foreach ($Word in $Query) {
     $Arguments += @("--query", $Word)
 }

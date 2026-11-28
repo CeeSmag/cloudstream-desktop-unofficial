@@ -21,7 +21,12 @@ Linux and Windows.
      words), details, the streaming link search, and the app's stream check on the best 3 links.
      Every reply is read and every stream checked by **the app's own code**
      (`tools/plugin_reply_check`, through `reply_check.py`), so "works here" means the app can read
-     it. Cloudflare questions are declined at once (`cloudflare_watch.py`). Each failure gets a kind
+     it. A Cloudflare challenge opens **the app's verify window** for you to solve
+     (`cloudflare_answer.py` -> `tools/cloudflare_answer`: the app's watcher and `cloudstream-verify`,
+     "Verify" pressed for you; the call waits while the window is open, up to the sidecar's 4
+     minutes; solved sites are kept in `cache/cloudflare_passes/`, so each is solved once). With
+     `--cloudflare decline` (unattended runs) challenges are declined at once (`cloudflare_watch.py`).
+     Fewer workers mean fewer windows at a time. Each failure gets a kind
      (`failure_kind.py`): `app` (ours: a missing stub, a reply the app cannot read, the sandbox, a
      crash; unknown errors count as ours), `timeout`, `site` (host gone, refused, HTTP errors, the
      site changed), `cloudflare` (the app passes it with its verify window), `empty` (answered with
@@ -70,6 +75,7 @@ Windows: `.\record_extensions.cmd [-Mode scan|load|smoke] [-OnlyRepo] [-Plugins 
 | `--timeout` | `45` | load mode: seconds per plugin load |
 | `--untrusted` | off | load mode: load untrusted (bytecode verifier on) |
 | `--trusted` | off | smoke mode: load trusted (default untrusted, as the app installs plugins) |
+| `--cloudflare` | `window` | smoke mode: `window` opens the app's verify window for a challenge (Windows: built from `crates/cloudflare_window`, with the pinned `WebView2Loader.dll` from `target/bundle-cache`, which `scripts\build_release.ps1` downloads; or `CS_VERIFY_HELPER`), `decline` answers no at once |
 | `--query` | `love`, `حب`, `a` | smoke mode: search words when the home page offers no title (repeatable) |
 | `--sidecar-home`, `--scanner-home`, `--jdk21` | auto | explicit locations |
 | `--build-scanner` | off | Linux: build api-scanner first |
@@ -92,10 +98,12 @@ Everything below is ignored by git (`.gitignore`).
 
 `recorder.py` (entry point), `catalog.py`, `content_filter.py`, `api_scan.py`, `load_test.py`,
 `smoke_run.py`, `smoke_steps.py`, `smoke_report.py`, `failure_kind.py`, `reply_check.py`,
-`cloudflare_watch.py`, `sidecar_process.py` (one sidecar over JSON lines), `sidecar_env.py` (JDK /
+`cloudflare_watch.py`, `cloudflare_answer.py`, `cargo_build.py`, `sidecar_process.py` (one sidecar over JSON lines), `sidecar_env.py` (JDK /
 sidecar / scanner discovery), `http_fetch.py`, `tool_log.py`; `analyze_failures.py` groups a load
 run's errors.
 
 Tests: `python3 -m unittest discover -s tools/extension_recorder -p "*_test.py"` (CI runs them; no
 network; the contract tests run the real content-policy and plugin-reply-check commands when cargo
-is present; `cloudflare_watch_test.py` holds the race tests of the decliner).
+is present, and `cloudflare_answer_test.py` runs the real cloudflare-answer with
+`cloudflare_bridge`'s fake helper; `cloudflare_watch_test.py` and `cloudflare_answer_test.py` hold
+the race tests).
