@@ -46,6 +46,21 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(failure_kind.classify_timeout("java.lang.NoClassDefFoundError: a/B"), APP)
 
 
+class HarmlessNoticeTest(unittest.TestCase):
+    NOTICE = "Exception in NiceHttp: Failed to get .source with reflection"
+
+    def test_hint_from_stderr_harmless_notice_alone_returns_none(self):
+        self.assertIsNone(failure_kind.hint_from_stderr(f"{self.NOTICE}\n{self.NOTICE}\n"))
+
+    def test_hint_from_stderr_real_error_beside_the_notice_returns_the_error(self):
+        stderr = f"{self.NOTICE}\nException in NiceHttp: java.net.SocketTimeoutException Connect timed out\n"
+        self.assertIn("SocketTimeoutException", failure_kind.hint_from_stderr(stderr))
+
+    def test_harmless_notices_each_say_why(self):
+        for pattern, why in failure_kind.HARMLESS_NOTICES:
+            self.assertTrue(pattern and len(why) > 20, pattern)
+
+
 class SignatureTest(unittest.TestCase):
     def test_signature_same_failure_on_two_sites_returns_one_label(self):
         first = failure_kind.signature("java.lang.NoSuchMethodError: a.B.c() at https://one.test/x?t=1")

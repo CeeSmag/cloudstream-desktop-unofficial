@@ -30,7 +30,7 @@ Linux and Windows.
      (`failure_kind.py`): `app` (ours: a missing stub, a reply the app cannot read, the sandbox, a
      crash; unknown errors count as ours), `timeout`, `site` (host gone, refused, HTTP errors, the
      site changed), `cloudflare` (the app passes it with its verify window), `empty` (answered with
-     nothing). Plugins in `known_regional.json` (repository, name, reason; edited by a person) or
+     nothing; lines in `failure_kind.HARMLESS_NOTICES`, each with why, never count as a cause). Plugins in `known_regional.json` (repository, name, reason; edited by a person) or
      with listing `status: 0` are `expected`: run and shown, never counted. Report:
      `replies/smoke.md` (ours to fix, grouped by error, then every plugin by step) and
      `replies/smoke.json`. Exit code 1 when a plugin that is not expected has an `app` failure.
@@ -76,6 +76,7 @@ Windows: `.\record_extensions.cmd [-Mode scan|load|smoke] [-OnlyRepo] [-Plugins 
 | `--untrusted` | off | load mode: load untrusted (bytecode verifier on) |
 | `--trusted` | off | smoke mode: load trusted (default untrusted, as the app installs plugins) |
 | `--cloudflare` | `window` | smoke mode: `window` opens the app's verify window for a challenge (Windows: built from `crates/cloudflare_window`, with the pinned `WebView2Loader.dll` from `target/bundle-cache`, which `scripts\build_release.ps1` downloads; or `CS_VERIFY_HELPER`), `decline` answers no at once |
+| `--compare` | none | smoke mode: an earlier `replies/smoke.json`; `smoke.md` starts with "Got worse" / "Got better" and the run exits 1 when a plugin got worse (check a fix against the plugins that worked) |
 | `--query` | `love`, `حب`, `a` | smoke mode: search words when the home page offers no title (repeatable) |
 | `--sidecar-home`, `--scanner-home`, `--jdk21` | auto | explicit locations |
 | `--build-scanner` | off | Linux: build api-scanner first |

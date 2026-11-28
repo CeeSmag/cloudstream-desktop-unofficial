@@ -83,11 +83,24 @@ def classify(error_text: str, stderr: str = "") -> str:
 
 EXCEPTION_LINE = re.compile(r"[\w.$]*(?:Error|Exception)\b[^\n]*")
 
+# Lines that look like errors but change nothing; a step's hint never comes from one. Each entry
+# says why it is harmless, so it is never added to hide a real failure.
+HARMLESS_NOTICES = [
+    (r"Exception in NiceHttp: Failed to get \.source with reflection",
+     "NiceHttp prints it when a response body is not okhttp's own class, then reads the body the "
+     "ordinary way (OkioHelper); the text arrives whole"),
+]
+
+
+def is_harmless(line: str) -> bool:
+    return any(re.search(pattern, line) for pattern, _ in HARMLESS_NOTICES)
+
 
 def hint_from_stderr(stderr: str) -> str | None:
     """The line of a step's stderr that best says why it found nothing: one of ours first, else
     the first exception; None when the sidecar printed no exception."""
-    lines = [found.group(0).strip() for found in EXCEPTION_LINE.finditer(stderr)]
+    lines = [found.group(0).strip() for found in EXCEPTION_LINE.finditer(stderr)
+             if not is_harmless(found.group(0))]
     ours = [line for line in lines if _matches(APP_PATTERNS, line)]
     return (ours or lines or [None])[0]
 

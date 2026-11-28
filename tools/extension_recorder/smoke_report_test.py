@@ -67,6 +67,47 @@ class ReportTest(unittest.TestCase):
         self.assertIn("## Ours to fix\n\nNone.", text)
 
 
+class CompareTest(unittest.TestCase):
+    @staticmethod
+    def saved(name, verdict):
+        return {"internalName": name, "name": name, "verdict": verdict}
+
+    def test_compare_verdicts_returns_worse_and_better(self):
+        before = [self.saved("ArabicSiteA", "works"), self.saved("ArabicSiteB", "app"), self.saved("Egy", "works")]
+        after = [plugin("ArabicSiteA", MISSING_STUB), plugin("ArabicSiteB", WORKING), plugin("Egy", WORKING)]
+        change = smoke_report.compare(before, after)
+        self.assertEqual(change["worse"], [("ArabicSiteA", "works", "app")])
+        self.assertEqual(change["better"], [("ArabicSiteB", "app", "works")])
+
+    def test_compare_milder_failure_is_better_and_new_plugin_is_not_compared(self):
+        before = [self.saved("A", "app")]
+        after = [plugin("A", [failed("home", "UnknownHostException", "site")]), plugin("New", MISSING_STUB)]
+        change = smoke_report.compare(before, after)
+        self.assertEqual(change, {"worse": [], "better": [("A", "app", "site")]})
+
+    def test_compare_expected_plugins_are_not_compared(self):
+        before = [self.saved("Cee", "works")]
+        after = [plugin("Cee", MISSING_STUB, expected="region-locked: Iraq only")]
+        self.assertEqual(smoke_report.compare(before, after), {"worse": [], "better": []})
+
+    def test_write_with_a_before_run_puts_got_worse_first(self):
+        before = [self.saved("ArabicSiteA", "works")]
+        with tempfile.TemporaryDirectory() as out:
+            report = smoke_report.write([plugin("ArabicSiteA", MISSING_STUB)], Path(out), before=before)
+            text = report.read_text(encoding="utf-8")
+        self.assertLess(text.index("## Got worse"), text.index("## Ours to fix"))
+        self.assertIn("**ArabicSiteA**: works -> app", text)
+
+
+class ExitCodeTest(unittest.TestCase):
+    def test_exit_code_ours_or_a_regression_returns_one(self):
+        self.assertEqual(smoke_report.exit_code([plugin("A", WORKING)], None), 0)
+        self.assertEqual(smoke_report.exit_code([plugin("A", MISSING_STUB)], None), 1)
+        regression = {"worse": [("A", "works", "site")], "better": []}
+        self.assertEqual(smoke_report.exit_code([plugin("A", WORKING)], regression), 1,
+                         "a plugin that got worse fails the run even when it is not ours")
+
+
 class WorkerLoopTest(unittest.TestCase):
     def test_work_through_one_plugin_breaking_the_tool_is_recorded_and_the_rest_run(self):
         tasks = Queue()

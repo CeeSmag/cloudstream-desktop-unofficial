@@ -55,6 +55,10 @@
 .PARAMETER Query
     Smoke mode: search words to try when a home page offers no title.
 
+.PARAMETER Compare
+    Smoke mode: an earlier replies\smoke.json. The report says which plugins got worse or better,
+    and the run fails (exit code 1) when one got worse.
+
 .PARAMETER Cloudflare
     Smoke mode: window (default) opens the app's verify window when a site sends a Cloudflare
     challenge, for you to solve; decline answers no at once (unattended runs).
@@ -84,7 +88,8 @@ param(
     [switch]$Trusted,
     [string[]]$Query = @(),
     [ValidateSet("window", "decline")]
-    [string]$Cloudflare = "window"
+    [string]$Cloudflare = "window",
+    [string]$Compare = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -139,6 +144,9 @@ if ($Trusted) {
     $Arguments += "--trusted"
 }
 $Arguments += @("--cloudflare", $Cloudflare)
+if ($Compare) {
+    $Arguments += @("--compare", $Compare)
+}
 foreach ($Word in $Query) {
     $Arguments += @("--query", $Word)
 }

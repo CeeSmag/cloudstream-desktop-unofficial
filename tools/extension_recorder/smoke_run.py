@@ -13,6 +13,7 @@ Object around it (the app has both); the bytecode sandbox of untrusted plugins i
 depend on the network the tool runs from.
 """
 
+import json
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +28,8 @@ from failure_kind import APP, expected_reason, load_known_regional
 from http_fetch import clean_url, download_file
 from sidecar_process import SidecarProcess
 from smoke_steps import StepContext, call_and_read, failed, run_provider
-from tool_log import (BOLD, CACHE_DIR, GREEN, RED, RESET, YELLOW, log_excessive_error, log_info, print_lock)
+from tool_log import (BOLD, CACHE_DIR, GREEN, RED, RESET, YELLOW, log_excessive_error, log_info, log_warn,
+                      print_lock)
 
 # Matching EXTENSION_LOAD_TIMEOUT in crates/extension_runtime/src/call_timeouts.rs (DEX conversion).
 LOAD_TIMEOUT = 180.0
@@ -42,6 +44,7 @@ class SmokeRun:
     trusted: bool
     queries: list[str]
     cloudflare: str = "window"  # "window": open the verify window; "decline": answer no at once
+    compare_with: Path | None = None  # an earlier smoke.json: report what got worse or better
     regional_file: Path = KNOWN_REGIONAL
 
 
@@ -186,6 +189,17 @@ def run_smoke(plugins: list[dict], settings: SmokeRun) -> int:
         for worker in workers:
             worker.stop()
     results = [result for result in shared["results"] if result is not None]
-    report = smoke_report.write(results)
+    before = earlier_run(settings.compare_with)
+    report = smoke_report.write(results, before=before)
     log_info(f"Smoke report: {report}")
-    return 1 if smoke_report.ours(results) else 0
+    change = smoke_report.compare(before, results) if before is not None else None
+    if change and change["worse"]:
+        log_warn(f"{len(change['worse'])} plugins got worse since {settings.compare_with.name}: see the report")
+    return smoke_report.exit_code(results, change)
+
+
+def earlier_run(path: Path | None) -> list[dict] | None:
+    """The plugins of an earlier smoke.json, or None when nothing is compared."""
+    if path is None:
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))["plugins"]

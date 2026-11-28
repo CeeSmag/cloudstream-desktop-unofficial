@@ -18,6 +18,7 @@ Linux and Windows. See README.md.
 
 import argparse
 import sys
+from pathlib import Path
 from datetime import datetime
 
 import catalog
@@ -54,6 +55,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cloudflare", choices=["window", "decline"], default="window",
                         help="smoke mode: open the app's verify window for a Cloudflare challenge (default), "
                              "or decline it at once (unattended runs)")
+    parser.add_argument("--compare", default="",
+                        help="smoke mode: an earlier replies/smoke.json; the report says what got worse or "
+                             "better, and the run fails when a plugin got worse")
     parser.add_argument("--query", action="append", default=[],
                         help="smoke mode: search words to try when the home page offers no title (repeatable)")
     return parser.parse_args(argv)
@@ -102,7 +106,8 @@ def run(args: argparse.Namespace) -> None:
         log_step("STEP 3/3", f"Using {len(plugins)} video plugins like a viewer")
         sys.exit(run_smoke(plugins, SmokeRun(sidecar_home=sidecar_home, jdk21=jdk21, workers=max(1, args.workers),
                                               trusted=args.trusted, queries=args.query or DEFAULT_QUERIES,
-                                              cloudflare=args.cloudflare)))
+                                              cloudflare=args.cloudflare,
+                                              compare_with=Path(args.compare) if args.compare else None)))
     if args.mode == "scan":
         log_step("STEP 3/3", f"Scanning {len(plugins)} video plugins")
         report = run_scan(plugins, scanner_home, jdk21, workers=max(1, args.workers))
