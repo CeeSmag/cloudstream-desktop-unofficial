@@ -162,7 +162,9 @@ class ApiScanTest(unittest.TestCase):
 
     def test_the_scanner_is_called_with_the_batch_and_identities(self):
         command = api_scan.scanner_command("/opt/scanner", Path("/out"), Path("/out/ids.json"), Path("/batch"), 6)
-        self.assertEqual(command[1:], ["--out", "/out", "--workers", "6", "--identities", "/out/ids.json", "/batch"])
+        expected = ["--out", str(Path("/out")), "--workers", "6", "--identities", str(Path("/out/ids.json")),
+                    str(Path("/batch"))]
+        self.assertEqual(command[1:], expected, "paths in this OS's own spelling")
         self.assertTrue(command[0].endswith(("api-scanner", "api-scanner.bat")))
 
 
@@ -179,7 +181,7 @@ class SidecarEnvTest(unittest.TestCase):
     def test_an_explicit_jdk_wins_and_none_found_is_an_error(self):
         with mock.patch.dict("os.environ", {"CS_SIDECAR_JAVA_HOME": "", "JAVA_HOME": ""}), \
                 mock.patch.object(sidecar_env, "jdk_candidates", return_value=[]), \
-                mock.patch.object(sidecar_env, "is_jdk21", side_effect=lambda home, run: str(home) == "/jdk"):
+                mock.patch.object(sidecar_env, "is_jdk21", side_effect=lambda home, run: home == Path("/jdk")):
             self.assertEqual(sidecar_env.find_jdk21("/jdk"), "/jdk")
             with self.assertRaises(RuntimeError):
                 sidecar_env.find_jdk21("/other")
