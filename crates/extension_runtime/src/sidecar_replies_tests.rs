@@ -49,6 +49,36 @@ fn check_reply_recorded_replies_returns_summaries() {
 }
 
 #[test]
+fn check_reply_load_names_what_the_app_would_play() {
+    let series = check_reply(
+        "load",
+        fixture(include_str!(
+            "../tests/fixtures/sidecar_replies/load_series.json"
+        )),
+    )
+    .expect("recorded series");
+    assert!(
+        series["playData"]
+            .as_str()
+            .expect("play data")
+            .contains("\"episode\":1"),
+        "the first episode of the first group: {series}"
+    );
+    let film = check_reply(
+        "load",
+        json!({ "name": "F", "url": "https://site.test/f", "apiName": "P", "dataUrl": "payload" }),
+    )
+    .expect("film");
+    assert_eq!(film["playData"], json!("payload"));
+    let page_only = check_reply(
+        "load",
+        json!({ "name": "F", "url": "https://site.test/f", "apiName": "P" }),
+    )
+    .expect("film without dataUrl");
+    assert_eq!(page_only["playData"], json!("https://site.test/f"));
+}
+
+#[test]
 fn check_reply_every_recorded_poll_returns_done_flag() {
     let polls: Vec<Value> = serde_json::from_str(include_str!(
         "../tests/fixtures/sidecar_replies/poll_link_search.json"

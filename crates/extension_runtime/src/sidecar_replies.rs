@@ -46,7 +46,9 @@ pub fn check_reply(method: &str, reply: Value) -> Result<Value, String> {
         }),
         "search" => read::<SearchReply>(reply).map(|page| json!({ "items": page.items.len() })),
         "load" => read::<LoadReply>(reply).map(|details| match details {
-            Some(details) => json!({ "found": true, "episodes": details.episodes.len() }),
+            Some(details) => json!({
+                "found": true, "episodes": details.episodes.len(), "playData": play_data(&details),
+            }),
             None => json!({ "found": false, "episodes": 0 }),
         }),
         "load_links" | "extract" => read::<LinksReply>(reply)
@@ -61,6 +63,18 @@ pub fn check_reply(method: &str, reply: Value) -> Result<Value, String> {
         "take_added_repositories" => read::<AddedRepositoriesReply>(reply)
             .map(|found| json!({ "repositories": found.len() })),
         other => Err(format!("unknown method {other}")),
+    }
+}
+
+/// What the app hands to the link search when the viewer plays this title: the first episode of
+/// a series, else the film's `dataUrl`, else the title's own address (as the details page does).
+fn play_data(details: &LoadDetails) -> String {
+    match details.episodes.first() {
+        Some(episode) => episode.data.clone(),
+        None => details
+            .data_url
+            .clone()
+            .unwrap_or_else(|| details.url.clone()),
     }
 }
 
