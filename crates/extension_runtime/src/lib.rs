@@ -48,6 +48,7 @@ mod sidecar_output;
 mod sidecar_process_kill;
 mod sidecar_process_start;
 mod sidecar_process_transport;
+mod sidecar_replies;
 mod sidecar_spawn_mode;
 mod sidecar_spawn_thread;
 
@@ -57,6 +58,7 @@ pub use rpc_provider_gateway::RpcProviderGateway;
 pub use rpc_transport::RpcTransport;
 pub use sidecar_launch_config::SidecarLaunchConfig;
 pub use sidecar_process_transport::SidecarProcessTransport;
+pub use sidecar_replies::check_reply;
 pub use sidecar_spawn_thread::SidecarSpawner;
 
 /// Removes the Windows AppContainer profile created for the plugin sidecar, if any.

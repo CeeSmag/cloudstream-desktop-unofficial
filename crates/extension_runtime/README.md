@@ -25,7 +25,7 @@ startup calls (`load_extension`, settings).
 |---|---|
 | `SidecarLaunchConfig` | `CS_SIDECAR_HOME` / `CS_SIDECAR_JAVA_HOME`, `-Xmx512m`, data dir, UTF-8 I/O; `with_data_dir` enables `os_fs_sandbox` |
 | `SidecarProcessTransport` | Lazy start, kill-on-timeout, restart + startup replay |
-| `RpcProviderGateway` | Maps RPC replies to `ProviderGateway` |
+| `RpcProviderGateway` | Maps RPC replies to `ProviderGateway`; each reply's type is in `sidecar_replies.rs`, and `check_reply(method, value)` reads a reply with it (for tools) |
 
 **Windows:** untrusted → AppContainer (fail-closed) + Job Object (memory cap, kill-on-close);
 trusted / tests → Job Object only.
@@ -35,6 +35,6 @@ headless AWT; trusted + data dir → rlimit/pgid/headless without Landlock. Test
 `data.dir` stay plain spawn.
 
 **Public API:** see `src/lib.rs` (`PluginWorkerPool`, `SidecarLaunchConfig`,
-`SidecarProcessTransport`, `RpcProviderGateway`, `SidecarSpawner`, `delete_sidecar_app_container`).
+`SidecarProcessTransport`, `RpcProviderGateway`, `SidecarSpawner`, `delete_sidecar_app_container`, `check_reply`).
 
 **Test:** `cargo test -p extension_runtime` (feature `test-support` for `fake_sidecar`).

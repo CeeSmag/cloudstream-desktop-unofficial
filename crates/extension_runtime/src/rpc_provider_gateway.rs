@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use crate::call_timeouts::{EXTENSION_LOAD_TIMEOUT, LINK_RESOLVE_TIMEOUT, PROVIDER_CALL_TIMEOUT};
+use crate::sidecar_replies as replies;
 use crate::RpcTransport;
 
 /// `ProviderGateway` that speaks the sidecar JSON protocol over any `RpcTransport`.
@@ -88,8 +89,11 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
         trusted: bool,
     ) -> Result<Vec<ProviderInfo>, GatewayError> {
         let params = json!({ "path": path.to_string_lossy(), "trusted": trusted });
-        let providers =
-            self.call_typed("load_extension", params.clone(), EXTENSION_LOAD_TIMEOUT)?;
+        let providers = self.call_typed::<replies::LoadExtensionReply>(
+            "load_extension",
+            params.clone(),
+            EXTENSION_LOAD_TIMEOUT,
+        )?;
         // A restarted runtime starts empty; have the transport load this extension again.
         self.transport
             .remember_for_restart("load_extension", params, EXTENSION_LOAD_TIMEOUT);
@@ -107,7 +111,7 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
 
     fn search(&self, provider: &str, query: &str, page: u32) -> Result<SearchPage, GatewayError> {
         let params = json!({ "provider": provider, "query": query, "page": page });
-        self.call_typed("search", params, PROVIDER_CALL_TIMEOUT)
+        self.call_typed::<replies::SearchReply>("search", params, PROVIDER_CALL_TIMEOUT)
     }
 
     fn main_page(
@@ -120,22 +124,26 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
             "provider": provider, "page": page, "name": entry.name,
             "data": entry.data, "horizontal": entry.horizontal_images,
         });
-        self.call_typed("main_page", params, PROVIDER_CALL_TIMEOUT)
+        self.call_typed::<replies::MainPageReply>("main_page", params, PROVIDER_CALL_TIMEOUT)
     }
 
     fn load(&self, provider: &str, url: &str) -> Result<Option<LoadDetails>, GatewayError> {
         let params = json!({ "provider": provider, "url": url });
-        self.call_typed("load", params, PROVIDER_CALL_TIMEOUT)
+        self.call_typed::<replies::LoadReply>("load", params, PROVIDER_CALL_TIMEOUT)
     }
 
     fn load_links(&self, provider: &str, data: &str) -> Result<PlayableLinks, GatewayError> {
         let params = json!({ "provider": provider, "data": data });
-        self.call_typed("load_links", params, LINK_RESOLVE_TIMEOUT)
+        self.call_typed::<replies::LinksReply>("load_links", params, LINK_RESOLVE_TIMEOUT)
     }
 
     fn start_link_search(&self, provider: &str, data: &str) -> Result<String, GatewayError> {
         let params = json!({ "provider": provider, "data": data });
-        self.call_typed("start_link_search", params, PROVIDER_CALL_TIMEOUT)
+        self.call_typed::<replies::StartLinkSearchReply>(
+            "start_link_search",
+            params,
+            PROVIDER_CALL_TIMEOUT,
+        )
     }
 
     fn poll_link_search(
@@ -150,7 +158,11 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
             "fromSubtitle": cursor.subtitles,
             "waitMs": wait.as_millis(),
         });
-        self.call_typed("poll_link_search", params, wait + PROVIDER_CALL_TIMEOUT)
+        self.call_typed::<replies::PollLinkSearchReply>(
+            "poll_link_search",
+            params,
+            wait + PROVIDER_CALL_TIMEOUT,
+        )
     }
 
     fn cancel_link_search(&self, id: &str) -> Result<(), GatewayError> {
@@ -161,11 +173,15 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
 
     fn extract(&self, url: &str, referer: Option<&str>) -> Result<PlayableLinks, GatewayError> {
         let params = json!({ "url": url, "referer": referer });
-        self.call_typed("extract", params, PROVIDER_CALL_TIMEOUT)
+        self.call_typed::<replies::LinksReply>("extract", params, PROVIDER_CALL_TIMEOUT)
     }
 
     fn take_added_repositories(&self) -> Result<Vec<DiscoveredRepository>, GatewayError> {
-        self.call_typed("take_added_repositories", json!({}), PROVIDER_CALL_TIMEOUT)
+        self.call_typed::<replies::AddedRepositoriesReply>(
+            "take_added_repositories",
+            json!({}),
+            PROVIDER_CALL_TIMEOUT,
+        )
     }
 
     fn extend_call_deadline(&self, extra: Duration) {
