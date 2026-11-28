@@ -33,6 +33,9 @@ class StepContext:
     queries: list[str] = field(default_factory=lambda: list(DEFAULT_QUERIES))
     clock: Callable[[], float] = time.monotonic
     challenged_hosts: list[str] = field(default_factory=list)  # sites that asked for a Cloudflare check
+    # What each call left behind ({"stderr", "hosts"}), in order: a step that found nothing reads
+    # its own calls' notes, because plugins catch their errors and answer with nothing.
+    notes: list[dict] = field(default_factory=list)
 
 
 # A whole address can carry a signed token; the report keeps only the host.
@@ -68,6 +71,7 @@ def call_and_read(ctx: StepContext, step: str, method: str, params: dict,
         return None, failed(step, f"{method}: sidecar crashed or closed: {error}", APP)
     challenged = ctx.cloudflare_hosts()
     ctx.challenged_hosts.extend(challenged)
+    ctx.notes.append({"stderr": stderr, "hosts": challenged})
     if "error" in reply:
         error = reply.get("error") or {}
         text = f"{error.get('type', 'Error')}: {error.get('message', '')}"
@@ -78,6 +82,20 @@ def call_and_read(ctx: StepContext, step: str, method: str, params: dict,
     if not read.get("ok"):
         return None, failed(step, f"the app cannot read the {method} reply: {read.get('reason')}", APP)
     return {"result": result, "summary": read.get("summary", {})}, None
+
+
+def nothing_found(ctx: StepContext, step: str, detail: str, since: int) -> dict:
+    """A step that got an empty answer: a Cloudflare challenge or an exception printed during its
+    calls (from `since` on) says whose fault it is; with neither it stays `empty`."""
+    notes = ctx.notes[since:]
+    hosts = sorted({host for note in notes for host in note["hosts"]})
+    if hosts:
+        return failed(step, f"{detail}; Cloudflare challenged {', '.join(hosts)}", CLOUDFLARE)
+    stderr = "\n".join(note["stderr"] for note in notes)
+    hint = failure_kind.hint_from_stderr(stderr)
+    if hint:
+        return failed(step, f"{detail}; the sidecar printed: {hint}", failure_kind.classify(hint, stderr))
+    return record(step, "failed", detail, EMPTY)
 
 
 def first_items(page) -> list[dict]:
@@ -93,7 +111,7 @@ def home_step(ctx: StepContext, provider: dict) -> tuple[dict, list[dict]]:
     entries = provider.get("mainPage") or []
     if not provider.get("hasMainPage") or not entries:
         return record("home", "skipped", "the provider has no home page"), []
-    titles, failure = [], None
+    titles, failure, since = [], None, len(ctx.notes)
     for entry in entries[:HOME_ENTRIES]:
         params = {"provider": provider["name"], "page": 1, "name": entry.get("name", ""),
                   "data": entry.get("data", ""), "horizontal": bool(entry.get("horizontalImages"))}
@@ -102,14 +120,14 @@ def home_step(ctx: StepContext, provider: dict) -> tuple[dict, list[dict]]:
         titles.extend(first_items(read["result"]) if read else [])
     if titles:
         return record("home", "ok", f"{len(titles)} titles"), titles
-    return (failure or record("home", "failed", "the home page has no titles", EMPTY)), []
+    return (failure or nothing_found(ctx, "home", "the home page has no titles", since)), []
 
 
 def search_step(ctx: StepContext, provider: dict, home_titles: list[dict]) -> tuple[dict, list[dict]]:
     """(step, results). Searches a title the home page showed, else the fallback words."""
     queries = [home_titles[0]["name"][:40]] if home_titles and home_titles[0].get("name") else []
     queries += ctx.queries
-    failure = None
+    failure, since = None, len(ctx.notes)
     for query in queries:
         read, failure_here = call_and_read(ctx, "search", "search", {"provider": provider["name"],
                                                                       "query": query, "page": 1})
@@ -117,17 +135,18 @@ def search_step(ctx: StepContext, provider: dict, home_titles: list[dict]) -> tu
         items = [item for item in ((read or {}).get("result") or {}).get("items") or [] if item.get("url")]
         if items:
             return record("search", "ok", f"{len(items)} results for {query!r}"), items
-    return (failure or record("search", "failed", f"no results for {queries!r}", EMPTY)), []
+    return (failure or nothing_found(ctx, "search", f"no results for {queries!r}", since)), []
 
 
 def details_step(ctx: StepContext, provider: dict, title: dict) -> tuple[dict, str | None]:
     """(step, what the app would play)."""
+    since = len(ctx.notes)
     read, failure = call_and_read(ctx, "details", "load", {"provider": provider["name"], "url": title["url"]})
     if failure:
         return failure, None
     summary = read["summary"]
     if not summary.get("found"):
-        return record("details", "failed", f"no details for {title.get('name')!r}", EMPTY), None
+        return nothing_found(ctx, "details", f"no details for {title.get('name')!r}", since), None
     return record("details", "ok", f"{title.get('name')!r}, {summary.get('episodes', 0)} episodes"), \
         summary.get("playData")
 
@@ -153,6 +172,7 @@ def poll_links(ctx: StepContext, search_id: str) -> tuple[list[dict], str, dict 
 
 def links_step(ctx: StepContext, provider: dict, play_data: str) -> tuple[dict, list[dict]]:
     """(step, links found). The app's streaming link search, polled as the app polls it."""
+    since = len(ctx.notes)
     read, failure = call_and_read(ctx, "links", "start_link_search", {"provider": provider["name"],
                                                                        "data": play_data})
     if failure:
@@ -170,7 +190,7 @@ def links_step(ctx: StepContext, provider: dict, play_data: str) -> tuple[dict, 
         return record("links", "ok", f"{len(links)} links"), links
     if failure_text:
         return failed("links", failure_text, failure_kind.classify(failure_text)), []
-    return record("links", "failed", "the search found no links", EMPTY), []
+    return nothing_found(ctx, "links", "the search found no links", since), []
 
 
 def playable_step(ctx: StepContext, links: list[dict]) -> dict:

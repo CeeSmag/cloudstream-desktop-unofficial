@@ -110,6 +110,43 @@ class StepSequenceTest(unittest.TestCase):
         self.assertIn("HTTP 403", steps["playable"]["detail"])
 
 
+class EmptyAnswerTest(unittest.TestCase):
+    """Plugins catch their own errors and answer with nothing; the stderr of the step says why."""
+    NOTHING = {"result": {"items": [], "hasNext": False}}
+
+    def stderr_sidecar(self, stderr_by_method):
+        sidecar = FakeSidecar(main_page=self.NOTHING, search=self.NOTHING)
+        plain = sidecar.call
+
+        def call(method, params, timeout):
+            reply, _ = plain(method, params, timeout)
+            return reply, stderr_by_method.get(method, "")
+        sidecar.call = call
+        return sidecar
+
+    def test_empty_home_after_a_swallowed_cloudflare_challenge_returns_cloudflare(self):
+        hosts = [["fasel.test"]]
+        steps = run(self.stderr_sidecar({}), queries=["x"], cloudflare_hosts=lambda: hosts.pop() if hosts else [])
+        self.assertEqual((steps["home"]["status"], steps["home"]["kind"]), ("failed", CLOUDFLARE))
+        self.assertEqual(steps["search"]["kind"], EMPTY, "the challenge belonged to the home step only")
+
+    def test_empty_search_with_a_stub_gap_in_stderr_returns_app(self):
+        gap = "java.lang.NoClassDefFoundError: com/lagradost/cloudstream3/syncproviders/providers/OpenSubtitlesApi"
+        steps = run(self.stderr_sidecar({"search": gap}), queries=["x"])
+        self.assertEqual(steps["search"]["kind"], APP)
+        self.assertIn("OpenSubtitlesApi", steps["search"]["detail"])
+        self.assertIn("NoClassDefFoundError", steps["search"]["signature"])
+
+    def test_empty_home_with_a_network_error_in_stderr_returns_site(self):
+        noise = "Exception in NiceHttp: java.net.SocketTimeoutException Connect timed out"
+        steps = run(self.stderr_sidecar({"main_page": noise}), queries=["x"])
+        self.assertEqual(steps["home"]["kind"], SITE)
+
+    def test_empty_without_any_hint_stays_empty(self):
+        steps = run(self.stderr_sidecar({}), queries=["x"])
+        self.assertEqual(steps["home"]["kind"], EMPTY)
+
+
 class LinkSearchTest(unittest.TestCase):
     def test_links_step_polls_until_done_from_the_cursor(self):
         polls = [{"result": {"links": [LINK], "done": False, "nextLink": 1}},

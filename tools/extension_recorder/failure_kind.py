@@ -81,6 +81,17 @@ def classify(error_text: str, stderr: str = "") -> str:
     return APP
 
 
+EXCEPTION_LINE = re.compile(r"[\w.$]*(?:Error|Exception)\b[^\n]*")
+
+
+def hint_from_stderr(stderr: str) -> str | None:
+    """The line of a step's stderr that best says why it found nothing: one of ours first, else
+    the first exception; None when the sidecar printed no exception."""
+    lines = [found.group(0).strip() for found in EXCEPTION_LINE.finditer(stderr)]
+    ours = [line for line in lines if _matches(APP_PATTERNS, line)]
+    return (ours or lines or [None])[0]
+
+
 def classify_timeout(stderr: str) -> str:
     """A call that never answered: the stderr may still say why; otherwise it is reported as a
     timeout (most are slow sites, but they are listed for a look, not counted as fine)."""
