@@ -14,6 +14,12 @@
 .PARAMETER RepoUrl
     The URL of the repository to record. Defaults to AggregatorRepo.
 
+.PARAMETER OnlyRepo
+    Read only RepoUrl's own plugin lists (a repository without an aggregator, such as arabic-repo).
+
+.PARAMETER Plugins
+    Comma-separated internal names: work on these plugins only.
+
 .PARAMETER MaxPlugins
     Limit the number of plugins to test (0 = test all discovered plugins).
 
@@ -50,6 +56,8 @@ param(
     [ValidateSet("scan", "load")]
     [string]$Mode = "scan",
     [string]$RepoUrl = "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json",
+    [switch]$OnlyRepo,
+    [string]$Plugins = "",
     [int]$MaxPlugins = 0,
     [int]$Workers = 4,
     [string]$SidecarHome = "",
@@ -86,6 +94,12 @@ $Arguments = @(
     "--workers", $Workers
 )
 
+if ($OnlyRepo) {
+    $Arguments += "--only-repo"
+}
+if ($Plugins) {
+    $Arguments += @("--plugins", $Plugins)
+}
 if ($MaxPlugins -gt 0) {
     $Arguments += @("--max-plugins", $MaxPlugins)
 }

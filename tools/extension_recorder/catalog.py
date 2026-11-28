@@ -36,11 +36,23 @@ def download_aggregator(repo_url: str, fetch=fetch_url, download=download_file) 
     if not listings:
         raise RuntimeError("No plugins found in seed repository!")
     example_repo_718 = next((p for p in listings
-                 if "example_repo_718" in (p.get("internalName", "") + p.get("name", "")).lower()), listings[0])
+                 if "example_repo_718" in (p.get("internalName", "") + p.get("name", "")).lower()), None)
+    if example_repo_718 is None:
+        # Loading an ordinary plugin as the aggregator finds nothing and reports "0 repositories".
+        raise RuntimeError(f"{repo_url} has no aggregator plugin (none is named like \"example_repo_718\"); "
+                           "pass --only-repo to read just this repository")
     log_info(f"Selected Aggregator Plugin: {example_repo_718.get('name')} ({example_repo_718.get('url')})")
     destination = CACHE_DIR / f"{example_repo_718.get('internalName', 'example_repo_718')}.cs3"
     download(example_repo_718.get("url"), destination)
     return destination
+
+
+def single_repository(repo_url: str, fetch=fetch_url) -> dict[str, dict]:
+    """Just this repository, for `crawl` (no aggregator, no discovery)."""
+    manifest = json.loads(fetch(repo_url))
+    name = manifest.get("name") or repo_url
+    log_info(f"Reading only the repository {name} ({repo_url})")
+    return {repo_url: {"name": name, "url": repo_url}}
 
 
 def discover_repositories(aggregator: Path, sidecar_home: str, jdk21: str) -> dict[str, dict]:

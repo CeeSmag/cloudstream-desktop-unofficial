@@ -116,6 +116,34 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(path.name, "AggregatorProvider.cs3")
 
 
+    def test_a_seed_without_an_aggregator_stops_instead_of_loading_a_plain_plugin(self):
+        files = {"https://seed/repo.json": {"pluginLists": ["https://seed/p.json"]},
+                 "https://seed/p.json": [{"internalName": "ArabicSiteC", "url": "u1"}]}
+        downloaded = []
+        with self.assertRaisesRegex(RuntimeError, "--only-repo"):
+            catalog.download_aggregator("https://seed/repo.json", fetch=self.fetcher(files),
+                                        download=lambda url, dest: downloaded.append(url))
+        self.assertEqual(downloaded, [], "nothing is downloaded as an aggregator")
+
+    def test_only_the_given_repository_is_crawled_under_its_own_name(self):
+        files = {"https://ar/repo": {"name": "arabic-repo", "pluginLists": ["https://ar/plugins.json"]},
+                 "https://ar/plugins.json": [{"internalName": "ArabicSiteA", "url": "https://ar/ArabicSiteA.cs3"}]}
+        repositories = catalog.single_repository("https://ar/repo", fetch=self.fetcher(files))
+        self.assertEqual(repositories, {"https://ar/repo": {"name": "arabic-repo", "url": "https://ar/repo"}})
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(catalog, "REPLIES_DIR", Path(out)):
+            found = catalog.crawl(repositories, fetch=self.fetcher(files))
+        self.assertEqual([(p["internalName"], p["_source_repo_name"]) for p in found], [("ArabicSiteA", "arabic-repo")])
+
+
+class NamedPluginsTest(unittest.TestCase):
+    def test_plugins_are_picked_by_internal_name_ignoring_case_and_spaces(self):
+        import recorder
+        plugins = [listing("ArabicSiteA"), listing("ArabicSiteB"), listing("Cee")]
+        picked = recorder.named_plugins(plugins, " arabicsitea, CEE ,")
+        self.assertEqual([p["internalName"] for p in picked], ["ArabicSiteA", "Cee"])
+        self.assertEqual(recorder.named_plugins(plugins, ""), plugins, "no names: every plugin")
+
+
 class ApiScanTest(unittest.TestCase):
     def test_files_are_named_by_plugin_and_version_safely(self):
         self.assertEqual(api_scan.cache_name(listing("Hub", version=7)), "Hub_7.cs3")

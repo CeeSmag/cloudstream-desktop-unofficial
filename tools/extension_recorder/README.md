@@ -34,14 +34,19 @@ python3 recorder.py                         # scan every video plugin (needs a b
 python3 recorder.py --build-scanner         # Linux: build the scanner first
 python3 recorder.py --mode load --workers 8 # load-time audit in 8 sidecars
 python3 recorder.py --max-plugins 20        # only the first 20 video plugins
+python3 recorder.py --only-repo --repo-url https://raw.githubusercontent.com/example-owner-b/arabic-repo/refs/heads/main/repo
+                                            # one repository that has no aggregator (here arabic-repo)
+python3 recorder.py --plugins ArabicSiteA,ArabicSiteB # only these plugins (internal names)
 ```
 
-Windows: `.\record_extensions.cmd [-Mode scan|load] [-Workers 8] [-MaxPlugins 20]`.
+Windows: `.\record_extensions.cmd [-Mode scan|load] [-OnlyRepo] [-Plugins A,B] [-Workers 8] [-MaxPlugins 20]`.
 
 | Option | Default | |
 |---|---|---|
 | `--mode` | `scan` | `scan` (static report) or `load` (load every plugin) |
 | `--repo-url` | AggregatorRepo `repo.json` | seed repository |
+| `--only-repo` | off | read only `--repo-url`'s plugin lists; without it the seed must have an aggregator plugin (named like "example_repo_718"), else the run stops |
+| `--plugins` | all | comma-separated internal names to work on |
 | `--workers` | `4` | sidecars (load) or scanner threads (scan) |
 | `--max-plugins` | `0` (all) | cap after filtering |
 | `--timeout` | `45` | load mode: seconds per plugin load |

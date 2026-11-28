@@ -34,6 +34,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=["scan", "load"], default="scan",
                         help="scan: static API gap report (default); load: load every plugin in sidecars")
     parser.add_argument("--repo-url", default=catalog.DEFAULT_REPO_URL, help="seed repository (repo.json)")
+    parser.add_argument("--only-repo", action="store_true",
+                        help="read only --repo-url's own plugin lists (no aggregator, no discovery)")
+    parser.add_argument("--plugins", default="",
+                        help="comma-separated internal names: work on these plugins only")
     parser.add_argument("--sidecar-home", default="", help="cs-sidecar distribution (needed to discover repositories)")
     parser.add_argument("--scanner-home", default="", help="api-scanner distribution (scan mode)")
     parser.add_argument("--build-scanner", action="store_true", help="build api-scanner first (Linux)")
@@ -45,14 +49,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def named_plugins(plugins: list[dict], names: str) -> list[dict]:
+    """Only the plugins whose internal name is in the comma-separated `names` (all when empty)."""
+    wanted = {name.strip().lower() for name in names.split(",") if name.strip()}
+    if not wanted:
+        return plugins
+    kept = [p for p in plugins if (p.get("internalName") or p.get("name") or "").lower() in wanted]
+    log_info(f"Working on {len(kept)} of {len(plugins)} video plugins (--plugins)")
+    return kept
+
+
 def collect_video_plugins(args: argparse.Namespace, sidecar_home: str, jdk21: str) -> tuple[list[dict], int, int]:
     """(video listings to work on, repositories found, listings indexed)."""
-    log_step("STEP 1/3", "Downloading the seed repository's aggregator and discovering repositories")
-    aggregator = catalog.download_aggregator(args.repo_url)
-    repositories = catalog.discover_repositories(aggregator, sidecar_home, jdk21)
+    if args.only_repo:
+        log_step("STEP 1/3", "Reading only the given repository")
+        repositories = catalog.single_repository(args.repo_url)
+    else:
+        log_step("STEP 1/3", "Downloading the seed repository's aggregator and discovering repositories")
+        aggregator = catalog.download_aggregator(args.repo_url)
+        repositories = catalog.discover_repositories(aggregator, sidecar_home, jdk21)
     log_step("STEP 2/3", f"Reading the plugin lists of {len(repositories)} repositories")
     listings = catalog.crawl(repositories)
-    plugins = video_plugins(listings, POLICY_COMMAND)
+    plugins = named_plugins(video_plugins(listings, POLICY_COMMAND), args.plugins)
     if args.max_plugins > 0:
         plugins = plugins[: args.max_plugins]
         log_warn(f"Capped to the first {args.max_plugins} video plugins.")
