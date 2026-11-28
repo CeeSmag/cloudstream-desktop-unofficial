@@ -1,0 +1,18 @@
+[package]
+name = "cloudflare_answer"
+description = "Development tool: the app's Cloudflare watcher and verify window for one sidecar folder, for tools/extension_recorder."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "cloudflare-answer"
+path = "src/main.rs"
+
+[dependencies]
+cloudflare_bridge = { path = "../../crates/cloudflare_bridge" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

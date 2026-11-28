@@ -1086,6 +1086,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloudflare_answer"
+version = "0.5.9"
+dependencies = [
+ "cloudflare_bridge",
+ "serde_json",
+]
+
+[[package]]
 name = "cloudflare_bridge"
 version = "0.5.9"
 dependencies = [
