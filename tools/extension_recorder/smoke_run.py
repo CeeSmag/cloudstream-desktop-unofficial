@@ -1,0 +1,152 @@
+"""Smoke mode: use every video plugin the way a viewer would, and say whose fault each failure is.
+
+For each plugin: download it, load it (untrusted, like an app install) in a fresh sidecar, then
+for each provider it brings run home -> search -> details -> links -> playable (`smoke_steps`).
+Replies are read and streams checked by the app's own code (`reply_check` ->
+tools/plugin_reply_check); Cloudflare questions are declined at once (`cloudflare_watch`).
+Report: replies/smoke.md and replies/smoke.json (`smoke_report`).
+
+Limits: the recorder starts the sidecar itself, so on Windows there is no AppContainer or Job
+Object around it (the app has both); the bytecode sandbox of untrusted plugins is on. Results also
+depend on the network the tool runs from.
+"""
+
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from queue import Empty, Queue
+
+import reply_check
+import smoke_report
+from api_scan import PLUGINS_DIR, cache_name
+from cloudflare_watch import CloudflareDecliner
+from failure_kind import APP, expected_reason, load_known_regional
+from http_fetch import clean_url, download_file
+from sidecar_process import SidecarProcess
+from smoke_steps import StepContext, call_and_read, failed, run_provider
+from tool_log import (BOLD, CACHE_DIR, GREEN, RED, RESET, YELLOW, log_excessive_error, log_info, print_lock)
+
+# Matching EXTENSION_LOAD_TIMEOUT in crates/extension_runtime/src/call_timeouts.rs (DEX conversion).
+LOAD_TIMEOUT = 180.0
+KNOWN_REGIONAL = Path(__file__).resolve().parent / "known_regional.json"
+
+
+@dataclass
+class SmokeRun:
+    sidecar_home: str
+    jdk21: str
+    workers: int
+    trusted: bool
+    queries: list[str]
+    regional_file: Path = KNOWN_REGIONAL
+
+
+@dataclass
+class Worker:
+    """One sidecar with its Cloudflare decliner and its own reply checker."""
+    sidecar: SidecarProcess
+    decliner: CloudflareDecliner
+    checker: reply_check.ReplyChecker
+
+    def context(self, queries: list[str]) -> StepContext:
+        return StepContext(call=lambda method, params, timeout: self.sidecar.call(method, params, timeout=timeout),
+                           checker=self.checker, recent_stderr=self.sidecar.get_recent_stderr_history,
+                           cloudflare_hosts=self.decliner.take_hosts, queries=list(queries))
+
+    def stop(self) -> None:
+        self.decliner.stop()
+        self.checker.stop()
+        self.sidecar.stop()
+
+
+def start_worker(worker_id: int, settings: SmokeRun, checker_command: list[str]) -> Worker:
+    sidecar = SidecarProcess(settings.sidecar_home, settings.jdk21, CACHE_DIR / f"smoke_{worker_id}", worker_id)
+    decliner = CloudflareDecliner(sidecar.data_dir / "cloudflare")
+    decliner.start()
+    return Worker(sidecar, decliner, reply_check.ReplyChecker(checker_command))
+
+
+def plugin_record(listing: dict, expected: str | None) -> dict:
+    return {"name": listing.get("name") or listing.get("internalName"),
+            "internalName": listing.get("internalName"), "version": listing.get("version"),
+            "repository": listing.get("_source_repo_name"), "expected": expected,
+            "load": None, "providers": [], "challengedHosts": []}
+
+
+def smoke_plugin(worker: Worker, listing: dict, settings: SmokeRun, expected: str | None) -> dict:
+    """Every step of one plugin, in a sidecar of its own (restarted, so plugins never share one)."""
+    result = plugin_record(listing, expected)
+    destination = PLUGINS_DIR / cache_name(listing)
+    try:
+        download_file(clean_url(listing.get("url", "")), destination, timeout=25)
+    except Exception as error:
+        log_excessive_error(f"Smoke: download failed: {listing.get('internalName')}", error, {"url": listing.get("url")})
+        result["load"] = failed("load", f"download failed: {error}", "site")
+        return result
+    worker.sidecar.restart()
+    ctx = worker.context(settings.queries)
+    read, failure = call_and_read(ctx, "load", "load_extension",
+                                  {"path": str(worker.sidecar.stage(destination)), "trusted": settings.trusted},
+                                  LOAD_TIMEOUT)
+    if failure:
+        result["load"] = failure
+    else:
+        providers = read["result"] or []
+        result["load"] = {"step": "load", "status": "ok", "detail": f"{len(providers)} providers", "kind": None,
+                          "signature": None}
+        result["providers"] = [{"name": provider.get("name"), "steps": run_provider(ctx, provider)}
+                               for provider in providers]
+    result["challengedHosts"] = sorted(set(ctx.challenged_hosts))
+    return result
+
+
+def announce(index: int, total: int, result: dict) -> None:
+    verdict = smoke_report.verdict(result)
+    colour = GREEN if verdict == "works" else YELLOW if verdict != APP else RED
+    with print_lock:
+        print(f"  [{index:3d}/{total:3d}] {BOLD}{result['name']}{RESET} v{result['version']}: "
+              f"{colour}{verdict}{RESET}", flush=True)
+
+
+def work_through(worker: Worker, tasks: Queue, settings: SmokeRun, shared: dict) -> None:
+    """Takes plugins off the queue until it is empty; results go into `shared` under its lock."""
+    while True:
+        try:
+            index, listing = tasks.get_nowait()
+        except Empty:
+            return
+        expected = expected_reason(listing, shared["regional"])
+        try:
+            result = smoke_plugin(worker, listing, settings, expected)
+        except Exception as error:  # one plugin breaking the tool must not end the whole run
+            log_excessive_error(f"Smoke run of {listing.get('internalName')} failed", error, {"plugin": listing})
+            result = plugin_record(listing, expected)
+            result["load"] = failed("load", f"the smoke run itself failed: {error}", APP)
+        with shared["lock"]:
+            shared["results"][index] = result
+        announce(index + 1, shared["total"], result)
+
+
+def run_smoke(plugins: list[dict], settings: SmokeRun) -> int:
+    """Runs every plugin; writes the report; returns 1 when one of our bugs was found, else 0."""
+    checker_command = reply_check.build()
+    shared = {"lock": threading.Lock(), "results": [None] * len(plugins), "total": len(plugins),
+              "regional": load_known_regional(settings.regional_file)}
+    tasks: Queue = Queue()
+    for index, listing in enumerate(plugins):
+        tasks.put((index, listing))
+    workers = [start_worker(wid, settings, checker_command) for wid in range(1, max(1, settings.workers) + 1)]
+    threads = [threading.Thread(target=work_through, args=(worker, tasks, settings, shared), daemon=True,
+                                name=f"Smoke-{wid}") for wid, worker in enumerate(workers, 1)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        for worker in workers:
+            worker.stop()
+    results = [result for result in shared["results"] if result is not None]
+    report = smoke_report.write(results)
+    log_info(f"Smoke report: {report}")
+    return 1 if smoke_report.ours(results) else 0

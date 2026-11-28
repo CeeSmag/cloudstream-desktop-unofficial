@@ -9,17 +9,33 @@ Linux and Windows.
    (`crates/content_policy`, through its `plugin-content-policy` command; nothing is reimplemented
    here). Games, music, audio, audiobooks, podcasts and tools are left out and listed in
    `replies/excluded_plugins.json` with the reason.
-3. **Scan** (`api_scan.py`, default) or **load** (`load_test.py`):
+3. **Scan** (`api_scan.py`, default), **load** (`load_test.py`) or **smoke** (`smoke_run.py`):
    - `--mode scan` downloads the video plugins and runs the static API gap scanner
      (`sidecar/api-scanner`): every reference to an Android or CloudStream class is checked against
      the runtime's classes, whether or not that code would run in a crawl. Report:
      `replies/api_gaps.md` (ranked: what to implement first) and `replies/api_gaps.json`.
    - `--mode load` loads each plugin in sidecar workers and records the replies (load-time errors only):
      `replies/summary.md`, `replies/results.json`, `replies/details/`.
+   - `--mode smoke` uses each plugin like a viewer, in a fresh sidecar per plugin, loaded untrusted
+     as the app installs it: home (two rows), search (a title the home page showed, else `--query`
+     words), details, the streaming link search, and the app's stream check on the best 3 links.
+     Every reply is read and every stream checked by **the app's own code**
+     (`tools/plugin_reply_check`, through `reply_check.py`), so "works here" means the app can read
+     it. Cloudflare questions are declined at once (`cloudflare_watch.py`). Each failure gets a kind
+     (`failure_kind.py`): `app` (ours: a missing stub, a reply the app cannot read, the sandbox, a
+     crash; unknown errors count as ours), `timeout`, `site` (host gone, refused, HTTP errors, the
+     site changed), `cloudflare` (the app passes it with its verify window), `empty` (answered with
+     nothing). Plugins in `known_regional.json` (repository, name, reason; edited by a person) or
+     with listing `status: 0` are `expected`: run and shown, never counted. Report:
+     `replies/smoke.md` (ours to fix, grouped by error, then every plugin by step) and
+     `replies/smoke.json`. Exit code 1 when a plugin that is not expected has an `app` failure.
+     Not covered: playback in mpv, subtitles, and the OS sandbox (the tool starts the sidecar
+     itself, without the AppContainer / Job Object the app adds on Windows).
 
 ## Requirements
 
-- Python 3.10+, JDK 21, `cargo` (builds the content-policy command on first use).
+- Python 3.10+, JDK 21, `cargo` (builds the content-policy command, and for smoke mode
+  `plugin-reply-check`, on first use).
 - A built `cs-sidecar` (found in `CS_SIDECAR_HOME`, `target/bundle-cache/cs-sidecar-dist`, the sidecar
   checkout, or `C:\cs3d\repo\cs-sidecar\build\install\cs-sidecar`).
 - For scan mode, a built `api-scanner`: `--build-scanner` builds it on Linux
@@ -37,20 +53,24 @@ python3 recorder.py --max-plugins 20        # only the first 20 video plugins
 python3 recorder.py --only-repo --repo-url https://raw.githubusercontent.com/example-owner-b/arabic-repo/refs/heads/main/repo
                                             # one repository that has no aggregator (here arabic-repo)
 python3 recorder.py --plugins ArabicSiteA,ArabicSiteB # only these plugins (internal names)
+python3 recorder.py --mode smoke --only-repo --repo-url <arabic-repo repo> --workers 4
+                                            # use every arabic-repo plugin like a viewer
 ```
 
-Windows: `.\record_extensions.cmd [-Mode scan|load] [-OnlyRepo] [-Plugins A,B] [-Workers 8] [-MaxPlugins 20]`.
+Windows: `.\record_extensions.cmd [-Mode scan|load|smoke] [-OnlyRepo] [-Plugins A,B] [-Workers 8] [-MaxPlugins 20]`.
 
 | Option | Default | |
 |---|---|---|
-| `--mode` | `scan` | `scan` (static report) or `load` (load every plugin) |
+| `--mode` | `scan` | `scan` (static report), `load` (load every plugin) or `smoke` (use every plugin) |
 | `--repo-url` | AggregatorRepo `repo.json` | seed repository |
 | `--only-repo` | off | read only `--repo-url`'s plugin lists; without it the seed must have an aggregator plugin (named like "example_repo_718"), else the run stops |
 | `--plugins` | all | comma-separated internal names to work on |
-| `--workers` | `4` | sidecars (load) or scanner threads (scan) |
+| `--workers` | `4` | sidecars (load, smoke) or scanner threads (scan) |
 | `--max-plugins` | `0` (all) | cap after filtering |
 | `--timeout` | `45` | load mode: seconds per plugin load |
 | `--untrusted` | off | load mode: load untrusted (bytecode verifier on) |
+| `--trusted` | off | smoke mode: load trusted (default untrusted, as the app installs plugins) |
+| `--query` | `love`, `حب`, `a` | smoke mode: search words when the home page offers no title (repeatable) |
 | `--sidecar-home`, `--scanner-home`, `--jdk21` | auto | explicit locations |
 | `--build-scanner` | off | Linux: build api-scanner first |
 
@@ -63,6 +83,7 @@ Everything below is ignored by git (`.gitignore`).
 - `replies/api_gaps.md` / `api_gaps.json` (scan): gaps by status (missing members, missing classes,
   neutralised UI calls, broken stubs) and plugins that would not load untrusted
 - `replies/summary.md`, `results.json`, `details/` (load)
+- `replies/smoke.md`, `smoke.json` (smoke)
 - `cache/`: downloaded plugins (`plugins/<name>_<version>.cs3`) and sidecar workspaces (each a data
   folder laid out like the app's: `sidecar/` and `extensions/`, the only place the sidecar loads from)
 - `logs/error-logs/`: trace, errors, one dump per failing plugin
@@ -70,8 +91,11 @@ Everything below is ignored by git (`.gitignore`).
 ## Modules and tests
 
 `recorder.py` (entry point), `catalog.py`, `content_filter.py`, `api_scan.py`, `load_test.py`,
-`sidecar_process.py` (one sidecar over JSON lines), `sidecar_env.py` (JDK / sidecar / scanner
-discovery), `http_fetch.py`, `tool_log.py`; `analyze_failures.py` groups a load run's errors.
+`smoke_run.py`, `smoke_steps.py`, `smoke_report.py`, `failure_kind.py`, `reply_check.py`,
+`cloudflare_watch.py`, `sidecar_process.py` (one sidecar over JSON lines), `sidecar_env.py` (JDK /
+sidecar / scanner discovery), `http_fetch.py`, `tool_log.py`; `analyze_failures.py` groups a load
+run's errors.
 
 Tests: `python3 -m unittest discover -s tools/extension_recorder -p "*_test.py"` (CI runs them; no
-network; the contract test runs the real content-policy command when cargo is present).
+network; the contract tests run the real content-policy and plugin-reply-check commands when cargo
+is present; `cloudflare_watch_test.py` holds the race tests of the decliner).

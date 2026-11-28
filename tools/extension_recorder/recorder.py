@@ -24,6 +24,8 @@ import catalog
 from api_scan import run_scan
 from content_filter import POLICY_COMMAND, video_plugins
 from load_test import LoadRun, run_load_test
+from smoke_run import SmokeRun, run_smoke
+from smoke_steps import DEFAULT_QUERIES
 from sidecar_env import build_api_scanner, find_api_scanner, find_jdk21, find_sidecar_home
 from tool_log import (LOGS_DIR, RED, REPLIES_DIR, RESET, init_logging_directories, log_error, log_excessive_error,
                       log_header, log_info, log_step, log_success, log_warn)
@@ -31,8 +33,9 @@ from tool_log import (LOGS_DIR, RED, REPLIES_DIR, RESET, init_logging_directorie
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    parser.add_argument("--mode", choices=["scan", "load"], default="scan",
-                        help="scan: static API gap report (default); load: load every plugin in sidecars")
+    parser.add_argument("--mode", choices=["scan", "load", "smoke"], default="scan",
+                        help="scan: static API gap report (default); load: load every plugin in sidecars; "
+                             "smoke: use every plugin like a viewer (home, search, details, links, playable)")
     parser.add_argument("--repo-url", default=catalog.DEFAULT_REPO_URL, help="seed repository (repo.json)")
     parser.add_argument("--only-repo", action="store_true",
                         help="read only --repo-url's own plugin lists (no aggregator, no discovery)")
@@ -46,6 +49,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--timeout", type=int, default=45, help="load mode: per-plugin load timeout, seconds")
     parser.add_argument("--workers", type=int, default=4, help="parallel sidecars (load) or scanner threads (scan)")
     parser.add_argument("--untrusted", action="store_true", help="load mode: load untrusted (bytecode verifier on)")
+    parser.add_argument("--trusted", action="store_true",
+                        help="smoke mode: load trusted (default: untrusted, as the app installs plugins)")
+    parser.add_argument("--query", action="append", default=[],
+                        help="smoke mode: search words to try when the home page offers no title (repeatable)")
     return parser.parse_args(argv)
 
 
@@ -88,6 +95,10 @@ def run(args: argparse.Namespace) -> None:
         scanner_home = build_api_scanner(jdk21) if args.build_scanner else find_api_scanner(args.scanner_home)
     log_info(f"JDK 21: {jdk21} | sidecar: {sidecar_home}" + (f" | scanner: {scanner_home}" if scanner_home else ""))
     plugins, repositories, indexed = collect_video_plugins(args, sidecar_home, jdk21)
+    if args.mode == "smoke":
+        log_step("STEP 3/3", f"Using {len(plugins)} video plugins like a viewer")
+        sys.exit(run_smoke(plugins, SmokeRun(sidecar_home=sidecar_home, jdk21=jdk21, workers=max(1, args.workers),
+                                              trusted=args.trusted, queries=args.query or DEFAULT_QUERIES)))
     if args.mode == "scan":
         log_step("STEP 3/3", f"Scanning {len(plugins)} video plugins")
         report = run_scan(plugins, scanner_home, jdk21, workers=max(1, args.workers))

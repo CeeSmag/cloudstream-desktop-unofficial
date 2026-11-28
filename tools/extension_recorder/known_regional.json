@@ -1,0 +1,17 @@
+[
+  {
+    "repository": "example-owner-b/arabic-repo",
+    "internalName": "Cee",
+    "reason": "the listing says it does not work outside Iraq"
+  },
+  {
+    "repository": "example-owner-b/arabic-repo",
+    "internalName": "regionalsiteb",
+    "reason": "the listing says it does not work outside Iraq or on any network but Earthlink"
+  },
+  {
+    "repository": "example-owner-b/arabic-repo",
+    "internalName": "RegionalSiteA",
+    "reason": "the listing says to open it in Iraq on a supported network"
+  }
+]

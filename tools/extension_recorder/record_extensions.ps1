@@ -10,6 +10,8 @@
 
 .PARAMETER Mode
     scan (default): static API gap report. load: load every plugin in sidecar workers.
+    smoke: use every plugin like a viewer (home, search, details, links, playable) and sort each
+    failure into ours / the site's / expected: replies\smoke.md. Exit code 1 when one is ours.
 
 .PARAMETER RepoUrl
     The URL of the repository to record. Defaults to AggregatorRepo.
@@ -47,13 +49,23 @@
     .\record_extensions.cmd
     # Static API gap scan of every video plugin
 
+.PARAMETER Trusted
+    Smoke mode: load plugins trusted (default untrusted, as the app installs them).
+
+.PARAMETER Query
+    Smoke mode: search words to try when a home page offers no title.
+
+.EXAMPLE
+    .\record_extensions.cmd -Mode smoke -OnlyRepo -RepoUrl https://raw.githubusercontent.com/example-owner-b/arabic-repo/refs/heads/main/repo
+    # Use every arabic-repo plugin like a viewer
+
 .EXAMPLE
     .\record_extensions.cmd -Mode load -Workers 8
     # Load every video plugin in 8 parallel sidecars
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("scan", "load")]
+    [ValidateSet("scan", "load", "smoke")]
     [string]$Mode = "scan",
     [string]$RepoUrl = "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json",
     [switch]$OnlyRepo,
@@ -64,7 +76,9 @@ param(
     [string]$ScannerHome = "",
     [string]$Jdk21 = "",
     [int]$TimeoutSec = 45,
-    [switch]$Untrusted
+    [switch]$Untrusted,
+    [switch]$Trusted,
+    [string[]]$Query = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -114,6 +128,12 @@ if ($Jdk21) {
 }
 if ($Untrusted) {
     $Arguments += "--untrusted"
+}
+if ($Trusted) {
+    $Arguments += "--trusted"
+}
+foreach ($Word in $Query) {
+    $Arguments += @("--query", $Word)
 }
 
 # Execute python script and pass through all output directly
