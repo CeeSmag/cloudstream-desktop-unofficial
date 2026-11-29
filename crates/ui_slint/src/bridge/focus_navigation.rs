@@ -24,15 +24,25 @@ pub(crate) fn wire_navigation(ctx: &BridgeContext, ui: &CloudStream) {
     });
 }
 
-fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
-    if super::webview_dialog::dialog_takes_key(ctx, ui, key) {
-        return;
+/// An open modal takes every key first; "back" closes it.
+fn modal_takes_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) -> bool {
+    if super::webview_dialog::dialog_takes_key(ctx, ui, key)
+        || super::plugin_settings_dialog::dialog_takes_key(ctx, ui, key)
+    {
+        return true;
     }
     let security_dialog = ui.global::<SecurityDialog>();
-    if security_dialog.get_open() {
-        if key == "back" {
-            security_dialog.invoke_cancel();
-        }
+    if !security_dialog.get_open() {
+        return false;
+    }
+    if key == "back" {
+        security_dialog.invoke_cancel();
+    }
+    true
+}
+
+fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
+    if modal_takes_key(ctx, ui, key) {
         return;
     }
     let Some(screen) = current_screen(ui) else {

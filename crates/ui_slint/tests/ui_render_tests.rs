@@ -13,8 +13,9 @@ use slint::{
 use ui_slint::{
     AvailablePlugin, BrowseFilter, CastItem, CloudStream, CloudflareBannerPhase,
     CloudflareBannerState, DetailsMeta, EpisodeItem, FilterChip, HomeExpanded, PaginationItem,
-    PluginItem, PluginList, PosterItem, RepoDetail, RepoList, RepositoryItem, SecurityDialog,
-    SeekMark, SeekPreview, ShelfSection, SourceItem, SourceMenuInfo, TrackChoice, WebViewDialog,
+    PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog, PosterItem, RepoDetail,
+    RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview, ShelfSection, SourceItem,
+    SourceMenuInfo, TrackChoice, WebViewDialog,
 };
 
 const WIDTH: u32 = 1280;
@@ -678,7 +679,82 @@ fn verify_overlays(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     ui.set_show_wipe_confirm(false);
     verify_security_dialog_overlay(ui, window);
     verify_webview_dialog_states(ui, window);
+    verify_plugin_settings_dialog(ui, window);
     verify_cloudflare_banner_states(ui, window);
+}
+
+fn setting_row(label: &str, help: &str, input: &str, value: &str) -> PluginSettingRow {
+    PluginSettingRow {
+        label: label.into(),
+        help: help.into(),
+        placeholder: if input == "text" {
+            "https://homemedia.example.com:8096".into()
+        } else {
+            "".into()
+        },
+        input: input.into(),
+        value: value.into(),
+    }
+}
+
+fn homemedia_rows() -> ModelRc<PluginSettingRow> {
+    ModelRc::new(VecModel::from(vec![
+        setting_row(
+            "Server address",
+            "The address you open HomeMedia at, with http:// or https:// and the port.",
+            "text",
+            "",
+        ),
+        setting_row(
+            "User name",
+            "Leave empty when you use an API key.",
+            "text",
+            "viewer",
+        ),
+        setting_row("Password", "", "secret", "hunter2"),
+        setting_row(
+            "API key",
+            "Instead of a user name and password: HomeMedia Dashboard > API Keys.",
+            "secret",
+            "",
+        ),
+        setting_row("Use HTTPS", "", "switch", "true"),
+    ]))
+}
+
+/// The plugin settings modal: loading, a HomeMedia-like form (text, secrets, a switch), an empty form.
+fn verify_plugin_settings_dialog(ui: &CloudStream, window: &MinimalSoftwareWindow) {
+    let dialog = ui.global::<PluginSettingsDialog>();
+    dialog.set_plugin_name("HomeMedia".into());
+    dialog.set_loading(true);
+    dialog.set_open(true);
+    let loading = render_frame(window, "13_plugin_settings_loading");
+    assert_non_blank(&loading, "plugin_settings_loading");
+    dialog.set_loading(false);
+    dialog.set_fields(homemedia_rows());
+    dialog.set_hidden_text(
+        "1 value the plugin keeps for itself (a sign-in, cookies, a cache) is not shown.".into(),
+    );
+    assert_non_blank(
+        &render_frame(window, "13_plugin_settings_form"),
+        "plugin_settings_form",
+    );
+    dialog.set_message("Limit: type a whole number".into());
+    dialog.set_saving(true);
+    assert_non_blank(
+        &render_frame(window, "13_plugin_settings_saving"),
+        "plugin_settings_saving",
+    );
+    dialog.set_saving(false);
+    dialog.set_fields(ModelRc::default());
+    dialog.set_hidden_text("".into());
+    dialog.set_message("This plugin has no settings the app can show.".into());
+    assert_non_blank(
+        &render_frame(window, "13_plugin_settings_empty"),
+        "plugin_settings_empty",
+    );
+    dialog.set_open(false);
+    dialog.set_message("".into());
 }
 
 fn verify_cloudflare_banner_states(ui: &CloudStream, window: &MinimalSoftwareWindow) {

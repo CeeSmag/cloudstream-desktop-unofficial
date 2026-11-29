@@ -17,6 +17,8 @@ pub(crate) enum RequestKind {
     Open,
     /// Online skip times of the playing stream.
     Skips,
+    /// The plugin settings dialog: reading a plugin's settings, or saving them.
+    PluginSettings,
 }
 
 /// Names one request; answers carry it back.
@@ -43,6 +45,7 @@ pub(crate) struct RequestTickets {
     details: u64,
     open: u64,
     skips: u64,
+    plugin_settings: u64,
 }
 
 impl RequestTickets {
@@ -55,6 +58,7 @@ impl RequestTickets {
             RequestKind::Details => &mut self.details,
             RequestKind::Open => &mut self.open,
             RequestKind::Skips => &mut self.skips,
+            RequestKind::PluginSettings => &mut self.plugin_settings,
         }
     }
 
@@ -67,6 +71,7 @@ impl RequestTickets {
             RequestKind::Details => self.details,
             RequestKind::Open => self.open,
             RequestKind::Skips => self.skips,
+            RequestKind::PluginSettings => self.plugin_settings,
         }
     }
 

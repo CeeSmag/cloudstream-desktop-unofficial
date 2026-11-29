@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, ProviderInfo, SearchPage,
+    PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
 };
 use extension_api::{GatewayError, ProviderGateway};
 
@@ -147,6 +147,20 @@ impl ProviderGateway for PluginWorkerPool {
             }
             None => Ok(()),
         }
+    }
+
+    fn plugin_settings(&self, path: &Path) -> Result<Vec<PluginSetting>, GatewayError> {
+        let lease = self.live_worker_for_path(path)?;
+        lease.worker().plugin_settings(path)
+    }
+
+    fn save_plugin_settings(
+        &self,
+        path: &Path,
+        changes: &[PluginSettingChange],
+    ) -> Result<(), GatewayError> {
+        let lease = self.live_worker_for_path(path)?;
+        lease.worker().save_plugin_settings(path, changes)
     }
 
     fn search(&self, provider: &str, query: &str, page: u32) -> Result<SearchPage, GatewayError> {

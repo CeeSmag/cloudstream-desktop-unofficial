@@ -1,0 +1,200 @@
+import { ScrollView, Spinner } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+import { TvButton, TvSwitch, TvTextInput } from "controls.slint";
+
+/// One field of a plugin's settings form (rules: `app_services::plugin_settings`).
+export struct PluginSettingRow {
+    label: string,
+    help: string,
+    placeholder: string,
+    /// "text", "secret", "switch", "number" or "list".
+    input: string,
+    /// What the field starts with ("true"/"false" for a switch).
+    value: string,
+}
+
+/// The settings a plugin reads, edited for it (docs/PLUGIN_SETTINGS.md). Rust fills it
+/// (`bridge/plugin_settings_dialog.rs`) and keeps what the viewer types.
+export global PluginSettingsDialog {
+    in-out property <bool> open: false;
+    in property <string> plugin-name: "";
+    in property <bool> loading: false;
+    in property <bool> saving: false;
+    /// Why the form is empty, or why the last save failed.
+    in property <string> message: "";
+    /// "2 values the plugin keeps for itself are not shown."
+    in property <string> hidden-text: "";
+    in property <[PluginSettingRow]> fields: [];
+    /// Opens the dialog for the installed plugin with this file name.
+    callback open-for(string);
+    callback edited(int, string);
+    callback save();
+    callback cancel();
+}
+
+/// Height of one field row in the scroll area.
+global FieldSize {
+    out property <length> row: 92px;
+}
+
+/// Modal overlay with a plugin's settings form.
+export component PluginSettingsDialogOverlay inherits Rectangle {
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    background: Theme.overlay-scrim;
+
+    TouchArea { }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: min(560px, root.width - 48px);
+                background: Theme.panel-glass;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 32px;
+                drop-shadow-color: #000000c8;
+
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        spacing: 14px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: 12px;
+                            background: #5b8cff22;
+                            border-width: 1px;
+                            border-color: #5b8cff55;
+                            TvIcon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                commands: Icons.puzzle;
+                                size: 22px;
+                                color: Theme.accent-hi;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: "Plugin settings";
+                                color: Theme.text;
+                                font-size: 18px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: PluginSettingsDialog.plugin-name;
+                                color: Theme.accent-hi;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    if PluginSettingsDialog.loading: HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Spinner { width: 18px; height: 18px; indeterminate: true; }
+                        Text {
+                            text: "Reading what this plugin can be set up with…";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if !PluginSettingsDialog.loading && PluginSettingsDialog.fields.length > 0: ScrollView {
+                        height: min(PluginSettingsDialog.fields.length * FieldSize.row, 4.5 * FieldSize.row);
+                        VerticalLayout {
+                            spacing: 4px;
+                            for row[index] in PluginSettingsDialog.fields: VerticalLayout {
+                                spacing: 5px;
+                                padding-bottom: 6px;
+                                padding-right: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    cross-axis-alignment: center;
+                                    Text {
+                                        text: row.label;
+                                        color: Theme.text;
+                                        font-size: 13.5px;
+                                        font-weight: 600;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    if row.input == "switch": TvSwitch {
+                                        checked: row.value == "true";
+                                        enabled: !PluginSettingsDialog.saving;
+                                        toggled => {
+                                            PluginSettingsDialog.edited(index, self.checked ? "true" : "false");
+                                        }
+                                    }
+                                }
+                                if row.input != "switch": TvTextInput {
+                                    text: row.value;
+                                    placeholder-text: row.placeholder;
+                                    input-type: row.input == "secret" ? InputType.password : InputType.text;
+                                    enabled: !PluginSettingsDialog.saving;
+                                    edited(text) => { PluginSettingsDialog.edited(index, text); }
+                                    accepted => { PluginSettingsDialog.save(); }
+                                }
+                                if row.help != "": Text {
+                                    text: row.help;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    if PluginSettingsDialog.message != "": Text {
+                        text: PluginSettingsDialog.message;
+                        color: PluginSettingsDialog.fields.length > 0 ? Theme.danger : Theme.text-secondary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    if PluginSettingsDialog.hidden-text != "": Text {
+                        text: PluginSettingsDialog.hidden-text;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+                        padding-top: 4px;
+                        if PluginSettingsDialog.saving: Spinner { width: 18px; height: 18px; indeterminate: true; }
+                        TvButton {
+                            text: PluginSettingsDialog.fields.length > 0 ? "Cancel" : "Close";
+                            kind: "secondary";
+                            enabled: !PluginSettingsDialog.saving;
+                            clicked => { PluginSettingsDialog.cancel(); }
+                        }
+                        if PluginSettingsDialog.fields.length > 0: TvButton {
+                            text: PluginSettingsDialog.saving ? "Saving…" : "Save";
+                            kind: "primary";
+                            enabled: !PluginSettingsDialog.saving && !PluginSettingsDialog.loading;
+                            clicked => { PluginSettingsDialog.save(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

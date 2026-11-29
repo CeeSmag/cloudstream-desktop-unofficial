@@ -16,6 +16,7 @@ use super::focus_screens::FocusScreen;
 use super::home_expanded::ExpandedShelfState;
 use super::home_loading::HomeShelf;
 use super::player_timeline::Timeline;
+use super::plugin_settings_dialog::PluginSettingsState;
 use super::security_dialog::PendingTrustAction;
 use super::subtitle_delivery::SubtitleDeliveryHandle;
 use super::webview_dialog::WebViewSession;
@@ -103,6 +104,8 @@ pub(crate) struct Session {
     pub(crate) pending_trust: Option<PendingTrustAction>,
     /// The WebView2 dialog and the runtime status behind it.
     pub(crate) webview: WebViewSession,
+    /// The plugin settings dialog's fields and what the viewer typed.
+    pub(crate) plugin_settings: PluginSettingsState,
 }
 
 /// Which title the details page shows.

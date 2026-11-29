@@ -56,12 +56,16 @@ impl WorkerMaps {
         provider: &str,
     ) -> Result<Option<(Worker, PathBuf)>, GatewayError> {
         let path = self.path_for_provider(provider)?;
-        let Some(worker) = self.by_path.get(&path).cloned() else {
-            return Ok(None);
-        };
-        self.touch_live(&path);
-        *self.in_flight.entry(path.clone()).or_default() += 1;
-        Ok(Some((worker, path)))
+        Ok(self.lease_path(&path).map(|worker| (worker, path)))
+    }
+
+    /// The live worker of the plugin loaded from `path` with one call in progress counted, or
+    /// `None` when it is parked or not loaded. Looking it up and protecting it are one step.
+    pub(crate) fn lease_path(&mut self, path: &Path) -> Option<Worker> {
+        let worker = self.by_path.get(path).cloned()?;
+        self.touch_live(path);
+        *self.in_flight.entry(path.to_path_buf()).or_default() += 1;
+        Some(worker)
     }
 
     /// A call on `path` ended.

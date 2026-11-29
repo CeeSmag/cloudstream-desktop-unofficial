@@ -102,6 +102,33 @@ impl PluginWorkerPool {
         )))
     }
 
+    /// The live worker of the plugin loaded from `path` (settings calls), reviving it when it is
+    /// parked, protected from parking until the returned lease is dropped.
+    pub(crate) fn live_worker_for_path(
+        &self,
+        path: &Path,
+    ) -> Result<WorkerLease<'_>, GatewayError> {
+        for _ in 0..LEASE_ATTEMPTS {
+            let leased = self.lock_maps().lease_path(path);
+            if let Some(worker) = leased {
+                return Ok(self.lease(path.to_path_buf(), worker));
+            }
+            if self.lock_maps().record(path).is_none() {
+                return Err(GatewayError::Unavailable(format!(
+                    "no plugin is loaded from {}",
+                    path.display()
+                )));
+            }
+            if let Some(worker) = self.revive_path(path)? {
+                return Ok(self.lease(path.to_path_buf(), worker));
+            }
+        }
+        Err(GatewayError::Unavailable(format!(
+            "the plugin at {} keeps being parked; try again",
+            path.display()
+        )))
+    }
+
     fn lease(&self, path: PathBuf, worker: Worker) -> WorkerLease<'_> {
         WorkerLease {
             pool: self,

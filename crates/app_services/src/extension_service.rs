@@ -272,7 +272,8 @@ impl ExtensionService {
         outcome.map_err(|error| self.revert_trust_if_blocked(extension, trusted, error))
     }
 
-    fn reload_after_trust(
+    /// Loads `updated` again after it was unloaded (a trust change, saved settings).
+    pub(crate) fn reload_after_trust(
         &self,
         updated: &InstalledExtension,
         path: &Path,

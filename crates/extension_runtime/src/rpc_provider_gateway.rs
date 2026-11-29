@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, ProviderInfo, SearchPage,
+    PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
 };
 use extension_api::{GatewayError, ProviderGateway};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use crate::call_timeouts::{EXTENSION_LOAD_TIMEOUT, LINK_RESOLVE_TIMEOUT, PROVIDER_CALL_TIMEOUT};
+use crate::plugin_setting_reply::{into_settings, PluginSettingsReply};
 use crate::sidecar_replies as replies;
 use crate::RpcTransport;
 
@@ -107,6 +108,22 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
         // An uninstalled plugin must not come back if the sidecar restarts.
         self.transport.forget_for_restart("load_extension", &params);
         Ok(())
+    }
+
+    fn plugin_settings(&self, path: &Path) -> Result<Vec<PluginSetting>, GatewayError> {
+        let params = json!({ "path": path.to_string_lossy() });
+        self.call_typed::<PluginSettingsReply>("plugin_settings", params, PROVIDER_CALL_TIMEOUT)
+            .map(into_settings)
+    }
+
+    fn save_plugin_settings(
+        &self,
+        path: &Path,
+        changes: &[PluginSettingChange],
+    ) -> Result<(), GatewayError> {
+        let params = json!({ "path": path.to_string_lossy(), "changes": changes });
+        self.call_typed::<Value>("save_plugin_settings", params, PROVIDER_CALL_TIMEOUT)
+            .map(drop)
     }
 
     fn search(&self, provider: &str, query: &str, page: u32) -> Result<SearchPage, GatewayError> {
