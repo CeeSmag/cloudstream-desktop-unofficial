@@ -28,7 +28,7 @@ pub use session::{
     refresh_sources, run_open, LiveSources, OpenControl, OpenRequest, RefreshRequest,
 };
 pub use subtitle_budget::{
-    matches_subtitle_label, subtitle_rank, QueueBudget, MAX_OTHER_EXTERNAL, MAX_PER_OTHER_LANGUAGE,
-    MAX_PREFERRED_EXTERNAL, MAX_RESERVE_TRACKS, PREFERRED_READY_PER_LANGUAGE,
+    language_shares, matches_subtitle_label, subtitle_rank, QueueBudget, MAX_RESERVE_PER_LANGUAGE,
+    MAX_SUBTITLE_DOWNLOADS, PREFERRED_READY_PER_LANGUAGE,
 };
 pub use subtitle_priority::{CheckPriority, SUBTITLE_PRIORITY_GRACE};

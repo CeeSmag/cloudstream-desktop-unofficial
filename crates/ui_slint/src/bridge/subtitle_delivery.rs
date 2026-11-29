@@ -1,9 +1,9 @@
 //! Downloads, normalizes, and delivers external subtitle files for the open video.
 //!
-//! Preferred languages are queued first (up to [`playback_session::MAX_PREFERRED_EXTERNAL`]),
-//! followed by other languages up to [`playback_session::MAX_OTHER_EXTERNAL`] (at most
-//! [`playback_session::MAX_PER_OTHER_LANGUAGE`] per language). Failed downloads refund their
-//! budget slot and automatically promote reserve tracks from healthy hosts.
+//! Only the viewer's preferred languages are downloaded, up to
+//! [`playback_session::MAX_SUBTITLE_DOWNLOADS`] files split evenly between them (see
+//! [`playback_session::QueueBudget`]). Failed downloads refund their budget slot and automatically
+//! promote reserve tracks from healthy hosts.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,8 +110,21 @@ impl SubtitleDeliveryHandle {
             .is_preferred_satisfied()
     }
 
-    /// No more tracks will be discovered for this open/refresh; workers exit once the queue drains.
+    /// No more tracks will be discovered for this open/refresh: every subtitle is known, so slots a
+    /// language could not fill go to the other preferred languages. They are queued before the
+    /// queue is closed so the workers are still there to take them; workers exit once it drains.
     pub(crate) fn finish_discovery(&self) {
+        if self.active.load(Ordering::SeqCst) {
+            let leftovers = self
+                .budget
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .open_leftovers();
+            if !leftovers.is_empty() {
+                tracing::debug!(files = leftovers.len(), "sharing unused subtitle slots");
+                self.prefetch.submit(leftovers);
+            }
+        }
         self.prefetch.finish();
     }
 

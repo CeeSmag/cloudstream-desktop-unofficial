@@ -13,7 +13,7 @@ use subtitle_store::{FetchError, LoadOptions, SubtitleCache, SubtitleFetcher, Su
 use crate::background_work::EventPump;
 use crate::request_tickets::{RequestKind, RequestTickets};
 use crate::ui_events::UiEvent;
-use playback_session::MAX_PREFERRED_EXTERNAL;
+use playback_session::MAX_SUBTITLE_DOWNLOADS;
 
 use super::*;
 
@@ -132,7 +132,7 @@ fn failing_host_refunds_budget_and_promotes_working_reserve_tracks() {
     let ticket = tickets.issue(RequestKind::Open);
     let handle = start_english(&loader, "prov\nrefund", ticket, &pump);
 
-    let mut tracks: Vec<SubtitleTrack> = (0..MAX_PREFERRED_EXTERNAL)
+    let mut tracks: Vec<SubtitleTrack> = (0..MAX_SUBTITLE_DOWNLOADS)
         .map(|i| sub("English", &format!("https://dead.test/{i}.vtt")))
         .collect();
     tracks.push(sub("English", "https://good.test/1.vtt"));
@@ -272,6 +272,7 @@ fn refresh_skips_already_delivered_urls_and_downloads_new_ones() {
     });
     handle.submit(&[
         sub("English", "https://s/en.vtt"),
+        sub("English (SDH)", "https://s/en-sdh.vtt"),
         sub("Arabic", "https://s/ar.vtt"),
     ]);
     handle.finish_discovery();
@@ -285,7 +286,11 @@ fn refresh_skips_already_delivered_urls_and_downloads_new_ones() {
         }
         !handle.snapshot().busy && !ready_urls.is_empty()
     });
-    assert_eq!(ready_urls, ["https://s/ar.vtt"]);
+    assert_eq!(
+        ready_urls,
+        ["https://s/en-sdh.vtt"],
+        "Arabic is not preferred"
+    );
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
 }
 
@@ -331,5 +336,141 @@ fn concurrent_submit_and_stop_across_rapid_video_switches_stays_clean() {
                 "stale ticket cannot be mistaken for current"
             );
         }
+    }
+}
+
+fn start_with(
+    loader: &Arc<SubtitleLoader>,
+    title_key: &str,
+    preferred: Vec<player_api::Language>,
+    pump: &EventPump,
+) -> SubtitleDeliveryHandle {
+    let mut tickets = RequestTickets::default();
+    SubtitleDeliveryHandle::start(DeliveryRequest {
+        loader: Arc::clone(loader),
+        title_key: title_key.to_owned(),
+        preferred,
+        already_delivered: HashSet::new(),
+        ticket: tickets.issue(RequestKind::Open),
+        sender: pump.sender(),
+    })
+}
+
+fn tracks_of(lang: &str, count: usize) -> Vec<SubtitleTrack> {
+    (0..count)
+        .map(|i| sub(lang, &format!("https://s/{lang}/{i}.vtt")))
+        .collect()
+}
+
+fn ready_languages(pump: &EventPump, into: &mut Vec<(String, String)>) {
+    for event in pump.drain() {
+        if let UiEvent::SubtitleReady(_, ready) = event {
+            into.push((ready.track.lang, ready.remote_url));
+        }
+    }
+}
+
+fn arabic() -> player_api::Language {
+    player_api::find_language("ara").expect("Arabic")
+}
+
+/// Deterministic order: a provider lists every English subtitle first and Arabic last. Nothing of
+/// Arabic's share is lent to English before discovery ends; afterwards the unused slots are.
+#[test]
+fn english_listed_first_does_not_take_arabic_share_before_discovery_ends() {
+    let scratch = Scratch::new();
+    let (loader, _) = loader_in(&scratch, Duration::ZERO);
+    let pump = EventPump::new();
+    let handle = start_with(&loader, "prov\norder", vec![ENGLISH, arabic()], &pump);
+    handle.submit(&tracks_of("English", 200));
+    let mut ready = Vec::new();
+    wait_until("English share downloaded", || {
+        ready_languages(&pump, &mut ready);
+        !handle.snapshot().busy && ready.len() == 20
+    });
+    handle.submit(&tracks_of("Arabic", 3));
+    wait_until("Arabic downloaded", || {
+        ready_languages(&pump, &mut ready);
+        !handle.snapshot().busy && ready.len() == 23
+    });
+    handle.finish_discovery();
+    wait_until("leftovers downloaded", || {
+        ready_languages(&pump, &mut ready);
+        !handle.snapshot().busy && ready.len() == MAX_SUBTITLE_DOWNLOADS
+    });
+    let english = ready.iter().filter(|(lang, _)| lang == "English").count();
+    assert_eq!((english, ready.len() - english), (37, 3));
+}
+
+/// Deterministic order: Arabic arrives in the very last update before discovery ends and still
+/// gets its whole share.
+#[test]
+fn arabic_in_the_last_update_keeps_its_whole_share() {
+    let scratch = Scratch::new();
+    let (loader, _) = loader_in(&scratch, Duration::ZERO);
+    let pump = EventPump::new();
+    let handle = start_with(&loader, "prov\nlast", vec![ENGLISH, arabic()], &pump);
+    handle.submit(&tracks_of("English", 100));
+    handle.submit(&tracks_of("Arabic", 50));
+    handle.finish_discovery();
+    let mut ready = Vec::new();
+    wait_until("all downloaded", || {
+        ready_languages(&pump, &mut ready);
+        !handle.snapshot().busy && ready.len() == MAX_SUBTITLE_DOWNLOADS
+    });
+    let arabic_files = ready.iter().filter(|(lang, _)| lang == "Arabic").count();
+    assert_eq!(arabic_files, 20);
+}
+
+/// Several threads submit 40 tracks each in `round` (a third on a failing host).
+fn submit_from_threads(handle: &Arc<SubtitleDeliveryHandle>, round: usize) {
+    let workers: Vec<_> = ["English", "Arabic", "French"]
+        .into_iter()
+        .map(|lang| {
+            let handle = Arc::clone(handle);
+            std::thread::spawn(move || {
+                for i in 0..40 {
+                    let host = if i % 3 == 0 { "dead.test" } else { "ok.test" };
+                    let url = format!("https://{host}/{round}/{lang}/{i}.vtt");
+                    handle.submit(&[sub(lang, &url)]);
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("submitter joined");
+    }
+}
+
+/// Race test: several threads submit while downloads fail and promote spares, then discovery ends
+/// (sharing leftovers) from another thread while those downloads are still in flight. Every file
+/// is delivered at most once and never more than the cap.
+#[test]
+fn concurrent_submits_failures_and_leftovers_never_exceed_the_cap() {
+    let scratch = Scratch::new();
+    let loader = routing_loader(&scratch, "dead.test");
+    for round in 0..15 {
+        let pump = EventPump::new();
+        let key = format!(
+            "prov
+race-{round}"
+        );
+        let handle = Arc::new(start_with(&loader, &key, vec![ENGLISH, arabic()], &pump));
+        submit_from_threads(&handle, round);
+        let finisher = {
+            let handle = Arc::clone(&handle);
+            std::thread::spawn(move || handle.finish_discovery())
+        };
+        finisher.join().expect("finisher joined");
+        let mut ready = Vec::new();
+        wait_until("race round drained", || {
+            ready_languages(&pump, &mut ready);
+            !handle.snapshot().busy
+        });
+        ready_languages(&pump, &mut ready);
+        let unique: HashSet<&str> = ready.iter().map(|(_, url)| url.as_str()).collect();
+        assert_eq!(unique.len(), ready.len(), "each file delivered once");
+        assert!(ready.len() <= MAX_SUBTITLE_DOWNLOADS);
+        assert!(!ready.iter().any(|(lang, _)| lang == "French"));
     }
 }
