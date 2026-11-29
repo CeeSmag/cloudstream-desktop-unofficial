@@ -154,9 +154,17 @@ impl SubtitlePrefetch {
     }
 
     /// Queues files; an address that was queued before is ignored.
-    /// Languages ranked [`SKIP_DOWNLOAD_RANK`] are not queued.
+    /// Languages ranked [`SKIP_DOWNLOAD_RANK`] are not queued, and nothing is queued once
+    /// [`Self::stop`] ran: its workers are gone, so the files would wait forever.
     pub fn submit(&self, tracks: Vec<SubtitleTrack>) {
         let mut state = self.shared.lock();
+        if state.stopped {
+            tracing::debug!(
+                files = tracks.len(),
+                "subtitle files arrived after leaving; not queued"
+            );
+            return;
+        }
         for track in tracks {
             if track.url.trim().is_empty() || !state.seen.insert(track.url.clone()) {
                 continue;
