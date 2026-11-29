@@ -414,3 +414,69 @@ fn set_trusted_reverts_db_when_reload_is_security_blocked_and_startup_summarizes
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+fn setting(key: &str, value: Option<&str>) -> core_model::PluginSetting {
+    core_model::PluginSetting {
+        file: "Good_".into(),
+        key: key.into(),
+        kind: core_model::PluginSettingKind::Text,
+        value: value.map(str::to_owned),
+        default: Some(String::new()),
+        seen: false,
+    }
+}
+
+#[test]
+fn plugin_settings_come_as_a_form_without_the_plugins_own_state() {
+    let (service, gateway, dir) = setup("settings_form");
+    service.install(&listing("Good"), REPO).expect("installs");
+    *gateway.settings.lock().expect("lock") = vec![
+        setting("url", Some("https://a.test")),
+        setting("auth_token", None),
+    ];
+    let record = service.installed().expect("list").remove(0);
+    let form = service.plugin_settings(&record).expect("form");
+    assert_eq!(form.fields.len(), 1);
+    assert_eq!(form.fields[0].value, "https://a.test");
+    assert_eq!(form.hidden, 1);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn saving_plugin_settings_stores_them_then_reloads_the_plugin() {
+    let (service, gateway, dir) = setup("settings_save");
+    service.install(&listing("Good"), REPO).expect("installs");
+    let record = service.installed().expect("list").remove(0);
+    gateway.loaded_paths.lock().expect("lock").clear();
+    let change = core_model::PluginSettingChange {
+        file: "Good_".into(),
+        key: "url".into(),
+        value: Some("https://media.test".into()),
+    };
+    service
+        .save_plugin_settings(&record, std::slice::from_ref(&change))
+        .expect("saves");
+    let saved = gateway.saved_settings.lock().expect("lock").clone();
+    assert_eq!(saved, vec![(record.file_name.clone(), vec![change])]);
+    assert_eq!(gateway.unloaded_paths.lock().expect("lock").len(), 1);
+    assert_eq!(gateway.loaded_paths.lock().expect("lock").len(), 1);
+    assert!(
+        !service.providers().is_empty(),
+        "its providers are offered again"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn saving_no_change_touches_nothing() {
+    let (service, gateway, dir) = setup("settings_none");
+    service.install(&listing("Good"), REPO).expect("installs");
+    let record = service.installed().expect("list").remove(0);
+    gateway.loaded_paths.lock().expect("lock").clear();
+    service
+        .save_plugin_settings(&record, &[])
+        .expect("nothing to do");
+    assert!(gateway.saved_settings.lock().expect("lock").is_empty());
+    assert!(gateway.loaded_paths.lock().expect("lock").is_empty());
+    let _ = fs::remove_dir_all(dir);
+}

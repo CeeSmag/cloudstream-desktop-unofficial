@@ -59,6 +59,10 @@ pub(crate) enum UiEvent {
     ReloadExtensionsCatalog,
     /// The WebView2 runtime status changed, or its install moved on.
     WebView(crate::bridge::WebViewEvent),
+    /// A plugin's settings were read for the settings dialog.
+    PluginSettingsListed(Ticket, Result<crate::bridge::ListedSettings, String>),
+    /// A save from the settings dialog finished; the message says how.
+    PluginSettingsSaved(Ticket, Result<String, String>),
 }
 
 impl UiEvent {
@@ -78,7 +82,9 @@ impl UiEvent {
             | Self::OpenFinished(ticket)
             | Self::OpenFailed(ticket, _)
             | Self::SubtitleReady(ticket, _)
-            | Self::SkipTimesFound(ticket, _) => Some(*ticket),
+            | Self::SkipTimesFound(ticket, _)
+            | Self::PluginSettingsListed(ticket, _)
+            | Self::PluginSettingsSaved(ticket, _) => Some(*ticket),
             _ => None,
         }
     }

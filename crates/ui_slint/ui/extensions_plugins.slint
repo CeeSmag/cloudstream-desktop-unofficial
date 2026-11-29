@@ -4,6 +4,7 @@ import { Icons } from "icons.slint";
 import { AvailablePlugin, PluginItem } from "types.slint";
 import { TvBadge, TvButton, TvSegmented, TvSelect, TvSwitch, TvTextInput } from "controls.slint";
 import { Card, MutedLabel } from "widgets.slint";
+import { PluginSettingsDialog } from "plugin_settings_dialog.slint";
 
 /// The Plugins tab's search, filters, sort and paging (read by the app when `changed` fires).
 export global PluginList {
@@ -256,6 +257,13 @@ export component PluginsTab inherits VerticalLayout {
                         checked: plugin.trusted;
                         enabled: root.busy-text == "";
                         toggled => { root.set-trusted(plugin.file-name, self.checked); }
+                    }
+                    if plugin.supported: TvButton {
+                        text: "Settings";
+                        kind: "secondary";
+                        compact: true;
+                        enabled: root.busy-text == "";
+                        clicked => { PluginSettingsDialog.open-for(plugin.file-name); }
                     }
                     TvButton {
                         text: "Remove";

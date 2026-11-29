@@ -13,6 +13,7 @@ use super::extension_catalog::{load_extensions_catalog, show_catalog};
 use super::extension_changes::{show_change_done, show_security_blocked};
 use super::home_expanded::show_home_section_page;
 use super::player_timeline::show_online_parts;
+use super::plugin_settings_dialog::{show_listed, show_saved};
 use super::repository_discovery::show_discovered_repositories;
 use super::storage_usage_view::show_storage_usage;
 use super::stream_events::{
@@ -90,6 +91,8 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
             repositories,
         } => show_discovered_repositories(ctx, ui, added, repositories),
         UiEvent::ReloadExtensionsCatalog => load_extensions_catalog(ctx),
+        UiEvent::PluginSettingsListed(_, listed) => show_listed(ctx, ui, listed),
+        UiEvent::PluginSettingsSaved(_, outcome) => show_saved(ctx, ui, outcome),
         _ => {}
     }
 }

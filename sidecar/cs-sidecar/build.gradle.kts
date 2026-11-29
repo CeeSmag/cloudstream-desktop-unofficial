@@ -59,6 +59,12 @@ dependencies {
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
+    // Plugin settings (PluginSettingsScan reads plugin bytecode; SidecarPrefStore writes the
+    // KeyValueStore at once). Same versions as plugin-runtime and common.
+    implementation("org.ow2.asm:asm:9.6")
+    implementation("org.ow2.asm:asm-tree:9.6")
+    implementation("org.ow2.asm:asm-analysis:9.6")
+    implementation(libs.sqldelight.sqlite.driver)
 
     pitestRuntime("org.pitest:pitest-command-line:1.30.2")
     pitestRuntime("org.pitest:pitest-junit5-plugin:1.2.3")

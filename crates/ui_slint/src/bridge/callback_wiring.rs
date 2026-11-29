@@ -19,6 +19,7 @@ use super::player_callbacks::wire_player;
 use super::player_timeline::wire_timeline;
 use super::player_track_callbacks::wire_player_tracks;
 use super::plugin_list::wire_plugin_list;
+use super::plugin_settings_dialog::wire_plugin_settings_dialog;
 use super::preference_callbacks::wire_preferences;
 use super::repo_list::wire_repo_list;
 use super::security_dialog::wire_security_dialog;
@@ -47,6 +48,7 @@ pub(crate) fn wire_callbacks(ctx: &BridgeContext, ui: &CloudStream) {
     wire_extension_settings(ctx, ui);
     wire_security_dialog(ctx, ui);
     wire_webview_dialog(ctx, ui);
+    wire_plugin_settings_dialog(ctx, ui);
     wire_repo_list(ctx, ui);
     wire_plugin_list(ctx, ui);
     wire_updates(ctx, ui);

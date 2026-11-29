@@ -25,9 +25,10 @@ fun main() {
     URLStub.installNetworkGuard()
     CloudflareSetup.install()
     val service = ProviderService()
+    val settings = PluginSettingsHost()
     SidecarLog.info("ready")
     generateSequence(::readLine).forEach { line ->
-        val reply = handleLine(service, line)
+        val reply = handleLine(service, settings, line)
         protocolOut.println(mapper.writeValueAsString(reply))
     }
     // The app closed our input: it is gone. Plugin threads would keep this process alive for ever,
@@ -36,9 +37,18 @@ fun main() {
     exitProcess(0)
 }
 
+/** A request's parameters for the debug log; saved settings may hold a password, so only their keys. */
+internal fun loggedParams(method: String, params: JsonNode): String =
+    if (method == "save_plugin_settings") {
+        val keys = params["changes"]?.mapNotNull { it["key"]?.asText() }.orEmpty()
+        "{path=${params["path"]?.asText()?.substringAfterLast('/')?.substringAfterLast('\\')}, keys=$keys}"
+    } else {
+        params.toString().take(MAX_LOGGED_PARAMS)
+    }
+
 private fun elapsedMillis(startedAt: Long) = (System.nanoTime() - startedAt) / 1_000_000
 
-private fun handleLine(service: ProviderService, line: String): Map<String, Any?> {
+private fun handleLine(service: ProviderService, settings: PluginSettingsHost, line: String): Map<String, Any?> {
     var id: JsonNode? = null
     var method = "?"
     val startedAt = System.nanoTime()
@@ -47,8 +57,12 @@ private fun handleLine(service: ProviderService, line: String): Map<String, Any?
         id = request["id"]
         method = request["method"].asText()
         val params = request["params"] ?: mapper.createObjectNode()
-        SidecarLog.debug { "request id=$id method=$method params=${params.toString().take(MAX_LOGGED_PARAMS)}" }
-        val result = dispatch(service, method, params)
+        SidecarLog.debug { "request id=$id method=$method params=${loggedParams(method, params)}" }
+        val result = when (method) {
+            "plugin_settings" -> settings.list(params["path"].asText())
+            "save_plugin_settings" -> settings.save(params["path"].asText(), params["changes"]).let { null }
+            else -> dispatch(service, method, params)
+        }
         SidecarLog.debug { "reply id=$id method=$method ok after ${elapsedMillis(startedAt)} ms" }
         mapOf("id" to id, "result" to result)
     } catch (failure: Throwable) {

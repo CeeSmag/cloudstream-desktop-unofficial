@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, ProviderInfo, SearchPage,
+    PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
 };
 
 use crate::GatewayError;
@@ -21,6 +21,29 @@ pub trait ProviderGateway: Send + Sync {
     fn unload_extension(&self, path: &Path) -> Result<(), GatewayError> {
         let _ = path;
         Ok(())
+    }
+
+    /// The settings of the extension loaded from `path`: what its code reads and what it read while
+    /// running, with the stored values (see `docs/PLUGIN_SETTINGS.md`). Runtimes that cannot tell
+    /// return `Unavailable`.
+    fn plugin_settings(&self, path: &Path) -> Result<Vec<PluginSetting>, GatewayError> {
+        let _ = path;
+        Err(GatewayError::Unavailable(
+            "this runtime cannot show plugin settings".to_owned(),
+        ))
+    }
+
+    /// Stores settings of the extension loaded from `path` where it reads them. The runtime refuses
+    /// the whole list when one change is not a listed setting or not of its kind.
+    fn save_plugin_settings(
+        &self,
+        path: &Path,
+        changes: &[PluginSettingChange],
+    ) -> Result<(), GatewayError> {
+        let _ = (path, changes);
+        Err(GatewayError::Unavailable(
+            "this runtime cannot save plugin settings".to_owned(),
+        ))
     }
 
     /// Searches one provider; pages start at 1.

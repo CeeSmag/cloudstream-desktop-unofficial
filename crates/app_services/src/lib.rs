@@ -25,6 +25,9 @@ mod playback_resume;
 mod playback_service;
 mod playback_types;
 mod plugin_index;
+mod plugin_setting_hints;
+mod plugin_settings;
+mod plugin_settings_service;
 mod plugin_worker_setting;
 mod preferred_resolution_setting;
 mod regenerable_cleanup;
@@ -71,6 +74,10 @@ pub use playback_resume::{is_over_watch_threshold, NEXT_WATCH_EPISODE_PERCENTAGE
 pub use playback_service::PlaybackService;
 pub use playback_types::{NextEpisode, PlaybackItem, StreamSelection};
 pub use plugin_index::{IndexedRepository, PluginHit, PluginIndex};
+pub use plugin_settings::{
+    form_changes, is_hidden_key, is_secret_key, label_from_key, settings_form, FieldError,
+    FieldInput, SettingField, SettingsForm,
+};
 pub use plugin_worker_setting::PLUGIN_WORKER_LIMIT_CHOICES;
 pub use preferred_resolution_setting::{PreferredResolution, HD_MAX_QUALITY};
 pub use regenerable_cleanup::{clean_regenerable, CleanupReport, REGENERABLE_FOLDERS};

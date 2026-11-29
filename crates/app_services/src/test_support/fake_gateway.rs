@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, ProviderInfo, SearchPage, SearchResult,
+    PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage, SearchResult,
 };
 use extension_api::{GatewayError, ProviderGateway};
 
@@ -42,6 +42,10 @@ pub(crate) struct FakeGateway {
     pub(crate) load_errors: Mutex<HashMap<(String, bool), GatewayError>>,
     /// Runs inside `unload_extension`, before it returns (to look at the service mid-call).
     pub(crate) on_unload: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// What `plugin_settings` lists for every plugin.
+    pub(crate) settings: Mutex<Vec<PluginSetting>>,
+    /// Every `save_plugin_settings` call: the file name and the changes.
+    pub(crate) saved_settings: Mutex<Vec<(String, Vec<PluginSettingChange>)>>,
 }
 
 impl FakeGateway {
@@ -88,6 +92,30 @@ impl FakeGateway {
 }
 
 impl ProviderGateway for FakeGateway {
+    fn plugin_settings(&self, _path: &Path) -> Result<Vec<PluginSetting>, GatewayError> {
+        Ok(self
+            .settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    fn save_plugin_settings(
+        &self,
+        path: &Path,
+        changes: &[PluginSettingChange],
+    ) -> Result<(), GatewayError> {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.saved_settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((name, changes.to_vec()));
+        Ok(())
+    }
+
     fn load_extension(
         &self,
         path: &Path,

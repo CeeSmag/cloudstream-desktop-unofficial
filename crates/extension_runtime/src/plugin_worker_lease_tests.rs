@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, ProviderInfo, SearchPage,
+    PlayableLinks, PluginSetting, ProviderInfo, SearchPage,
 };
 use extension_api::{GatewayError, ProviderGateway};
 
@@ -93,6 +93,18 @@ impl ProviderGateway for TestWorker {
             return Err(GatewayError::Transport("the worker was closing".into()));
         }
         Ok(SearchPage::default())
+    }
+
+    fn plugin_settings(&self, path: &Path) -> Result<Vec<PluginSetting>, GatewayError> {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        if stem.as_deref() == Some(self.gated.as_str()) {
+            self.gate.wait_open();
+        }
+        thread::yield_now();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(GatewayError::Transport("the worker was closing".into()));
+        }
+        Ok(Vec::new())
     }
 
     fn main_page(
@@ -231,8 +243,40 @@ fn the_live_count_never_passes_the_limit_while_nothing_is_in_flight() {
     );
 }
 
+fn path_of(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("/ext/{name}.cs3"))
+}
+
+#[test]
+fn a_settings_call_revives_a_parked_plugin_and_is_not_parked_while_it_runs() {
+    let rig = rig(1, "Alpha");
+    load(&rig.pool, "Alpha");
+    load(&rig.pool, "Beta"); // parks Alpha
+    let slow = {
+        let pool = Arc::clone(&rig.pool);
+        thread::spawn(move || pool.plugin_settings(&path_of("Alpha")))
+    };
+    rig.gate.wait_until_entered();
+    rig.pool.search("Beta", "q", 1).expect("Beta answers");
+    rig.gate.open();
+    let outcome = slow.join().expect("thread");
+    assert!(
+        outcome.is_ok(),
+        "the settings call was cut short: {outcome:?}"
+    );
+    assert!(rig.alive.now.load(Ordering::SeqCst) <= 1);
+}
+
+#[test]
+fn a_settings_call_for_a_plugin_that_is_not_loaded_is_unavailable() {
+    let rig = rig(1, "none");
+    let outcome = rig.pool.plugin_settings(&path_of("Missing"));
+    assert!(matches!(outcome, Err(GatewayError::Unavailable(_))));
+}
+
 /// Four threads search three plugins in turn, with a limit of one; returns how many calls failed.
-fn run_stress(rig: &Rig, names: [&'static str; 3]) -> usize {
+/// With `settings`, every other call asks for the plugin's settings instead (routed by path).
+fn run_stress(rig: &Rig, names: [&'static str; 3], settings: bool) -> usize {
     let failures = Arc::new(AtomicUsize::new(0));
     let done = Arc::new(AtomicUsize::new(0));
     let threads: Vec<_> = (0..4usize)
@@ -242,7 +286,12 @@ fn run_stress(rig: &Rig, names: [&'static str; 3]) -> usize {
             thread::spawn(move || {
                 for round in 0..300usize {
                     let name = names[(index + round) % names.len()];
-                    if pool.search(name, "q", 1).is_err() {
+                    let failed = if settings && round % 2 == 0 {
+                        pool.plugin_settings(&path_of(name)).is_err()
+                    } else {
+                        pool.search(name, "q", 1).is_err()
+                    };
+                    if failed {
                         failures.fetch_add(1, Ordering::SeqCst);
                     }
                 }
@@ -271,7 +320,7 @@ fn stress_no_call_fails_and_the_limit_holds_once_quiet() {
     for name in names {
         load(&rig.pool, name);
     }
-    let failures = run_stress(&rig, names);
+    let failures = run_stress(&rig, names, false);
     assert_eq!(
         failures, 0,
         "calls failed while plugins were parked and revived"
@@ -280,4 +329,19 @@ fn stress_no_call_fails_and_the_limit_holds_once_quiet() {
         rig.alive.now.load(Ordering::SeqCst) <= 1,
         "the limit holds once nothing is in flight"
     );
+}
+
+#[test]
+fn stress_settings_calls_mixed_with_searches_never_fail() {
+    let rig = rig(1, "none");
+    let names = ["Alpha", "Beta", "Gamma"];
+    for name in names {
+        load(&rig.pool, name);
+    }
+    let failures = run_stress(&rig, names, true);
+    assert_eq!(
+        failures, 0,
+        "a settings call met a parked or closing worker"
+    );
+    assert!(rig.alive.now.load(Ordering::SeqCst) <= 1);
 }

@@ -10,6 +10,7 @@ pub mod fake_link_search;
 #[cfg(feature = "test-support")]
 pub mod fake_search_runtime;
 mod jvm_profile;
+mod plugin_setting_reply;
 mod plugin_worker_maps;
 mod plugin_worker_pool;
 mod plugin_worker_resident;

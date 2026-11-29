@@ -375,6 +375,8 @@ export component TvTextInput inherits Rectangle {
     in property <string> leading-icon: "";
     in property <bool> enabled: true;
     in property <bool> focused-ring: false;
+    /// `InputType.password` masks what is typed.
+    in property <InputType> input-type: InputType.text;
     callback accepted(string);
     callback edited(string);
 
@@ -438,6 +440,7 @@ export component TvTextInput inherits Rectangle {
                 color: Theme.text;
                 font-size: 14px;
                 single-line: true;
+                input-type: root.input-type;
                 vertical-alignment: center;
                 selection-background-color: #5b8cff66;
                 selection-foreground-color: #ffffff;
