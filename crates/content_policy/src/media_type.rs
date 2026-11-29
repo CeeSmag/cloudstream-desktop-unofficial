@@ -63,7 +63,7 @@ const CANONICAL: &[(&str, MediaType)] = &[
     ("video", MediaType::Video),
 ];
 
-/// Spellings found in real repositories (census of 767 listings, Nov 2026). Only unambiguous ones:
+/// Spellings found in real repositories (census of 771 listings, Nov 2026). Only unambiguous ones:
 /// a label that could mean two things is left unrecognised rather than guessed.
 const ALIASES: &[(&str, MediaType)] = &[
     ("movies", MediaType::Movie),

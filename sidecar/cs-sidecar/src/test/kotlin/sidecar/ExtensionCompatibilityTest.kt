@@ -6,7 +6,9 @@ import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.actions.VideoClickAction
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.syncproviders.AccountManager
+import com.lagradost.cloudstream3.syncproviders.providers.AniListApi
 import com.lagradost.cloudstream3.syncproviders.providers.OpenSubtitlesApi
+import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.txt
 import com.lagradost.runtime.loader.CompatPluginClassLoader
 import com.lagradost.runtime.loader.stubs.ExecutorsStub
@@ -349,6 +351,65 @@ class ExtensionCompatibilityTest {
         assertEquals("Cloudstream3 v0.2", headers["user-agent"])
         assertEquals(OpenSubtitlesApi.API_KEY, headers["Api-Key"])
         assertEquals("https://api.opensubtitles.com/api/v1", OpenSubtitlesApi.HOST)
+    }
+
+    @Test
+    fun `AniListApi data classes have the getters MultiSource TorrentSite and AnimeSiteA link to`() {
+        // Exact references from the example-owner-a api-scanner run (owner, name, JVM descriptor).
+        fun returns(owner: Class<*>, name: String) = owner.getMethod(name).returnType
+        assertEquals(String::class.java, returns(AniListApi.Title::class.java, "getEnglish"))
+        assertEquals(String::class.java, returns(AniListApi.Title::class.java, "getRomaji"))
+        for (getter in listOf("getMedium", "getLarge", "getExtraLarge")) {
+            assertEquals(String::class.java, returns(AniListApi.CoverImage::class.java, getter))
+        }
+        assertEquals(java.lang.Boolean::class.java, returns(AniListApi.LikePageInfo::class.java, "getHasNextPage"))
+        assertEquals(List::class.java, returns(AniListApi.RecommendationConnection::class.java, "getEdges"))
+        assertEquals(AniListApi.Recommendation::class.java, returns(AniListApi.RecommendationEdge::class.java, "getNode"))
+        assertEquals(
+            AniListApi.RecommendedMedia::class.java,
+            returns(AniListApi.Recommendation::class.java, "getMediaRecommendation"),
+        )
+        assertEquals(java.lang.Integer::class.java, returns(AniListApi.RecommendedMedia::class.java, "getId"))
+        assertEquals(AniListApi.MediaTitle::class.java, returns(AniListApi.RecommendedMedia::class.java, "getTitle"))
+        assertEquals(
+            AniListApi.MediaCoverImage::class.java,
+            returns(AniListApi.RecommendedMedia::class.java, "getCoverImage"),
+        )
+        assertEquals(String::class.java, returns(AniListApi.MediaCoverImage::class.java, "getLarge"))
+        assertEquals(String::class.java, returns(AniListApi.MediaTitle::class.java, "getEnglish"))
+        assertEquals(String::class.java, returns(AniListApi.MediaTitle::class.java, "getRomaji"))
+        assertEquals(java.lang.Integer::class.java, returns(AniListApi.SeasonNextAiringEpisode::class.java, "getEpisode"))
+    }
+
+    @Test
+    fun `AniListApi stable classes carry the Compose compiler's static stable field`() {
+        val stable = listOf(
+            AniListApi.Title::class.java,
+            AniListApi.CoverImage::class.java,
+            AniListApi.LikePageInfo::class.java,
+            AniListApi.RecommendationConnection::class.java,
+            AniListApi.SeasonNextAiringEpisode::class.java,
+        )
+        for (owner in stable) {
+            val field = owner.getField("\$stable")
+            assertEquals(Int::class.javaPrimitiveType, field.type, "${owner.simpleName}.\$stable is an int")
+            assertTrue(Modifier.isStatic(field.modifiers), "${owner.simpleName}.\$stable is static")
+        }
+    }
+
+    @Test
+    fun `AniListApi recommendations parse from an AniList answer with the plugins' parseJson`() {
+        val json = """
+            {"edges":[{"node":{"mediaRecommendation":{"id":21,
+              "title":{"romaji":"One Piece","english":"One Piece","native":null,"userPreferred":"One Piece"},
+              "coverImage":{"extraLarge":"https://img/xl.jpg","large":"https://img/l.jpg","medium":null,"color":"#e4a15d"}}}}]}
+        """.trimIndent()
+        val parsed = parseJson<AniListApi.RecommendationConnection>(json)
+        val media = parsed.edges.single().node.mediaRecommendation
+        assertEquals(21, media?.id)
+        assertEquals("One Piece", media?.title?.english)
+        assertEquals("https://img/l.jpg", media?.coverImage?.large)
+        assertTrue(parsed.nodes.isEmpty(), "missing nodes default to an empty list, as in the official app")
     }
 
     @Test

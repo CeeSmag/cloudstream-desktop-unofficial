@@ -49,6 +49,7 @@ public class WebSettings {
     private PluginState pluginState = PluginState.OFF;
     private boolean safeBrowsingEnabled = true;
     private boolean offscreenPreRaster = false;
+    private boolean geolocationEnabled = true;
     private int forceDark = FORCE_DARK_AUTO;
     private int disabledActionModeMenuItems = 0;
 
@@ -127,6 +128,10 @@ public class WebSettings {
 
     public void setSafeBrowsingEnabled(boolean enabled) { this.safeBrowsingEnabled = enabled; }
     public boolean getSafeBrowsingEnabled() { return this.safeBrowsingEnabled; }
+
+    /** Android has a setter only; the getter lets tests see the flag. The desktop never locates. */
+    public void setGeolocationEnabled(boolean flag) { this.geolocationEnabled = flag; }
+    public boolean getGeolocationEnabled() { return this.geolocationEnabled; }
 
     public void setOffscreenPreRaster(boolean enabled) { this.offscreenPreRaster = enabled; }
     public boolean getOffscreenPreRaster() { return this.offscreenPreRaster; }

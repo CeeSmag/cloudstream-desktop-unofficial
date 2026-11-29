@@ -8,6 +8,14 @@ public class PackageManager {
         return null;
     }
 
+    /**
+     * The desktop is no Android device: it has none of Android's system features (TV/leanback,
+     * touchscreen, telephony...), so plugins take their phone/PC code paths.
+     */
+    public boolean hasSystemFeature(String featureName) {
+        return false;
+    }
+
     public PackageInfo getPackageInfo(String packageName, int flags) {
         PackageInfo info = new PackageInfo();
         info.packageName = packageName;

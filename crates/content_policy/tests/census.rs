@@ -1,4 +1,4 @@
-//! The rule against every listing of 39 real repositories (767 plugins, captured Nov 2026 into
+//! The rule against every listing of 39 real repositories (771 plugins, captured Nov 2026 into
 //! `fixtures/listing_census.json`). Totals are pinned so a change of rule shows its effect in review:
 //! if one moves, check the plugins that moved and update the numbers on purpose.
 #![allow(clippy::expect_used, clippy::indexing_slicing)] // test code: failing fast is the point
@@ -65,8 +65,8 @@ fn names(all: &[(Row, Verdict)], keep: impl Fn(&Verdict) -> bool) -> Vec<String>
 #[test]
 fn totals_are_pinned() {
     let all = verdicts();
-    assert_eq!(all.len(), 767);
-    assert_eq!(all.iter().filter(|(_, v)| v.is_video()).count(), 732);
+    assert_eq!(all.len(), 771);
+    assert_eq!(all.iter().filter(|(_, v)| v.is_video()).count(), 736);
     assert_eq!(
         all.iter()
             .filter(|(_, v)| matches!(v, Verdict::Video(Allowed::Reviewed(_))))

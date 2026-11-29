@@ -22,6 +22,7 @@ public class WebView extends AbsoluteLayout {
     private final ConcurrentHashMap<String, Object> javascriptInterfaces = new ConcurrentHashMap<>();
     private volatile WebViewClient webViewClient = null;
     private volatile WebChromeClient webChromeClient = null;
+    private volatile DownloadListener downloadListener;
     private volatile String currentUrl = null;
     private volatile String currentTitle = null;
     private volatile int progress = 0;
@@ -126,6 +127,11 @@ public class WebView extends AbsoluteLayout {
 
     public WebChromeClient getWebChromeClient() {
         return this.webChromeClient;
+    }
+
+    /** Kept like Android; the desktop WebView downloads nothing, so the listener is never called. */
+    public void setDownloadListener(DownloadListener listener) {
+        this.downloadListener = listener;
     }
 
     public void addJavascriptInterface(Object object, String name) {
