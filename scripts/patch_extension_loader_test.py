@@ -4,7 +4,7 @@ import pathlib
 import tempfile
 import unittest
 
-from patch_extension_loader import LOADER, PATCHES, apply, patch
+from patch_extension_loader import EXTRACTOR_DEDUPE_UPSTREAM, LOADER, PATCHES, apply, patch
 
 UPSTREAM = """
         if (ver == "2") reuse()
@@ -12,6 +12,8 @@ UPSTREAM = """
             pluginInstance.resources = pluginContext.resources
             pluginInstance.load(pluginContext)
         }
+            synchronized(com.lagradost.cloudstream3.utils.extractorApis) {
+""" + EXTRACTOR_DEDUPE_UPSTREAM + """            }
 """
 
 
@@ -34,6 +36,17 @@ class ApplyTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             apply(UPSTREAM.replace("pluginInstance.resources = pluginContext.resources", "x = 1"))
         self.assertIn("plugin assets", str(raised.exception))
+
+    def test_extractors_are_no_longer_deduplicated_by_name(self):
+        text, _ = apply(UPSTREAM)
+        self.assertNotIn("val uniqueKey = ext.name", text)
+        self.assertIn("ExtractorDedupe.dropRepeated(com.lagradost.cloudstream3.utils.extractorApis)", text)
+        self.assertIn("synchronized(com.lagradost.cloudstream3.utils.extractorApis) {", text)
+
+    def test_a_changed_dedupe_block_stops_the_build(self):
+        with self.assertRaises(SystemExit) as raised:
+            apply(UPSTREAM.replace("val uniqueKey = ext.name", "val uniqueKey = ext.mainUrl"))
+        self.assertIn("extractor de-duplication", str(raised.exception))
 
     def test_an_anchor_found_twice_stops_the_build(self):
         with self.assertRaises(SystemExit) as raised:
