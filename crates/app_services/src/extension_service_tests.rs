@@ -243,8 +243,8 @@ fn providers_of_names_what_each_file_registered() {
 fn repositories_the_plugins_asked_for_are_handed_out_once() {
     let (service, gateway, dir) = setup("added_repos");
     let found = DiscoveredRepository {
-        name: "example_repo_718".into(),
-        url: "https://example_repo_718.example/repo.json".into(),
+        name: "Aggregator".into(),
+        url: "https://aggregator.example/repo.json".into(),
         icon_url: None,
     };
     gateway

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A repository an extension asked the app to add while it was running (CloudStream's
-/// `RepositoryManager.addRepository`), for example the "example_repo_718" plugin adding every known repository.
+/// `RepositoryManager.addRepository`), for example an aggregator plugin adding every known repository.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredRepository {

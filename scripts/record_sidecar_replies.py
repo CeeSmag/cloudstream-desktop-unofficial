@@ -1,13 +1,14 @@
-"""Records real replies of the JVM sidecar (SampleCine extension) as test fixtures.
+"""Records real replies of the JVM sidecar (a large community extension) as test fixtures.
 
-The replies are trimmed to a few items and every address in them is replaced by an
-`example.test` address, so the fixtures keep the exact shape of the protocol (field names,
-types, nulls, nesting) without real hosts or signed links.
+The replies are trimmed to a few items, every address in them is replaced by an `example.test`
+address, the provider's name by `SampleCine` and every real name of `local_data/private_names.txt`
+by `SampleSource` (RULES.md, "No plugin or repository names"), so the fixtures keep the exact shape
+of the protocol (field names, types, nulls, nesting) without real names, hosts or signed links.
 
-Usage (needs the built sidecar, the SampleCine extension and network access):
+Usage (needs the built sidecar, the extension, local_data/private_names.txt and network access):
     set CS_SIDECAR_HOME=C:\\cs3d\\repo\\cs-sidecar\\build\\install\\cs-sidecar
     set CS_SIDECAR_JAVA_HOME=<JDK 21 home>
-    set CS_TEST_SAMPLECINE_CS3=<path to SampleCine.cs3>
+    set CS_TEST_SAMPLECINE_CS3=<path to the .cs3>
     python scripts/record_sidecar_replies.py
 Writes crates/extension_runtime/tests/fixtures/sidecar_replies/*.json; review the diff before committing.
 """
@@ -33,9 +34,33 @@ def replace_address(match):
     return f"https://host{counter[0] % 7}.example.test/file{extension}"
 
 
+def private_names():
+    """Real plugin and source names to mask (RULES.md, "No plugin or repository names"): the
+    local names list, plus the provider the recording loads (added in `record`)."""
+    path = os.path.join(ROOT, "local_data", "private_names.txt")
+    if not os.path.isfile(path):
+        raise SystemExit("local_data/private_names.txt is missing: the fixtures would carry real names "
+                         "(docs/LOCAL_DATA.md)")
+    with open(path, encoding="utf-8") as handle:
+        return [line.strip() for line in handle if line.strip() and not line.startswith("#")]
+
+
+NAMES = []
+PROVIDER = [None]
+
+
+def mask_names(text):
+    if PROVIDER[0]:
+        text = text.replace(PROVIDER[0], "SampleCine")
+    for name in sorted(NAMES, key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", "SampleSource", text,
+                      flags=re.IGNORECASE)
+    return text
+
+
 def clean(value):
     if isinstance(value, str):
-        return URL.sub(replace_address, value)
+        return mask_names(URL.sub(replace_address, value))
     if isinstance(value, list):
         return [clean(item) for item in value]
     if isinstance(value, dict):
@@ -84,9 +109,11 @@ class Sidecar:
 
 
 def record():
+    NAMES.extend(private_names())
     sidecar = Sidecar()
     providers = sidecar.call("load_extension", path=os.environ["CS_TEST_SAMPLECINE_CS3"], trusted=False)
     provider, entry = providers[0]["name"], providers[0]["mainPage"][0]
+    PROVIDER[0] = provider
     providers[0]["mainPage"] = providers[0]["mainPage"][:3]
     save("load_extension", providers[:1])
 

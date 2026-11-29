@@ -5,11 +5,15 @@
 //! and writes a JSON array with one verdict per listing, in the same order:
 //! `{"repositoryUrl", "internalName", "video": bool, "reason": "..."}`.
 //! Exit code 0 on success, 2 when the input is not such an array.
+//!
+//! `plugin-content-policy --key <repository url> <internal name>` prints the fingerprint of a new
+//! reviewed entry instead (`content_policy::reviewed_key`, as `0x…` hex), so the names themselves
+//! never go into the repository.
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-use content_policy::{Allowed, ContentPolicy, PluginFacts, Verdict};
+use content_policy::{reviewed_key, Allowed, ContentPolicy, PluginFacts, Verdict};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -30,7 +34,7 @@ struct Decision<'a> {
     reason: String,
 }
 
-/// Repositories write `"tvTypes": null` too (AggregatorProvider does).
+/// Repositories write `"tvTypes": null` too (an aggregator plugin does).
 fn nullable_list<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<String>, D::Error> {
@@ -68,7 +72,19 @@ fn decide(listings: &[Listing]) -> Vec<Decision<'_>> {
         .collect()
 }
 
+fn print_key(repository_url: &str, internal_name: &str) -> Result<(), String> {
+    let key = reviewed_key(repository_url, internal_name);
+    writeln!(io::stdout().lock(), "0x{key:016x}")
+        .map_err(|error| format!("cannot write stdout: {error}"))
+}
+
 fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, repository_url, internal_name] = args.as_slice() {
+        if flag == "--key" {
+            return print_key(repository_url, internal_name);
+        }
+    }
     let mut input = String::new();
     io::stdin()
         .read_to_string(&mut input)

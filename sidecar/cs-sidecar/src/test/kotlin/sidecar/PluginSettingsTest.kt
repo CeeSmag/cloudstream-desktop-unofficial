@@ -162,11 +162,16 @@ class PluginSettingsTest {
     }
 }
 
-/** `CS_TEST_HOMEMEDIA_JAR=<HomeMedia_10-jvm.jar>` adds a check on the real plugin. */
+/**
+ * `CS_TEST_HOMEMEDIA_JAR=<the real media-server plugin's -jvm.jar>` with `CS_TEST_HOMEMEDIA_NAME=<its
+ * internal name>` adds a check on the real plugin (its names come from the environment, never from
+ * this file: RULES.md, "No plugin or repository names").
+ */
 class PluginSettingsRealPluginTest {
     @Test
     fun scan_lists_homemedias_settings_from_its_real_jar() {
         val path = System.getenv("CS_TEST_HOMEMEDIA_JAR") ?: return
+        val name = System.getenv("CS_TEST_HOMEMEDIA_NAME") ?: return
         val classes = java.util.zip.ZipFile(path).use { zip ->
             zip.entries().asSequence().filter { it.name.endsWith(".class") }
                 .map { entry -> zip.getInputStream(entry).use { it.readBytes() } }.toList()
@@ -174,10 +179,10 @@ class PluginSettingsRealPluginTest {
         val scan = PluginSettingsScan.scan(classes.asSequence())
         println("files=${scan.files} app=${scan.usesAppPrefs} keys=${scan.keys}")
         val listed = PluginSettings(MapStore(), ReadKeys { emptyMap() })
-            .list(PluginCode("HomeMedia") { classes.asSequence() })
+            .list(PluginCode(name) { classes.asSequence() })
             .map { it.file + it.key }
         for (key in listOf("url", "username", "password", "apiKey")) {
-            assertTrue("HomeMedia_$key" in listed, "$key missing from $listed")
+            assertTrue("${name}_$key" in listed, "$key missing from $listed")
         }
         assertTrue(listed.none { "donation" in it }, "a library's own keys were listed: $listed")
     }

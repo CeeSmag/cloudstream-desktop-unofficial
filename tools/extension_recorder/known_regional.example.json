@@ -1,0 +1,7 @@
+[
+  {
+    "repository": "example-owner/example-repo",
+    "internalName": "ExampleRegional",
+    "reason": "the listing says it does not work outside one country"
+  }
+]

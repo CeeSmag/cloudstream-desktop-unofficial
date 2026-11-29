@@ -8,7 +8,7 @@ use super::*;
 fn hit(name: &str, language: &str, size: Option<u64>) -> PluginHit {
     PluginHit {
         repository_url: "https://repo/repo.json".into(),
-        repository_name: "example_repo_718 Repo".into(),
+        repository_name: "Aggregator Repo".into(),
         repository_icon_url: None,
         plugin: PluginListing {
             name: name.into(),

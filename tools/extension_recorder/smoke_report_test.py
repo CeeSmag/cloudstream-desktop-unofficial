@@ -18,7 +18,7 @@ def ok(step):
 
 
 def plugin(name, steps, expected=None, load=None):
-    return {"name": name, "internalName": name, "version": 1, "repository": "arabic-repo", "expected": expected,
+    return {"name": name, "internalName": name, "version": 1, "repository": "Example Arabic", "expected": expected,
             "load": load or ok("load"), "providers": [{"name": name, "steps": steps}], "challengedHosts": []}
 
 
@@ -37,7 +37,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(smoke_report.verdict(plugin("A", steps)), "app")
 
     def test_verdict_expected_plugin_is_never_ours(self):
-        result = plugin("Cee", MISSING_STUB, expected="region-locked: Iraq only")
+        result = plugin("ExampleRegional", MISSING_STUB, expected="region-locked: one country only")
         self.assertEqual(smoke_report.verdict(result), "expected")
         self.assertEqual(smoke_report.ours([result]), [])
 
@@ -50,14 +50,14 @@ class VerdictTest(unittest.TestCase):
 class ReportTest(unittest.TestCase):
     def test_write_groups_our_failures_by_signature_and_lists_every_plugin(self):
         results = [plugin("ArabicSiteA", MISSING_STUB), plugin("Egy", MISSING_STUB), plugin("ArabicSiteB", WORKING),
-                   plugin("Cee", MISSING_STUB, expected="region-locked: Iraq only")]
+                   plugin("ExampleRegional", MISSING_STUB, expected="region-locked: one country only")]
         with tempfile.TemporaryDirectory() as out:
             report = smoke_report.write(results, Path(out))
             text = report.read_text(encoding="utf-8")
             data = json.loads((Path(out) / "smoke.json").read_text(encoding="utf-8"))
         self.assertIn("4 plugins: 1 works, 2 app, 1 expected", text)
         self.assertIn("NoSuchMethodError android.text.Html.fromHtml(Ljava/lang/String;)** (2): ArabicSiteA, Egy", text)
-        self.assertNotIn("Cee", text.split("## Every plugin")[0], "expected plugins are not ours")
+        self.assertNotIn("ExampleRegional", text.split("## Every plugin")[0], "expected plugins are not ours")
         self.assertEqual([p["verdict"] for p in data["plugins"]], ["app", "app", "works", "expected"])
         self.assertEqual(data["counts"], {"app": 2, "works": 1, "expected": 1})
 
@@ -86,8 +86,8 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(change, {"worse": [], "better": [("A", "app", "site")]})
 
     def test_compare_expected_plugins_are_not_compared(self):
-        before = [self.saved("Cee", "works")]
-        after = [plugin("Cee", MISSING_STUB, expected="region-locked: Iraq only")]
+        before = [self.saved("ExampleRegional", "works")]
+        after = [plugin("ExampleRegional", MISSING_STUB, expected="region-locked: one country only")]
         self.assertEqual(smoke_report.compare(before, after), {"worse": [], "better": []})
 
     def test_write_with_a_before_run_puts_got_worse_first(self):

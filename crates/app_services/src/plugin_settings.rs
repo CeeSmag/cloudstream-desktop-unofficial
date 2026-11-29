@@ -192,8 +192,7 @@ fn start_value(setting: &PluginSetting, input: FieldInput) -> String {
     }
 }
 
-/// "apiKey" -> "API key", "addonhub_addon" -> "AddonHub addon", "ACCOUNTSITEA_USER_HASH" ->
-/// "AccountSiteA user hash".
+/// "apiKey" -> "API key", "media_addon" -> "Media addon", "SITE_USER_HASH" -> "Site user hash".
 #[must_use]
 pub fn label_from_key(key: &str) -> String {
     let words = split_words(key);

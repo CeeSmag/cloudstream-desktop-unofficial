@@ -36,11 +36,8 @@ fn homemedia() -> Vec<PluginSetting> {
 #[test]
 fn labels_come_from_the_key() {
     assert_eq!(label_from_key("apiKey"), "API key");
-    assert_eq!(label_from_key("addonhub_addon"), "AddonHub addon");
-    assert_eq!(
-        label_from_key("ACCOUNTSITEA_USER_HASH"),
-        "AccountSiteA user hash"
-    );
+    assert_eq!(label_from_key("media_addon"), "Media addon");
+    assert_eq!(label_from_key("SITE_USER_HASH"), "Site user hash");
     assert_eq!(label_from_key("tmdb-api-key"), "TMDB API key");
     assert_eq!(label_from_key("url"), "URL");
     assert_eq!(label_from_key("___"), "___");
@@ -107,7 +104,7 @@ fn homemedia_gets_its_reviewed_labels_in_order_and_no_device_id() {
     assert_eq!(form.hidden, 1);
     let url = &form.fields[0];
     assert_eq!(url.input, FieldInput::Text);
-    assert_eq!(url.placeholder, "https://homemedia.example.com:8096");
+    assert_eq!(url.placeholder, "https://media.example.com:8096");
     assert_eq!(form.fields[2].input, FieldInput::Secret);
     assert_eq!(form.fields[3].input, FieldInput::Secret);
 }

@@ -118,7 +118,7 @@ impl ContentPolicy {
 
     /// Whether to offer one provider of a supported plugin, from the types the provider itself
     /// reports. Providers that report nothing follow their plugin. A provider reporting only
-    /// non-video types is hidden, unless its plugin was reviewed (VideoShare's providers say `Others`).
+    /// non-video types is hidden, unless its plugin was reviewed (a video-sharing site's providers say `Others`).
     #[must_use]
     pub fn shows_provider(&self, plugin: &Verdict, provider_types: &[String]) -> bool {
         match plugin {

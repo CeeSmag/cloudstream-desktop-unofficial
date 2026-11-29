@@ -81,18 +81,18 @@ class WorstTest(unittest.TestCase):
 
 class ExpectedTest(unittest.TestCase):
     REPO = "https://raw.githubusercontent.com/example-owner-b/arabic-repo/refs/heads/main/repo"
-    REGIONAL = [{"repository": "example-owner-b/arabic-repo", "internalName": "Cee", "reason": "Iraq only"}]
+    REGIONAL = [{"repository": "example-owner-b/arabic-repo", "internalName": "ExampleRegional", "reason": "one country only"}]
 
     def test_expected_reason_listed_plugin_returns_region_reason(self):
-        listing = {"internalName": "cee", "_source_repo_url": self.REPO, "status": 1}
-        self.assertEqual(failure_kind.expected_reason(listing, self.REGIONAL), "region-locked: Iraq only")
+        listing = {"internalName": "exampleregional", "_source_repo_url": self.REPO, "status": 1}
+        self.assertEqual(failure_kind.expected_reason(listing, self.REGIONAL), "region-locked: one country only")
 
     def test_expected_reason_same_name_in_another_repository_returns_none(self):
-        listing = {"internalName": "Cee", "_source_repo_url": "https://other.test/repo.json", "status": 1}
+        listing = {"internalName": "ExampleRegional", "_source_repo_url": "https://other.test/repo.json", "status": 1}
         self.assertIsNone(failure_kind.expected_reason(listing, self.REGIONAL))
 
     def test_expected_reason_status_zero_returns_marked_down(self):
-        listing = {"internalName": "Rate", "_source_repo_url": self.REPO, "status": 0}
+        listing = {"internalName": "ExampleDown", "_source_repo_url": self.REPO, "status": 0}
         self.assertIn("status 0", failure_kind.expected_reason(listing, self.REGIONAL))
 
     def test_load_known_regional_entry_without_reason_raises(self):
@@ -102,10 +102,13 @@ class ExpectedTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "reason"):
                 failure_kind.load_known_regional(path)
 
-    def test_load_known_regional_checked_in_file_is_valid(self):
-        entries = failure_kind.load_known_regional(Path(__file__).resolve().parent / "known_regional.json")
-        self.assertEqual(sorted(entry["internalName"] for entry in entries), ["Cee", "RegionalSiteA", "regionalsiteb"])
+    def test_load_known_regional_example_file_is_valid(self):
+        entries = failure_kind.load_known_regional(Path(__file__).resolve().parent / "known_regional.example.json")
+        self.assertEqual([entry["internalName"] for entry in entries], ["ExampleRegional"])
 
+    def test_load_known_regional_without_the_local_file_is_empty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(failure_kind.load_known_regional(Path(folder) / "known_regional.json"), [])
 
 if __name__ == "__main__":
     unittest.main()

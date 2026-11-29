@@ -112,7 +112,10 @@ mod tests {
     fn label_names_languages_found_on_streaming_files() {
         assert_eq!(track("ta", "").label(), "Tamil");
         assert_eq!(track("TEL", "").label(), "Telugu");
-        assert_eq!(track("hin", "MovieSiteD.Ag").label(), "Hindi - MovieSiteD.Ag");
+        assert_eq!(
+            track("hin", "MovieSiteD.Ag").label(),
+            "Hindi - MovieSiteD.Ag"
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Single-worker background coordinator that polls for repositories registered asynchronously by
-//! aggregator plugins (such as example_repo_718) without global mutable state.
+//! aggregator plugins without global mutable state.
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;

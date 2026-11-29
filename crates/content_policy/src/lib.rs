@@ -20,4 +20,6 @@ mod review_list;
 pub use media_type::{parse_labels, MediaType, ParsedLabels};
 pub use policy::{Allowed, ContentPolicy, PluginFacts, Refusal, Verdict};
 pub use repository_id::RepositoryId;
-pub use review_list::{find_reviewed, ReviewedPlugin, REVIEWED};
+pub use review_list::{
+    find_reviewed, fingerprint, reviewed_key, ReviewedPlugin, NON_CONTENT_REASON, REVIEWED,
+};

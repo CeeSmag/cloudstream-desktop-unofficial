@@ -50,7 +50,7 @@ pub(crate) enum UiEvent {
         block: Box<app_services::SecurityBlock>,
     },
     ExtensionsLoaded(Box<ExtensionsCatalog>),
-    /// Repositories discovered asynchronously by an aggregator plugin (such as example_repo_718).
+    /// Repositories discovered asynchronously by an aggregator plugin.
     RepositoriesDiscovered {
         added: usize,
         repositories: Vec<core_model::RepositoryEntry>,

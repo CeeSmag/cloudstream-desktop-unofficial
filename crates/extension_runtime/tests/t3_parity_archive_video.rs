@@ -1,9 +1,12 @@
-//! T3 parity: the converted official Sample Archive extension, driven through the sidecar,
+//! T3 parity: the converted official archive.org extension, driven through the sidecar,
 //! must return what a direct call to archive.org returns (what the Kotlin app would show).
 //!
 //! Needs the real sidecar, so it is ignored by default. Run with:
 //! `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... CS_TEST_ARCHIVE_CS3=...\ArchiveVideoProvider.cs3
+//!  CS_TEST_ARCHIVE_PROVIDER=<its provider name>
 //!  cargo test -p extension_runtime --test t3_parity_archive_video -- --ignored`
+//! Real plugin and repository names come from the environment, never from this file (RULES.md,
+//! "No plugin or repository names"; docs/LOCAL_DATA.md).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)] // test code: failing fast is the point
 
 use std::path::PathBuf;
@@ -12,19 +15,22 @@ use extension_api::ProviderGateway;
 use extension_runtime::{RpcProviderGateway, SidecarLaunchConfig, SidecarProcessTransport};
 use serde_json::Value;
 
-const PROVIDER: &str = "Sample Archive";
+fn provider() -> String {
+    std::env::var("CS_TEST_ARCHIVE_PROVIDER").expect("CS_TEST_ARCHIVE_PROVIDER must be set")
+}
 const QUERY: &str = "moon landing";
 const ATTEMPTS: usize = 3;
 
 fn gateway() -> RpcProviderGateway<SidecarProcessTransport> {
     let config = SidecarLaunchConfig::from_environment().expect("CS_SIDECAR_HOME must be set");
     let gateway = RpcProviderGateway::new(SidecarProcessTransport::new(config));
-    let extension =
-        PathBuf::from(std::env::var("CS_TEST_ARCHIVE_CS3").expect("CS_TEST_ARCHIVE_CS3 must be set"));
+    let extension = PathBuf::from(
+        std::env::var("CS_TEST_ARCHIVE_CS3").expect("CS_TEST_ARCHIVE_CS3 must be set"),
+    );
     let providers = gateway
         .load_extension(&extension, true)
         .expect("extension loads");
-    assert!(providers.iter().any(|provider| provider.name == PROVIDER));
+    assert!(providers.iter().any(|loaded| loaded.name == provider()));
     gateway
 }
 
@@ -37,7 +43,7 @@ fn fetch_json(request: ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Va
         .expect("JSON body")
 }
 
-/// The same request the Kotlin provider source makes (ArchiveVideoProvider.search).
+/// The same request the Kotlin provider source makes (its search).
 fn reference_search_identifiers() -> Vec<String> {
     let request = ureq::get("https://archive.org/advancedsearch.php")
         .query("q", format!("{QUERY} mediatype:(movies OR audio)"))
@@ -61,7 +67,7 @@ fn search_results_match_a_direct_archive_org_query() {
     let gateway = gateway();
     let reference = reference_search_identifiers();
     let through_sidecar: Vec<String> = gateway
-        .search(PROVIDER, QUERY, 1)
+        .search(&provider(), QUERY, 1)
         .expect("search succeeds")
         .items
         .iter()
@@ -119,7 +125,7 @@ fn load_title_matches_archive_org_metadata() {
 
     let details = gateway
         .load(
-            PROVIDER,
+            &provider(),
             &format!("https://archive.org/details/{identifier}"),
         )
         .expect("load succeeds")

@@ -16,7 +16,17 @@ use crate::test_support::{FakeGateway, FixedClock};
 use crate::{Clock, ExtensionService, PluginHit, ServiceError, Support};
 
 const REPO: &str = "https://cdn.example/repo.json";
-const example_repo_718: &str = "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json";
+const AGGREGATOR: &str =
+    "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json";
+
+/// The made-up aggregator of AGGREGATOR as a reviewed plugin, as the app's list holds a real one
+/// (real names stay out of the repository: RULES.md section 14).
+static SAMPLE_REVIEWED: &[content_policy::ReviewedPlugin] = &[content_policy::ReviewedPlugin {
+    // reviewed_key(AGGREGATOR, "AggregatorProvider")
+    key: 0xdf6c_5725_d91f_d710,
+    reason: content_policy::NON_CONTENT_REASON,
+    non_content: true,
+}];
 
 struct BytesFetcher;
 
@@ -51,7 +61,10 @@ fn setup(label: &str) -> Setup {
         ExtensionInstaller::new(fetcher, dir.clone()),
         store.clone(),
         Arc::new(FixedClock::at(5_000)) as Arc<dyn Clock>,
-    );
+    )
+    .with_content_policy(content_policy::ContentPolicy::with_reviewed(
+        SAMPLE_REVIEWED,
+    ));
     Setup {
         service,
         gateway,
@@ -126,7 +139,10 @@ fn a_plugin_that_is_not_video_is_refused_before_any_download() {
         error.to_string(),
         "ExampleGame is not a video plugin (it declares Others)"
     );
-    assert!(!s.dir.join("ExampleGame.cs3").exists(), "nothing downloaded");
+    assert!(
+        !s.dir.join("ExampleGame.cs3").exists(),
+        "nothing downloaded"
+    );
     assert_eq!(loads(&s), 0, "nothing loaded");
     assert!(
         s.service.installed().expect("list").is_empty(),
@@ -150,13 +166,13 @@ fn an_install_records_the_listing_types() {
 #[test]
 fn reviewed_plugins_install_whatever_they_declare() {
     let s = setup("reviewed");
-    let example_repo_718 = PluginListing {
+    let aggregator = PluginListing {
         url: "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/AggregatorProvider.cs3"
             .into(),
         ..listing("AggregatorProvider", &[])
     };
     s.service
-        .install(&example_repo_718, example_repo_718)
+        .install(&aggregator, AGGREGATOR)
         .expect("AggregatorProvider is reviewed");
     assert_eq!(loads(&s), 1);
 }
@@ -222,7 +238,10 @@ fn a_provider_that_is_not_video_is_not_offered() {
     script_providers(
         &s,
         "VideoShare",
-        &[("VideoShareVideos", &["Movie"]), ("VideoShareMusic", &["Music"])],
+        &[
+            ("VideoShareVideos", &["Movie"]),
+            ("VideoShareMusic", &["Music"]),
+        ],
     );
     let installed = s
         .service

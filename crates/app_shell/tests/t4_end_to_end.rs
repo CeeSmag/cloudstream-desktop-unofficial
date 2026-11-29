@@ -1,10 +1,11 @@
 //! T4: the whole stack without a window, against the real network.
 //!
-//! repository -> install official Sample Archive extension -> sidecar loads it -> search ->
+//! repository -> install an official archive extension -> sidecar loads it -> search ->
 //! details -> resolve streams -> headless mpv plays the stream -> progress is saved.
 //!
 //! Needs the sidecar, libmpv and network. Run with
-//! `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... CS_LIBMPV_PATH=...
+//! `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... CS_LIBMPV_PATH=... CS_TEST_OFFICIAL_REPO_URL=<repo.json>
+//!  CS_TEST_OFFICIAL_PLUGIN=<internal name> CS_TEST_OFFICIAL_PROVIDER=<provider name>
 //!  cargo test -p app_shell --test t4_end_to_end -- --ignored --nocapture --test-threads=1`
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)] // test code: failing fast is the point
 
@@ -16,9 +17,15 @@ use app_shell::{build_services, AppPaths, ServiceOptions};
 use core_model::PlayableLink;
 use player_api::PlaybackState;
 
-const OFFICIAL_REPOSITORY: &str =
-    "https://raw.githubusercontent.com/example-owner/official-extensions/master/repo.json";
-const PLUGIN: &str = "ArchiveVideoProvider";
+/// The real repository, plugin and provider come from the environment, never from this file
+/// (RULES.md, "No plugin or repository names"; docs/LOCAL_DATA.md).
+fn real(variable: &str) -> String {
+    std::env::var(variable).unwrap_or_else(|_| panic!("{variable} must be set (see file header)"))
+}
+
+fn provider() -> String {
+    real("CS_TEST_OFFICIAL_PROVIDER")
+}
 const QUERY: &str = "apollo";
 
 fn data_dir(label: &str) -> std::path::PathBuf {
@@ -40,23 +47,21 @@ fn services_in(dir: std::path::PathBuf) -> UiServices {
 fn install_archive_video(services: &UiServices) {
     let entry = services
         .repositories
-        .add(OFFICIAL_REPOSITORY)
+        .add(&real("CS_TEST_OFFICIAL_REPO_URL"))
         .expect("official repository is reachable");
     let listing = services
         .repositories
         .plugins(&entry.url)
         .expect("plugin list")
         .into_iter()
-        .find(|plugin| plugin.internal_name == PLUGIN)
-        .expect("the official repository offers the Sample Archive plugin");
+        .find(|plugin| plugin.internal_name == real("CS_TEST_OFFICIAL_PLUGIN"))
+        .expect("the official repository offers the plugin");
     let providers = services
         .extensions
         .install(&listing, &entry.url)
         .expect("plugin installs and loads");
     assert!(
-        providers
-            .iter()
-            .any(|provider| provider.name == "Sample Archive"),
+        providers.iter().any(|loaded| loaded.name == provider()),
         "{providers:?}"
     );
 }
@@ -79,12 +84,12 @@ fn playable_candidates(
     for item in videos.take(6) {
         let details = services
             .catalog
-            .details("Sample Archive", &item.url)
+            .details(&provider(), &item.url)
             .expect("details load");
         let data = details.data_url.clone().unwrap_or_else(|| item.url.clone());
         let links = services
             .streams
-            .resolve("Sample Archive", &data)
+            .resolve(&provider(), &data)
             .expect("resolver does not error");
         if let Some(link) = links.links.into_iter().next() {
             found.push((item, link));
@@ -131,7 +136,7 @@ fn install_search_resolve_and_play_an_official_extension() {
     let mut outcomes = Vec::new();
     for (item, link) in playable_candidates(&services, 3) {
         let playback_item = PlaybackItem {
-            provider: "Sample Archive".into(),
+            provider: provider(),
             media_key: item.url.clone(),
             title: item.name.clone(),
             detail_url: item.url.clone(),

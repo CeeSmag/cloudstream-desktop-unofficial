@@ -37,7 +37,7 @@ class ContentFilterTest(unittest.TestCase):
         return run
 
     def test_the_policy_gets_what_it_reads_of_each_listing(self):
-        sent = content_filter.policy_input([listing("Hub"), listing("example_repo_718", types=None)])
+        sent = content_filter.policy_input([listing("Hub"), listing("Aggregator", types=None)])
         self.assertEqual(sent[0], {"repositoryUrl": "https://r.example/repo.json", "internalName": "Hub",
                                    "tvTypes": ["Movie"]})
         self.assertIsNone(sent[1]["tvTypes"], "null stays null; the policy reads it as none")
@@ -68,13 +68,23 @@ class ContentFilterTest(unittest.TestCase):
 class RealPolicyContractTest(unittest.TestCase):
     def test_the_tool_and_the_app_decide_alike(self):
         games = "https://raw.githubusercontent.com/example-owner/example-games/builds/repo.json"
-        example_repo_718 = "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json"
+        tools = "https://raw.githubusercontent.com/example-owner/example-tools/builds/repo.json"
         listings = [listing("Hub", types=["Movies"]), listing("ExampleGame", repo=games, types=["Others"]),
-                    listing("AggregatorProvider", repo=example_repo_718, types=None)]
+                    listing("ExampleTool", repo=tools, types=None)]
         answer = content_filter.verdicts(listings)
-        self.assertEqual([v["video"] for v in answer], [True, False, True])
+        self.assertEqual([v["video"] for v in answer], [True, False, False])
         self.assertIn("not a video plugin", answer[1]["reason"])
-        self.assertTrue(answer[2]["reason"].startswith("reviewed:"))
+        self.assertIn("no content type", answer[2]["reason"])
+
+    def test_reviewed_plugins_are_reviewed_by_the_tool_too(self):
+        # The reviewed plugins are real, so their names are only on a PC with local_data (RULES.md).
+        reviewed = Path(__file__).resolve().parents[2] / "local_data" / "content_policy" / "reviewed.json"
+        if not reviewed.is_file():
+            self.skipTest("local_data/content_policy/reviewed.json is not on this PC")
+        entries = json.loads(reviewed.read_text(encoding="utf-8"))
+        listings = [listing(e["internalName"], repo="https://" + e["repository"], types=None) for e in entries]
+        answer = content_filter.verdicts(listings)
+        self.assertTrue(all(v["reason"].startswith("reviewed:") for v in answer), answer)
 
 
 class CatalogTest(unittest.TestCase):
@@ -104,21 +114,37 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(anime["_source_repo_url"], "https://b/repo.json")
         self.assertEqual(anime["_source_repo_name"], "B")
 
-    def test_the_aggregator_is_the_example_repo_718_plugin(self):
+    def test_the_aggregator_is_the_named_plugin(self):
         files = {"https://seed/repo.json": {"pluginLists": ["https://seed/p.json"]},
                  "https://seed/p.json": [{"internalName": "Other", "url": "u1"},
-                                         {"internalName": "AggregatorProvider", "url": "u2"}]}
+                                         {"internalName": "AggregatorProvider", "url": "u2", "tvTypes": ["Others"]}]}
         downloaded = []
         with tempfile.TemporaryDirectory() as cache, mock.patch.object(catalog, "CACHE_DIR", Path(cache)):
             path = catalog.download_aggregator("https://seed/repo.json", fetch=self.fetcher(files),
-                                               download=lambda url, dest: downloaded.append((url, dest.name)))
+                                               download=lambda url, dest: downloaded.append((url, dest.name)),
+                                               name="AggregatorProvider")
         self.assertEqual(downloaded, [("u2", "AggregatorProvider.cs3")])
         self.assertEqual(path.name, "AggregatorProvider.cs3")
 
+    def test_without_a_name_the_aggregator_is_the_one_plugin_without_content_types(self):
+        listings = [{"internalName": "Movies", "tvTypes": ["Movie"]}, {"internalName": "Repos", "tvTypes": None}]
+        self.assertEqual(catalog.pick_aggregator(listings, None)["internalName"], "Repos")
+        listings.append({"internalName": "Tool", "tvTypes": []})
+        self.assertIsNone(catalog.pick_aggregator(listings, None), "two candidates: ask for --aggregator")
+
+    def test_local_settings_come_from_the_environment_then_the_local_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            local = Path(folder)
+            (local / "seed.txt").write_text("# comment\nhttps://seed.example/repo.json\n", encoding="utf-8")
+            with mock.patch.dict("os.environ", {}, clear=True):
+                self.assertEqual(catalog.local_setting("CS_X", "seed.txt", local), "https://seed.example/repo.json")
+                self.assertIsNone(catalog.local_setting("CS_X", "missing.txt", local))
+            with mock.patch.dict("os.environ", {"CS_X": "https://env.example/repo.json"}):
+                self.assertEqual(catalog.local_setting("CS_X", "seed.txt", local), "https://env.example/repo.json")
 
     def test_a_seed_without_an_aggregator_stops_instead_of_loading_a_plain_plugin(self):
         files = {"https://seed/repo.json": {"pluginLists": ["https://seed/p.json"]},
-                 "https://seed/p.json": [{"internalName": "ArabicSiteC", "url": "u1"}]}
+                 "https://seed/p.json": [{"internalName": "ArabicSiteC", "url": "u1", "tvTypes": ["Movie"]}]}
         downloaded = []
         with self.assertRaisesRegex(RuntimeError, "--only-repo"):
             catalog.download_aggregator("https://seed/repo.json", fetch=self.fetcher(files),
@@ -126,21 +152,21 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(downloaded, [], "nothing is downloaded as an aggregator")
 
     def test_only_the_given_repository_is_crawled_under_its_own_name(self):
-        files = {"https://ar/repo": {"name": "arabic-repo", "pluginLists": ["https://ar/plugins.json"]},
+        files = {"https://ar/repo": {"name": "Example Arabic", "pluginLists": ["https://ar/plugins.json"]},
                  "https://ar/plugins.json": [{"internalName": "ArabicSiteA", "url": "https://ar/ArabicSiteA.cs3"}]}
         repositories = catalog.single_repository("https://ar/repo", fetch=self.fetcher(files))
-        self.assertEqual(repositories, {"https://ar/repo": {"name": "arabic-repo", "url": "https://ar/repo"}})
+        self.assertEqual(repositories, {"https://ar/repo": {"name": "Example Arabic", "url": "https://ar/repo"}})
         with tempfile.TemporaryDirectory() as out, mock.patch.object(catalog, "REPLIES_DIR", Path(out)):
             found = catalog.crawl(repositories, fetch=self.fetcher(files))
-        self.assertEqual([(p["internalName"], p["_source_repo_name"]) for p in found], [("ArabicSiteA", "arabic-repo")])
+        self.assertEqual([(p["internalName"], p["_source_repo_name"]) for p in found], [("ArabicSiteA", "Example Arabic")])
 
 
 class NamedPluginsTest(unittest.TestCase):
     def test_plugins_are_picked_by_internal_name_ignoring_case_and_spaces(self):
         import recorder
-        plugins = [listing("ArabicSiteA"), listing("ArabicSiteB"), listing("Cee")]
-        picked = recorder.named_plugins(plugins, " arabicsitea, CEE ,")
-        self.assertEqual([p["internalName"] for p in picked], ["ArabicSiteA", "Cee"])
+        plugins = [listing("ArabicSiteA"), listing("ArabicSiteB"), listing("ExampleRegional")]
+        picked = recorder.named_plugins(plugins, " arabicsitea, EXAMPLEREGIONAL ,")
+        self.assertEqual([p["internalName"] for p in picked], ["ArabicSiteA", "ExampleRegional"])
         self.assertEqual(recorder.named_plugins(plugins, ""), plugins, "no names: every plugin")
 
 

@@ -2,7 +2,7 @@
 """
 CloudStream extension recorder: find what the desktop runtime lacks for the video plugins people use.
 
-1. Crawl: download the seed repository's aggregator (AggregatorProvider), let it announce its repositories
+1. Crawl: download the seed repository's aggregator plugin, let it announce its repositories
    in a sidecar, read every plugin list (catalog.py).
 2. Filter: keep video plugins only, with the app's own rule (content_filter.py ->
    crates/content_policy); excluded ones land in replies/excluded_plugins.json with their reason.
@@ -37,7 +37,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=["scan", "load", "smoke"], default="scan",
                         help="scan: static API gap report (default); load: load every plugin in sidecars; "
                              "smoke: use every plugin like a viewer (home, search, details, links, playable)")
-    parser.add_argument("--repo-url", default=catalog.DEFAULT_REPO_URL, help="seed repository (repo.json)")
+    parser.add_argument("--repo-url", default=catalog.DEFAULT_REPO_URL,
+                        help="seed repository (repo.json); default: CS_RECORDER_SEED_URL or "
+                             "local_data/extension_recorder/seed_repository.txt")
+    parser.add_argument("--aggregator", default=catalog.DEFAULT_AGGREGATOR,
+                        help="internal name of the seed's aggregator plugin; default: CS_RECORDER_AGGREGATOR, "
+                             "local_data/extension_recorder/aggregator.txt, else the one plugin with no content type")
     parser.add_argument("--only-repo", action="store_true",
                         help="read only --repo-url's own plugin lists (no aggregator, no discovery)")
     parser.add_argument("--plugins", default="",
@@ -60,7 +65,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "better, and the run fails when a plugin got worse")
     parser.add_argument("--query", action="append", default=[],
                         help="smoke mode: search words to try when the home page offers no title (repeatable)")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not args.repo_url:
+        parser.error("no seed repository: pass --repo-url, set CS_RECORDER_SEED_URL or write it to "
+                     "local_data/extension_recorder/seed_repository.txt (docs/LOCAL_DATA.md)")
+    return args
 
 
 def named_plugins(plugins: list[dict], names: str) -> list[dict]:
@@ -80,7 +89,7 @@ def collect_video_plugins(args: argparse.Namespace, sidecar_home: str, jdk21: st
         repositories = catalog.single_repository(args.repo_url)
     else:
         log_step("STEP 1/3", "Downloading the seed repository's aggregator and discovering repositories")
-        aggregator = catalog.download_aggregator(args.repo_url)
+        aggregator = catalog.download_aggregator(args.repo_url, name=args.aggregator)
         repositories = catalog.discover_repositories(aggregator, sidecar_home, jdk21)
     log_step("STEP 2/3", f"Reading the plugin lists of {len(repositories)} repositories")
     listings = catalog.crawl(repositories)

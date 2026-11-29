@@ -33,7 +33,8 @@ from tool_log import (BOLD, CACHE_DIR, GREEN, RED, RESET, YELLOW, log_excessive_
 
 # Matching EXTENSION_LOAD_TIMEOUT in crates/extension_runtime/src/call_timeouts.rs (DEX conversion).
 LOAD_TIMEOUT = 180.0
-KNOWN_REGIONAL = Path(__file__).resolve().parent / "known_regional.json"
+# Real plugin names, so kept in local_data (RULES.md); `known_regional.example.json` shows the form.
+KNOWN_REGIONAL = Path(__file__).resolve().parents[2] / "local_data" / "extension_recorder" / "known_regional.json"
 
 
 @dataclass

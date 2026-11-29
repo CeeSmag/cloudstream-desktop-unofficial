@@ -1,5 +1,10 @@
-"""From a seed repository to every plugin listing: download the aggregator (AggregatorProvider), let it
-announce its repositories in a sidecar, then read each repository's plugin lists.
+"""From a seed repository to every plugin listing: download the aggregator plugin, let it announce its
+repositories in a sidecar, then read each repository's plugin lists.
+
+The seed and the aggregator's name are real repository and plugin names, so they are not in the
+repository (RULES.md, "No plugin or repository names"): `--repo-url` / `--aggregator`, or
+`CS_RECORDER_SEED_URL` / `CS_RECORDER_AGGREGATOR`, or the first line of
+`local_data/extension_recorder/seed_repository.txt` / `aggregator.txt` (docs/LOCAL_DATA.md).
 
 Moved from recorder.py (steps 1-3); the logic is unchanged, split into functions that can be tested
 with a fake fetcher.
@@ -7,6 +12,7 @@ with a fake fetcher.
 
 import concurrent.futures
 import json
+import os
 import time
 from pathlib import Path
 
@@ -15,7 +21,23 @@ from sidecar_process import SidecarProcess
 from tool_log import (BOLD, CACHE_DIR, CYAN, GREEN, RED, REPLIES_DIR, RESET, log_excessive_error, log_info,
                       log_success, print_lock)
 
-DEFAULT_REPO_URL = "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json"
+LOCAL_DIR = Path(__file__).resolve().parents[2] / "local_data" / "extension_recorder"
+
+
+def local_setting(variable: str, file_name: str, local_dir: Path = LOCAL_DIR) -> str | None:
+    """A setting from the environment, else the first line of a local_data file, else None."""
+    value = os.environ.get(variable, "").strip()
+    if value:
+        return value
+    try:
+        lines = (local_dir / file_name).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    return next((line.strip() for line in lines if line.strip() and not line.startswith("#")), None)
+
+
+DEFAULT_REPO_URL = local_setting("CS_RECORDER_SEED_URL", "seed_repository.txt")
+DEFAULT_AGGREGATOR = local_setting("CS_RECORDER_AGGREGATOR", "aggregator.txt")
 
 
 def plugin_lists(manifest_url: str, fetch=fetch_url, **fetch_options) -> list[dict]:
@@ -30,20 +52,30 @@ def plugin_lists(manifest_url: str, fetch=fetch_url, **fetch_options) -> list[di
     return listings
 
 
-def download_aggregator(repo_url: str, fetch=fetch_url, download=download_file) -> Path:
-    """The seed repository's aggregator plugin (the one named like "example_repo_718", else the first), downloaded."""
+def pick_aggregator(listings: list[dict], name: str | None) -> dict | None:
+    """The listing called `name`; without a name, the only one that declares no content type (an
+    aggregator brings repositories, not videos); else None."""
+    if name:
+        return next((p for p in listings if p.get("internalName") == name), None)
+    untyped = [p for p in listings if not p.get("tvTypes")]
+    return untyped[0] if len(untyped) == 1 else None
+
+
+def download_aggregator(repo_url: str, fetch=fetch_url, download=download_file,
+                        name: str | None = None) -> Path:
+    """The seed repository's aggregator plugin (`pick_aggregator`), downloaded."""
     listings = plugin_lists(repo_url, fetch)
     if not listings:
         raise RuntimeError("No plugins found in seed repository!")
-    example_repo_718 = next((p for p in listings
-                 if "example_repo_718" in (p.get("internalName", "") + p.get("name", "")).lower()), None)
-    if example_repo_718 is None:
+    aggregator = pick_aggregator(listings, name)
+    if aggregator is None:
         # Loading an ordinary plugin as the aggregator finds nothing and reports "0 repositories".
-        raise RuntimeError(f"{repo_url} has no aggregator plugin (none is named like \"example_repo_718\"); "
-                           "pass --only-repo to read just this repository")
-    log_info(f"Selected Aggregator Plugin: {example_repo_718.get('name')} ({example_repo_718.get('url')})")
-    destination = CACHE_DIR / f"{example_repo_718.get('internalName', 'example_repo_718')}.cs3"
-    download(example_repo_718.get("url"), destination)
+        wanted = f"no plugin is called {name!r}" if name else "no single plugin declares no content type"
+        raise RuntimeError(f"{repo_url} has no aggregator plugin ({wanted}); pass --aggregator <internal name>, "
+                           "or --only-repo to read just this repository")
+    log_info(f"Selected Aggregator Plugin: {aggregator.get('name')} ({aggregator.get('url')})")
+    destination = CACHE_DIR / f"{aggregator.get('internalName', 'aggregator')}.cs3"
+    download(aggregator.get("url"), destination)
     return destination
 
 

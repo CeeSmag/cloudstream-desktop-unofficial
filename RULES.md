@@ -132,6 +132,7 @@ cargo test --workspace                                         # T1/T2/race/prop
 cargo deny check                                               # licenses/advisories
 cargo audit                                                    # known vulnerabilities
 python3 scripts/check_file_lengths.py                          # 600-line file limit (§4); clippy counts functions only
+python3 scripts/check_private_names.py --history               # no real plugin or repository name in git (§14)
 ```
 
 `just gates` runs all of them (`fmt clippy clippy-strict dead-code shellcheck arch unsafe-audit test deny audit lengths` on Unix; `fmt clippy dead-code arch unsafe-audit test deny audit lengths` on Windows). Deep/nightly QA (`just qa-full` / `.github/workflows/quality-nightly.yml`) runs coverage (`scripts/coverage.sh`), mutation testing (`scripts/run_mutants.sh`), `cargo-geiger`, quality metrics (`scripts/quality_metrics.py`), fuzz corpus sanity (`scripts/run_fuzz_sanity.sh`), and Criterion benchmark sanity (`just bench-quick`). The `lengths` recipe also runs
@@ -230,6 +231,7 @@ Any file that shares state between threads (`Mutex`, `RwLock`, `Condvar`, atomic
 - One logical change per commit. Don't mix refactor + feature + formatting.
 - Message format (Conventional Commits): `type(scope): imperative summary` — types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`. Body explains *why* and lists tests added.
 - Never `--no-verify`, never force-push shared branches, never commit secrets, build output (`target/`), or large binaries.
+- Never commit or push a real plugin or repository name, in a file, a file name, a branch name or a commit message (§14).
 - Do not commit unless the §8 gates pass; report honestly if something was skipped or failing.
 
 ## 12. AI Working Procedure
@@ -246,5 +248,32 @@ Any file that shares state between threads (`Mutex`, `RwLock`, `Condvar`, atomic
 
 Releases are built by GitHub when a `v*` tag is pushed, or by the two scripts in `scripts/`. Steps, file names and the
 `vulkan-1.dll` requirement are in `docs/RELEASING.md`. Never publish without running the gates in §8 first.
+
+## 14. No plugin or repository names (owner's rule, 2026-11-29)
+
+Real CloudStream plugin names and plugin-repository names (owners, repository names, hosts, `repo.json`
+addresses) are **never** tracked in git or pushed to GitHub: not in code, comments, tests, fixtures, docs,
+file or folder names, branch names, or commit messages. This applies to every AI session and every person.
+
+- **Write made-up names instead**: `example-owner/example-videos`, `ExampleTube`, `SampleCine`, `HomeMedia`,
+  `AddonHubA`, `ArabicSiteA`… Describe a plugin by what it is ("a media-server plugin", "an aggregator
+  plugin", "a plugin that reads its bundled assets"), not by its name. Reports, smoke results and catalogs
+  stay in gitignored folders (`tools/**/replies/`, `cache/`, `logs/`).
+- **When code must recognise a real plugin** (the content rule's reviewed list, settings hints), store
+  `content_policy::fingerprint` / `reviewed_key` values, never the names. `plugin-content-policy --key
+  <repository url> <internal name>` prints a reviewed entry's fingerprint.
+- **Real data lives in `local_data/`** (gitignored; layout in `docs/LOCAL_DATA.md`): the real listings of the
+  census test, the reviewed plugins' names, the recorder's seed repository and regional list, and
+  `local_data/private_names.txt`, the list of real names the check below looks for. Tests that need real
+  data read it from there or from `CS_TEST_*` environment variables, and skip (or are `#[ignore]`d) without it.
+- **Check before every commit**: `python3 scripts/check_private_names.py` (tracked files) and
+  `--history` (also every commit message, branch and tag). It needs `local_data/private_names.txt`; when you
+  find a real name that is not in that list, add it there (never to a tracked file).
+- **Exceptions, because they are not plugin repositories**: the upstream CloudStream app
+  (`recloudstream/cloudstream`, linked from `README.md`), and the pinned desktop client the sidecar is built
+  from (`scripts/setup_sidecar.ps1`, `scripts/prepare_sidecar_repo.sh`) with its author in `LICENSE`, which
+  the GPL requires. Extractor hosts built into the CloudStream library (`voe.sx`…) and public sites a test
+  compares with (`archive.org`) are not plugin names either.
+- If a request would put a real name in git, say so and use a made-up name or `local_data/` instead.
 
 When uncertain about requirements (especially extension fidelity trade-offs), **ask** rather than guess.

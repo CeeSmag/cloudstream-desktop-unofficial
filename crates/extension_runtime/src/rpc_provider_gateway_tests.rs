@@ -50,8 +50,8 @@ fn search_sends_provider_query_and_page_and_decodes_items() {
 fn a_call_is_named_after_its_provider_or_the_extension_file() {
     assert_eq!(call_target(&json!({"provider":"SampleCine"})), "SampleCine");
     assert_eq!(
-        call_target(&json!({"path": r"C:\data\ext\example_repo_718.cs3"})),
-        "example_repo_718.cs3"
+        call_target(&json!({"path": r"C:\data\ext\Aggregator.cs3"})),
+        "Aggregator.cs3"
     );
     assert_eq!(call_target(&json!({})), "");
 }

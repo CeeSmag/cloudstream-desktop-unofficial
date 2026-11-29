@@ -1,12 +1,31 @@
 use super::*;
 use crate::review_list::ReviewedPlugin;
 
+// Made-up repositories and plugins: real names stay out of the repository (RULES.md).
 const GAMES: &str =
     "https://raw.githubusercontent.com/example-owner/example-games/builds/repo.json";
-const example_repo_672: &str =
-    "https://raw.githubusercontent.com/example_repo_672/example_repo_107/refs/heads/builds/repo.json";
-const example_repo_718: &str = "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json";
+const VIDEOS: &str =
+    "https://raw.githubusercontent.com/example-owner/example-videos/refs/heads/builds/repo.json";
+const AGGREGATOR: &str =
+    "https://raw.githubusercontent.com/example-owner/example-aggregator/builds/repo.json";
 const ANY: &str = "https://example.org/repo.json";
+
+/// ExampleTube of VIDEOS (a video site that declares `Others`) and ExampleRepos of AGGREGATOR
+/// (no content), as the standard list holds real plugins like them.
+static SAMPLE: &[ReviewedPlugin] = &[
+    ReviewedPlugin {
+        key: 0xd52d_265b_5c2d_9bf0,
+        reason: "Videos from a made-up site",
+        non_content: false,
+    },
+    ReviewedPlugin {
+        key: AGGREGATOR_KEY,
+        reason: crate::NON_CONTENT_REASON,
+        non_content: true,
+    },
+];
+const AGGREGATOR_KEY: u64 = 0x633d_64f3_51ed_d620;
+const GAME_KEY: u64 = 0x24da_a282_f93c_922f;
 
 fn labels(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
@@ -14,7 +33,7 @@ fn labels(items: &[&str]) -> Vec<String> {
 
 fn judge(repository_url: &str, internal_name: &str, types: &[&str]) -> Verdict {
     let declared_types = labels(types);
-    ContentPolicy::standard().judge(&PluginFacts {
+    ContentPolicy::with_reviewed(SAMPLE).judge(&PluginFacts {
         repository_url,
         internal_name,
         declared_types: &declared_types,
@@ -48,17 +67,17 @@ fn any_video_type_makes_a_video_plugin() {
 
 #[test]
 fn normalised_spellings_count_as_video() {
-    assert!(judge(ANY, "example_plugin_226", &["Series"]).is_video());
-    assert!(judge(ANY, "example_plugin_523", &["Movies"]).is_video());
-    assert!(judge(ANY, "example_plugin_302", &["Movies", "TV Series", "Anime"]).is_video());
+    assert!(judge(ANY, "ExampleSerien", &["Series"]).is_video());
+    assert!(judge(ANY, "ExampleTamil", &["Movies"]).is_video());
+    assert!(judge(ANY, "ExampleBinge", &["Movies", "TV Series", "Anime"]).is_video());
     assert!(judge(ANY, "Packed", &["Movie,Anime,Cartoon"]).is_video());
 }
 
 #[test]
 fn games_audio_and_tools_are_not_video() {
-    let examplegame = judge(GAMES, "ExampleGame", &["Others"]);
+    let game = judge(GAMES, "ExampleGame", &["Others"]);
     assert_eq!(
-        examplegame,
+        game,
         Verdict::NotVideo(Refusal {
             types: vec![MediaType::Others],
             unrecognised: vec![]
@@ -78,14 +97,14 @@ fn games_audio_and_tools_are_not_video() {
 #[test]
 fn no_or_unreadable_types_are_not_video() {
     assert_eq!(
-        judge(ANY, "SyncProvider", &[]),
+        judge(ANY, "ExampleSync", &[]),
         Verdict::NotVideo(Refusal {
             types: vec![],
             unrecognised: vec![]
         })
     );
     assert_eq!(
-        judge(ANY, "example_plugin_102", &["All"]),
+        judge(ANY, "ExampleOrganizer", &["All"]),
         Verdict::NotVideo(Refusal {
             types: vec![],
             unrecognised: vec!["All".to_owned()]
@@ -96,37 +115,37 @@ fn no_or_unreadable_types_are_not_video() {
 #[test]
 fn reviewed_plugins_are_allowed_whatever_they_declare() {
     assert!(matches!(
-        judge(example_repo_672, "VideoShare", &["Others"]),
+        judge(VIDEOS, "ExampleTube", &["Others"]),
         Verdict::Video(Allowed::Reviewed(_))
     ));
     assert!(matches!(
-        judge(example_repo_718, "AggregatorProvider", &[]),
+        judge(AGGREGATOR, "ExampleRepos", &[]),
         Verdict::Video(Allowed::Reviewed(_))
     ));
     // The same name in another repository is judged by its types.
-    assert!(!judge(GAMES, "VideoShare", &["Others"]).is_video());
+    assert!(!judge(GAMES, "ExampleTube", &["Others"]).is_video());
 }
 
 #[test]
 fn the_reviewed_list_is_injected() {
-    static ONLY_EXAMPLEGAME: &[ReviewedPlugin] = &[ReviewedPlugin {
-        repository: "github.com/example-owner/example-games",
-        internal_name: "ExampleGame",
+    static ONLY_GAME: &[ReviewedPlugin] = &[ReviewedPlugin {
+        key: GAME_KEY,
         reason: "test entry",
+        non_content: false,
     }];
-    let policy = ContentPolicy::with_reviewed(ONLY_EXAMPLEGAME);
-    let examplegame = policy.judge(&PluginFacts {
+    let policy = ContentPolicy::with_reviewed(ONLY_GAME);
+    let game = policy.judge(&PluginFacts {
         repository_url: GAMES,
         internal_name: "ExampleGame",
         declared_types: &[],
     });
-    assert_eq!(examplegame, Verdict::Video(Allowed::Reviewed("test entry")));
-    let videoshare = policy.judge(&PluginFacts {
-        repository_url: example_repo_672,
-        internal_name: "VideoShare",
+    assert_eq!(game, Verdict::Video(Allowed::Reviewed("test entry")));
+    let tube = policy.judge(&PluginFacts {
+        repository_url: VIDEOS,
+        internal_name: "ExampleTube",
         declared_types: &labels(&["Others"]),
     });
-    assert!(!videoshare.is_video(), "the standard list is not consulted");
+    assert!(!tube.is_video(), "the other list is not consulted");
 }
 
 #[test]
@@ -151,8 +170,8 @@ fn refusals_explain_themselves() {
 
 #[test]
 fn providers_follow_their_plugin_and_their_own_types() {
-    let policy = ContentPolicy::standard();
-    let by_types = judge(ANY, "VideoShare", &["Movie", "Music"]);
+    let policy = ContentPolicy::with_reviewed(SAMPLE);
+    let by_types = judge(ANY, "ExampleMixed", &["Movie", "Music"]);
     assert!(policy.shows_provider(&by_types, &labels(&["Movie"])));
     assert!(
         policy.shows_provider(&by_types, &[]),
@@ -163,7 +182,7 @@ fn providers_follow_their_plugin_and_their_own_types() {
         "a music provider is hidden"
     );
 
-    let reviewed = judge(example_repo_672, "VideoShare", &["Others"]);
+    let reviewed = judge(VIDEOS, "ExampleTube", &["Others"]);
     assert!(
         policy.shows_provider(&reviewed, &labels(&["Others"])),
         "reviewed plugin's providers stay"

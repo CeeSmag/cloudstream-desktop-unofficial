@@ -261,14 +261,17 @@ fn retrigger_during_final_quiet_poll_does_not_lose_late_repositories() {
         .pending
         .lock()
         .unwrap()
-        .push_back(repo("late-example_repo_718-repo"));
+        .push_back(repo("late-aggregator-repo"));
     discovery.trigger_with(|| Ok(PollOutcome::Empty), |_| {});
     harness.release_last_poll.wait();
 
     wait_until("late repository collected and worker finished", || {
         !discovery.is_running()
     });
-    assert_eq!(*harness.collected.lock().unwrap(), vec!["late-example_repo_718-repo"]);
+    assert_eq!(
+        *harness.collected.lock().unwrap(),
+        vec!["late-aggregator-repo"]
+    );
 }
 
 struct StressState {

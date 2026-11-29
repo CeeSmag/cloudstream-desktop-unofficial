@@ -190,7 +190,7 @@ impl ExtensionService {
             .unwrap_or_default()
     }
 
-    /// Repositories that extensions asked the app to add since the last call (the "example_repo_718" plugin
+    /// Repositories that extensions asked the app to add since the last call (an aggregator plugin
     /// does this on every start).
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn take_added_repositories(&self) -> Result<Vec<DiscoveredRepository>, ServiceError> {

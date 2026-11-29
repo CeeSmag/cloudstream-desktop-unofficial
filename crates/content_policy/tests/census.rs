@@ -1,9 +1,18 @@
-//! The rule against every listing of 39 real repositories (771 plugins, captured Nov 2026 into
-//! `fixtures/listing_census.json`). Totals are pinned so a change of rule shows its effect in review:
-//! if one moves, check the plugins that moved and update the numbers on purpose.
-#![allow(clippy::expect_used, clippy::indexing_slicing)] // test code: failing fast is the point
+//! The rule against every listing of real repositories, with pinned verdicts, so a change of rule
+//! shows its effect in review: if a total moves, check the plugins that moved and update the
+//! numbers on purpose.
+//!
+//! The listings name real plugins and repositories, so they are not in the repository (RULES.md,
+//! "No plugin or repository names"): they live in the gitignored
+//! `local_data/content_policy/census.json` (`{"expected": {"total", "video", "reviewed",
+//! "refused": [names], "kept": [names]}, "listings": [{"repositoryUrl", "internalName",
+//! "tvTypes"}]}`, see `docs/LOCAL_DATA.md`). Without that file (CI, a fresh clone) every test here
+//! passes without checking anything and says so.
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::print_stderr)] // test code: failing fast is the point; a skip says so
 
-use content_policy::{Allowed, ContentPolicy, PluginFacts, Verdict};
+use std::path::PathBuf;
+
+use content_policy::{reviewed_key, Allowed, ContentPolicy, PluginFacts, Verdict};
 use serde_json::Value;
 
 struct Row {
@@ -12,34 +21,60 @@ struct Row {
     tv_types: Vec<String>,
 }
 
-fn census() -> Vec<Row> {
-    let parsed: Value =
-        serde_json::from_str(include_str!("fixtures/listing_census.json")).expect("census is JSON");
-    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
-    parsed
+struct Census {
+    expected: Value,
+    rows: Vec<Row>,
+}
+
+fn census_file() -> PathBuf {
+    std::env::var_os("CS_LOCAL_DATA")
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local_data"),
+            PathBuf::from,
+        )
+        .join("content_policy/census.json")
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
         .as_array()
-        .expect("census is an array")
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The local census, or `None` (with a note) when this PC has none.
+fn census() -> Option<Census> {
+    let path = census_file();
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("census skipped: {} is not on this PC", path.display());
+        return None;
+    };
+    let parsed: Value = serde_json::from_str(&text).expect("census is JSON");
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
+    let rows = parsed["listings"]
+        .as_array()
+        .expect("census has listings")
         .iter()
         .map(|row| Row {
             repository_url: text(row, "repositoryUrl"),
             internal_name: text(row, "internalName"),
-            tv_types: row["tvTypes"]
-                .as_array()
-                .map(|types| {
-                    types
-                        .iter()
-                        .filter_map(|t| t.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            tv_types: strings(&row["tvTypes"]),
         })
-        .collect()
+        .collect();
+    Some(Census {
+        expected: parsed["expected"].clone(),
+        rows,
+    })
 }
 
-fn verdicts() -> Vec<(Row, Verdict)> {
+fn verdicts(rows: Vec<Row>) -> Vec<(Row, Verdict)> {
     let policy = ContentPolicy::standard();
-    census()
-        .into_iter()
+    rows.into_iter()
         .map(|row| {
             let verdict = policy.judge(&PluginFacts {
                 repository_url: &row.repository_url,
@@ -62,101 +97,57 @@ fn names(all: &[(Row, Verdict)], keep: impl Fn(&Verdict) -> bool) -> Vec<String>
     names
 }
 
+fn count(value: &Value) -> usize {
+    value
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .expect("a count")
+}
+
 #[test]
 fn totals_are_pinned() {
-    let all = verdicts();
-    assert_eq!(all.len(), 771);
-    assert_eq!(all.iter().filter(|(_, v)| v.is_video()).count(), 736);
+    let Some(census) = census() else { return };
+    let all = verdicts(census.rows);
+    assert_eq!(all.len(), count(&census.expected["total"]));
+    assert_eq!(
+        all.iter().filter(|(_, v)| v.is_video()).count(),
+        count(&census.expected["video"])
+    );
     assert_eq!(
         all.iter()
             .filter(|(_, v)| matches!(v, Verdict::Video(Allowed::Reviewed(_))))
             .count(),
-        16,
+        count(&census.expected["reviewed"]),
         "every reviewed entry matches its plugin in the census"
     );
 }
 
 #[test]
-fn exactly_games_audio_and_tools_are_refused() {
-    let refused = names(&verdicts(), |v| !v.is_video());
-    let expected = [
-        // Games (example-owner/example-games)
-        "example_plugin_212",
-        "example_plugin_115",
-        "example_plugin_244",
-        "Contra",
-        "example_plugin_214",
-        "ExampleGame",
-        "example_plugin_311",
-        "example_plugin_488",
-        "example_plugin_321",
-        "example_plugin_187",
-        "example_plugin_222",
-        "example_plugin_097",
-        "example_plugin_405",
-        "example_plugin_509",
-        "example_plugin_605",
-        "example_plugin_165",
-        "example_plugin_333",
-        "example_plugin_339",
-        "example_plugin_196",
-        "example_plugin_343",
-        "example_plugin_701",
-        // Audio
-        "example_plugin_123",
-        "example_plugin_093",
-        "example_plugin_074",
-        "example_plugin_420",
-        // Tools and app features
-        "example_plugin_141",
-        "example_plugin_102",
-        "example_plugin_336",
-        "example_plugin_340",
-        "SyncProvider",
-        "example_plugin_341",
-        "example_plugin_667",
-        "example_plugin_353",
-        "Wrapped",
-    ];
-    let mut expected = expected.map(str::to_owned).to_vec();
+fn exactly_the_pinned_plugins_are_refused() {
+    let Some(census) = census() else { return };
+    let refused = names(&verdicts(census.rows), |v| !v.is_video());
+    let mut expected = strings(&census.expected["refused"]);
     expected.sort();
     assert_eq!(refused, expected);
 }
 
 #[test]
-fn video_plugins_with_odd_labels_and_reviewed_sites_are_kept() {
-    let all = verdicts();
-    let video = names(&all, Verdict::is_video);
-    for name in [
-        "example_plugin_226",
-        "example_plugin_523",
-        "example_plugin_302",
-        "AnimeSiteC",
-        "example_plugin_633",
-        "example_plugin_603", // odd labels
-        "VideoShare",
-        "CreatorVideos",
-        "example_plugin_025",
-        "ArchiveVideoProvider",
-        "example_plugin_070",
-        "example_plugin_250",
-        "example_plugin_253",
-        "example_plugin_706",
-        "example_plugin_054",
-        "AggregatorProvider", // reviewed
-    ] {
-        assert!(video.contains(&name.to_owned()), "{name} must be kept");
+fn the_pinned_video_plugins_are_kept() {
+    let Some(census) = census() else { return };
+    let video = names(&verdicts(census.rows), Verdict::is_video);
+    for name in strings(&census.expected["kept"]) {
+        assert!(video.contains(&name), "{name} must be kept");
     }
 }
 
 #[test]
 fn every_reviewed_entry_is_found_in_the_census() {
-    let all = verdicts();
+    let Some(census) = census() else { return };
     for entry in content_policy::REVIEWED {
-        let found = all.iter().any(|(row, verdict)| {
-            row.internal_name == entry.internal_name
-                && matches!(verdict, Verdict::Video(Allowed::Reviewed(why)) if *why == entry.reason)
-        });
+        let found = census
+            .rows
+            .iter()
+            .any(|row| reviewed_key(&row.repository_url, &row.internal_name) == entry.key);
         assert!(found, "{entry:?} matches no census listing");
     }
 }

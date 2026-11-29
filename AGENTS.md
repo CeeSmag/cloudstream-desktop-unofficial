@@ -1,5 +1,7 @@
 # AGENTS.md — Developer & AI Agent Codebase Guide
 
+> **Owner's rule (RULES.md §14): never track or push a real plugin or plugin-repository name.** Use made-up names (`ExampleTube`, `SampleCine`, `example-owner/example-videos`), fingerprints, or the gitignored `local_data/`, and run `python scripts/check_private_names.py --history` before committing.
+
 This document is the architectural index for **`cloudstream-desktop-unofficial`** (native Slint UI CloudStream Rust rewrite). Product builds ship `cloudstream` from `app_shell` + `ui_slint` — **no WebView / Tauri chrome**. `crates/ui_app` (egui) remains in-tree as a reference shell only. When this file and the code differ, the code wins.
 
 ---
@@ -378,9 +380,9 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
 
 #### `crates/content_policy`
 - **Location**: `crates/content_policy/` (pure, no I/O; optional `cli` feature adds `serde`/`serde_json`)
-- **Responsibility**: The app supports **video plugins only** (movies, series, anime, cartoons, OVA, documentaries, Asian drama, live, torrent, NSFW, video); games, music, audio, audiobooks, podcasts and tools are not supported. `ContentPolicy::judge(&PluginFacts)` → `Verdict::{Video(Allowed), NotVideo(Refusal)}` from a listing's `tvTypes`: read leniently (`parse_labels`: case, spellings seen in repositories such as `Movies`/`Series`/`TV Series`/`TvChannel`, comma lists), judged strictly (only a video `MediaType` allows). `Others` is shared by video sites and games, so `REVIEWED` (`review_list.rs`) names the plugins a person checked (VideoShare, Dailymotion, CreatorVideos…, and AggregatorProvider, the one non-content plugin kept because it feeds the repositories), matched by `RepositoryId` (one identity for every spelling of a GitHub/GitLab/jsDelivr address) + internal name; each entry needs a reason. `shows_provider` filters a supported plugin's providers by their own types.
+- **Responsibility**: The app supports **video plugins only** (movies, series, anime, cartoons, OVA, documentaries, Asian drama, live, torrent, NSFW, video); games, music, audio, audiobooks, podcasts and tools are not supported. `ContentPolicy::judge(&PluginFacts)` → `Verdict::{Video(Allowed), NotVideo(Refusal)}` from a listing's `tvTypes`: read leniently (`parse_labels`: case, spellings seen in repositories such as `Movies`/`Series`/`TV Series`/`TvChannel`, comma lists), judged strictly (only a video `MediaType` allows). `Others` is shared by video sites and games, so `REVIEWED` (`review_list.rs`) holds the plugins a person checked (video-sharing sites, archives, replays… and the one non-content aggregator plugin kept because it feeds the repositories), each as a `reviewed_key` fingerprint (`fingerprint`: 64-bit FNV-1a) of its `RepositoryId` (one identity for every spelling of a GitHub/GitLab/jsDelivr address) + internal name, never the names (RULES.md); each entry needs a reason. `plugin-content-policy --key <repository url> <internal name>` prints a new entry's fingerprint; the names are in the gitignored `local_data/content_policy/reviewed.json`. `shows_provider` filters a supported plugin's providers by their own types.
 - **Tool**: `cargo run -p content_policy --features cli --bin plugin-content-policy < listings.json` prints a verdict per listing (used by `tools/extension_recorder`, so the tool and the app share one rule).
-- **Tests**: unit tests per module; `tests/census.rs` pins the verdicts for 771 real listings (`tests/fixtures/listing_census.json`, Nov 2026: 736 supported, 35 refused, 16 by review). A rule change that moves a plugin fails it on purpose.
+- **Tests**: unit tests per module (made-up plugins); `tests/census.rs` pins the verdicts for every real listing of the gitignored `local_data/content_policy/census.json` (Nov 2026: 771 listings, 736 supported, 35 refused, 16 by review; skipped without the file, so CI does not run it). A rule change that moves a plugin fails it on purpose.
 
 #### `crates/playback_session`
 - **Location**: `crates/playback_session/`
@@ -663,6 +665,7 @@ All code must pass these quality gates before commit:
 | **Indexing** | Clippy `indexing_slicing` | Denied. Must use `.get()` or pattern matching. |
 | **Unsafe Code** | `#![forbid(unsafe_code)]` | Forbidden everywhere except localized `#[allow(unsafe_code)]` in `cloudflare_window/src/windows_presentation.rs`, `player_mpv` (libmpv FFI/GL), `extension_runtime` (OS sandbox spawn), and `ui_slint` (generated bindings / GL texture borrow). |
 | **Token Safety** | `core_model::redact_url` | Never log sensitive tokens or complete signed stream links. |
+| **No real names** | `python scripts/check_private_names.py --history` | No real plugin or plugin-repository name in any tracked file, file name, branch or commit message: made-up names, fingerprints, or gitignored `local_data/` (RULES.md §14, `docs/LOCAL_DATA.md`). |
 | **License Check** | `cargo deny check` | Validates GPL-3.0 compatibility and dependency advisories. |
 | **Vulnerabilities** | `cargo audit` | Known security advisories for the locked dependencies. |
 
@@ -713,4 +716,5 @@ scripts/build_release.sh
 - `CS_OUT_DIR`: Output directory override for `scripts/build_release.sh` and `scripts/ci_test_appimage_commit.sh`.
 - `CS_TEST_SAMPLECINE_CS3`, `CS_CACHE_VIDEO`, `CS_BENCH_VIDEO`, `CS_TEST_VIDEO_URL`, `CS_TEST_SUBTITLE_URL`, `CS_TEST_TS_SEGMENT`: Inputs for live/ignored T4 integration tests and `scripts/record_sidecar_replies.py`.
 - Packages (`scripts/build_release.ps1`) carry `libmpv-2.dll`, `sidecar\` and `jre\` next to the program; the app finds them there (`sidecar_discovery::bundled_install`). A `portable.txt` next to the program makes it keep its data in `data\` beside it (`app_paths::portable_data_dir`).
+- `CS_LOCAL_DATA`: the gitignored folder of real plugin data (default `local_data/` in the checkout; `docs/LOCAL_DATA.md`). `CS_RECORDER_SEED_URL` / `CS_RECORDER_AGGREGATOR`: the extension recorder's seed repository and aggregator plugin (else `local_data/extension_recorder/*.txt`). `CS_TEST_OFFICIAL_REPO_URL`, `CS_TEST_OFFICIAL_PLUGIN`, `CS_TEST_OFFICIAL_PROVIDER`, `CS_TEST_REPOS_DB_URL`, `CS_TEST_*_PROVIDER`, `CS_TEST_HOMEMEDIA_PREFS` / `_NAME`: the real names the ignored live tests need (never written in the tests: RULES.md §14).
 - `RUST_LOG`: Tracing filter directive (e.g. `RUST_LOG=cloudstream=debug,ui_slint=debug,playback_session=debug`).

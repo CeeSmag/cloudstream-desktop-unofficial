@@ -14,10 +14,11 @@
     failure into ours / the site's / expected: replies\smoke.md. Exit code 1 when one is ours.
 
 .PARAMETER RepoUrl
-    The URL of the repository to record. Defaults to AggregatorRepo.
+    The URL of the repository to record. Defaults to CS_RECORDER_SEED_URL or
+    local_data\extension_recorder\seed_repository.txt (real repositories stay out of git: RULES.md).
 
 .PARAMETER OnlyRepo
-    Read only RepoUrl's own plugin lists (a repository without an aggregator, such as arabic-repo).
+    Read only RepoUrl's own plugin lists (a repository without an aggregator plugin).
 
 .PARAMETER Plugins
     Comma-separated internal names: work on these plugins only.
@@ -64,7 +65,7 @@
     challenge, for you to solve; decline answers no at once (unattended runs).
 
 .EXAMPLE
-    .\record_extensions.cmd -Mode smoke -OnlyRepo -RepoUrl https://raw.githubusercontent.com/example-owner-b/arabic-repo/refs/heads/main/repo
+    .\record_extensions.cmd -Mode smoke -OnlyRepo -RepoUrl https://raw.githubusercontent.com/<owner>/<repo>/refs/heads/main/repo.json
     # Use every arabic-repo plugin like a viewer
 
 .EXAMPLE
@@ -75,7 +76,7 @@
 param(
     [ValidateSet("scan", "load", "smoke")]
     [string]$Mode = "scan",
-    [string]$RepoUrl = "https://raw.githubusercontent.com/example-aggregator/AggregatorRepo/builds/repo.json",
+    [string]$RepoUrl = "",
     [switch]$OnlyRepo,
     [string]$Plugins = "",
     [int]$MaxPlugins = 0,
@@ -114,11 +115,13 @@ if (-not (Test-Path $RecorderPy)) {
 $Arguments = @(
     $RecorderPy,
     "--mode", $Mode,
-    "--repo-url", $RepoUrl,
     "--timeout", $TimeoutSec,
     "--workers", $Workers
 )
 
+if ($RepoUrl) {
+    $Arguments += @("--repo-url", $RepoUrl)
+}
 if ($OnlyRepo) {
     $Arguments += "--only-repo"
 }

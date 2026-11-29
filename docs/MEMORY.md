@@ -59,7 +59,7 @@ just memory --pid <pid> --label S1
 | **H3** | Helper prints `fetched` status on browser fetches so active helpers are not closed as idle. | Verified by T2 test | — |
 | **H4** | `context_slimming.rs`: after 10 s quiet, Linux replaces browser with tiny same-origin page (destroying heavy process); Windows navigates to `/robots.txt`. | 6 pages: 1.96 GiB -> 318 MiB settled (real session: 1023 -> 196 MiB) | Remove `slim_if_quiet` in `helper_app.rs` |
 
-**Dropped / Skipped:** `1e` (zero-JVM startup cache: breaks example_repo_718/extractor load side effects), `H2` (WebKit memory pressure limits: no effect on live page heaps), `1c` (AppCDS: 1b already cut 70%), `2a` (already HW-decoding), `3b` cancel-on-release / `3d` RGB8 thumbnails (store already bounds RAM), `3e` string interning (<0.5 MB), `3g` `mimalloc` (allocator ruled out).
+**Dropped / Skipped:** `1e` (zero-JVM startup cache: breaks aggregator/extractor load side effects), `H2` (WebKit memory pressure limits: no effect on live page heaps), `1c` (AppCDS: 1b already cut 70%), `2a` (already HW-decoding), `3b` cancel-on-release / `3d` RGB8 thumbnails (store already bounds RAM), `3e` string interning (<0.5 MB), `3g` `mimalloc` (allocator ruled out).
 
 ## Remaining Gaps
 - S2, S4–S6 whole-tree measurements not yet run; Windows memory figures, Windows GPU zero-copy (`2e`), and Windows `robots.txt` slimming (`H4`) not yet benchmarked.
