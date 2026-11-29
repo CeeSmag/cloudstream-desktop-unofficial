@@ -19,6 +19,8 @@ export component SettingsPreferencesPage inherits VerticalLayout {
     in property <string> subtitle-add-value: "";
     in property <[string]> subtitle-chosen: [];
     in property <bool> subtitle-full: false;
+    /// What the chosen languages download, or that downloads are off.
+    in property <string> subtitle-language-note: "";
 
     callback set-preferred-resolution(string);
     callback set-autoplay(bool);
@@ -128,7 +130,7 @@ export component SettingsPreferencesPage inherits VerticalLayout {
             SettingDivider { }
             SettingRow {
                 label: "Preferred subtitles";
-                description: "Ordered priority for auto-selection and player subtitle filters";
+                description: root.subtitle-language-note != "" ? "Only these languages are downloaded. " + root.subtitle-language-note : "Only these languages are downloaded, in this order";
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: end;

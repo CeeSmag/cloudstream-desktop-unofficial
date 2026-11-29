@@ -14,6 +14,7 @@ use playback_session::{subtitle_rank, QueueBudget};
 use player_api::Language;
 use subtitle_store::{
     PrefetchCallbacks, PrefetchConfig, ReadySubtitle, SubtitleLoader, SubtitlePrefetch,
+    SKIP_DOWNLOAD_RANK,
 };
 
 use crate::background_work::UiSender;
@@ -64,7 +65,7 @@ impl SubtitleDeliveryHandle {
         let rank_languages = request.preferred.clone();
         let config = PrefetchConfig {
             workers: DOWNLOADS_AT_ONCE,
-            rank_of: Arc::new(move |label| subtitle_rank(&rank_languages, label)),
+            rank_of: Arc::new(move |label| download_rank(&rank_languages, label)),
         };
         let callbacks = build_callbacks(
             &request,
@@ -143,6 +144,17 @@ impl SubtitleDeliveryHandle {
             failed: summary.failed,
             busy: summary.queued > 0 || summary.in_flight > 0,
         }
+    }
+}
+
+/// The prefetch order of `label`; other languages are never queued (a second guard behind the
+/// budget, which already drops them).
+fn download_rank(preferred: &[Language], label: &str) -> usize {
+    let rank = subtitle_rank(preferred, label);
+    if rank < preferred.len() {
+        rank
+    } else {
+        SKIP_DOWNLOAD_RANK
     }
 }
 

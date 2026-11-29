@@ -35,8 +35,12 @@ pub(crate) struct Session {
     pub(crate) delivered_subtitle_urls: std::collections::HashSet<String>,
     /// Union of provider-advertised subtitles for the open title (preserved across refresh).
     pub(crate) provider_subtitles: Vec<core_model::SubtitleTrack>,
-    /// Background downloader/normalizer for the open video's external subtitles.
+    /// Background downloader/normalizer for the open video's external subtitles; `None` while no
+    /// video is open or when the viewer chose no subtitle language (downloads are off then).
     pub(crate) subtitle_delivery: Option<SubtitleDeliveryHandle>,
+    /// The ticket of the video being opened or played (its open or latest refresh), until it is
+    /// closed; a restarted subtitle delivery reuses it so its files reach the same video.
+    pub(crate) open_ticket: Option<crate::request_tickets::Ticket>,
     /// True while initial open or Refresh Sources is still searching/checking streams.
     pub(crate) sources_loading: bool,
     /// True while the provider's link/subtitle search has not finished yet.
@@ -143,6 +147,7 @@ impl Session {
         self.sources_refreshing = false;
         self.load_focus = LoadFocus::Auto;
         self.tickets.cancel(RequestKind::Open);
+        self.open_ticket = None;
         self.tickets.cancel(RequestKind::Skips);
         self.seeks.cancel();
         self.clicks = ClickSorter::default();
@@ -179,14 +184,16 @@ impl Session {
         self.sources_refreshing = true;
         self.load_focus = LoadFocus::Auto;
         let ticket = self.tickets.issue(RequestKind::Open);
+        self.open_ticket = Some(ticket);
         (self.control.clone(), ticket)
     }
 
-    /// True when the active subtitle downloader reports preferred languages are satisfied.
+    /// True when the active subtitle downloader reports preferred languages are satisfied, or
+    /// when nothing is downloaded (stream checks must never wait for subtitles that cannot come).
     pub(crate) fn is_preferred_subtitles_satisfied(&self) -> bool {
         self.subtitle_delivery
             .as_ref()
-            .is_some_and(SubtitleDeliveryHandle::is_preferred_satisfied)
+            .is_none_or(SubtitleDeliveryHandle::is_preferred_satisfied)
     }
 
     /// Applies `focus` to stream checking and subtitle downloading for the current open.
@@ -340,8 +347,10 @@ mod tests {
     fn focus_transitions_drive_auto_and_manual_modes() {
         use playback_session::CheckPriority;
 
+        let dir = std::env::temp_dir().join(format!("cs_session_modes_{}", std::process::id()));
         let mut session = Session::default();
         session.reset_for_new_open();
+        attach_instant_delivery(&mut session, &dir);
         assert_eq!(
             (session.load_focus, session.control.check_priority()),
             (LoadFocus::Auto, CheckPriority::Normal)
@@ -458,6 +467,29 @@ mod tests {
                 sender: pump.sender(),
             });
         session.subtitle_delivery = Some(delivery);
+    }
+
+    #[test]
+    fn without_subtitle_downloads_stream_ready_keeps_checking_sources() {
+        use playback_session::CheckPriority;
+
+        let mut session = Session::default();
+        session.reset_for_new_open();
+        assert!(session.subtitle_delivery.is_none());
+        assert!(session.is_preferred_subtitles_satisfied());
+        session.on_stream_ready_focus();
+        assert_eq!(session.control.check_priority(), CheckPriority::Normal);
+        session.apply_load_focus(LoadFocus::Auto, true);
+        assert_eq!(session.control.check_priority(), CheckPriority::Normal);
+    }
+
+    #[test]
+    fn open_ticket_follows_refresh_and_is_cleared_on_close() {
+        let mut session = Session::default();
+        let (_, ticket) = session.begin_source_refresh();
+        assert_eq!(session.open_ticket, Some(ticket));
+        session.abandon_open();
+        assert_eq!(session.open_ticket, None);
     }
 
     #[test]

@@ -49,6 +49,7 @@ pub(crate) fn begin_open(ctx: &BridgeContext, item: PlaybackItem, data: String, 
     if let Some(ui) = ctx.window() {
         clear_video_frame(ctx, &ui);
         show_opening_started(&ui, shown_title);
+        sync_subtitles_indicator(ctx, &ui);
     }
     let job = OpenJob {
         ticket,
@@ -73,6 +74,7 @@ fn prepare_open_session(
     // The video opened before stops searching and checking; its answers are dropped.
     session.control.cancel_open();
     let ticket = session.tickets.issue(RequestKind::Open);
+    session.open_ticket = Some(ticket);
     session.control = OpenControl::default();
     session.live = LiveSources::new();
     session.target = Some(item.clone());
@@ -82,8 +84,7 @@ fn prepare_open_session(
     session.watch.reset();
     session.source_filter = SourceFilter::for_preferred(preferred_resolution);
     session.reset_for_new_open();
-    let delivery = start_subtitle_delivery(ctx, item, ticket, HashSet::new());
-    session.subtitle_delivery = Some(delivery);
+    session.subtitle_delivery = start_subtitle_delivery(ctx, item, ticket, HashSet::new());
     (session.control.clone(), session.live.clone(), ticket)
 }
 
@@ -95,13 +96,14 @@ fn claim_title_caches(ctx: &BridgeContext, item: &PlaybackItem) {
     ctx.session.borrow_mut().kept_sources = Some(kept);
 }
 
-/// Starts background subtitle downloading/caching for `item` under `ticket`.
-fn start_subtitle_delivery(
+/// Starts background subtitle downloading/caching for `item` under `ticket`; `None` when the
+/// viewer chose no subtitle language (downloads are off).
+pub(crate) fn start_subtitle_delivery(
     ctx: &BridgeContext,
     item: &PlaybackItem,
     ticket: Ticket,
     already_delivered: HashSet<String>,
-) -> SubtitleDeliveryHandle {
+) -> Option<SubtitleDeliveryHandle> {
     let preferred = ctx
         .services
         .settings
@@ -110,14 +112,19 @@ fn start_subtitle_delivery(
             tracing::warn!(%error, "cannot read preferred subtitle languages");
             Vec::new()
         });
-    SubtitleDeliveryHandle::start(DeliveryRequest {
+    if preferred.is_empty() {
+        tracing::info!(provider = %item.provider, "subtitle downloads are off: no preferred language");
+        return None;
+    }
+    tracing::debug!(provider = %item.provider, languages = preferred.len(), "starting subtitle downloads");
+    Some(SubtitleDeliveryHandle::start(DeliveryRequest {
         loader: Arc::clone(&ctx.services.subtitle_loader),
         title_key: title_key(&item.provider, &item.media_key),
         preferred,
         already_delivered,
         ticket,
         sender: ctx.sender(),
-    })
+    }))
 }
 
 /// The opening panel starts empty: nothing found, nothing to play yet.
@@ -129,8 +136,6 @@ fn show_opening_started(ui: &CloudStream, shown_title: &str) {
     ui.set_can_skip_checks(false);
     ui.set_sources_loading(true);
     ui.set_sources_status("Finding sources…".into());
-    ui.set_subtitles_loading(true);
-    ui.set_subtitles_status("Searching for subtitles…".into());
     ui.set_focus_sources(false);
     ui.set_focus_subtitles(false);
     ui.set_player_title(shown_title.into());
@@ -190,10 +195,10 @@ pub(crate) fn build_refresh_job(
         .unwrap_or_else(|| empty_item(&session.details.provider));
     let delivery =
         start_subtitle_delivery(ctx, &item, ticket, session.delivered_subtitle_urls.clone());
-    if !session.provider_subtitles.is_empty() {
+    if let Some(delivery) = &delivery {
         delivery.submit(&session.provider_subtitles);
     }
-    session.subtitle_delivery = Some(delivery);
+    session.subtitle_delivery = delivery;
     let job = OpenJob {
         ticket,
         services: ctx.owned_services(),
