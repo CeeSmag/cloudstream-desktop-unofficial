@@ -1,5 +1,6 @@
 package com.lagradost.runtime.loader.stubs
 
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.runtime.loader.stubs.CloudflareExchangeFormat.Ask
 import com.lagradost.runtime.loader.stubs.CloudflareExchangeFormat.Source
 import okhttp3.HttpUrl
@@ -58,6 +59,7 @@ object CloudflareSolver {
         val source: Source = Source.BROWSER,
         val passId: String? = null,
         val validUntil: Long? = null,
+        val headers: Map<String, String> = emptyMap(),
     ) {
         /** True once its clearance has ended: sending it would only be challenged again. */
         fun isExpired(now: Long): Boolean = validUntil != null && validUntil <= now
@@ -148,6 +150,9 @@ object CloudflareSolver {
         chain.proceed(if (known != null && !known.browserOnly) withClearance(request, known) else request)
     }
 
+    /** Live clearance for [url]'s exact origin, or null when missing or expired. */
+    fun clearanceFor(url: HttpUrl): Clearance? = liveClearance(originOf(url))
+
     /** The origin's clearance, unless it has ended (then it is dropped, and the site will be asked again). */
     private fun liveClearance(origin: Origin): Clearance? {
         val known = clearances[origin] ?: return null
@@ -185,6 +190,10 @@ object CloudflareSolver {
             val origin = originOf(challenged.url)
             log("INFO", "challenge from ${origin.host}: ${describe(response)} for ${challenged.method}")
             response.close()
+            if (challenged.method != "GET" && challenged.body?.isOneShot() == true) {
+                log("WARN", "cannot verify ${origin.host}: one-shot ${challenged.method} body cannot be replayed")
+                throw IOException("Cloudflare verification of ${origin.host} was not completed: one-shot ${challenged.method} body cannot be replayed")
+            }
             // A clearance obtained after this request began was not the one it carried, so it is not expired.
             clearances[origin]?.takeIf { it.obtainedAt < startedAt }?.let { dropRefused(origin, it) }
             when (val solved = solve(challenged, startedAt)) {
@@ -361,6 +370,11 @@ object CloudflareSolver {
         val extra = clearance.cookies.filterKeys { it !in already }.map { "${it.key}=${it.value}" }
         val cookie = (listOf(sent).filter { it.isNotBlank() } + extra).joinToString("; ")
         val builder = request.newBuilder().header("User-Agent", clearance.userAgent)
+        for ((name, value) in clearance.headers) {
+            if (request.header(name) == null) {
+                builder.header(name, value)
+            }
+        }
         return (if (cookie.isEmpty()) builder else builder.header("Cookie", cookie)).build()
     }
 
@@ -390,6 +404,7 @@ object CloudflareSolver {
             return when (val solved = answer.solved) {
                 is Solved.Cleared -> {
                     clearances[origin] = solved.clearance
+                    WebViewResolver.webViewUserAgent = solved.clearance.userAgent
                     solved
                 }
                 is Solved.Redirected -> solved
@@ -413,33 +428,56 @@ object CloudflareSolver {
         throw IOException("Cloudflare verification of ${origin.host} was not completed: ${earlier.reason}")
     }
 
-    /** Writes the request file for the exact challenged request and waits for the answer. */
+    /**
+     * Picks the safe browser-GET URL to verify [challenged]'s origin. GET requests open their own URL;
+     * non-GET requests (such as search/AJAX POSTs) verify via a same-origin Referer or the origin root
+     * so the browser never navigates a state-changing request directly.
+     */
+    internal fun verificationTarget(challenged: Request): Pair<HttpUrl, Boolean> {
+        if (challenged.method == "GET") {
+            return challenged.url.newBuilder().fragment(null).build() to false
+        }
+        val origin = originOf(challenged.url)
+        val sameOriginReferer = challenged.header("Referer")
+            ?.toHttpUrlOrNull()
+            ?.takeIf {
+                (it.scheme == "http" || it.scheme == "https") &&
+                    originOf(it) == origin &&
+                    it.username.isEmpty() &&
+                    it.password.isEmpty()
+            }
+            ?.newBuilder()?.fragment(null)?.build()
+        val probe = sameOriginReferer ?: challenged.url.newBuilder().encodedPath("/").query(null).fragment(null).build()
+        return probe to true
+    }
+
+    /** Writes the request file for the challenged origin and waits for the answer. */
     private fun askApp(origin: Origin, challenged: Request, ask: Ask): Answer {
         val dir = exchangeDir ?: return Answer(null, "verification is off", false)
         val host = origin.host
-        val url = challenged.url.newBuilder().fragment(null).build()
+        val (url, syntheticProbe) = verificationTarget(challenged)
         val id = UUID.randomUUID().toString()
         val request = File(dir, "request-$id.txt")
         val result = File(dir, "result-$id.txt")
         try {
             dir.mkdirs()
             val pending = File(dir, "request-$id.tmp")
-            pending.writeText(CloudflareExchangeFormat.requestText(id, host, url.toString(), challenged.method, ask))
+            pending.writeText(CloudflareExchangeFormat.requestText(id, host, url.toString(), "GET", ask))
             if (!pending.renameTo(request)) throw IOException("could not publish Cloudflare verification request $id")
             log("INFO", "asked the app to verify $host (request $id, answer expected within ${solveTimeoutMs / 1000}s)")
-            return waitForResult(result, host)
+            return waitForResult(result, host, challenged.method, syntheticProbe)
         } finally {
             request.delete()
             result.delete()
         }
     }
 
-    private fun waitForResult(result: File, host: String): Answer {
+    private fun waitForResult(result: File, host: String, method: String, syntheticProbe: Boolean): Answer {
         val startedAt = System.currentTimeMillis()
         val giveUpAt = startedAt + solveTimeoutMs
         var nextBeat = startedAt + heartbeatMs
         while (System.currentTimeMillis() < giveUpAt) {
-            if (result.isFile) return interpret(result.readText(), host, System.currentTimeMillis() - startedAt)
+            if (result.isFile) return interpret(result.readText(), host, System.currentTimeMillis() - startedAt, method, syntheticProbe)
             if (System.currentTimeMillis() >= nextBeat) {
                 log("INFO", "still waiting for the viewer to verify $host (${(System.currentTimeMillis() - startedAt) / 1000}s)")
                 nextBeat += heartbeatMs
@@ -450,7 +488,7 @@ object CloudflareSolver {
         return Answer(null, "no answer within ${solveTimeoutMs / 1000}s", true)
     }
 
-    private fun interpret(text: String, host: String, tookMs: Long): Answer {
+    private fun interpret(text: String, host: String, tookMs: Long, method: String, syntheticProbe: Boolean): Answer {
         val clearance = parseResult(text)
         if (clearance != null) {
             val from = if (clearance.source == Source.SAVED) "a saved pass (${clearance.passId})" else "the browser"
@@ -462,6 +500,10 @@ object CloudflareSolver {
             val target = redirect.location.toHttpUrlOrNull()
                 ?.takeIf { (it.scheme == "http" || it.scheme == "https") && it.username.isEmpty() && it.password.isEmpty() }
                 ?: return Answer(null, "the browser received an invalid redirect", true)
+            if (syntheticProbe) {
+                log("WARN", "$host redirected the GET verification probe (${redirect.status}) to ${target.host}; cannot safely redirect $method")
+                return Answer(null, "the verification probe redirected to ${target.host}; cannot safely redirect $method", true)
+            }
             log("INFO", "$host was not challenged in the browser and redirected (${redirect.status}) to ${target.host}; following the redirect")
             return Answer(Solved.Redirected(redirect.status, target), "", false)
         }
@@ -479,6 +521,7 @@ object CloudflareSolver {
         retryAnswers.clear()
         refusedSaved.clear()
         browserOnly.clear()
+        WebViewResolver.webViewUserAgent = null
         clock = { System.currentTimeMillis() }
     }
 }

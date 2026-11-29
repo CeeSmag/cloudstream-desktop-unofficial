@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use crate::ask_reason::AskReason;
+use crate::identity_headers::{sanitize_identity_headers, IdentityHeaders};
 use crate::pass_cookie::{clearance_expiry, PassCookie};
 use crate::saved_pass::ServedPass;
 
@@ -64,6 +65,8 @@ pub enum Outcome {
         user_agent: String,
         /// Every cookie the browser holds for the challenged address, with its attributes.
         cookies: Vec<PassCookie>,
+        /// Optional allowlisted browser identity headers (`Accept-Language`, `Sec-CH-UA*`).
+        headers: IdentityHeaders,
     },
     /// The browser was not challenged, so there are no cookies to give: the sidecar reaches this origin
     /// through the browser document (`transport=browser` in the result file).
@@ -133,10 +136,14 @@ pub fn format_result(outcome: &Outcome) -> String {
         Outcome::Passed {
             user_agent,
             cookies,
+            headers,
         } => {
             let mut text = format!("ok=true\nuserAgent={}\n", user_agent.replace('\n', " "));
             if let Some(until) = clearance_expiry(cookies).and_then(epoch_millis) {
                 text.push_str(&format!("validUntil={until}\n"));
+            }
+            for (name, value) in sanitize_identity_headers(headers.clone()) {
+                text.push_str(&format!("header={name}: {value}\n"));
             }
             for cookie in cookies {
                 text.push_str(&format!(
@@ -160,6 +167,9 @@ pub fn format_saved_result(served: &ServedPass) -> String {
     );
     if let Some(until) = epoch_millis(served.valid_until) {
         text.push_str(&format!("validUntil={until}\n"));
+    }
+    for (name, value) in sanitize_identity_headers(served.headers.clone()) {
+        text.push_str(&format!("header={name}: {value}\n"));
     }
     for cookie in &served.cookies {
         text.push_str(&format!(
@@ -283,10 +293,11 @@ mod tests {
         let passed = Outcome::Passed {
             user_agent: "Agent/1".to_owned(),
             cookies: vec![cookie("cf_clearance", "a=b", CookieExpiry::Session)],
+            headers: vec![("Accept-Language".into(), "en-US,en;q=0.9".into())],
         };
         assert_eq!(
             format_result(&passed),
-            "ok=true\nuserAgent=Agent/1\ncookie=cf_clearance=a=b\n"
+            "ok=true\nuserAgent=Agent/1\nheader=Accept-Language: en-US,en;q=0.9\ncookie=cf_clearance=a=b\n"
         );
         assert_eq!(
             format_result(&Outcome::Declined("closed".into())),
@@ -305,6 +316,7 @@ mod tests {
                 cookie("cf_clearance", "early", at(2_000)),
                 cookie("cf_clearance", "", at(1_000)),
             ],
+            headers: Vec::new(),
         };
         assert_eq!(
             format_result(&passed),

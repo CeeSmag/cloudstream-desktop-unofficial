@@ -63,12 +63,16 @@ impl BrowserSource {
         self.send(BrowserEvent::Unavailable(operation.to_owned()));
     }
 
-    pub(super) fn identity(&self, agent: String, cookies: Cookies) {
-        let agent = cloudflare_window::script_text(&agent);
+    pub(super) fn identity(&self, raw_identity: String, cookies: Cookies) {
+        let (agent, headers) = cloudflare_window::parse_identity_script(&raw_identity);
         let result = if agent.is_empty() {
             Err("the browser did not report its identity".to_owned())
         } else {
-            Ok(BrowserIdentity { agent, cookies })
+            Ok(BrowserIdentity {
+                agent,
+                headers,
+                cookies,
+            })
         };
         self.send(BrowserEvent::Identity(result));
     }

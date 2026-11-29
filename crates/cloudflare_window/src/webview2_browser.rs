@@ -94,18 +94,16 @@ impl BrowserView {
         let source = self.source.clone();
         let receiver = source.clone();
         let weak = Rc::downgrade(&native);
-        if let Err(error) = native
-            .webview()
-            .execute_script("navigator.userAgent", move |result| {
-                match (result, weak.upgrade()) {
-                    (Ok(agent), Some(native)) => identify_cookies(&native, receiver, agent),
-                    (Err(error), _) => {
-                        receiver.unavailable("could not read the browser identity", error)
-                    }
-                    (Ok(_), None) => {}
+        if let Err(error) = native.webview().execute_script(
+            cloudflare_window::IDENTITY_SCRIPT,
+            move |result| match (result, weak.upgrade()) {
+                (Ok(agent), Some(native)) => identify_cookies(&native, receiver, agent),
+                (Err(error), _) => {
+                    receiver.unavailable("could not read the browser identity", error)
                 }
-            })
-        {
+                (Ok(_), None) => {}
+            },
+        ) {
             source.unavailable("could not read the browser identity", error);
         }
     }

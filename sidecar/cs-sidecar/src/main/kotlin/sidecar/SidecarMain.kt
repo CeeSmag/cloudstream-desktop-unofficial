@@ -22,6 +22,7 @@ fun main() {
     // Debug output of plugins is dropped here unless the app switched debug logging on.
     System.setErr(PrintStream(DebugLineFilter(System.err), true, "UTF-8"))
     System.setOut(System.err) // plugins may println; keep stdout clean for the protocol
+    CloudflareSetup.installTlsProvider()
     URLStub.installNetworkGuard()
     CloudflareSetup.install()
     val service = ProviderService()

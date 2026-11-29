@@ -30,6 +30,7 @@ fn slint_phase(phase: BannerPhase) -> CloudflareBannerPhase {
     match phase {
         BannerPhase::Hidden => CloudflareBannerPhase::Hidden,
         BannerPhase::NeedsPermission => CloudflareBannerPhase::NeedsPermission,
+        BannerPhase::NeedsInput => CloudflareBannerPhase::NeedsInput,
         BannerPhase::Verifying => CloudflareBannerPhase::Verifying,
         BannerPhase::Verified => CloudflareBannerPhase::Verified,
         BannerPhase::Failed => CloudflareBannerPhase::Failed,

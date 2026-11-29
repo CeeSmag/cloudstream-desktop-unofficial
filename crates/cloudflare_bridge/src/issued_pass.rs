@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cookie_value::CookieValue;
 use crate::exchange::epoch_millis;
+use crate::identity_headers::{sanitize_identity_headers, IdentityHeaders};
 use crate::pass_cookie::{CookieExpiry, CookieParts, CookieRefusal, PassCookie};
 
 /// The largest payload read; a real pass is a few kilobytes.
@@ -26,6 +27,8 @@ pub struct IssuedPass {
     pub user_agent: String,
     /// The browser's cookies for the challenged address.
     pub cookies: Vec<PassCookie>,
+    /// Optional allowlisted browser identity headers (`Accept-Language`, `Sec-CH-UA*`).
+    pub headers: IdentityHeaders,
 }
 
 /// Why a pass payload cannot be read.
@@ -92,6 +95,8 @@ pub(crate) struct CookieRecord {
 pub(crate) struct IssuedPassRecord {
     user_agent: String,
     cookies: Vec<CookieRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    headers: IdentityHeaders,
 }
 
 impl CookieRecord {
@@ -137,6 +142,7 @@ impl IssuedPassRecord {
         Self {
             user_agent: pass.user_agent.clone(),
             cookies: pass.cookies.iter().map(CookieRecord::from_cookie).collect(),
+            headers: sanitize_identity_headers(pass.headers.clone()),
         }
     }
 
@@ -158,6 +164,7 @@ impl IssuedPassRecord {
         Ok(IssuedPass {
             user_agent: self.user_agent,
             cookies,
+            headers: sanitize_identity_headers(self.headers),
         })
     }
 }

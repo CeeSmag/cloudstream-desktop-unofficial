@@ -30,6 +30,12 @@ object CloudflareExchangeFormat {
 
     private val SAFE_ID = Regex("[A-Za-z0-9-]{1,64}")
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+    private val ALLOWED_IDENTITY_HEADERS = setOf(
+        "accept-language",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+    )
 
     /** True when [id] can be written to and read from the exchange (the app checks the same rule). */
     fun isSafeId(id: String): Boolean = SAFE_ID.matches(id)
@@ -59,6 +65,7 @@ object CloudflareExchangeFormat {
         val browserOnly = lines.any { it.trim() == "transport=browser" }
         if (agent.isEmpty() || (cookies.isEmpty() && !browserOnly)) return null
         val saved = value(lines, "source") == "saved"
+        val headers = parseIdentityHeaders(lines)
         return CloudflareSolver.Clearance(
             cookies = if (browserOnly) emptyMap() else cookies,
             userAgent = agent,
@@ -67,7 +74,22 @@ object CloudflareExchangeFormat {
             source = if (saved) Source.SAVED else Source.BROWSER,
             passId = value(lines, "pass")?.takeIf { saved && isSafeId(it) },
             validUntil = value(lines, "validUntil")?.toLongOrNull(),
+            headers = if (browserOnly) emptyMap() else headers,
         )
+    }
+
+    private fun parseIdentityHeaders(lines: List<String>): Map<String, String> = buildMap {
+        for (line in lines) {
+            if (!line.startsWith("header=")) continue
+            val pair = line.removePrefix("header=")
+            val colon = pair.indexOf(':')
+            if (colon <= 0) continue
+            val name = pair.substring(0, colon).trim()
+            val headerValue = pair.substring(colon + 1).trim()
+            if (name.lowercase() !in ALLOWED_IDENTITY_HEADERS || headerValue.isEmpty()) continue
+            if (headerValue.any { it.code < 0x20 || it.code == 0x7f }) continue
+            put(name, headerValue)
+        }
     }
 
     /**

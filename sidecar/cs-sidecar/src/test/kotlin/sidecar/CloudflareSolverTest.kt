@@ -1051,5 +1051,126 @@ class CloudflareSolverTest {
         val preserved = CloudflareSolver.redirectRequest(post, "https://b.test/y".toHttpUrl(), 307)
         assertEquals("POST", preserved.method)
     }
+
+    @Test
+    fun `a challenged POST verifies via a safe same-origin GET probe and replays the POST with its body`() {
+        val app = FakeApp(exchange, listOf(passed))
+        val seenMethods = CopyOnWriteArrayList<String>()
+        val seenBodies = CopyOnWriteArrayList<String>()
+        val postClient = OkHttpClient.Builder()
+            .addInterceptor(CloudflareSolver.interceptor)
+            .addInterceptor(CloudflareSolver.clearanceScope)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                seenMethods.add(req.method)
+                val buf = okio.Buffer()
+                req.body?.writeTo(buf)
+                seenBodies.add(buf.readUtf8())
+                val accepted = req.header("Cookie")?.contains("cf_clearance=ok") == true && req.header("User-Agent") == "Agent/9"
+                Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                    .code(if (accepted) 200 else 403).message("m")
+                    .header("server", "cloudflare")
+                    .apply { if (!accepted) header("cf-mitigated", "challenge") }
+                    .body((if (accepted) "posted" else "Just a moment...").toResponseBody()).build()
+            }.build()
+        val request = Request.Builder()
+            .url("https://site.test/wp-admin/admin-ajax.php")
+            .header("Referer", "https://site.test/search?q=test#frag")
+            .post("action=search&q=hello".toRequestBody())
+            .build()
+        val body = postClient.newCall(request).execute().use { assertEquals(200, it.code); it.body.string() }
+        app.stop()
+        assertEquals("posted", body)
+        assertEquals(listOf("POST", "POST"), seenMethods)
+        assertEquals(listOf("action=search&q=hello", "action=search&q=hello"), seenBodies)
+        val reqText = app.requests.single()
+        assertTrue(reqText.contains("method=GET\n"), "browser must verify via GET: $reqText")
+        assertTrue(reqText.contains("url=https://site.test/search?q=test\n"), "same-origin Referer without fragment: $reqText")
+    }
+
+    @Test
+    fun `a challenged POST with cross-origin Referer verifies via the origin root and falls back to BrowserFetch when OkHttp is rejected`() {
+        val app = FakeApp(exchange, listOf(passed), listOf(browserAnswer))
+        val request = Request.Builder()
+            .url("https://site.test/api/query")
+            .header("Referer", "https://other.test/page")
+            .post("payload=1".toRequestBody())
+            .build()
+        val body = pickyClient().newCall(request).execute().use { assertEquals(200, it.code); it.body.string() }
+        app.stop()
+        assertEquals("from the browser", body)
+        val reqText = app.requests.single()
+        assertTrue(reqText.contains("method=GET\n"), reqText)
+        assertTrue(reqText.contains("url=https://site.test/\n"), "cross-origin Referer must be ignored: $reqText")
+    }
+
+    @Test
+    fun `a challenged one-shot POST fails immediately without asking the app`() {
+        val app = FakeApp(exchange, listOf(passed))
+        val oneShot = object : okhttp3.RequestBody() {
+            override fun contentType() = null
+            override fun isOneShot() = true
+            override fun writeTo(sink: okio.BufferedSink) {
+                sink.writeUtf8("once")
+            }
+        }
+        val request = Request.Builder().url("https://site.test/upload").post(oneShot).build()
+        var error: IOException? = null
+        val log = lines {
+            error = assertFailsWith<IOException> { pickyClient().newCall(request).execute() }
+        }
+        app.stop()
+        assertEquals(0, app.verified.get(), "one-shot POST must not trigger verification")
+        assertTrue(error?.message.orEmpty().contains("one-shot"), error?.message)
+        assertTrue(log.any { "one-shot POST body cannot be replayed" in it }, "$log")
+    }
+
+    @Test
+    fun `an off-origin redirect on a synthetic POST verification probe does not redirect the POST endpoint`() {
+        val app = FakeApp(exchange, listOf(redirectAnswer(301, "https://moved.test/")))
+        val request = Request.Builder().url("https://site.test/api/search").post("q=1".toRequestBody()).build()
+        var error: IOException? = null
+        val log = lines {
+            error = assertFailsWith<IOException> { pickyClient().newCall(request).execute() }
+        }
+        app.stop()
+        assertTrue(error?.message.orEmpty().contains("cannot safely redirect POST"), error?.message)
+        assertTrue(log.any { "redirected the GET verification probe" in it }, "$log")
+    }
+
+    @Test
+    fun `reset clears remembered WebViewResolver userAgent`() {
+        com.lagradost.cloudstream3.network.WebViewResolver.webViewUserAgent = "Agent/99"
+        CloudflareSolver.reset()
+        assertNull(com.lagradost.cloudstream3.network.WebViewResolver.webViewUserAgent)
+    }
+
+    @Test
+    fun `withClearance attaches optional browser identity headers without overwriting plugin headers`() {
+        val clearance = CloudflareSolver.Clearance(
+            cookies = mapOf("cf_clearance" to "abc"),
+            userAgent = "EdgeWV/130",
+            obtainedAt = 0L,
+            headers = mapOf(
+                "Accept-Language" to "en-US,en;q=0.9",
+                "Sec-CH-UA-Platform" to "\"Windows\"",
+            ),
+        )
+        val request = Request.Builder()
+            .url("https://site.test/api")
+            .header("Accept-Language", "ar-EG")
+            .build()
+        val decorated = CloudflareSolver.withClearance(request, clearance)
+        assertEquals("EdgeWV/130", decorated.header("User-Agent"))
+        assertEquals("ar-EG", decorated.header("Accept-Language"), "plugin-supplied header must win")
+        assertEquals("\"Windows\"", decorated.header("Sec-CH-UA-Platform"))
+    }
+
+    @Test
+    fun `CloudflareSetup installTlsProvider activates Conscrypt without throwing`() {
+        val installed = CloudflareSetup.installTlsProvider()
+        assertTrue(installed, "Conscrypt should install cleanly on JDK 21 desktop")
+        assertEquals("Conscrypt", java.security.Security.getProviders().first().name)
+    }
 }
 

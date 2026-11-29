@@ -10,6 +10,7 @@ fn parts(cookies: Vec<PassCookie>) -> PassParts {
         issued_for: url("https://www.site.test/watch"),
         user_agent: "Agent/1".into(),
         cookies,
+        headers: Vec::new(),
         obtained_at: now(),
         run: run(),
     }

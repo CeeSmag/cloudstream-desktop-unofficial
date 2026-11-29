@@ -46,6 +46,13 @@ pub enum HelperStatus {
         /// The site.
         host: String,
     },
+    /// A concealed challenge did not auto-pass within the grace window and needs the viewer's input.
+    NeedsInput {
+        /// The site.
+        host: String,
+        /// The pending request waiting for this check.
+        id: String,
+    },
     /// The check was passed; the window is hidden and kept for browser fetches.
     Passed {
         /// The site.
@@ -144,6 +151,9 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
 pub fn format_status(status: &HelperStatus) -> String {
     match status {
         HelperStatus::WindowOpen { host, id } => format!("open\t{}\t{}\n", field(host), field(id)),
+        HelperStatus::NeedsInput { host, id } => {
+            format!("needs-input\t{}\t{}\n", field(host), field(id))
+        }
         HelperStatus::Passed { host, id, issued } => match issued {
             None => format!("passed\t{}\t{}\n", field(host), field(id)),
             Some(pass) => format!(
@@ -188,7 +198,7 @@ pub enum StatusLine {
 }
 
 /// The status words; a line starting with one of them is a status, valid or not.
-const STATUS_VERBS: [&str; 4] = ["open", "passed", "fetched", "failed"];
+const STATUS_VERBS: [&str; 5] = ["open", "needs-input", "passed", "fetched", "failed"];
 
 /// Sorts one stdout line of the helper.
 pub fn classify_status_line(line: &str) -> StatusLine {
@@ -207,6 +217,7 @@ pub fn classify_status_line(line: &str) -> StatusLine {
     let (host, id) = (host.to_owned(), id.to_owned());
     match verb {
         "open" => StatusLine::Status(HelperStatus::WindowOpen { host, id }),
+        "needs-input" => StatusLine::Status(HelperStatus::NeedsInput { host, id }),
         "fetched" => StatusLine::Status(HelperStatus::Fetched { host, id }),
         "failed" => StatusLine::Status(HelperStatus::Failed {
             host,
@@ -302,6 +313,10 @@ mod tests {
                 id: "r1".into(),
                 host: "a.test".into(),
             },
+            HelperStatus::NeedsInput {
+                id: "r1".into(),
+                host: "a.test".into(),
+            },
             HelperStatus::Passed {
                 host: "a.test".into(),
                 id: "r1".into(),
@@ -323,9 +338,10 @@ mod tests {
             .collect();
         assert_eq!(parsed[0], Some(statuses[0].clone()));
         assert_eq!(parsed[1], Some(statuses[1].clone()));
-        assert_eq!(parsed[3], Some(statuses[3].clone()));
+        assert_eq!(parsed[2], Some(statuses[2].clone()));
+        assert_eq!(parsed[4], Some(statuses[4].clone()));
         assert_eq!(
-            parsed[2],
+            parsed[3],
             Some(HelperStatus::Failed {
                 host: "a.test".into(),
                 id: "r1".into(),
@@ -347,6 +363,7 @@ mod tests {
                 expires: crate::CookieExpiry::Session,
             })
             .expect("cookie")],
+            headers: Vec::new(),
         }
     }
 

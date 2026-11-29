@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use url::Url;
 
 use crate::allowed_hosts::is_multi_label_host;
+use crate::identity_headers::{sanitize_identity_headers, IdentityHeaders};
 use crate::pass_cookie::{CookieDomain, CookieExpiry, PassCookie, CLEARANCE_COOKIE};
 use crate::pass_ids::{PassId, RunId};
 
@@ -33,6 +34,8 @@ pub struct PassParts {
     pub user_agent: String,
     /// The browser's cookies for that address.
     pub cookies: Vec<PassCookie>,
+    /// Optional allowlisted browser identity headers (`Accept-Language`, `Sec-CH-UA*`).
+    pub headers: IdentityHeaders,
     /// When the check was passed.
     pub obtained_at: SystemTime,
     /// The app run that saved it (its session cookies belong to that run).
@@ -84,6 +87,8 @@ pub struct ServedPass {
     pub user_agent: String,
     /// The cookies a browser would send to the address.
     pub cookies: Vec<PassCookie>,
+    /// Optional allowlisted browser identity headers (`Accept-Language`, `Sec-CH-UA*`).
+    pub headers: IdentityHeaders,
     /// When its clearance ends.
     pub valid_until: SystemTime,
 }
@@ -112,6 +117,7 @@ impl SavedPass {
         parts.cookies.retain(|cookie| {
             cookie.applies_to(&target) && is_multi_label_host(cookie.domain().host())
         });
+        parts.headers = sanitize_identity_headers(parts.headers);
         Ok(Self {
             parts,
             clearance,
@@ -174,6 +180,7 @@ impl SavedPass {
             id: self.parts.id.clone(),
             user_agent: self.parts.user_agent.clone(),
             cookies,
+            headers: self.parts.headers.clone(),
             valid_until: self.valid_until,
         }
     }

@@ -7,6 +7,7 @@ import { TvButton } from "controls.slint";
 export enum CloudflareBannerPhase {
     hidden,
     needs-permission,
+    needs-input,
     verifying,
     verified,
     failed,
@@ -32,6 +33,7 @@ export global CloudflareBannerState {
 export component CloudflareBanner inherits Rectangle {
     property <CloudflareBannerPhase> phase: CloudflareBannerState.phase;
     property <bool> is-permission: root.phase == CloudflareBannerPhase.needs-permission;
+    property <bool> is-needs-input: root.phase == CloudflareBannerPhase.needs-input;
     property <bool> is-verifying: root.phase == CloudflareBannerPhase.verifying;
     property <bool> is-verified: root.phase == CloudflareBannerPhase.verified;
     property <bool> is-failed: root.phase == CloudflareBannerPhase.failed;
@@ -60,6 +62,7 @@ export component CloudflareBanner inherits Rectangle {
 
         text := Text {
             text: root.is-permission ? CloudflareBannerState.host + " needs a quick “verify you are human” check before it can be used."
+                : root.is-needs-input ? CloudflareBannerState.host + " needs you to complete the verification check."
                 : root.is-verifying ? "Checking " + CloudflareBannerState.host + ". Open verification if the site needs your input."
                 : root.is-verified ? CloudflareBannerState.host + " is verified."
                 : CloudflareBannerState.host + " could not be verified: " + CloudflareBannerState.message;
@@ -85,8 +88,8 @@ export component CloudflareBanner inherits Rectangle {
             vertical-alignment: center;
         }
 
-        if root.is-permission || root.is-verifying || (root.is-failed && CloudflareBannerState.can-retry): TvButton {
-            text: root.is-permission ? "Verify" : (root.is-verifying ? "Open verification" : "Try again");
+        if root.is-permission || root.is-needs-input || root.is-verifying || (root.is-failed && CloudflareBannerState.can-retry): TvButton {
+            text: root.is-permission ? "Verify" : (root.is-needs-input || root.is-verifying ? "Open verification" : "Try again");
             kind: "primary";
             compact: true;
             clicked => { CloudflareBannerState.verify(); }

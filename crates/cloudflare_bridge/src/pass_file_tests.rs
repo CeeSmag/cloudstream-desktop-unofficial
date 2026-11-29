@@ -37,6 +37,39 @@ fn a_scope_survives_the_round_trip_with_its_pass_and_rejections() {
 }
 
 #[test]
+fn saved_pass_headers_round_trip_and_older_files_without_headers_still_decode() {
+    let mut parts = pass("p1", "a").parts().clone();
+    parts.headers = vec![
+        ("Accept-Language".into(), "en-US,en;q=0.9".into()),
+        ("Sec-CH-UA-Platform".into(), "\"Windows\"".into()),
+    ];
+    let with_headers = SavedPass::new(parts).expect("valid pass");
+    let entry = entry_with(with_headers.clone());
+    let encoded = encode_scope(&entry);
+    assert!(encoded.contains("Accept-Language"), "{encoded}");
+    let decoded = decode_scope(&encoded).expect("decodes");
+    assert_eq!(decoded, entry);
+    let served = decoded.pass.as_ref().expect("pass").served_for(
+        &Url::parse("https://www.site.test/watch").expect("url"),
+        now(),
+        &with_headers.parts().run,
+    );
+    let result_text = crate::format_saved_result(&served);
+    assert!(
+        result_text.contains("header=Accept-Language: en-US,en;q=0.9\n")
+            && result_text.contains("header=Sec-CH-UA-Platform: \"Windows\"\n"),
+        "{result_text}"
+    );
+    // Older v1 files lack the `headers` field completely; they must still decode cleanly.
+    let legacy = encode_scope(&entry_with(pass("p2", "b")));
+    assert!(!legacy.contains("\"headers\""), "{legacy}");
+    assert!(decode_scope(&legacy)
+        .expect("legacy decodes")
+        .pass
+        .is_some());
+}
+
+#[test]
 fn the_file_names_its_version_and_scope() {
     let text = encode_scope(&entry_with(pass("p1", "a")));
     assert!(

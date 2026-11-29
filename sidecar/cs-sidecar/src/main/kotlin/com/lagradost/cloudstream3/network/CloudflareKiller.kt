@@ -1,33 +1,44 @@
 package com.lagradost.cloudstream3.network
 
 import com.lagradost.nicehttp.getHeaders
+import com.lagradost.runtime.loader.stubs.CloudflareSolver
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.net.URI
 import java.net.URISyntaxException
 
 /**
- * Stand-in for CloudStream's `CloudflareKiller`, which solves Cloudflare challenges in a WebView.
- * The sidecar has no WebView, so requests pass through unchanged: sites that sit behind a
- * Cloudflare challenge will answer 403/503 and the plugin reports that as its own failure.
- * Plugins still link and load because the class has the same shape as the real one.
+ * Compatibility implementation of CloudStream's `CloudflareKiller`.
+ *
+ * Cloudflare challenges are solved at the HTTP-client layer by [CloudflareSolver]; this class keeps
+ * plugins that instantiate `CloudflareKiller` working and exposes the live clearance cookies and
+ * browser user agent for their exact origin through [getCookieHeaders] and [savedCookies].
  */
 class CloudflareKiller : Interceptor {
     /**
-     * Cookies by host, as in the official app. The sidecar never fills it: Cloudflare is solved by
-     * `CloudflareSolver` on the HTTP clients themselves, which attaches the clearance to every request.
+     * Cookies by host, as in the official app. Populated with live [CloudflareSolver] clearances
+     * when requests pass through [intercept], and still writable by plugins directly.
      */
     val savedCookies: MutableMap<String, Map<String, String>> = mutableMapOf()
 
     /**
-     * The official app's `getCookieHeaders`: the WebView user agent when one is known, plus the cookies
-     * kept for the address's host. Plugins (ArabicSiteD) send these with their own requests. An address
-     * that cannot be parsed has no host, so it gets the user agent only; this never throws.
+     * The official app's `getCookieHeaders`: the verified browser user agent when one is known, plus
+     * cookies kept for the address's origin/host. Live [CloudflareSolver] clearances are scoped by
+     * exact origin (scheme, host, port) and expiry; explicit entries in [savedCookies] take precedence.
      */
     fun getCookieHeaders(url: String): Headers {
-        val userAgentHeaders = WebViewResolver.webViewUserAgent?.let { mapOf("user-agent" to it) } ?: emptyMap()
-        return getHeaders(userAgentHeaders, null, savedCookies[hostOf(url)] ?: emptyMap())
+        val clearance = url.toHttpUrlOrNull()
+            ?.let { CloudflareSolver.clearanceFor(it) }
+            ?.takeIf { !it.browserOnly }
+        val agent = clearance?.userAgent ?: WebViewResolver.webViewUserAgent
+        val userAgentHeaders = agent?.let { mapOf("user-agent" to it) } ?: emptyMap()
+        val cookies = buildMap {
+            clearance?.cookies?.let(::putAll)
+            savedCookies[hostOf(url)]?.let(::putAll)
+        }
+        return getHeaders(userAgentHeaders, null, cookies)
     }
 
     private fun hostOf(url: String): String? =
@@ -38,9 +49,16 @@ class CloudflareKiller : Interceptor {
         }
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        val response = chain.proceed(chain.request())
-        if (response.code in CHALLENGE_CODES && response.header("Server")?.startsWith("cloudflare") == true) {
-            sidecar.SidecarLog.warn("Cloudflare challenge on ${chain.request().url.host}: cannot be solved without a browser")
+        val request = chain.request()
+        val response = chain.proceed(request)
+        val live = CloudflareSolver.clearanceFor(request.url)?.takeIf { !it.browserOnly && it.cookies.isNotEmpty() }
+        if (live != null) {
+            savedCookies[request.url.host] = live.cookies
+        } else if (CloudflareSolver.exchangeDir == null &&
+            response.code in CHALLENGE_CODES &&
+            response.header("Server")?.startsWith("cloudflare") == true
+        ) {
+            sidecar.SidecarLog.warn("Cloudflare challenge on ${request.url.host}: cannot be solved without a browser")
         }
         return response
     }

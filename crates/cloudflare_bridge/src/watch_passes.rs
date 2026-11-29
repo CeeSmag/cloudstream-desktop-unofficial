@@ -150,6 +150,7 @@ impl Watcher<'_> {
             issued_for,
             user_agent: issued.user_agent,
             cookies: issued.cookies,
+            headers: issued.headers,
             obtained_at: now,
             run: desk.passes.run.clone(),
         };

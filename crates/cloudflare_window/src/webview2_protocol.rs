@@ -6,7 +6,7 @@ mod response;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::verification::{matches_target, MainResponse, ObservedResponse};
+use crate::verification::{should_read_cookies, MainResponse, ObservedResponse};
 use response::PausedResponse;
 
 pub(super) struct Observer {
@@ -142,7 +142,7 @@ impl Observer {
             self.resume(&paused.request_id, true);
             return;
         };
-        if response.challenge || !matches_target(&self.source.target, &response.url) {
+        if !should_read_cookies(&self.source.target, &response) {
             self.release(
                 &paused.request_id,
                 ObservedResponse {

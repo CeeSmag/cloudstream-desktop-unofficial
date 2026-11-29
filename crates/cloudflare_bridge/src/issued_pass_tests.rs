@@ -28,6 +28,7 @@ fn pass() -> IssuedPass {
             ),
             cookie("session", "a=b \"c\"", CookieExpiry::Session),
         ],
+        headers: vec![("Accept-Language".into(), "en-US,en;q=0.9".into())],
     }
 }
 
@@ -190,7 +191,11 @@ proptest! {
     #[test]
     fn every_valid_pass_round_trips(agent in "[ -~]{1,40}", cookies in prop::collection::vec(cookie_strategy(), 0..6)) {
         prop_assume!(!agent.trim().is_empty());
-        let pass = IssuedPass { user_agent: agent, cookies };
+        let pass = IssuedPass {
+            user_agent: agent,
+            cookies,
+            headers: Vec::new(),
+        };
         let text = encode_pass(&pass);
         prop_assert!(!text.contains(['\t', '\n', '\r']));
         prop_assert_eq!(decode_pass(&text).expect("decodes"), pass);

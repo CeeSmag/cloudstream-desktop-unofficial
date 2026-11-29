@@ -103,4 +103,37 @@ class CloudflareExchangeFormatTest {
         assertNull(CloudflareExchangeFormat.parseRedirect("ok=true\ntransport=redirect\nstatus=301\nlocation=file:///etc/passwd\n"))
         assertNull(CloudflareExchangeFormat.parseRedirect("ok=true\ntransport=redirect\nstatus=301\n"))
     }
+
+    @Test
+    fun `an answer keeps allowlisted browser identity headers and ignores others`() {
+        val text = buildString {
+            append("ok=true\nuserAgent=EdgeWV/130\ncookie=cf_clearance=ok\n")
+            append("header=Accept-Language: en-US,en;q=0.9\n")
+            append("header=Sec-CH-UA: \"Chromium\";v=\"130\"\n")
+            append("header=Sec-CH-UA-Mobile: ?0\n")
+            append("header=Sec-CH-UA-Platform: \"Windows\"\n")
+            append("header=Sec-Fetch-Dest: document\n")
+            append("header=Authorization: Bearer secret\n")
+            append("header=: leading-colon\n")
+            append("header=NoColon\n")
+            append("header=Accept-Language: bad\u001fctrl\n")
+            append("header=Sec-CH-UA: bad\u007fdel\n")
+        }
+        val clearance = CloudflareExchangeFormat.parseClearance(text, 10L)!!
+        assertEquals(
+            mapOf(
+                "Accept-Language" to "en-US,en;q=0.9",
+                "Sec-CH-UA" to "\"Chromium\";v=\"130\"",
+                "Sec-CH-UA-Mobile" to "?0",
+                "Sec-CH-UA-Platform" to "\"Windows\"",
+            ),
+            clearance.headers,
+        )
+        // Space (0x20) is allowed inside header values, while 0x1f / 0x7f are rejected.
+        val withSpace = CloudflareExchangeFormat.parseClearance(
+            "ok=true\nuserAgent=EdgeWV/130\ncookie=cf_clearance=ok\nheader=Sec-CH-UA: \"Brand\";v=\"1\", \"Other\";v=\"2\"\n",
+            10L,
+        )!!
+        assertEquals("\"Brand\";v=\"1\", \"Other\";v=\"2\"", withSpace.headers["Sec-CH-UA"])
+    }
 }

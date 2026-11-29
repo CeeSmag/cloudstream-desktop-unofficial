@@ -55,6 +55,9 @@ dependencies {
     implementation(project(":android-stubs"))
     implementation(project(":common"))
     implementation(libs.nicehttp)
+    // BoringSSL-backed TLS provider (same 2.5.2 pin as official CloudStream) so OkHttp's TLS
+    // handshake matches Chromium/Android much more closely than stock JVM JSSE.
+    implementation("org.conscrypt:conscrypt-openjdk-uber:2.5.2")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")

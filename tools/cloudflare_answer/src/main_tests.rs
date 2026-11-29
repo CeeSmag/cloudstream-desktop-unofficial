@@ -108,3 +108,33 @@ fn describe_outcomes_returns_lines_and_approves_nothing() {
     });
     assert_eq!(dismissed, json!({ "event": "dismissed", "id": "r3" }));
 }
+
+#[test]
+fn describe_progress_and_permission_events_returns_lines() {
+    assert_eq!(
+        describe(&CloudflareEvent::NeedsInput {
+            host: "ak.test".to_owned(),
+            id: "r4".to_owned(),
+        }),
+        (
+            json!({ "event": "needs_input", "host": "ak.test", "id": "r4" }),
+            None
+        )
+    );
+    assert_eq!(
+        describe(&CloudflareEvent::Verifying {
+            host: "ak.test".to_owned(),
+            id: "r5".to_owned(),
+        }),
+        (
+            json!({ "event": "verifying", "host": "ak.test", "id": "r5" }),
+            None
+        )
+    );
+    assert_eq!(
+        describe(&CloudflareEvent::PermissionGranted {
+            host: "ak.test".to_owned(),
+        }),
+        (json!({ "event": "allowed", "host": "ak.test" }), None)
+    );
+}

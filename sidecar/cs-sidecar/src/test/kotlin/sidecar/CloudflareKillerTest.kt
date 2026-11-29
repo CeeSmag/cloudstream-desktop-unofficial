@@ -2,6 +2,15 @@ package sidecar
 
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.network.WebViewResolver
+import com.lagradost.runtime.loader.stubs.CloudflareSolver
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.File
+import java.nio.file.Files
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,7 +20,9 @@ import kotlin.test.assertTrue
 /** getCookieHeaders as the official app has it: the WebView user agent plus the cookies kept for the host. */
 class CloudflareKillerTest {
     @AfterTest
-    fun forgetUserAgent() {
+    fun forgetState() {
+        CloudflareSolver.reset()
+        CloudflareSolver.exchangeDir = null
         WebViewResolver.webViewUserAgent = null
     }
 
@@ -41,5 +52,160 @@ class CloudflareKillerTest {
         val headers = CloudflareKiller().getCookieHeaders("ht tp://not a url")
         assertEquals("Mozilla/5.0 Test", headers["user-agent"])
         assertNull(headers["cookie"])
+    }
+
+    private fun writeAtomically(dir: File, name: String, text: String) {
+        val tmp = File(dir, "$name.tmp")
+        tmp.writeText(text)
+        tmp.renameTo(File(dir, name))
+    }
+
+    @Test
+    fun `getCookieHeaders and savedCookies reflect live CloudflareSolver clearance scoped to exact origin and expiry`() {
+        val dir = Files.createTempDirectory("cs-cfkiller-").toFile()
+        var now = 1_000_000L
+        CloudflareSolver.exchangeDir = dir
+        CloudflareSolver.clock = { now }
+        val answered = mutableSetOf<String>()
+        val responder = thread(isDaemon = true) {
+            while (!Thread.currentThread().isInterrupted) {
+                val req = dir.listFiles()?.firstOrNull { it.name.startsWith("request-") && it.name.endsWith(".txt") }
+                if (req != null && answered.add(req.name)) {
+                    val id = req.name.removePrefix("request-").removeSuffix(".txt")
+                    writeAtomically(
+                        dir,
+                        "result-$id.txt",
+                        "ok=true\nuserAgent=EdgeWV/130\nvalidUntil=${now + 60_000L}\ncookie=cf_clearance=fresh\ncookie=sid=9\n",
+                    )
+                }
+                try {
+                    Thread.sleep(20)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
+        try {
+            val killer = CloudflareKiller()
+            val client = OkHttpClient.Builder()
+                .addInterceptor(CloudflareSolver.interceptor)
+                .addInterceptor(killer)
+                .addInterceptor(CloudflareSolver.clearanceScope)
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val ok = req.header("Cookie")?.contains("cf_clearance=fresh") == true && req.header("User-Agent") == "EdgeWV/130"
+                    Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                        .code(if (ok) 200 else 403).message("m")
+                        .header("server", "cloudflare")
+                        .apply { if (!ok) header("cf-mitigated", "challenge") }
+                        .body((if (ok) "ok" else "challenge").toResponseBody()).build()
+                }.build()
+
+            client.newCall(Request.Builder().url("https://site.test/watch").build()).execute().use {
+                assertEquals(200, it.code)
+            }
+
+            assertEquals("EdgeWV/130", WebViewResolver.webViewUserAgent)
+            assertEquals("fresh", killer.savedCookies["site.test"]?.get("cf_clearance"))
+
+            val sameOrigin = CloudflareKiller().getCookieHeaders("https://site.test/stream.m3u8")
+            assertEquals("EdgeWV/130", sameOrigin["user-agent"])
+            assertTrue(sameOrigin["cookie"].orEmpty().contains("cf_clearance=fresh"))
+
+            val wrongScheme = CloudflareKiller().getCookieHeaders("http://site.test/stream.m3u8")
+            assertNull(wrongScheme["cookie"], "HTTPS clearance must not leak onto HTTP")
+            val wrongPort = CloudflareKiller().getCookieHeaders("https://site.test:8443/stream.m3u8")
+            assertNull(wrongPort["cookie"], "443 clearance must not leak onto 8443")
+
+            now += 120_000L
+            val expired = CloudflareKiller().getCookieHeaders("https://site.test/stream.m3u8")
+            assertNull(expired["cookie"], "expired clearance must not be returned")
+        } finally {
+            responder.interrupt()
+            responder.join(2_000)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `parseCookieMap parses key-value pairs and ignores malformed entries`() {
+        assertEquals(
+            mapOf("cf_clearance" to "a=b", "session" to "42"),
+            CloudflareKiller.parseCookieMap("cf_clearance=a=b; ignored; session=42"),
+        )
+        assertEquals(emptyMap(), CloudflareKiller.parseCookieMap("no-equals"))
+    }
+
+    @Test
+    fun `browserOnly clearance yields no cookie header and intercept warns only when verification is off`() {
+        val dir = Files.createTempDirectory("cs-cfkiller-bo-").toFile()
+        CloudflareSolver.exchangeDir = dir
+        val answered = mutableSetOf<String>()
+        val responder = thread(isDaemon = true) {
+            while (!Thread.currentThread().isInterrupted) {
+                val req = dir.listFiles()?.firstOrNull { it.name.startsWith("request-") && it.name.endsWith(".txt") }
+                if (req != null && answered.add(req.name)) {
+                    val id = req.name.removePrefix("request-").removeSuffix(".txt")
+                    writeAtomically(dir, "result-$id.txt", "ok=true\nuserAgent=EdgeWV/131\ntransport=browser\n")
+                }
+                val fetch = dir.listFiles()?.firstOrNull { it.name.startsWith("fetch-") && it.name.endsWith(".txt") }
+                if (fetch != null && answered.add(fetch.name)) {
+                    val id = fetch.name.removePrefix("fetch-").removeSuffix(".txt")
+                    writeAtomically(
+                        dir,
+                        "fetchresult-$id.txt",
+                        "ok=true\nstatus=200\nheader=Content-Type: text/plain\nbody=b2s=\n",
+                    )
+                }
+                try {
+                    Thread.sleep(20)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
+        try {
+            val killer = CloudflareKiller()
+            val client = OkHttpClient.Builder()
+                .addInterceptor(CloudflareSolver.interceptor)
+                .addInterceptor(killer)
+                .addInterceptor { chain ->
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(403).message("m")
+                        .header("server", "cloudflare").header("cf-mitigated", "challenge")
+                        .body("challenge".toResponseBody()).build()
+                }.build()
+            client.newCall(Request.Builder().url("https://bo.test/home").build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            val headers = killer.getCookieHeaders("https://bo.test/video")
+            assertNull(headers["cookie"], "browserOnly origin has no cookies to export")
+            assertEquals("EdgeWV/131", headers["user-agent"])
+        } finally {
+            responder.interrupt()
+            responder.join(2_000)
+            dir.deleteRecursively()
+        }
+
+        // When verification is off (exchangeDir == null), intercept logs the fallback warning on 403/503 cloudflare.
+        CloudflareSolver.exchangeDir = null
+        val originalErr = System.err
+        val errBuf = java.io.ByteArrayOutputStream()
+        System.setErr(java.io.PrintStream(errBuf, true, "UTF-8"))
+        try {
+            val offlineClient = OkHttpClient.Builder()
+                .addInterceptor(CloudflareKiller())
+                .addInterceptor { chain ->
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(503).message("m").header("Server", "cloudflare-nginx")
+                        .body("challenge".toResponseBody()).build()
+                }.build()
+            offlineClient.newCall(Request.Builder().url("https://offline.test/").build()).execute().use {
+                assertEquals(503, it.code)
+            }
+        } finally {
+            System.setErr(originalErr)
+        }
+        assertTrue(errBuf.toString("UTF-8").contains("cannot be solved without a browser"))
     }
 }

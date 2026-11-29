@@ -3,15 +3,19 @@
 use std::collections::HashSet;
 use std::io::BufRead;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{parse_command, pending_fetches};
 use tao::event_loop::EventLoopProxy;
 
 use crate::helper_events::HelperEvent;
 
-/// How often the exchange folder is looked at for browser fetches.
-const FETCH_POLL: Duration = Duration::from_millis(150);
+/// How often the exchange folder is looked at for browser fetches when quiet.
+const FETCH_POLL_IDLE: Duration = Duration::from_millis(150);
+/// Shorter poll interval right after a fetch arrives, keeping bursts on `browserOnly` sites fast.
+const FETCH_POLL_ACTIVE: Duration = Duration::from_millis(25);
+/// How long to stay on the fast poll cadence after seeing a fetch request.
+const FETCH_ACTIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Starts the stdin reader and the fetch-file watcher.
 pub(crate) fn start_input_threads(proxy: &EventLoopProxy<HelperEvent>, exchange: PathBuf) {
@@ -47,12 +51,41 @@ fn read_commands(proxy: &EventLoopProxy<HelperEvent>) {
 
 fn watch_fetches(proxy: &EventLoopProxy<HelperEvent>, exchange: &std::path::Path) {
     let mut seen = HashSet::new();
+    let mut active_until: Option<Instant> = None;
     loop {
-        for request in pending_fetches(exchange, &mut seen) {
+        let batch = pending_fetches(exchange, &mut seen);
+        if !batch.is_empty() {
+            active_until = Some(Instant::now() + FETCH_ACTIVE_WINDOW);
+        }
+        for request in batch {
             if proxy.send_event(HelperEvent::Fetch(request)).is_err() {
                 return;
             }
         }
-        std::thread::sleep(FETCH_POLL);
+        std::thread::sleep(fetch_poll_delay(Instant::now(), active_until));
+    }
+}
+
+fn fetch_poll_delay(now: Instant, active_until: Option<Instant>) -> Duration {
+    if active_until.is_some_and(|until| now < until) {
+        FETCH_POLL_ACTIVE
+    } else {
+        FETCH_POLL_IDLE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_poll_delay_uses_active_cadence_strictly_before_deadline() {
+        let now = Instant::now();
+        assert_eq!(fetch_poll_delay(now, None), FETCH_POLL_IDLE);
+        assert_eq!(
+            fetch_poll_delay(now, Some(now + Duration::from_millis(1))),
+            FETCH_POLL_ACTIVE
+        );
+        assert_eq!(fetch_poll_delay(now, Some(now)), FETCH_POLL_IDLE);
     }
 }

@@ -100,6 +100,7 @@ impl Spec {
                 cookie("__cf_bm", "bm", &self.domain, CookieExpiry::At(until)),
                 cookie("site_session", "s", &self.domain, CookieExpiry::Session),
             ],
+            headers: Vec::new(),
             obtained_at: self.obtained,
             run: run(),
         })

@@ -10,11 +10,27 @@ impl Watcher<'_> {
         if let Some(helper) = self.helper.as_mut() {
             helper.note_activity(); // the helper is doing something: not idle
         }
+        match status {
+            HelperStatus::WindowOpen { .. } | HelperStatus::Fetched { .. } => {}
+            HelperStatus::NeedsInput { host, id } => {
+                if self.is_active_helper_request(&host, &id) {
+                    self.emit(CloudflareEvent::NeedsInput { host, id });
+                }
+            }
+            status @ (HelperStatus::Passed { .. } | HelperStatus::Failed { .. }) => {
+                self.finish_helper_status(status);
+            }
+        }
+    }
+
+    fn finish_helper_status(&mut self, status: HelperStatus) {
         let (host, id) = match &status {
-            HelperStatus::WindowOpen { .. } | HelperStatus::Fetched { .. } => return,
             HelperStatus::Passed { host, id, .. } | HelperStatus::Failed { host, id, .. } => {
                 (host.clone(), id.clone())
             }
+            HelperStatus::WindowOpen { .. }
+            | HelperStatus::NeedsInput { .. }
+            | HelperStatus::Fetched { .. } => return,
         };
         let Some(entry) = self.take_helper_request(&host, &id) else {
             return;
@@ -43,6 +59,13 @@ impl Watcher<'_> {
             self.emit(event);
         }
         self.owners.finish(&id);
+    }
+
+    /// True while `id` is still actively running in the helper (not withdrawing or terminal).
+    fn is_active_helper_request(&self, host: &str, id: &str) -> bool {
+        self.requests.get(id).is_some_and(|entry| {
+            entry.matches(host) && matches!(entry.stage, RequestStage::Helper(_))
+        })
     }
 
     /// The request a terminal status of the helper is about, if the helper really holds it for `host`.

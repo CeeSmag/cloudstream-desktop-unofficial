@@ -19,6 +19,9 @@ use crate::outbox::Outbox;
 use crate::site_window::{SiteWindow, WindowParts};
 
 const TICK: Duration = Duration::from_millis(400);
+/// Faster poll cadence while a browser fetch is in flight, so pages on `browserOnly` origins do
+/// not pay up to 400 ms of idle timer sleep on every request.
+const ACTIVE_FETCH_TICK: Duration = Duration::from_millis(25);
 /// Verified windows the helper keeps when the app does not say (the app always does).
 pub(crate) const DEFAULT_MAX_WINDOWS: usize = 4;
 /// A verified window nobody has used for this long is released, whatever the limit: a site whose
@@ -218,6 +221,10 @@ impl HelperState {
         });
         if let Some(site) = self.sites.values_mut().find(|site| site.can_fetch(request)) {
             site.start_fetch(request, &self.outbox);
+            let soon = Instant::now() + ACTIVE_FETCH_TICK;
+            if self.next_tick > soon {
+                self.next_tick = soon;
+            }
         } else {
             self.outbox.fetch_result(
                 &request.id,
@@ -231,7 +238,6 @@ impl HelperState {
         if now < self.next_tick {
             return;
         }
-        self.next_tick = now + TICK;
         let ids: Vec<_> = self.sites.keys().cloned().collect();
         for id in ids {
             if let Some(site) = self.sites.get_mut(&id) {
@@ -240,6 +246,8 @@ impl HelperState {
             self.retain_context(&id);
         }
         self.release_unused_windows();
+        let delay = tick_delay(self.sites.values().any(SiteWindow::fetching));
+        self.next_tick = Instant::now() + delay;
     }
 
     /// Releases the verified windows nobody needs (`context_reaper.rs`); a site that needs its
@@ -316,5 +324,25 @@ impl HelperState {
             self.windows.remove(&site.window.id());
             tracing::debug!(windows = self.sites.len(), "verification window closed");
         }
+    }
+}
+
+fn tick_delay(any_fetching: bool) -> Duration {
+    if any_fetching {
+        ACTIVE_FETCH_TICK
+    } else {
+        TICK
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tick_delay_uses_fast_cadence_only_while_fetches_are_in_flight() {
+        assert_eq!(tick_delay(true), ACTIVE_FETCH_TICK);
+        assert_eq!(tick_delay(false), TICK);
+        assert!(ACTIVE_FETCH_TICK < TICK);
     }
 }

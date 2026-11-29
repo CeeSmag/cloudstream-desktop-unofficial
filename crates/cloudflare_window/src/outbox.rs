@@ -40,6 +40,7 @@ impl Outbox {
                 Outcome::Passed {
                     user_agent,
                     cookies,
+                    headers,
                 },
                 Ok(()),
             ) => HelperStatus::Passed {
@@ -48,6 +49,7 @@ impl Outbox {
                 issued: Some(IssuedPass {
                     user_agent: user_agent.clone(),
                     cookies: cookies.clone(),
+                    headers: headers.clone(),
                 }),
             },
             (Outcome::BrowserClear { .. } | Outcome::Redirect { .. }, Ok(())) => {
@@ -112,6 +114,7 @@ mod tests {
         Outcome::Passed {
             user_agent,
             cookies,
+            headers: Vec::new(),
         }
     }
 
@@ -144,7 +147,8 @@ mod tests {
                 id: "r1".into(),
                 issued: Some(IssuedPass {
                     user_agent,
-                    cookies
+                    cookies,
+                    headers: Vec::new(),
                 })
             }
         );

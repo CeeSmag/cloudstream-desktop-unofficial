@@ -1,6 +1,6 @@
 //! Evidence from the browser's main navigation and the verification lifecycle.
 
-use cloudflare_bridge::{PassCookie, CLEARANCE_COOKIE};
+use cloudflare_bridge::{IdentityHeaders, PassCookie, CLEARANCE_COOKIE};
 use url::Url;
 
 /// The browser's cookies for the challenged address, with their attributes.
@@ -66,6 +66,7 @@ impl MainResponse {
 #[derive(Debug)]
 pub(crate) struct BrowserIdentity {
     pub(crate) agent: String,
+    pub(crate) headers: IdentityHeaders,
     pub(crate) cookies: Cookies,
 }
 
@@ -106,6 +107,7 @@ pub(crate) enum Decision {
 
 pub(crate) struct Verification {
     target: Url,
+    effective_target: Url,
     baseline: Cookies,
     current: Option<DocumentId>,
     challenge: Option<DocumentId>,
@@ -116,6 +118,7 @@ pub(crate) struct Verification {
 impl Verification {
     pub(crate) fn new(target: Url, baseline: Cookies) -> Self {
         Self {
+            effective_target: target.clone(),
             target,
             baseline,
             current: None,
@@ -154,7 +157,7 @@ impl Verification {
         if self.target.origin() != response.url.origin() {
             return Decision::Unconfirmed;
         }
-        if response.is_interstitial() && matches_target(&self.target, &response.url) {
+        if response.is_interstitial() && matches_target(&self.effective_target, &response.url) {
             self.encountered_challenge = true;
             self.challenge = Some(document);
             return Decision::Wait;
@@ -168,7 +171,26 @@ impl Verification {
         if let Some((status, location)) = self.browser_redirect(response) {
             return Decision::Redirect { status, location };
         }
+        self.follow_same_origin_hop(response);
         self.unsettled(response)
+    }
+
+    /// Advances `effective_target` across a verified same-origin HTTP redirect so canonicalization
+    /// (for example `/title` -> `/title/`) can still display and pass a challenge on the destination.
+    fn follow_same_origin_hop(&mut self, response: &MainResponse) {
+        if response.challenge
+            || !matches!(response.status, 301 | 302 | 303 | 307 | 308)
+            || !matches_target(&self.effective_target, &response.url)
+        {
+            return;
+        }
+        if let Some(location) = response
+            .redirect
+            .as_ref()
+            .filter(|location| location.origin() == self.target.origin())
+        {
+            self.effective_target = location.clone();
+        }
     }
 
     /// Neither passed nor clear: a redirect or a challenge page is still in progress, anything else is
@@ -215,8 +237,13 @@ impl Verification {
     }
 
     fn is_passage(&self, response: &MainResponse, cookies: &Cookies) -> bool {
+        let url_matches = if self.encountered_challenge {
+            response.url.origin() == self.target.origin()
+        } else {
+            matches_target(&self.effective_target, &response.url)
+        };
         response.answered()
-            && matches_target(&self.target, &response.url)
+            && url_matches
             && cookies.iter().any(|cookie| {
                 cookie.name() == CLEARANCE_COOKIE
                     && !cookie.value().is_empty()
@@ -224,6 +251,10 @@ impl Verification {
                         || !self.baseline.iter().any(|old| old.same_credential(cookie)))
             })
     }
+}
+
+pub(crate) fn should_read_cookies(target: &Url, response: &MainResponse) -> bool {
+    !response.challenge && response.url.origin() == target.origin()
 }
 
 pub(crate) fn matches_target(target: &Url, candidate: &Url) -> bool {

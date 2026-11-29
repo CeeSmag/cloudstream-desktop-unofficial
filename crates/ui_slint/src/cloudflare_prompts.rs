@@ -23,6 +23,8 @@ pub(crate) const VERIFIED_SHOWN: Duration = Duration::from_secs(6);
 pub(crate) enum PromptPhase {
     /// Waiting for the viewer to approve opening a verification window for this site.
     NeedsPermission,
+    /// A concealed challenge did not auto-pass and needs the viewer to open it and complete it.
+    NeedsInput,
     /// A verification browser check is in flight.
     Verifying,
     /// The check failed; `can_retry` controls whether the viewer can launch a fresh attempt.
@@ -36,9 +38,10 @@ impl PromptPhase {
     fn priority(&self) -> u8 {
         match self {
             Self::NeedsPermission => 0,
-            Self::Failed { .. } => 1,
-            Self::Verifying => 2,
-            Self::Verified { .. } => 3,
+            Self::NeedsInput => 1,
+            Self::Failed { .. } => 2,
+            Self::Verifying => 3,
+            Self::Verified { .. } => 4,
         }
     }
 
@@ -51,8 +54,8 @@ impl PromptPhase {
     fn yields_to(&self, incoming: &Self) -> bool {
         match self {
             Self::Verified { .. } => incoming.is_active(),
-            Self::Verifying => matches!(incoming, Self::NeedsPermission),
-            Self::NeedsPermission | Self::Failed { .. } => false,
+            Self::Verifying => matches!(incoming, Self::NeedsPermission | Self::NeedsInput),
+            Self::NeedsPermission | Self::NeedsInput | Self::Failed { .. } => false,
         }
     }
 }
@@ -70,6 +73,7 @@ pub(crate) struct CloudflarePrompt {
 pub(crate) enum BannerPhase {
     Hidden,
     NeedsPermission,
+    NeedsInput,
     Verifying,
     Verified,
     Failed,
@@ -144,6 +148,7 @@ impl PromptQueue {
         };
         let (phase, message, can_retry) = match &shown.prompt.phase {
             PromptPhase::NeedsPermission => (BannerPhase::NeedsPermission, String::new(), false),
+            PromptPhase::NeedsInput => (BannerPhase::NeedsInput, String::new(), false),
             PromptPhase::Verifying => (BannerPhase::Verifying, String::new(), false),
             PromptPhase::Verified { .. } => (BannerPhase::Verified, String::new(), false),
             PromptPhase::Failed { reason, can_retry } => {
@@ -178,22 +183,22 @@ impl PromptQueue {
             CloudflareEvent::Verifying { host, id } => {
                 self.raise_fresh(id, host, PromptPhase::Verifying);
             }
+            CloudflareEvent::NeedsInput { host, id } => {
+                self.raise_fresh(id, host, PromptPhase::NeedsInput);
+            }
             CloudflareEvent::Failed {
                 host,
                 id,
                 reason,
                 retry,
-            } => {
-                let phase = PromptPhase::Failed {
+            } => self.raise_phase(
+                id,
+                host,
+                PromptPhase::Failed {
                     reason,
                     can_retry: retry,
-                };
-                self.raise(CloudflarePrompt {
-                    request_id: id,
-                    host,
-                    phase,
-                });
-            }
+                },
+            ),
             CloudflareEvent::Passed { host, id } => {
                 passed = true;
                 self.clear_failed_for_host(&host, &id);
@@ -229,7 +234,7 @@ impl PromptQueue {
             PromptPhase::NeedsPermission => Some(BannerCommand::Verify {
                 id: shown.request_id.clone(),
             }),
-            PromptPhase::Verifying => Some(BannerCommand::Show {
+            PromptPhase::Verifying | PromptPhase::NeedsInput => Some(BannerCommand::Show {
                 id: shown.request_id.clone(),
             }),
             PromptPhase::Failed {
@@ -312,6 +317,14 @@ impl PromptQueue {
 
     fn raise_fresh(&mut self, request_id: String, host: String, phase: PromptPhase) {
         self.clear_failed_for_host(&host, &request_id);
+        self.raise(CloudflarePrompt {
+            request_id,
+            host,
+            phase,
+        });
+    }
+
+    fn raise_phase(&mut self, request_id: String, host: String, phase: PromptPhase) {
         self.raise(CloudflarePrompt {
             request_id,
             host,

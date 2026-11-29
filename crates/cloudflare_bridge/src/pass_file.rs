@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::cookie_value::CookieValue;
 use crate::exchange::epoch_millis;
+use crate::identity_headers::IdentityHeaders;
 use crate::issued_pass::{json_error, CookieRecord, PassWireError};
 use crate::pass_cookie::CookieDomain;
 use crate::pass_ids::{PassId, RunId};
@@ -66,6 +67,8 @@ struct StoredPass {
     issued_for: String,
     user_agent: String,
     cookies: Vec<CookieRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    headers: IdentityHeaders,
     obtained_ms: u64,
     run: String,
 }
@@ -135,6 +138,7 @@ fn stored_pass(pass: &SavedPass) -> Option<StoredPass> {
             .iter()
             .map(CookieRecord::from_cookie)
             .collect(),
+        headers: parts.headers.clone(),
         obtained_ms: to_ms(parts.obtained_at)?,
         run: parts.run.as_str().to_owned(),
     })
@@ -180,6 +184,7 @@ fn restore_pass(stored: StoredPass) -> Result<SavedPass, ScopeFileError> {
             .map_err(|_| ScopeFileError::BadField("issued_for"))?,
         user_agent: stored.user_agent,
         cookies,
+        headers: stored.headers,
         obtained_at: from_ms(stored.obtained_ms).ok_or(ScopeFileError::BadField("obtained_ms"))?,
         run: RunId::parse(&stored.run).ok_or(ScopeFileError::BadField("run"))?,
     };

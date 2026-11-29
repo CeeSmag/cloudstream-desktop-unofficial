@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
-    FetchOutcome, FetchRequest, HelperStatus, Outcome, PassCookie, VerifyRequest,
+    FetchOutcome, FetchRequest, HelperStatus, IdentityHeaders, Outcome, PassCookie, VerifyRequest,
 };
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::Window;
@@ -22,11 +22,13 @@ use crate::verification::{
 use crate::waiters::{Retired, Waiters};
 
 const VIEWER_TIME: Duration = Duration::from_secs(4 * 60);
+/// Concealed auto-solve grace period before notifying the app that a committed challenge needs input.
+const INTERACTION_GRACE: Duration = Duration::from_secs(4);
 const UNCONFIRMED: &str = "the browser could not confirm clearance for this request";
 
 enum Phase {
     Loading,
-    Checking(Verification),
+    Checking(Box<Verification>),
     Passed,
     Finished,
 }
@@ -40,6 +42,7 @@ pub(crate) struct SiteWindow {
     phase: Phase,
     deadline: Instant,
     agent: String,
+    headers: IdentityHeaders,
     requested: bool,
     shown: bool,
     foreground: bool,
@@ -51,6 +54,48 @@ pub(crate) struct SiteWindow {
     slimmed: bool,
     /// Same-origin waiters whose URL differed from the owner when a URL-specific redirect finished.
     deferred: Vec<VerifyRequest>,
+    /// Tracks concealed challenge dwell time before asking the viewer for input.
+    input_grace: InputGrace,
+}
+
+#[derive(Default)]
+struct InputGrace {
+    since: Option<(DocumentId, Instant)>,
+    notified: Option<DocumentId>,
+}
+
+impl InputGrace {
+    fn observe(&mut self, document: Option<DocumentId>, now: Instant) {
+        let Some(document) = document else {
+            self.since = None;
+            return;
+        };
+        if self.since.map(|(id, _)| id) != Some(document) {
+            self.since = Some((document, now));
+        }
+    }
+
+    fn clear(&mut self) {
+        self.since = None;
+        self.notified = None;
+    }
+
+    fn take_due(&mut self, shown: bool, active: Option<DocumentId>, now: Instant) -> bool {
+        if shown {
+            return false;
+        }
+        let Some((document, since)) = self.since else {
+            return false;
+        };
+        if self.notified == Some(document)
+            || active != Some(document)
+            || now.saturating_duration_since(since) < INTERACTION_GRACE
+        {
+            return false;
+        }
+        self.notified = Some(document);
+        true
+    }
 }
 
 pub(crate) struct WindowParts<'a> {
@@ -78,6 +123,7 @@ impl SiteWindow {
             phase: Phase::Loading,
             deadline: Instant::now() + VIEWER_TIME,
             agent: String::new(),
+            headers: Vec::new(),
             requested: present,
             shown: false,
             foreground: false,
@@ -86,6 +132,7 @@ impl SiteWindow {
             last_used: Instant::now(),
             slimmed: false,
             deferred: Vec::new(),
+            input_grace: InputGrace::default(),
         })
     }
 
@@ -117,13 +164,15 @@ impl SiteWindow {
     }
 
     fn reveal(&mut self) {
-        let Phase::Checking(verification) = &self.phase else {
+        let visible = match &self.phase {
+            Phase::Checking(verification) => verification.visible_document(),
+            _ => None,
+        };
+        self.input_grace.observe(visible, Instant::now());
+        let Some(document) = visible else {
             return;
         };
-        let Some(document) = verification.visible_document().filter(|_| self.requested) else {
-            return;
-        };
-        if !self.view.reveal(document) {
+        if !self.requested || !self.view.reveal(document) {
             return;
         }
         if !self.shown {
@@ -212,6 +261,7 @@ impl SiteWindow {
                 let outcome = Outcome::Passed {
                     user_agent: self.agent.clone(),
                     cookies,
+                    headers: self.headers.clone(),
                 };
                 self.complete(outcome, out);
                 if close_after {
@@ -252,8 +302,11 @@ impl SiteWindow {
         match result {
             Ok(identity) => {
                 self.agent = identity.agent;
-                self.phase =
-                    Phase::Checking(Verification::new(self.target.clone(), identity.cookies));
+                self.headers = identity.headers;
+                self.phase = Phase::Checking(Box::new(Verification::new(
+                    self.target.clone(),
+                    identity.cookies,
+                )));
                 self.view.navigate(&self.target);
             }
             Err(reason) => self.fail_pending(&reason, out),
@@ -283,8 +336,25 @@ impl SiteWindow {
 
     pub(crate) fn tick(&mut self, out: &Outbox) {
         self.fetches.poll(&self.view, out);
+        self.notify_input_if_needed(out);
         if self.is_pending() && Instant::now() >= self.deadline {
             self.close("the check was not passed in time", out);
+        }
+    }
+
+    fn notify_input_if_needed(&mut self, out: &Outbox) {
+        let active = match &self.phase {
+            Phase::Checking(check) => check.visible_document(),
+            _ => None,
+        };
+        if self
+            .input_grace
+            .take_due(self.shown, active, Instant::now())
+        {
+            out.status(&HelperStatus::NeedsInput {
+                host: self.waiters.owner().host.clone(),
+                id: self.waiters.owner().id.clone(),
+            });
         }
     }
 
@@ -356,6 +426,7 @@ impl SiteWindow {
     fn hide_window(&mut self) {
         self.requested = false;
         self.foreground = false;
+        self.input_grace.clear();
         #[cfg(windows)]
         crate::windows_presentation::hide(&self.window);
         #[cfg(not(windows))]
@@ -414,5 +485,55 @@ impl SiteWindow {
             }
             Retired::Unknown => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_grace_fires_once_after_grace_for_hidden_active_challenge_only() {
+        let mut grace = InputGrace::default();
+        let t0 = Instant::now();
+        let doc1 = DocumentId(1);
+        let doc2 = DocumentId(2);
+        assert!(!grace.take_due(false, Some(doc1), t0));
+        grace.observe(Some(doc1), t0);
+        // Before grace period elapses: silent.
+        assert!(!grace.take_due(
+            false,
+            Some(doc1),
+            t0 + INTERACTION_GRACE - Duration::from_millis(1)
+        ));
+        // If already shown: never fires.
+        assert!(!grace.take_due(true, Some(doc1), t0 + INTERACTION_GRACE));
+        // If active document changed: does not fire for stale doc.
+        assert!(!grace.take_due(false, Some(doc2), t0 + INTERACTION_GRACE));
+        // At exact grace boundary while hidden and active: fires once.
+        assert!(grace.take_due(false, Some(doc1), t0 + INTERACTION_GRACE));
+        assert!(!grace.take_due(
+            false,
+            Some(doc1),
+            t0 + INTERACTION_GRACE + Duration::from_secs(1)
+        ));
+        // Re-observing the same doc does not reset the timestamp or re-arm.
+        grace.observe(Some(doc1), t0 + Duration::from_secs(10));
+        assert!(!grace.take_due(false, Some(doc1), t0 + Duration::from_secs(20)));
+        // A new challenge document gets its own grace window.
+        grace.observe(Some(doc2), t0 + Duration::from_secs(10));
+        assert!(grace.take_due(
+            false,
+            Some(doc2),
+            t0 + Duration::from_secs(10) + INTERACTION_GRACE
+        ));
+        // Clear resets both timer and notified marker.
+        grace.clear();
+        grace.observe(Some(doc2), t0 + Duration::from_secs(20));
+        assert!(grace.take_due(
+            false,
+            Some(doc2),
+            t0 + Duration::from_secs(20) + INTERACTION_GRACE
+        ));
     }
 }

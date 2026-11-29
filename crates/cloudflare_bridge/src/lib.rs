@@ -16,6 +16,7 @@ mod fetch_exchange;
 mod folder_gate;
 mod helper_idle;
 mod helper_protocol;
+mod identity_headers;
 mod issued_pass;
 mod pass_book;
 mod pass_cookie;
@@ -54,6 +55,7 @@ pub use helper_protocol::{
     classify_status_line, format_command, format_status, parse_command, parse_status,
     HelperCommand, HelperStatus, StatusLine,
 };
+pub use identity_headers::{sanitize_identity_headers, IdentityHeaders, MAX_IDENTITY_HEADERS};
 pub use issued_pass::{decode_pass, IssuedPass, PassWireError};
 pub use pass_book::{MemoryPassBook, PassBook, PassStoreError, PruneReport, MAX_PASSES};
 pub use pass_cookie::{

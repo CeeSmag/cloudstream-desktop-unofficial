@@ -443,3 +443,120 @@ fn redirect_refuses_downloads_challenges_and_post_challenge_hops_without_a_fresh
         "a redirect after a challenge without a fresh cookie proves nothing"
     );
 }
+
+#[test]
+fn pre_challenge_same_origin_redirect_still_reveals_and_passes_the_destination_challenge() {
+    let mut check = Verification::new(Url::parse(TARGET).unwrap(), clearance("old"));
+    let first = DocumentId(1);
+    let passed = DocumentId(2);
+    check.start(first);
+    let mut hop = response(TARGET, 301, false);
+    hop.redirect = Some(Url::parse("https://source.test/watch/title/?ticket=one").unwrap());
+    assert_eq!(check.response(first, &hop, Vec::new()), Decision::Wait);
+    assert_eq!(
+        check.response(
+            first,
+            &response("https://source.test/watch/title/?ticket=one", 403, true),
+            Vec::new()
+        ),
+        Decision::Wait
+    );
+    check.commit(first);
+    assert_eq!(
+        check.visible_document(),
+        Some(first),
+        "interstitial on the same-origin redirect destination must be revealable"
+    );
+    check.start(passed);
+    assert_eq!(
+        check.response(
+            passed,
+            &response("https://source.test/watch/title/?ticket=one", 200, false),
+            clearance("new")
+        ),
+        Decision::Passed(clearance("new"))
+    );
+}
+
+#[test]
+fn post_challenge_same_origin_normalization_passes_only_with_a_fresh_clearance() {
+    let mut check = Verification::new(Url::parse(TARGET).unwrap(), clearance("old"));
+    let challenge = DocumentId(1);
+    let landed = DocumentId(2);
+    check.start(challenge);
+    assert_eq!(
+        check.response(challenge, &response(TARGET, 403, true), Vec::new()),
+        Decision::Wait
+    );
+    check.start(landed);
+    assert_eq!(
+        check.response(
+            landed,
+            &response("https://source.test/en/watch/title/", 200, false),
+            clearance("old")
+        ),
+        Decision::Unconfirmed,
+        "stale clearance must still fail on a normalized same-origin path"
+    );
+    assert_eq!(
+        check.response(
+            landed,
+            &response("https://source.test/en/watch/title/", 200, false),
+            clearance("fresh")
+        ),
+        Decision::Passed(clearance("fresh")),
+        "fresh clearance after challenge must pass on a normalized same-origin path"
+    );
+}
+
+fn assert_hop_not_followed(first: MainResponse, why: &str) {
+    let target = Url::parse(TARGET).unwrap();
+    let mut check = Verification::new(target, Vec::new());
+    check.start(DocumentId(1));
+    assert_eq!(
+        check.response(DocumentId(1), &first, Vec::new()),
+        Decision::Wait
+    );
+    assert_eq!(
+        check.response(
+            DocumentId(1),
+            &response("https://source.test/other", 403, true),
+            Vec::new()
+        ),
+        Decision::Wait
+    );
+    check.commit(DocumentId(1));
+    assert_eq!(check.visible_document(), None, "{why}");
+}
+
+#[test]
+fn follow_same_origin_hop_ignores_challenged_non_redirect_and_unrelated_responses() {
+    let dest = Some(Url::parse("https://source.test/other").unwrap());
+
+    let mut cf_redir = response(TARGET, 302, true);
+    cf_redir.html = false;
+    cf_redir.redirect = dest.clone();
+    assert_hop_not_followed(cf_redir, "challenged redirect must not advance target");
+
+    let mut not_modified = response(TARGET, 304, false);
+    not_modified.redirect = dest.clone();
+    assert_hop_not_followed(not_modified, "304 must not advance target");
+
+    let mut stray = response("https://source.test/unrelated", 301, false);
+    stray.redirect = dest;
+    assert_hop_not_followed(stray, "unrelated-path redirect must not advance target");
+}
+
+#[test]
+fn should_read_cookies_only_for_same_origin_non_challenge_responses() {
+    let target = Url::parse(TARGET).unwrap();
+    assert!(should_read_cookies(
+        &target,
+        &response("https://source.test/other/path", 200, false)
+    ));
+    assert!(!should_read_cookies(&target, &response(TARGET, 403, true)));
+    assert!(!should_read_cookies(
+        &target,
+        &response("https://other.test/watch/title?ticket=one", 200, false)
+    ));
+}

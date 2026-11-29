@@ -4,7 +4,9 @@ import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.insecureApp
 import com.lagradost.nicehttp.Requests
 import com.lagradost.runtime.loader.stubs.CloudflareSolver
+import org.conscrypt.Conscrypt
 import java.io.File
+import java.security.Security
 
 /**
  * Turns on Cloudflare verification for every HTTP client plugins reach through `app`: the folder the
@@ -12,6 +14,35 @@ import java.io.File
  * is added to the shared clients. Without a data folder (tests) it does nothing.
  */
 object CloudflareSetup {
+    /**
+     * Installs Conscrypt (BoringSSL) as the top JCA security provider before OkHttp initializes its
+     * TLS `Platform`. Extracts its native library inside `<data>/conscrypt` so Windows AppContainer
+     * and Linux Landlock workers have modify+execute rights without touching global temp dirs.
+     * Falls back cleanly to stock JVM JSSE if Conscrypt cannot load on this platform.
+     */
+    fun installTlsProvider(): Boolean {
+        if (Security.getProvider("Conscrypt") != null) return true
+        val dataDir = System.getProperty("cloudstream.data.dir")
+        if (!dataDir.isNullOrBlank() && System.getProperty("org.conscrypt.tmpdir").isNullOrBlank()) {
+            val tmp = File(dataDir, "conscrypt")
+            runCatching {
+                tmp.mkdirs()
+                // Sweep stale extracted native libraries left by earlier workers (Windows holds
+                // loaded DLLs open past JVM shutdown hooks, so deleteOnExit cannot remove them).
+                tmp.listFiles()?.forEach { stale -> runCatching { stale.delete() } }
+                System.setProperty("org.conscrypt.tmpdir", tmp.absolutePath)
+            }
+        }
+        return runCatching {
+            Security.insertProviderAt(Conscrypt.newProvider(), 1)
+            CloudflareSolver.log("INFO", "TLS provider: Conscrypt (BoringSSL)")
+            true
+        }.getOrElse { error ->
+            CloudflareSolver.log("WARN", "Conscrypt TLS provider unavailable; falling back to JVM JSSE: ${error.javaClass.simpleName}: ${error.message}")
+            false
+        }
+    }
+
     fun install() {
         // Always disable OkHttp 5 fastFallback on shared clients: Windows AppContainer strict
         // handle checks crash the JVM (0xc0000008) when Happy Eyeballs closes a racing socket

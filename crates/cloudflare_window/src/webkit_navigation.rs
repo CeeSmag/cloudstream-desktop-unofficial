@@ -16,7 +16,7 @@ use webkit2gtk::{
 use super::cookies::read_cookies;
 use super::BrowserSource;
 use crate::verification::{
-    matches_target, BrowserEvent, Cookies, DocumentId, MainResponse, ObservedResponse,
+    should_read_cookies, BrowserEvent, Cookies, DocumentId, MainResponse, ObservedResponse,
 };
 
 pub(super) struct Observer {
@@ -87,7 +87,7 @@ impl Observer {
             order.issued += 1;
             order.issued
         };
-        if response.challenge || !matches_target(&self.source.target, &response.url) {
+        if !should_read_cookies(&self.source.target, &response) {
             self.deliver(
                 sequence,
                 ReadyResponse::new(document, response, Vec::new(), policy),

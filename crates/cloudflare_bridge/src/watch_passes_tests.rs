@@ -71,6 +71,7 @@ fn issued(cookies: Vec<PassCookie>) -> IssuedPass {
     IssuedPass {
         user_agent: "Agent/1".into(),
         cookies,
+        headers: Vec::new(),
     }
 }
 
@@ -465,4 +466,74 @@ fn a_failing_pass_book_is_logged_and_every_request_still_routes() {
         "{logs}"
     );
     assert!(!logs.contains(SECRET), "{logs}");
+}
+
+#[test]
+fn needs_input_emits_for_active_helper_request_and_keeps_request_pending() {
+    let rig = Rig::new("needs-input");
+    let allowed = AllowedHosts::new(["www.site.test".to_owned()]);
+    let mut watcher = Watcher::for_tests(rig.dir.clone(), allowed, &rig.events_tx, None);
+
+    watcher.requests.insert(
+        "r1".into(),
+        PendingRequest::new(request("r1", "www.site.test"), RequestStage::Helper(7)),
+    );
+    watcher.browser_status(HelperStatus::NeedsInput {
+        host: "www.site.test".into(),
+        id: "r1".into(),
+    });
+    assert!(
+        watcher.requests.contains_key("r1"),
+        "NeedsInput is non-terminal; request must remain tracked"
+    );
+
+    watcher.browser_status(HelperStatus::Passed {
+        host: "www.site.test".into(),
+        id: "r1".into(),
+        issued: None,
+    });
+    assert!(!watcher.requests.contains_key("r1"));
+    assert_eq!(
+        rig.events.try_iter().collect::<Vec<_>>(),
+        vec![
+            CloudflareEvent::NeedsInput {
+                host: "www.site.test".into(),
+                id: "r1".into(),
+            },
+            CloudflareEvent::Passed {
+                host: "www.site.test".into(),
+                id: "r1".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn needs_input_ignores_wrong_host_unknown_id_and_non_helper_stages() {
+    let rig = Rig::new("needs-input-ignored");
+    let allowed = AllowedHosts::new(["www.site.test".to_owned()]);
+    let mut watcher = Watcher::for_tests(rig.dir.clone(), allowed, &rig.events_tx, None);
+
+    for (id, stage) in [
+        ("r1", RequestStage::Helper(7)),
+        ("r2", RequestStage::Withdrawing(7)),
+        ("r3", RequestStage::Permission),
+    ] {
+        watcher.requests.insert(
+            id.into(),
+            PendingRequest::new(request(id, "www.site.test"), stage),
+        );
+    }
+    for (host, id) in [
+        ("other.test", "r1"),
+        ("www.site.test", "missing"),
+        ("www.site.test", "r2"),
+        ("www.site.test", "r3"),
+    ] {
+        watcher.browser_status(HelperStatus::NeedsInput {
+            host: host.into(),
+            id: id.into(),
+        });
+    }
+    assert!(rig.events.try_iter().next().is_none());
 }

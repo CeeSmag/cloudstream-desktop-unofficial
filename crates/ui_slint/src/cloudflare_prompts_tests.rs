@@ -483,3 +483,63 @@ fn snapshot_projects_failed_reason_and_retry_flag() {
         }
     );
 }
+
+#[test]
+fn needs_input_preempts_verifying_and_triggers_show_action() {
+    let mut queue = PromptQueue::default();
+    let now = t0();
+    queue.apply_event(verifying("first.test", "r1"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Verifying);
+    let outcome = queue.apply_event(
+        CloudflareEvent::NeedsInput {
+            host: "second.test".into(),
+            id: "r2".into(),
+        },
+        now,
+    );
+    assert!(outcome.changed);
+    assert_eq!(queue.snapshot().phase, BannerPhase::NeedsInput);
+    assert_eq!(shown_id(&queue), Some("r2"));
+    assert_eq!(
+        queue.primary_action(),
+        Some(BannerCommand::Show { id: "r2".into() })
+    );
+    // NeedsInput does not yield to Verifying, and NeedsPermission takes priority over NeedsInput in the queue.
+    queue.apply_event(verifying("third.test", "r3"), now);
+    assert_eq!(shown_id(&queue), Some("r2"));
+    queue.apply_event(needs_permission("fourth.test", "r4"), now);
+    assert_eq!(
+        shown_id(&queue),
+        Some("r2"),
+        "active NeedsInput does not abruptly jump"
+    );
+    assert_eq!(
+        queue.dismiss_shown(),
+        Some(BannerCommand::Dismiss { id: "r2".into() })
+    );
+    assert_eq!(
+        shown_id(&queue),
+        Some("r4"),
+        "NeedsPermission outranks queued Verifying"
+    );
+}
+
+#[test]
+fn same_request_upgrades_from_verifying_to_needs_input_in_place_and_settles_on_pass() {
+    let mut queue = PromptQueue::default();
+    let now = t0();
+    queue.apply_event(verifying("site.test", "r1"), now);
+    let upgrade = queue.apply_event(
+        CloudflareEvent::NeedsInput {
+            host: "site.test".into(),
+            id: "r1".into(),
+        },
+        now,
+    );
+    assert!(upgrade.changed);
+    assert_eq!(queue.snapshot().phase, BannerPhase::NeedsInput);
+    assert_eq!(queue.snapshot().waiting_count, 0);
+    let done = queue.apply_event(passed("site.test", "r1"), now);
+    assert!(done.passed);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
+}
