@@ -61,11 +61,12 @@ mod tests {
 
     #[test]
     fn add_prompt_says_when_full() {
-        let three: Vec<Language> = ["English", "Arabic", "French"]
+        let four: Vec<Language> = ["English", "Arabic", "French", "Spanish"]
             .iter()
             .filter_map(|name| find_language(name))
             .collect();
-        assert_eq!(add_prompt(&three), "Up to 3 languages");
+        assert_eq!(add_prompt(&four), "Up to 4 languages");
+        assert_eq!(add_prompt(&four[..3]), "Choose…");
         assert_eq!(add_prompt(&[ENGLISH]), "Choose…");
     }
 }
