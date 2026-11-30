@@ -59,7 +59,9 @@ impl Default for UreqSkipFetcher {
 }
 
 impl SkipFetcher for UreqSkipFetcher {
-    #[tracing::instrument(level = "debug", skip_all, err)]
+    // No `err` here: a 404 is how a database says it does not know the title, so only the caller can
+    // tell a normal answer from a failure (and logs the failures it sees).
+    #[tracing::instrument(level = "debug", skip_all)]
     fn get_text(&self, url: &str) -> Result<String, SkipError> {
         let network = |error: String| SkipError::Network { reason: error };
         let response = self
@@ -70,6 +72,7 @@ impl SkipFetcher for UreqSkipFetcher {
             .map_err(|error| network(error.to_string()))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
+            tracing::debug!(status, "skip times database answered with an error status");
             return Err(SkipError::Status { status });
         }
         let mut body = String::new();

@@ -137,3 +137,38 @@ fn answers_are_cut_to_the_video_length() {
         .expect("found");
     assert_eq!(found[0].end_ms, 1_000_000);
 }
+
+#[test]
+fn databases_that_do_not_know_the_title_log_no_warning() {
+    let fetcher = Arc::new(ScriptedFetcher::failing(SkipError::Status { status: 404 }));
+    let (found, levels) =
+        crate::test_logs::levels_logged(|| lookup(&fetcher).find(&query(TitleKind::Movie)));
+    assert_eq!(found, Ok(Vec::new()));
+    assert!(
+        levels.iter().all(|level| *level >= tracing::Level::DEBUG),
+        "\"nobody knows this title\" is a normal answer: {levels:?}"
+    );
+}
+
+#[test]
+fn databases_that_cannot_be_reached_warn_once_each_and_never_log_an_error() {
+    let unreachable = SkipError::Network {
+        reason: "connection refused".to_owned(),
+    };
+    let fetcher = Arc::new(ScriptedFetcher::failing(unreachable.clone()));
+    let (found, levels) =
+        crate::test_logs::levels_logged(|| lookup(&fetcher).find(&query(TitleKind::Movie)));
+    assert_eq!(found, Err(unreachable));
+    let warnings = levels
+        .iter()
+        .filter(|level| **level == tracing::Level::WARN);
+    assert_eq!(
+        warnings.count(),
+        fetcher.calls(),
+        "one warning per database: {levels:?}"
+    );
+    assert!(
+        !levels.contains(&tracing::Level::ERROR),
+        "the player goes on without skip buttons; that is not an error: {levels:?}"
+    );
+}

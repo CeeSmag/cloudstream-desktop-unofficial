@@ -50,8 +50,10 @@ impl SkipLookup {
 
     /// The segments of the query, best database first. Empty when nobody knows (remembered, so it
     /// is not asked again) or when the title has no usable id. An error means the databases could
-    /// not be asked; nothing is remembered then, so a later call tries again.
-    #[tracing::instrument(level = "debug", skip_all, fields(kind = ?query.kind, season = ?query.season, episode = ?query.episode), err)]
+    /// not be asked; nothing is remembered then, so a later call tries again. Each database that could
+    /// not be asked is logged as a warning here; the error is not logged again, since the player simply
+    /// goes on without skip buttons.
+    #[tracing::instrument(level = "debug", skip_all, fields(kind = ?query.kind, season = ?query.season, episode = ?query.episode))]
     pub fn find(&self, query: &SkipQuery) -> Result<Vec<SkipSegment>, SkipError> {
         if query.ids.is_empty() {
             return Ok(Vec::new());

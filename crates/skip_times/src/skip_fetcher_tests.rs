@@ -91,3 +91,17 @@ fn a_host_that_is_not_there_is_a_network_error() {
         "{result:?}"
     );
 }
+
+#[test]
+fn an_error_status_is_returned_to_the_caller_not_logged_as_a_failure() {
+    // A 404 is how the databases say "I don't know this title"; only the caller knows that is normal.
+    let server = OneAnswer::start("404 Not Found", "nobody knows this title".into());
+    let (result, levels) =
+        crate::test_logs::levels_logged(|| UreqSkipFetcher::default().get_text(&server.url));
+    assert_eq!(result, Err(SkipError::Status { status: 404 }));
+    assert!(
+        levels.iter().all(|level| *level >= tracing::Level::DEBUG),
+        "an error status is the caller's to judge, not a failure to log: {levels:?}"
+    );
+    let _ = server.request();
+}
