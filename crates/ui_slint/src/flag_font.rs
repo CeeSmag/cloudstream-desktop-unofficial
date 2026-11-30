@@ -71,6 +71,19 @@ mod tests {
     }
 
     #[test]
+    fn register_flag_font_adds_it_to_the_shared_collection() {
+        register_flag_font();
+        let mut shared = slint::fontique_012::shared_collection();
+        let family = shared.family_id("CloudStream Flags");
+        assert!(
+            family.is_some(),
+            "the app's font collection knows the flags"
+        );
+        let fallbacks: Vec<_> = shared.fallback_families(common_script()).collect();
+        assert!(family.is_some_and(|family| fallbacks.contains(&family)));
+    }
+
+    #[test]
     fn add_flag_font_draws_every_regional_indicator() {
         let mut collection = empty_collection();
         add_flag_font(&mut collection).expect("registered");

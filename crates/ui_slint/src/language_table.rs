@@ -200,3 +200,24 @@ pub(crate) const LANGUAGES: &[LanguageRow] = &[
     row("Zhuang", ["za", "za", "zha", "zha", ""]),
     row("Zulu", ["zu", "zu", "zul", "zul", ""]),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_keeps_each_code_in_its_column() {
+        let built = row("Sample", ["sa-XX", "sa", "sam", "smp", "s1"]);
+        assert_eq!(
+            built,
+            LanguageRow {
+                name: "Sample",
+                ietf: "sa-XX",
+                iso_639_1: "sa",
+                iso_639_2_b: "sam",
+                iso_639_3: "smp",
+                open_subtitles: "s1",
+            }
+        );
+    }
+}

@@ -5,13 +5,14 @@
 //! it was loaded for: lists are rebuilt whenever a search, filter or install changes them, so an
 //! answer may arrive for a row that now shows another plugin.
 
-use poster_artwork::{ArtworkRequest, ArtworkSize};
+use poster_artwork::{ArtworkRequest, ArtworkSize, DecodedArtwork};
 use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::ui_events::IconList;
 use crate::{AvailablePlugin, CloudStream, PluginItem, RepoDetail, RepositoryItem};
 
 use super::bridge_context::BridgeContext;
+use super::image_store::SharedImageStore;
 use super::poster_hydrate::pixel_buffer;
 
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
@@ -66,22 +67,39 @@ pub(crate) fn hydrate_icons(ctx: &BridgeContext, list: IconList) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    let slots = icon_slots(&ui, list);
-    ctx.images.with(|store| {
+    for slot in show_stored_icons(&ui, &ctx.images, list) {
+        request_icon(ctx, slot);
+    }
+}
+
+/// Pins the icons of `list` and shows those the store already holds; returns the ones still
+/// to be loaded.
+fn show_stored_icons(ui: &CloudStream, images: &SharedImageStore, list: IconList) -> Vec<IconSlot> {
+    let slots = icon_slots(ui, list);
+    images.with(|store| {
         store.set_pins(list, slots.iter().map(|slot| store_key(&slot.url)));
     });
-    for slot in slots {
-        match ctx.images.with(|store| store.get(&store_key(&slot.url))) {
-            Some(pixels) => apply_icon(&ui, &slot, pixels),
-            None => request_icon(ctx, slot),
-        }
-    }
+    slots
+        .into_iter()
+        .filter_map(
+            |slot| match images.with(|store| store.get(&store_key(&slot.url))) {
+                Some(pixels) => {
+                    apply_icon(ui, &slot, pixels);
+                    None
+                }
+                None => Some(slot),
+            },
+        )
+        .collect()
 }
 
 /// Lets go of the icons `list` showed (it was closed); they stay only as the budget allows.
 pub(crate) fn release_icons(ctx: &BridgeContext, list: IconList) {
-    ctx.images
-        .with(|store| store.set_pins(list, std::iter::empty()));
+    unpin_icons(&ctx.images, list);
+}
+
+fn unpin_icons(images: &SharedImageStore, list: IconList) {
+    images.with(|store| store.set_pins(list, std::iter::empty()));
 }
 
 fn store_key(url: &str) -> String {
@@ -139,19 +157,29 @@ fn request_icon(ctx: &BridgeContext, slot: IconSlot) {
             let Ok(artwork) = result else {
                 return; // the loader logged why; the row keeps its fallback glyph
             };
-            let shown = weak.upgrade_in_event_loop(move |ui| {
-                let key = store_key(&slot.url);
-                let pixels = images.with(|store| match store.get(&key) {
-                    Some(stored) => stored,
-                    None => store.insert(&key, pixel_buffer(&artwork)),
-                });
-                apply_icon(&ui, &slot, pixels);
-            });
+            let shown = weak
+                .upgrade_in_event_loop(move |ui| show_loaded_icon(&ui, &images, &slot, &artwork));
             if let Err(error) = shown {
                 tracing::debug!(%error, "window closed before an icon arrived");
             }
         }),
     );
+}
+
+/// Files a loaded icon in the store (one buffer per address, however many rows asked) and shows
+/// it, if its row still carries that address. Runs on the UI thread.
+fn show_loaded_icon(
+    ui: &CloudStream,
+    images: &SharedImageStore,
+    slot: &IconSlot,
+    artwork: &DecodedArtwork,
+) {
+    let key = store_key(&slot.url);
+    let pixels = images.with(|store| match store.get(&key) {
+        Some(stored) => stored,
+        None => store.insert(&key, pixel_buffer(artwork)),
+    });
+    apply_icon(ui, slot, pixels);
 }
 
 fn apply_icon(ui: &CloudStream, slot: &IconSlot, pixels: Pixels) {
@@ -197,3 +225,7 @@ fn is_same_icon(row_url: &str, loaded_for: &str) -> bool {
 #[cfg(test)]
 #[path = "icon_hydrate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "icon_hydrate_window_tests.rs"]
+mod window_tests;
