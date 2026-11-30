@@ -70,8 +70,30 @@ mod tests {
         assert!(sans.contains(&family));
     }
 
+    struct HeadlessPlatform(std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow>);
+
+    impl slint::platform::Platform for HeadlessPlatform {
+        fn create_window_adapter(
+            &self,
+        ) -> Result<std::rc::Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    /// The shared collection starts Slint's backend; a CI runner with no screen (Linux without
+    /// `DISPLAY` / `WAYLAND_DISPLAY`) has none, so this thread gets a headless one first (Slint's
+    /// platform is per thread, and each test runs on its own thread).
+    fn use_headless_platform() {
+        let window = slint::platform::software_renderer::MinimalSoftwareWindow::new(
+            slint::platform::software_renderer::RepaintBufferType::NewBuffer,
+        );
+        slint::platform::set_platform(Box::new(HeadlessPlatform(window)))
+            .expect("headless platform");
+    }
+
     #[test]
     fn register_flag_font_adds_it_to_the_shared_collection() {
+        use_headless_platform();
         register_flag_font();
         let mut shared = slint::fontique_012::shared_collection();
         let family = shared.family_id("CloudStream Flags");
