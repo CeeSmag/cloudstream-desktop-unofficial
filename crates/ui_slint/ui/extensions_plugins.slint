@@ -13,7 +13,8 @@ export global PluginList {
     in property <[string]> languages: ["All languages"];
     in-out property <string> language: "All languages";
     in property <[string]> sorts: ["Sort: Name", "Sort: Language", "Sort: Size", "Sort: Date added"];
-    in-out property <string> sort: "Sort: Name";
+    /// Biggest plugins first until the viewer picks another order.
+    in-out property <string> sort: "Sort: Size";
     /// 0 all, 1 not installed, 2 installed.
     in-out property <int> view: 0;
     /// "12 of 340".
@@ -30,7 +31,7 @@ export component PluginCatalogCard inherits Card {
     in property <[string]> languages: ["All languages"];
     in-out property <string> language: "All languages";
     in property <[string]> sorts: ["Sort: Name", "Sort: Language", "Sort: Size", "Sort: Date added"];
-    in-out property <string> sort: "Sort: Name";
+    in-out property <string> sort: "Sort: Size";
     in-out property <int> view: 0;
     in property <string> count-text: "";
     in property <bool> has-more: false;
