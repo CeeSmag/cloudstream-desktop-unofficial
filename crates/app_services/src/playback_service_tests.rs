@@ -39,6 +39,7 @@ fn item() -> PlaybackItem {
             season: Some(1),
             episode: Some(2),
         }),
+        is_live: false,
     }
 }
 
@@ -400,5 +401,61 @@ fn resuming_partway_saves_again_only_once_it_moved_enough_from_there() {
             .expect("get")
             .map(|p| p.position_ms),
         Some(36_000)
+    );
+}
+
+fn live_channel() -> PlaybackItem {
+    PlaybackItem {
+        media_key: "channel-7".into(),
+        title: "Channel 7".into(),
+        detail_url: "https://live/7".into(),
+        season: None,
+        episode: None,
+        next_episode: None,
+        is_live: true,
+        ..item()
+    }
+}
+
+fn live_status(state: PlaybackState, position_ms: i64) -> PlaybackStatus {
+    PlaybackStatus {
+        duration_ms: 0,
+        ..status(state, position_ms)
+    }
+}
+
+#[test]
+fn live_channel_progress_is_never_saved() {
+    let (service, player, progress, resume, clock) = setup();
+    service.start(live_channel(), &link(), &[]).expect("starts");
+    clock.set(60_000);
+    player.report(live_status(PlaybackState::Playing, 60_000));
+    service.tick();
+    service.stop().expect("stops");
+    assert!(progress.get("P", "channel-7").expect("get").is_none());
+    assert!(resume.get("P", "https://live/7").expect("get").is_none());
+}
+
+#[test]
+fn live_channel_always_starts_at_the_live_edge() {
+    let (service, player, progress, _, _) = setup();
+    progress
+        .save(&WatchProgress {
+            provider: "P".into(),
+            media_key: "channel-7".into(),
+            title: "Channel 7".into(),
+            detail_url: "https://live/7".into(),
+            position_ms: 42_000,
+            ..WatchProgress::default()
+        })
+        .expect("saved by an older version");
+    assert_eq!(
+        service.resume_position_ms(&live_channel()).expect("resume"),
+        0
+    );
+    service.start(live_channel(), &link(), &[]).expect("starts");
+    assert_eq!(
+        player.requests.lock().expect("lock")[0].start_position_ms,
+        0
     );
 }

@@ -44,6 +44,8 @@ pub struct PlaybackItem {
     pub episode: Option<i32>,
     /// Next episode, if this show has one.
     pub next_episode: Option<NextEpisode>,
+    /// A live channel: no saved progress, no resume, never in Continue watching.
+    pub is_live: bool,
 }
 
 /// Converts playable link and subtitle data into an mpv playback request.

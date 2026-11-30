@@ -231,6 +231,7 @@ fn empty_item(provider: &str) -> PlaybackItem {
         season: None,
         episode: None,
         next_episode: None,
+        is_live: false,
     }
 }
 

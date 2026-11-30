@@ -45,6 +45,9 @@ impl PlaybackService {
     /// Where playback of `item` should resume, in milliseconds (0 when there is nothing to resume).
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn resume_position_ms(&self, item: &PlaybackItem) -> Result<i64, ServiceError> {
+        if item.is_live {
+            return Ok(0);
+        }
         let saved = self.progress.get(&item.provider, &item.media_key)?;
         Ok(saved
             .filter(|e| !is_over_watch_threshold(e.position_ms, e.duration_ms))
@@ -243,6 +246,10 @@ impl PlaybackService {
         current: &mut ActivePlayback,
         status: &PlaybackStatus,
     ) -> Result<(), ServiceError> {
+        if current.item.is_live {
+            // A live channel has no place to come back to.
+            return Ok(());
+        }
         let position_ms = if status.state == PlaybackState::Ended {
             status.duration_ms
         } else {

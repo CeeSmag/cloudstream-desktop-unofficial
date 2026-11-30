@@ -17,6 +17,7 @@ fn episode_one() -> PlaybackItem {
             season: Some(1),
             episode: Some(2),
         }),
+        is_live: false,
     }
 }
 
