@@ -98,8 +98,20 @@ fn verify_update_all(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     updates.set_count(0);
 }
 
+/// The notice appears with the first outdated plugin and goes away with the last.
+fn verify_top_bar_notice(ui: &CloudStream, window: &MinimalSoftwareWindow) {
+    let updates = ui.global::<PluginUpdates>();
+    updates.set_count(0);
+    let none = render_settled(window);
+    updates.set_count(1);
+    let one = render_settled(window);
+    assert!(one != none, "the top bar shows the notice");
+    updates.set_count(0);
+    assert!(render_settled(window) == none, "the notice goes away again");
+}
+
 #[test]
-fn plugin_updates_mark_the_installed_rows() {
+fn plugin_updates_mark_the_rows_and_the_top_bar() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     window.set_size(PhysicalSize::new(WIDTH, HEIGHT));
     slint::platform::set_platform(Box::new(HeadlessPlatform(window.clone())))
@@ -111,4 +123,5 @@ fn plugin_updates_mark_the_installed_rows() {
     ui.set_extensions_tab(PLUGINS_TAB);
     verify_rows(&ui, &window);
     verify_update_all(&ui, &window);
+    verify_top_bar_notice(&ui, &window);
 }

@@ -4,7 +4,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::episode_groups::MAX_SEASON_TABS;
 use crate::focus_grid::{Direction, FocusGrid, FocusPoint, NAV_ROW};
-use crate::{CloudStream, HomeExpanded, HomeLayout, RepoDetail, SecurityDialog};
+use crate::{CloudStream, HomeExpanded, HomeLayout, PluginUpdates, RepoDetail, SecurityDialog};
 
 use super::bridge_context::BridgeContext;
 use super::focus_screens::{
@@ -12,9 +12,18 @@ use super::focus_screens::{
 };
 use super::library_actions::{remove_bookmark, remove_continue};
 use super::live_guide_callbacks::{handle_guide_key, GuideKeyOutcome};
+use super::plugin_update_callbacks::open_installed_plugins;
 
 /// Tabs in the top bar.
 const NAV_ITEMS: usize = 5;
+/// The top-bar column of the plugin-update notice (after the tabs), while it shows.
+const PLUGIN_UPDATES_COL: i32 = 5;
+
+/// What the remote can reach in the top bar: the tabs, and the plugin-update notice while it
+/// shows.
+fn nav_items(ui: &CloudStream) -> usize {
+    NAV_ITEMS + usize::from(ui.global::<PluginUpdates>().get_count() > 0)
+}
 
 pub(crate) fn wire_navigation(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -81,7 +90,7 @@ fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
     let nav = if screen == FocusScreen::Details {
         0
     } else {
-        NAV_ITEMS
+        nav_items(ui)
     };
     let point = with_grid(ctx, screen, |grid| grid.step(direction, &rows, nav));
     show_point(ui, point);
@@ -110,7 +119,11 @@ fn focus_top_bar(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
 fn activate(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
     let point = focus_of(ctx, screen).point();
     if point.row == NAV_ROW {
-        ui.invoke_select_tab(point.col);
+        if point.col == PLUGIN_UPDATES_COL {
+            open_installed_plugins(ui);
+        } else {
+            ui.invoke_select_tab(point.col);
+        }
         return;
     }
     let col = point.col;

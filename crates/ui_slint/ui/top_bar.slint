@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvProgressBar } from "controls.slint";
+import { PluginUpdatePill, PluginUpdates } from "plugin_updates.slint";
 
 /// One tab of the floating glass top navigation bar; `focused` draws the bright TV focus ring.
 component NavTab inherits Rectangle {
@@ -243,6 +244,12 @@ export component TopBar inherits Rectangle {
                     root.open-debug-settings();
                 }
             }
+        }
+
+        // Its column in the remote's top-bar row comes after the five tabs.
+        if PluginUpdates.count > 0: PluginUpdatePill {
+            compact: root.compact;
+            focused: root.focused-tab == 5;
         }
 
         if root.update != "": Rectangle {

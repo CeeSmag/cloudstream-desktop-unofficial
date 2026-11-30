@@ -1,3 +1,6 @@
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+
 // Plugin updates found at launch (docs/PLUGIN_UPDATES.md): the top-bar notice and the Update
 // buttons of Settings > Extensions > Plugins share this global, so app.slint needs no new property.
 
@@ -12,4 +15,49 @@ export global PluginUpdates {
     callback update(string);
     /// Update every outdated plugin, one after another.
     callback update-all();
+}
+
+/// The top-bar notice: "1 plugin update" / "N plugin updates" (just the count in a narrow
+/// window). Pressing it opens Settings > Extensions > Plugins with the outdated plugins first.
+export component PluginUpdatePill inherits Rectangle {
+    /// A narrow window: only the icon and the count.
+    in property <bool> compact: false;
+    /// The remote's focus is on it.
+    in property <bool> focused: false;
+    property <string> label: PluginUpdates.count == 1 ? "1 plugin update"
+        : PluginUpdates.count + " plugin updates";
+
+    height: 36px;
+    width: pill-row.preferred-width + 24px;
+    border-radius: 18px;
+    background: pill-touch.has-hover ? #f5b94240 : Theme.warn-soft;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? Theme.focus-ring : #f5b94288;
+    animate background, border-color { duration: 120ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label + " — open the installed plugins";
+    accessible-action-default => { PluginUpdates.open(); }
+    pill-row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        alignment: center;
+        cross-axis-alignment: center;
+        TvIcon {
+            commands: Icons.puzzle;
+            size: 14px;
+            color: Theme.warn;
+        }
+        Text {
+            text: root.compact ? PluginUpdates.count : root.label;
+            color: Theme.warn;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    pill-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { PluginUpdates.open(); }
+    }
 }
