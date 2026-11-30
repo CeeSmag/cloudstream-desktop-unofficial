@@ -16,6 +16,7 @@ mod extension_content;
 mod extension_load_report;
 mod extension_resident;
 mod extension_service;
+mod extension_update;
 mod home_provider_setting;
 mod language_settings;
 mod library_service;

@@ -50,6 +50,7 @@ impl ExtensionService {
         if changes.is_empty() {
             return Ok(());
         }
+        let _changes = self.lock_changes();
         let verdict = self.video_verdict(extension)?;
         let path = plugin_path_in(self.installer.extensions_dir(), &extension.file_name)?;
         self.gateway.save_plugin_settings(&path, changes)?;

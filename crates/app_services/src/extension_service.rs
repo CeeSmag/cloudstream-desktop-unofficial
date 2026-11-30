@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use content_policy::{ContentPolicy, Verdict};
@@ -27,6 +27,10 @@ pub struct ExtensionService {
     providers: Arc<Mutex<Vec<ProviderInfo>>>,
     /// Provider names each extension file registered, so uninstalling can hide exactly those.
     provided_by: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    /// Held by every change to an installed plugin (install, update, uninstall, trust, settings
+    /// reload, a refused plugin's unload), so two changes never interleave on one file: an update
+    /// is never half-way when a launch backfill unloads or an uninstall deletes.
+    changes: Arc<Mutex<()>>,
 }
 
 impl ExtensionService {
@@ -45,6 +49,7 @@ impl ExtensionService {
             policy: ContentPolicy::standard(),
             providers: Arc::default(),
             provided_by: Arc::default(),
+            changes: Arc::default(),
         }
     }
 
@@ -53,6 +58,12 @@ impl ExtensionService {
     pub fn with_content_policy(mut self, policy: ContentPolicy) -> Self {
         self.policy = policy;
         self
+    }
+
+    /// Waits until no other change to an installed plugin is running; the change runs while the
+    /// guard lives. Not re-entrant: never take it twice on one thread.
+    pub(crate) fn lock_changes(&self) -> MutexGuard<'_, ()> {
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Providers loaded so far.
@@ -100,6 +111,7 @@ impl ExtensionService {
         repository_url: &str,
         trusted: bool,
     ) -> Result<Vec<ProviderInfo>, ServiceError> {
+        let _changes = self.lock_changes();
         let verdict = judge_listing(&self.policy, repository_url, listing);
         if let Verdict::NotVideo(refusal) = &verdict {
             tracing::info!(plugin = %listing.internal_name, %refusal, "install refused");
@@ -151,6 +163,7 @@ impl ExtensionService {
     /// without restarting the app.
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn uninstall(&self, extension: &InstalledExtension) -> Result<(), ServiceError> {
+        let _changes = self.lock_changes();
         let path = plugin_path_in(self.installer.extensions_dir(), &extension.file_name)?;
         if let Err(error) = self.gateway.unload_extension(&path) {
             tracing::warn!(
@@ -247,6 +260,7 @@ impl ExtensionService {
         extension: &InstalledExtension,
         trusted: bool,
     ) -> Result<(), ServiceError> {
+        let _changes = self.lock_changes();
         let verdict = judge_installed(&self.policy, extension);
         if let Some(Verdict::NotVideo(refusal)) = &verdict {
             return Err(ServiceError::NotVideo {
@@ -381,7 +395,7 @@ impl ExtensionService {
     }
 
     /// Loads an extension whose verdict is known and offers the providers the policy shows.
-    fn load_judged(
+    pub(crate) fn load_judged(
         &self,
         path: &Path,
         trusted: bool,
@@ -509,7 +523,7 @@ fn format_startup_failure(extension: &InstalledExtension, error: ServiceError) -
     }
 }
 
-fn map_security_error(
+pub(crate) fn map_security_error(
     error: ServiceError,
     plugin: &str,
     file_name: &str,
@@ -534,7 +548,7 @@ fn map_security_error(
     }
 }
 
-fn file_name_of(path: &Path) -> String {
+pub(crate) fn file_name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()

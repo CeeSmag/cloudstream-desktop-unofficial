@@ -46,6 +46,9 @@ pub(crate) struct FakeGateway {
     pub(crate) settings: Mutex<Vec<PluginSetting>>,
     /// Every `save_plugin_settings` call: the file name and the changes.
     pub(crate) saved_settings: Mutex<Vec<(String, Vec<PluginSettingChange>)>>,
+    /// A plugin file whose bytes are these is refused by the sandbox (a new version that needs
+    /// more than the old one, say).
+    pub(crate) refused_contents: Mutex<Option<Vec<u8>>>,
 }
 
 impl FakeGateway {
@@ -82,6 +85,29 @@ impl FakeGateway {
             .push((provider.to_owned(), Ok(page)));
         gateway
     }
+    /// A scripted failure for this load, if any: by name and trust, or by the file's bytes.
+    fn load_refusal(&self, path: &Path, name: &str, trusted: bool) -> Option<GatewayError> {
+        if let Some(err) = self.scripted_load_error(name, trusted) {
+            return Some(err);
+        }
+        self.is_refused_file(path)
+            .then(|| GatewayError::SecurityBlocked {
+                bypassable: true,
+                violations: vec!["java.lang.reflect".into()],
+                message: name.to_owned(),
+            })
+    }
+
+    fn is_refused_file(&self, path: &Path) -> bool {
+        let refused = self
+            .refused_contents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        refused
+            .as_deref()
+            .is_some_and(|bytes| std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes))
+    }
+
     fn scripted_load_error(&self, name: &str, trusted: bool) -> Option<GatewayError> {
         self.load_errors
             .lock()
@@ -129,7 +155,7 @@ impl ProviderGateway for FakeGateway {
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if let Some(err) = self.scripted_load_error(&name, trusted) {
+        if let Some(err) = self.load_refusal(path, &name, trusted) {
             return Err(err);
         }
         if name.starts_with("Broken") {

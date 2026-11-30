@@ -28,6 +28,8 @@ impl ExtensionService {
     /// got their types.
     #[tracing::instrument(level = "debug", skip_all)]
     pub fn backfill_declared_types(&self, catalog: &[PluginHit]) -> usize {
+        // Read and change under the lock: an update or uninstall cannot slip in between.
+        let _changes = self.lock_changes();
         let Ok(installed) = self.installed() else {
             return 0;
         };
