@@ -163,6 +163,7 @@ fn mark_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {
         cleanup.notify_home_ready();
     }
     super::webview_dialog::on_home_arrived(ctx, ui);
+    super::extension_catalog::check_plugin_updates_at_launch(ctx);
 }
 
 pub(crate) fn show_search(ctx: &BridgeContext, ui: &CloudStream, summary: &SearchSummary) {

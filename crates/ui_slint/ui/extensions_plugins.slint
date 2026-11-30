@@ -1,7 +1,9 @@
 import { Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AvailablePlugin, PluginItem } from "types.slint";
+import { AvailablePlugin, PluginItem, PluginUpdateState } from "types.slint";
+import { PluginUpdates } from "plugin_updates.slint";
+export { PluginUpdates } from "plugin_updates.slint";
 import { TvBadge, TvButton, TvSegmented, TvSelect, TvSwitch, TvTextInput } from "controls.slint";
 import { Card, MutedLabel } from "widgets.slint";
 import { PluginSettingsDialog } from "plugin_settings_dialog.slint";
@@ -209,14 +211,45 @@ export component PluginsTab inherits VerticalLayout {
             }
         }
 
+        // Several updates at once: one press updates them all (one after another).
+        if PluginUpdates.count > 1: Rectangle {
+            min-height: 48px;
+            border-radius: 10px;
+            background: Theme.warn-soft;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 12px;
+                spacing: 12px;
+                cross-axis-alignment: center;
+                Text {
+                    horizontal-stretch: 1;
+                    text: PluginUpdates.count + " plugins have a newer version.";
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    vertical-alignment: center;
+                }
+                TvButton {
+                    text: "Update all (" + PluginUpdates.count + ")";
+                    icon: Icons.download;
+                    kind: "primary";
+                    compact: true;
+                    enabled: root.busy-text == "";
+                    clicked => { PluginUpdates.update-all(); }
+                }
+            }
+        }
+
         if root.plugins.length > 0: VerticalLayout {
             spacing: 6px;
             for plugin in root.plugins: Rectangle {
+                property <bool> outdated: plugin.update == PluginUpdateState.outdated;
                 min-height: 60px;
                 border-radius: 10px;
-                background: inst-hover.has-hover ? #ffffff0f : #ffffff06;
+                // An outdated plugin stands out (listed first) until it is updated.
+                background: self.outdated ? Theme.accent-soft
+                    : inst-hover.has-hover ? #ffffff0f : #ffffff06;
                 border-width: 1px;
-                border-color: #ffffff0e;
+                border-color: self.outdated ? Theme.accent-border : #ffffff0e;
                 animate background { duration: 120ms; }
                 inst-hover := TouchArea { }
                 HorizontalLayout {
@@ -253,11 +286,27 @@ export component PluginsTab inherits VerticalLayout {
                                 text: "Not supported";
                                 tone: "danger";
                             }
+                            if plugin.supported && plugin.update == PluginUpdateState.outdated: TvBadge {
+                                text: "Update available · " + plugin.latest;
+                                tone: "warn";
+                            }
+                            if plugin.supported && plugin.update == PluginUpdateState.up-to-date: TvBadge {
+                                text: "Up to date";
+                                tone: "ok";
+                            }
                         }
                         MutedLabel {
                             text: plugin.supported ? plugin.detail : plugin.note;
                             overflow: elide;
                         }
+                    }
+                    if plugin.supported && plugin.update == PluginUpdateState.outdated: TvButton {
+                        text: "Update";
+                        icon: Icons.download;
+                        kind: "primary";
+                        compact: true;
+                        enabled: root.busy-text == "";
+                        clicked => { PluginUpdates.update(plugin.file-name); }
                     }
                     if plugin.supported: Text {
                         text: "Trust";

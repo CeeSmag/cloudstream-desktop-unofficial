@@ -1,6 +1,9 @@
 //! Plugin and repository changes, run off the UI thread with a busy line.
 
-use app_services::{PluginHit, SecurityBlock, ServiceError, UiServices};
+use app_services::{
+    outdated_plugins, plugin_update, PluginHit, PluginUpdate, SecurityBlock, ServiceError,
+    UiServices,
+};
 use core_model::InstalledExtension;
 
 use crate::background_work::spawn_work;
@@ -170,6 +173,109 @@ pub(crate) fn uninstall(ctx: &BridgeContext, file: String) {
             }
         }),
     );
+}
+
+/// Updates the installed plugin `file` to the newer version its repository offers
+/// (`docs/PLUGIN_UPDATES.md`). If the new version fails, the old one is kept.
+pub(crate) fn update_plugin(ctx: &BridgeContext, file: &str) {
+    let Some((extension, hit)) = outdated_plugin(ctx, file) else {
+        tracing::debug!(file, "update pressed for a plugin with no newer version");
+        return;
+    };
+    tracing::debug!(plugin = %extension.internal_name, from = extension.version, to = hit.plugin.version, "update pressed");
+    let busy = format!(
+        "Updating {} to v{}… (this can take a minute)",
+        extension.internal_name, hit.plugin.version
+    );
+    run_change(
+        ctx,
+        &busy,
+        false,
+        Box::new(
+            move |services| match run_update(services, &extension, &hit) {
+                Ok(message) => ChangeOutcome::Done(message),
+                Err(message) => ChangeOutcome::Failed(message),
+            },
+        ),
+    );
+}
+
+/// Updates every installed plugin that has a newer version, one after another.
+pub(crate) fn update_all_plugins(ctx: &BridgeContext) {
+    let Ok(installed) = ctx.services.extensions.installed() else {
+        return;
+    };
+    let pending: Vec<(InstalledExtension, PluginHit)> = {
+        let session = ctx.session.borrow();
+        outdated_plugins(&installed, &session.available)
+            .into_iter()
+            .map(|(extension, hit)| (extension.clone(), hit))
+            .collect()
+    };
+    tracing::debug!(count = pending.len(), "update all pressed");
+    if pending.is_empty() {
+        return;
+    }
+    let busy = format!(
+        "Updating {} plugins… (this can take a few minutes)",
+        pending.len()
+    );
+    run_change(
+        ctx,
+        &busy,
+        false,
+        Box::new(move |services| {
+            let failures: Vec<String> = pending
+                .iter()
+                .filter_map(|(extension, hit)| run_update(services, extension, hit).err())
+                .collect();
+            update_all_outcome(pending.len(), &failures)
+        }),
+    );
+}
+
+/// The installed plugin `file` and the listing of its newer version, if it has one.
+fn outdated_plugin(ctx: &BridgeContext, file: &str) -> Option<(InstalledExtension, PluginHit)> {
+    let extension = ctx
+        .services
+        .extensions
+        .installed()
+        .ok()?
+        .into_iter()
+        .find(|known| known.file_name == file)?;
+    match plugin_update(&extension, &ctx.session.borrow().available) {
+        PluginUpdate::Outdated { hit, .. } => Some((extension, *hit)),
+        PluginUpdate::UpToDate | PluginUpdate::Unknown => None,
+    }
+}
+
+/// Runs one update; the message to show either way.
+fn run_update(
+    services: &UiServices,
+    extension: &InstalledExtension,
+    hit: &PluginHit,
+) -> Result<String, String> {
+    let name = &extension.internal_name;
+    let version = hit.plugin.version;
+    match services.extensions.update(extension, hit) {
+        Ok(_) => Ok(format!("Updated {name} to v{version}")),
+        Err(error) => {
+            tracing::warn!(plugin = %name, %error, "plugin update failed; the old version is kept");
+            Err(format!(
+                "{name} could not be updated ({error}); the old version is kept"
+            ))
+        }
+    }
+}
+
+fn update_all_outcome(total: usize, failures: &[String]) -> ChangeOutcome {
+    match failures.first() {
+        None => ChangeOutcome::Done(format!("Updated {total} plugins")),
+        Some(first) => ChangeOutcome::Failed(format!(
+            "Updated {} of {total} plugins. {first}",
+            total - failures.len()
+        )),
+    }
 }
 
 /// Runs `change` in the background with `busy` on screen; [`show_change_done`] or

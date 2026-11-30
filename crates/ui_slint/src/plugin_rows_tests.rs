@@ -23,7 +23,7 @@ fn plugin_rows_show_the_version_and_the_trust_switch() {
         extension: ext,
         support: app_services::Support::Supported,
     };
-    let [row] = rows(&plugin_rows(&[status], &HashMap::new()))
+    let [row] = rows(&plugin_rows(&[status], &HashMap::new(), &[]).model)
         .try_into()
         .expect("one");
     assert_eq!(
@@ -51,7 +51,7 @@ fn plugin_rows_show_the_catalog_language_and_the_icon_address() {
         support: app_services::Support::Supported,
     };
     let languages = HashMap::from([("ExampleTube".to_owned(), "hi".to_owned())]);
-    let [row] = rows(&plugin_rows(&[status], &languages))
+    let [row] = rows(&plugin_rows(&[status], &languages, &[]).model)
         .try_into()
         .expect("one");
     assert_eq!(row.detail.as_str(), "v3 · 🇮🇳\u{a0}Hindi");
@@ -69,16 +69,22 @@ fn a_plugin_that_is_not_video_says_why_and_one_not_judged_yet_shows_as_usual() {
         },
         support,
     };
-    let shown = rows(&plugin_rows(
-        &[
-            status(
-                "ExampleGame",
-                app_services::Support::NotVideo("not a video plugin (it declares Others)".into()),
-            ),
-            status("Old", app_services::Support::Unknown),
-        ],
-        &HashMap::new(),
-    ));
+    let shown = rows(
+        &plugin_rows(
+            &[
+                status(
+                    "ExampleGame",
+                    app_services::Support::NotVideo(
+                        "not a video plugin (it declares Others)".into(),
+                    ),
+                ),
+                status("Old", app_services::Support::Unknown),
+            ],
+            &HashMap::new(),
+            &[],
+        )
+        .model,
+    );
     assert!(!shown[0].supported);
     assert_eq!(
         shown[0].note.as_str(),
@@ -87,5 +93,91 @@ fn a_plugin_that_is_not_video_says_why_and_one_not_judged_yet_shows_as_usual() {
     assert!(
         shown[1].supported,
         "not judged yet: it loads, so it is shown as usual"
+    );
+}
+
+const REPOSITORY: &str = "https://plugins.example.test/repo.json";
+
+fn installed(
+    name: &str,
+    version: i64,
+    support: app_services::Support,
+) -> app_services::InstalledStatus {
+    app_services::InstalledStatus {
+        extension: core_model::InstalledExtension {
+            file_name: format!("{name}.cs3"),
+            internal_name: name.to_owned(),
+            repository_url: Some(REPOSITORY.to_owned()),
+            version,
+            ..core_model::InstalledExtension::default()
+        },
+        support,
+    }
+}
+
+fn offered(name: &str, version: i64) -> app_services::PluginHit {
+    app_services::PluginHit {
+        repository_url: REPOSITORY.to_owned(),
+        repository_name: "Example".to_owned(),
+        repository_icon_url: None,
+        plugin: core_model::PluginListing {
+            internal_name: name.to_owned(),
+            version,
+            ..core_model::PluginListing::default()
+        },
+    }
+}
+
+#[test]
+fn plugin_rows_outdated_plugin_is_marked_and_listed_first() {
+    let list = [
+        installed("SampleCine", 5, app_services::Support::Supported),
+        installed("SampleLive", 3, app_services::Support::Supported),
+    ];
+    let catalog = [offered("SampleCine", 5), offered("SampleLive", 4)];
+    let shown = plugin_rows(&list, &HashMap::new(), &catalog);
+    assert_eq!(shown.outdated, 1);
+    let rows = rows(&shown.model);
+    let order: Vec<(&str, PluginUpdateState, &str)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.update, row.latest.as_str()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("SampleLive", PluginUpdateState::Outdated, "v4"),
+            ("SampleCine", PluginUpdateState::UpToDate, ""),
+        ]
+    );
+}
+
+#[test]
+fn plugin_rows_without_a_catalog_marks_nothing() {
+    let list = [installed("SampleLive", 3, app_services::Support::Supported)];
+    let shown = plugin_rows(&list, &HashMap::new(), &[]);
+    assert_eq!(shown.outdated, 0);
+    assert_eq!(rows(&shown.model)[0].update, PluginUpdateState::Unknown);
+}
+
+#[test]
+fn plugin_rows_plugin_that_is_not_video_is_never_offered_an_update() {
+    let list = [installed(
+        "ExampleGame",
+        1,
+        app_services::Support::NotVideo("not a video plugin".into()),
+    )];
+    let shown = plugin_rows(&list, &HashMap::new(), &[offered("ExampleGame", 9)]);
+    assert_eq!(shown.outdated, 0);
+    assert_eq!(rows(&shown.model)[0].update, PluginUpdateState::Unknown);
+}
+
+#[test]
+fn plugin_rows_always_update_listing_shows_latest() {
+    let list = [installed("SampleLive", 3, app_services::Support::Supported)];
+    let catalog = [offered("SampleLive", app_services::ALWAYS_UPDATE_VERSION)];
+    let row = rows(&plugin_rows(&list, &HashMap::new(), &catalog).model)[0].clone();
+    assert_eq!(
+        (row.update, row.latest.as_str()),
+        (PluginUpdateState::Outdated, "latest")
     );
 }

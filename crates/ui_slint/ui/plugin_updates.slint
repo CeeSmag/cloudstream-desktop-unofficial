@@ -1,0 +1,15 @@
+// Plugin updates found at launch (docs/PLUGIN_UPDATES.md): the top-bar notice and the Update
+// buttons of Settings > Extensions > Plugins share this global, so app.slint needs no new property.
+
+export global PluginUpdates {
+    /// How many installed plugins have a newer version in their repository (0 hides the notice).
+    in property <int> count: 0;
+    /// Raised to bring the installed plugins into view (Settings > Extensions > Plugins).
+    in property <int> reveal-request: 0;
+    /// The top-bar notice was pressed.
+    callback open();
+    /// Update one installed plugin (by its file name).
+    callback update(string);
+    /// Update every outdated plugin, one after another.
+    callback update-all();
+}

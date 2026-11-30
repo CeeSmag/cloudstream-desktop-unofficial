@@ -45,6 +45,7 @@ mod player_timeline;
 mod player_track_callbacks;
 mod plugin_list;
 mod plugin_settings_dialog;
+mod plugin_update_callbacks;
 mod poster_hydrate;
 mod preference_callbacks;
 mod repo_list;

@@ -100,6 +100,14 @@ export struct DetailsMeta {
     duration: string,
 }
 
+/// What the repository says about an installed plugin's version (docs/PLUGIN_UPDATES.md).
+export enum PluginUpdateState {
+    /// Not checked: no repository recorded, not listed, or the repository could not be read.
+    unknown,
+    up-to-date,
+    outdated,
+}
+
 export struct PluginItem {
     name: string,
     detail: string,
@@ -114,6 +122,9 @@ export struct PluginItem {
     /// The icon once loaded; `has-icon` says whether to show it instead of the fallback glyph.
     icon: image,
     has-icon: bool,
+    update: PluginUpdateState,
+    /// The version an update installs (e.g. "v5"); empty unless outdated.
+    latest: string,
 }
 
 /// One row of the player's Audio or Subtitles menu.

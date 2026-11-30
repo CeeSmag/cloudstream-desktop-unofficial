@@ -6,6 +6,7 @@ import { ExtensionsPage } from "extensions_page.slint";
 import { SettingsGeneralPage } from "settings_general.slint";
 import { SettingsPreferencesPage } from "settings_preferences.slint";
 import { SideNav } from "widgets.slint";
+import { PluginUpdates } from "plugin_updates.slint";
 
 export component SettingsPage inherits Rectangle {
     in-out property <int> page-index: 0;
@@ -44,6 +45,10 @@ export component SettingsPage inherits Rectangle {
             root.pending-updates-scroll = false;
         }
     }
+    /// The top-bar plugin-update notice was pressed: show the installed plugins from the top
+    /// (outdated ones are listed first).
+    property <int> plugin-reveal: PluginUpdates.reveal-request;
+    changed plugin-reveal => { scroll.content-y = 0px; }
     in property <[string]> cache-size-labels: [];
     in property <string> cache-size-value: "";
     in property <[string]> ahead-labels: [];

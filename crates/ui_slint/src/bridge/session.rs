@@ -99,6 +99,8 @@ pub(crate) struct Session {
     pub(crate) installed_times: std::collections::HashMap<String, i64>,
     /// How many listings the catalog left out because they are not video plugins.
     pub(crate) not_video_hidden: usize,
+    /// The launch plugin-update check has run (it runs once per launch).
+    pub(crate) plugin_check_started: bool,
     /// How many plugins the Plugins tab shows ("Show more" adds a page).
     pub(crate) plugin_page: usize,
     /// How many plugins the open repository detail view shows ("Show more" adds a page).
