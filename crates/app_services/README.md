@@ -7,7 +7,7 @@ tested with fakes and wired to real implementations only in `app_shell`. The UI-
 | Piece | Responsibility |
 |---|---|
 | `RepositoryService` | Add/remove repositories, list plugins, build catalog index, import discovered repos |
-| `ExtensionService` | Install/uninstall `.cs3`, load into the gateway, trust flag, resident worker cap, provider list |
+| `ExtensionService` | Install/uninstall/update `.cs3` (an update keeps the old file until the new one loads; `plugin_update` / `outdated_plugins` use the official newer-version rule, but the viewer presses Update instead of auto-update, an owner-approved deviation: docs/PLUGIN_UPDATES.md), load into the gateway, trust flag, resident worker cap, provider list |
 | `PluginIndex` | In-memory searchable index of plugins across repositories |
 | `CatalogService` | Multi-provider search, home page shelves, title details (`is_live_provider` / `is_live_media`: live TV, docs/LIVE_TV.md) |
 | `BrowseService` (`BrowseClient`) | TMDB Discover browse (genre/year/rating filters) |
