@@ -1,0 +1,65 @@
+{
+ "items": [
+  {
+   "name": "المملكة العربية السعودية · Saudi Arabia",
+   "list": [
+    {
+     "name": "Channel 1",
+     "url": "https://host1.example.test/file",
+     "apiName": "SampleLive",
+     "type": "Live",
+     "posterUrl": "https://host2.example.test/file",
+     "id": null,
+     "quality": null,
+     "posterHeaders": null,
+     "lang": "ar",
+     "score": null
+    },
+    {
+     "name": "Channel 2",
+     "url": "https://host3.example.test/file",
+     "apiName": "SampleLive",
+     "type": "Live",
+     "posterUrl": "https://host4.example.test/file.png",
+     "id": null,
+     "quality": null,
+     "posterHeaders": null,
+     "lang": "ar",
+     "score": null
+    }
+   ],
+   "isHorizontalImages": false
+  },
+  {
+   "name": "العراق · Iraq",
+   "list": [
+    {
+     "name": "Channel 3",
+     "url": "https://host5.example.test/file",
+     "apiName": "SampleLive",
+     "type": "Live",
+     "posterUrl": "https://host6.example.test/file",
+     "id": null,
+     "quality": null,
+     "posterHeaders": null,
+     "lang": "ar",
+     "score": null
+    },
+    {
+     "name": "Channel 4",
+     "url": "https://host0.example.test/file",
+     "apiName": "SampleLive",
+     "type": "Live",
+     "posterUrl": "https://host1.example.test/file.png",
+     "id": null,
+     "quality": null,
+     "posterHeaders": null,
+     "lang": "ar",
+     "score": null
+    }
+   ],
+   "isHorizontalImages": false
+  }
+ ],
+ "hasNext": false
+}

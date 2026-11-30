@@ -14,7 +14,8 @@ worker thread (`background_work.rs`) and comes back as a `UiEvent` (`src/ui_even
 | `bridge/stream_opening.rs`, `bridge/stream_events.rs`, `bridge/subtitle_delivery.rs` | open / refresh sources via `playback_session`; subtitle delivery (preferred languages only, 40 files split evenly, leftovers after discovery, failure refunds; none started without a language) & Sources/Subtitles Focus controls; `bridge/subtitle_language_change.rs` restarts it when the languages change |
 | `bridge/player_polling.rs` | playback status on the UI tick; frames on the 16 ms timer |
 | `bridge/event_dispatch.rs` + `*_events.rs` | show background results; answers of replaced requests are dropped |
-| `request_tickets.rs` | a ticket per request kind (home, search, browse, details, open, skips) |
+| `request_tickets.rs` | a ticket per request kind (home, search, browse, details, open, skips, channel info / open) |
+| `live_guide_*.rs`, `live_playback.rs`, `bridge/live_guide*.rs`, `bridge/channel_*.rs`, `ui/live_guide.slint`, `ui/channel_overlay.slint` | the Guide list Home of a live-channel provider, one-action Watch, live player mode, PageUp/PageDown zapping (docs/LIVE_TV.md) |
 | `playback_watch.rs` | next source on failure (max 3), next episode on end |
 | `source_menu.rs`, `track_menu.rs` | player Sources (always sorted by file size, single-select resolution filter, subtitle tags) and track menus |
 | `skip_segments.rs`, `seek_bar.rs`, `seek_scheduler.rs` | skip parts and prompt, seek bar extras, key seeks |

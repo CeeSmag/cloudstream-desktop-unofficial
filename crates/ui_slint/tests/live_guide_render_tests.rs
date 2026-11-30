@@ -115,10 +115,17 @@ fn verify_guide_follows_the_channel(ui: &CloudStream, window: &MinimalSoftwareWi
     let first = render_settled(window);
     ui.global::<LiveGuide>().set_channel_index(5);
     let fifth = render_settled(window);
-    assert!(fifth != first, "choosing another channel redraws the list and the panel");
-    ui.global::<LiveGuide>().set_channel_index(CHANNELS as i32 - 1);
+    assert!(
+        fifth != first,
+        "choosing another channel redraws the list and the panel"
+    );
+    ui.global::<LiveGuide>()
+        .set_channel_index(CHANNELS as i32 - 1);
     let last = render_settled(window);
-    assert!(last != fifth, "the list scrolls to a channel below the fold");
+    assert!(
+        last != fifth,
+        "the list scrolls to a channel below the fold"
+    );
 }
 
 fn verify_player_live_mode(ui: &CloudStream, window: &MinimalSoftwareWindow) {
@@ -127,7 +134,10 @@ fn verify_player_live_mode(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     let film = render_settled(window);
     ui.set_player_live(true);
     let live = render_settled(window);
-    assert!(live != film, "a live channel shows the LIVE pill instead of the seek bar");
+    assert!(
+        live != film,
+        "a live channel shows the LIVE pill instead of the seek bar"
+    );
     ui.set_player_open(false);
     ui.set_player_live(false);
 }
@@ -146,11 +156,17 @@ fn live_guide_switches_with_the_layout_and_back() {
     ui.set_home_layout(HomeLayout::LiveGuide);
     let guide = render_settled(&window);
     assert!(guide != shelves, "the guide replaces the shelves");
-    assert!(distinct_colours(&guide) > 20, "the guide is drawn, not blank");
+    assert!(
+        distinct_colours(&guide) > 20,
+        "the guide is drawn, not blank"
+    );
     verify_guide_follows_the_channel(&ui, &window);
     verify_player_live_mode(&ui, &window);
 
     ui.set_home_layout(HomeLayout::Shelves);
     let back = render_settled(&window);
-    assert!(back == shelves, "switching back shows the shelves exactly as before");
+    assert!(
+        back == shelves,
+        "switching back shows the shelves exactly as before"
+    );
 }

@@ -1,0 +1,27 @@
+{
+ "name": "Channel 1",
+ "url": "https://host2.example.test/file",
+ "apiName": "SampleLive",
+ "dataUrl": "Channel1.sa",
+ "posterUrl": "https://host3.example.test/file",
+ "year": null,
+ "plot": "المملكة العربية السعودية · Saudi Arabia · General · 1 stream(s)",
+ "type": "Live",
+ "score": null,
+ "tags": [
+  "General",
+  "المملكة العربية السعودية · Saudi Arabia"
+ ],
+ "duration": null,
+ "trailers": [],
+ "recommendations": null,
+ "actors": null,
+ "comingSoon": false,
+ "syncData": {},
+ "posterHeaders": null,
+ "backgroundPosterUrl": null,
+ "logoUrl": null,
+ "contentRating": null,
+ "uniqueUrl": "https://host4.example.test/file",
+ "rating": null
+}

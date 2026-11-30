@@ -68,6 +68,9 @@ const MAIN_PAGE: &str = include_str!("fixtures/sidecar_replies/main_page.json");
 const MOVIE: &str = include_str!("fixtures/sidecar_replies/load_movie.json");
 const SERIES: &str = include_str!("fixtures/sidecar_replies/load_series.json");
 const POLLS: &str = include_str!("fixtures/sidecar_replies/poll_link_search.json");
+/// Recorded from a live-channel plugin (renamed `SampleLive`): one Home row per country.
+const LIVE_MAIN_PAGE: &str = include_str!("fixtures/sidecar_replies/main_page_live.json");
+const LIVE_CHANNEL: &str = include_str!("fixtures/sidecar_replies/load_live.json");
 
 fn gateway(transport: RecordedTransport) -> RpcProviderGateway<RecordedTransport> {
     RpcProviderGateway::new(transport)
@@ -112,6 +115,48 @@ fn a_home_page_section_is_decoded_with_its_titles() {
     assert_eq!(page.items[0].name, "Top Movies");
     assert_eq!(page.items[0].list.len(), 2);
     assert_eq!(page.items[0].list[0].name, "Obsession");
+}
+
+/// The live guide groups by these rows and tells channels apart by their `Live` type.
+#[test]
+fn a_live_home_page_keeps_its_rows_and_the_live_type_of_each_channel() {
+    let gateway = gateway(RecordedTransport::replying_once(LIVE_MAIN_PAGE));
+    let entry = MainPageEntry {
+        name: "SampleLive".to_owned(),
+        data: "https://host.example.test/list.m3u".to_owned(),
+        horizontal_images: false,
+    };
+    let page = gateway
+        .main_page("SampleLive", 1, &entry)
+        .expect("the recorded reply decodes")
+        .expect("a page");
+    assert_eq!(page.items.len(), 2, "one row per country");
+    for row in &page.items {
+        assert!(!row.name.is_empty());
+        for channel in &row.list {
+            assert_eq!(channel.media_type.as_deref(), Some("Live"));
+            assert!(channel.poster_url.is_some(), "the channel's logo");
+        }
+    }
+}
+
+/// A `LiveStreamLoadResponse`: the stream data is in `dataUrl`, there are no episodes and no
+/// length, so the details page and the guide both play it like a single title.
+#[test]
+fn a_live_channel_is_decoded_with_its_stream_data_and_no_episodes() {
+    let gateway = gateway(RecordedTransport::replying_once(LIVE_CHANNEL));
+    let channel = gateway
+        .load(
+            "SampleLive",
+            "https://host.example.test/list.m3u#Channel1.sa",
+        )
+        .expect("the recorded reply decodes")
+        .expect("details");
+    assert_eq!(channel.media_type.as_deref(), Some("Live"));
+    assert_eq!(channel.data_url.as_deref(), Some("Channel1.sa"));
+    assert!(channel.episodes.is_empty());
+    assert_eq!(channel.duration, None);
+    assert!(channel.plot.is_some_and(|plot| plot.contains("stream")));
 }
 
 #[test]
