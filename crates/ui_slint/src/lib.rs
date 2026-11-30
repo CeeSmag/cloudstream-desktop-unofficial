@@ -15,6 +15,7 @@ mod cursor_policy;
 mod discovery_progress;
 mod episode_groups;
 mod feedback_text;
+mod flag_font;
 mod focus_grid;
 pub mod home_scroll;
 mod icon_address;

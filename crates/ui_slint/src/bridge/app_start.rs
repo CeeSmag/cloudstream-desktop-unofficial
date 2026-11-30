@@ -36,6 +36,8 @@ const FRAME_TICK: Duration = Duration::from_millis(16);
 /// Runs the desktop app until its window closes, with Cloudflare / data-dir handles from the shell.
 pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(), String> {
     let ui = CloudStream::new().map_err(|error| error.to_string())?;
+    // Flags first: Segoe UI Emoji, appended next, would draw the flag letters as plain letters.
+    crate::flag_font::register_flag_font();
     crate::windows_fonts::register_windows_fallback_fonts();
     let ctx = BridgeContext {
         ui: ui.as_weak(),

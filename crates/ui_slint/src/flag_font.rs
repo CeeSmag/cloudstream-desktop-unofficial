@@ -1,0 +1,90 @@
+//! A small colour font of country flags, so plugin languages read "🇬🇧 English" on every PC.
+//!
+//! A flag is a pair of regional-indicator letters that a font joins into one picture. Windows'
+//! emoji font (Segoe UI Emoji) has no flags and draws the pair as two letters ("GB"), so the app
+//! bundles the flags of Mozilla's Twemoji (CC-BY 4.0, `fonts/LICENSE-Twemoji.md`), cut down to the
+//! flags by `scripts/subset_flag_font.py`. It is registered on Windows and Linux alike, so both
+//! show the same flags.
+
+use std::sync::Arc;
+
+use slint::fontique_012::fontique::{self, Blob, FallbackKey, FamilyId, GenericFamily, Script};
+
+/// The flags-only font (about 215 KB).
+const FLAG_FONT: &[u8] = include_bytes!("../fonts/TwemojiFlags.ttf");
+
+/// Adds the flag font to Slint's shared font collection. Call it before other fallback fonts
+/// are appended (`windows_fonts`): the first family that has the regional-indicator letters
+/// draws them, and Segoe UI Emoji has them only as plain letters.
+pub(crate) fn register_flag_font() {
+    let mut collection = slint::fontique_012::shared_collection();
+    match add_flag_font(&mut collection) {
+        Some(family) => tracing::debug!(?family, "registered the flag font"),
+        None => tracing::warn!("the flag font could not be registered; flags show as letters"),
+    }
+}
+
+/// Registers the flag font in `collection` and appends it to the sans-serif family and to the
+/// fallback for common-script characters (where the regional-indicator letters belong).
+/// Returns its family, or `None` when the font could not be read.
+pub(crate) fn add_flag_font(collection: &mut fontique::Collection) -> Option<FamilyId> {
+    let registered = collection.register_fonts(Blob::new(Arc::new(FLAG_FONT)), None);
+    let (family, _) = registered.into_iter().next()?;
+    collection.append_generic_families(GenericFamily::SansSerif, std::iter::once(family));
+    collection.append_fallbacks(common_script(), std::iter::once(family));
+    Some(family)
+}
+
+/// The fallback key of characters shared by every script, such as the regional indicators.
+pub(crate) fn common_script() -> FallbackKey {
+    FallbackKey::new(Script::from_bytes(*b"Zyyy"), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_collection() -> fontique::Collection {
+        fontique::Collection::new(fontique::CollectionOptions {
+            shared: false,
+            system_fonts: false,
+        })
+    }
+
+    #[test]
+    fn add_flag_font_registers_its_family() {
+        let mut collection = empty_collection();
+        let family = add_flag_font(&mut collection).expect("the bundled font reads");
+        assert_eq!(collection.family_name(family), Some("CloudStream Flags"));
+    }
+
+    #[test]
+    fn add_flag_font_comes_first_in_the_common_script_fallback() {
+        let mut collection = empty_collection();
+        let family = add_flag_font(&mut collection).expect("registered");
+        let fallbacks: Vec<_> = collection.fallback_families(common_script()).collect();
+        assert_eq!(fallbacks.first(), Some(&family));
+        let sans: Vec<_> = collection
+            .generic_families(GenericFamily::SansSerif)
+            .collect();
+        assert!(sans.contains(&family));
+    }
+
+    #[test]
+    fn add_flag_font_draws_every_regional_indicator() {
+        let mut collection = empty_collection();
+        add_flag_font(&mut collection).expect("registered");
+        let mut sources = fontique::SourceCache::default();
+        let mut query = collection.query(&mut sources);
+        query.set_families([fontique::QueryFamily::Named("CloudStream Flags")]);
+        let mut covered = false;
+        query.matches_with(|font| {
+            let Some(charmap) = font.charmap() else {
+                return fontique::QueryStatus::Continue;
+            };
+            covered = ('\u{1F1E6}'..='\u{1F1FF}').all(|letter| charmap.map(letter).is_some());
+            fontique::QueryStatus::Stop
+        });
+        assert!(covered, "every letter A-Z of the flags is in the font");
+    }
+}
