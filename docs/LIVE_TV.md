@@ -37,7 +37,7 @@ intentional UI deviation (RULES.md §10), approved by the owner.
 
 | Column | What it shows |
 |---|---|
-| Groups | `★ Favourites`, then one group per Home row of the provider (for example one per country) |
+| Groups | `★ Favourites`, then one group per Home row of the provider (for example one per category: News, Sports…) |
 | Channels | the group's channels, numbered across the whole guide (`01 [logo] Name`), a dot on the one playing |
 | Panel | large logo, name, group, LIVE badge, the plugin's description (read 300 ms after the channel is chosen), **Watch** and **Add to favourites** |
 
@@ -53,6 +53,9 @@ are in the provider's rows too). The panel then shows each result's own group. W
 group is highlighted, and channel up / down in the player move through the results. Enter, ↓ or
 Back leaves the box for the results. Choosing a group or emptying the box shows the group again.
 The search works on the rows Home already loaded, so it never asks the plugin.
+
+A channel the provider lists in several rows (a channel in two categories) is in each of those
+groups with **one** number, the one of its first listing; search lists it once.
 
 Favourites are Library bookmarks of the provider (no new storage). A favourite keeps its channel's
 number; one the provider no longer lists has none.
@@ -93,8 +96,11 @@ Nothing above needs a plugin change. These help both apps and use only the publi
 
 - `HomePageList(name, list, isHorizontalImages = true)` shows channel logos in wide frames in the
   official app.
-- `posterUrl` = the channel's logo, `plot` = a short description (country · category · streams ·
-  notes such as geo-blocked), `tags` = category and group.
+- One Home row per category (in the plugin's language: Arabic names for an Arabic plugin, else
+  English), a channel in each of its categories, in a fixed TV order (News, General,
+  Entertainment… Other last). Country rows would split a category across many groups.
+- `posterUrl` = the channel's logo, `plot` = a short description (country · categories · streams ·
+  notes such as geo-blocked), `tags` = categories and country.
 
 ## Tests
 

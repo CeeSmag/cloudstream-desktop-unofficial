@@ -181,3 +181,50 @@ fn guide_groups_every_channel_knows_its_group() {
         .unwrap_or_default();
     assert_eq!(favourites, ["Country B", FAVOURITES_TITLE]);
 }
+
+/// One row per category: "Two" is in both "News" and "Kids".
+fn category_rows() -> Vec<(String, Vec<SearchResult>)> {
+    vec![
+        ("News".to_owned(), vec![channel("One"), channel("Two")]),
+        ("Kids".to_owned(), vec![channel("Two"), channel("Three")]),
+    ]
+}
+
+#[test]
+fn guide_groups_channel_in_two_rows_keeps_one_number() {
+    let groups = guide_groups(&category_rows(), &[]);
+    let numbers: Vec<(String, usize)> = groups
+        .iter()
+        .flat_map(|group| &group.channels)
+        .map(|channel| (channel.result.name.clone(), channel.number))
+        .collect();
+    let expected: Vec<(String, usize)> = [("One", 1), ("Two", 2), ("Two", 2), ("Three", 3)]
+        .into_iter()
+        .map(|(name, number)| (name.to_owned(), number))
+        .collect();
+    assert_eq!(numbers, expected);
+}
+
+#[test]
+fn guide_groups_favourite_listed_twice_takes_its_first_listing() {
+    let groups = guide_groups(&category_rows(), &[channel("Two")]);
+    let favourite = groups
+        .first()
+        .and_then(|group| group.channels.first().cloned());
+    assert_eq!(
+        favourite.map(|channel| (channel.number, channel.group)),
+        Some((2, "News".to_owned()))
+    );
+}
+
+#[test]
+fn search_channels_finds_a_channel_listed_twice_once_by_either_group() {
+    let groups = guide_groups(&category_rows(), &[]);
+    for query in ["news two", "kids two", "two"] {
+        let found: Vec<String> = search_channels(&groups, query)
+            .into_iter()
+            .map(|channel| channel.result.name)
+            .collect();
+        assert_eq!(found, ["Two"], "query {query:?}");
+    }
+}

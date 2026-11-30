@@ -1,6 +1,8 @@
 //! The Guide list's groups and numbered channels, built from a live provider's Home rows and the
 //! viewer's favourites (`docs/LIVE_TV.md`). Pure: no window, no services.
 
+use std::collections::HashMap;
+
 use core_model::{Bookmark, SearchResult};
 
 /// The first group: the channels the viewer marked.
@@ -8,7 +10,7 @@ pub(crate) const FAVOURITES_TITLE: &str = "★ Favourites";
 /// Shown when the favourites group is empty.
 pub(crate) const NO_FAVOURITES_TEXT: &str =
     "No favourites yet. Pick a channel and press F or “Add to favourites”.";
-/// Shown when a country group has no channels.
+/// Shown when a group has no channels.
 pub(crate) const EMPTY_GROUP_TEXT: &str = "No channels in this group.";
 
 /// One channel of a group, with its number in the whole guide (0 when it has none: a favourite
@@ -28,25 +30,23 @@ pub(crate) struct GuideGroup {
 }
 
 /// The groups of the guide: favourites first, then every Home row in order. Channels are
-/// numbered from 1 across the rows; a favourite keeps the number of its channel.
+/// numbered from 1 across the rows; a channel listed in several rows (one per category, say)
+/// keeps the number of its first listing, and a favourite keeps the number of its channel.
 pub(crate) fn guide_groups(
     rows: &[(String, Vec<SearchResult>)],
     favourites: &[SearchResult],
 ) -> Vec<GuideGroup> {
-    let mut number = 0;
+    let mut numbers: HashMap<String, usize> = HashMap::new();
     let row_groups: Vec<GuideGroup> = rows
         .iter()
         .map(|(title, items)| GuideGroup {
             title: title.clone(),
             channels: items
                 .iter()
-                .map(|result| {
-                    number += 1;
-                    GuideChannel {
-                        number,
-                        group: title.clone(),
-                        result: result.clone(),
-                    }
+                .map(|result| GuideChannel {
+                    number: channel_number(&mut numbers, &result.url),
+                    group: title.clone(),
+                    result: result.clone(),
                 })
                 .collect(),
         })
@@ -69,6 +69,12 @@ pub(crate) fn guide_groups(
             .collect(),
     };
     std::iter::once(favourite_group).chain(row_groups).collect()
+}
+
+/// The number of the channel at `url`: the one it already has, or the next free one.
+fn channel_number(numbers: &mut HashMap<String, usize>, url: &str) -> usize {
+    let next = numbers.len() + 1;
+    *numbers.entry(url.to_owned()).or_insert(next)
 }
 
 fn listed_channel<'a>(groups: &'a [GuideGroup], url: &str) -> Option<&'a GuideChannel> {
