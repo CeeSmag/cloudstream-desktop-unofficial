@@ -317,9 +317,26 @@ fn trusted_install_starts_java_without_a_batch_launcher() {
     let config = SidecarLaunchConfig::for_install(&folder, Some(&folder))
         .with_data_dir(&folder)
         .without_os_fs_sandbox();
-    let result = SidecarProcessTransport::new(config).call("ping", Value::Null, SHORT);
-    std::fs::remove_dir_all(&folder).expect("cleanup");
+    let transport = SidecarProcessTransport::new(config);
+    let result = transport.call("ping", Value::Null, SHORT);
+    // Windows refuses to delete a running exe: end the child (drop kills and reaps it) first.
+    drop(transport);
+    remove_folder_after_child_exit(&folder);
     assert_eq!(result, Ok(json!("pong")));
+}
+
+/// Windows can keep an exe's file locked for a moment after its process has been reaped.
+#[cfg(windows)]
+fn remove_folder_after_child_exit(folder: &std::path::Path) {
+    let mut outcome = std::fs::remove_dir_all(folder);
+    for _ in 0..50 {
+        if outcome.is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        outcome = std::fs::remove_dir_all(folder);
+    }
+    outcome.expect("cleanup");
 }
 
 #[cfg(windows)]
