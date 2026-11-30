@@ -20,16 +20,17 @@ worker thread (`background_work.rs`) and comes back as a `UiEvent` (`src/ui_even
 | `skip_segments.rs`, `seek_bar.rs`, `seek_scheduler.rs` | skip parts and prompt, seek bar extras, key seeks |
 | `feedback_text.rs`, `check_text.rs` | player pop-ups, buffering text, the opening panel |
 | `browse_filters.rs`, `pagination.rs`, `plugin_filter.rs`, `repository_filter.rs` | Browse filters/pagination, plugin & repository search/sort |
+| `language_flag.rs`, `language_table.rs`, `language_country.rs` | plugin languages as "🇬🇧 English" (port of the official `SubtitleHelper`; English names instead of the phone's language); one drop-down choice per language |
 | `episode_groups.rs`, `posters.rs`, `shelf_pager.rs`, `bridge/home_expanded.rs` | Episode grouping, poster models, Home shelf memory rule (a collapsed row builds 10 posters; the expanded grid shows pages of 20 over `ShelfPager`) |
 | `home_scroll.rs` | Home keeps its place: Home is rebuilt each time it shows, so its vertical and per-row sideways scroll live in the `HomeScroll` global and come back; only Home pressed on Home, or new shelves, go to the top (`tests/home_scroll_render_tests.rs`) |
 | `focus_grid.rs`, `bridge/focus_*.rs`, `resume_hero.rs`, `performance_text.rs` | remote / keyboard navigation, Home banner, Settings "Performance & memory" texts |
 | `startup_progress.rs`, `discovery_progress.rs` | the start-up screen's text/bar and background repo-discovery progress |
-| `bridge/poster_hydrate.rs` | artwork through `poster_artwork` (single rows updated, stale rows skipped) |
+| `bridge/poster_hydrate.rs`, `bridge/icon_hydrate.rs`, `icon_address.rs` | artwork through `poster_artwork` (single rows updated, stale rows skipped); repository and plugin icons at `ArtworkSize::Icon` (`%size%` filled as the official app does), pinned per `IconList` |
 | `cloudflare_prompts.rs`, `bridge/cloudflare_*.rs` | the Cloudflare banner: `PromptQueue` is a pure typed state machine (`NeedsPermission` > `Failed` > `Verifying` > `Verified`, deterministic expiry, same-tier cycling) projected one-way into `CloudflareBannerState` + `CloudflareBannerPhase` |
 | `bridge/extension_*.rs`, `bridge/repo_list.rs`, `bridge/plugin_list.rs`, `repository_discovery.rs` | repositories tab, repo drill-down, aggregator repo discovery, plugins catalog, trust & removal |
 | `bridge/plugin_settings_dialog.rs`, `ui/plugin_settings_dialog.slint` | the plugin settings modal (Extensions > Settings): fields from `app_services::settings_form`, edits kept in `Session::plugin_settings`, save + reload off the UI thread with a `PluginSettings` ticket (docs/PLUGIN_SETTINGS.md) |
 | `webview_prompt.rs`, `bridge/webview_dialog.rs`, `ui/webview_dialog.slint` | Microsoft Edge WebView2 (Windows): read at every launch in the background; after Home, a missing runtime opens the `WebViewDialog` modal (Install / Not now; closing is not remembered, the next launch asks again), the install's progress, the Settings > General row, and the dialog when a Cloudflare check fails for want of it. Texts and the "open by itself" rule are pure (`webview_prompt.rs`); the status comes through `webview_runtime::StatusBoard`, the install through `InstallGate` |
-| `text_sanitize.rs`, `windows_fonts.rs`, `ui/icon.png` | folds mathematical Unicode text, registers Windows fallback fonts, embeds window/taskbar icon |
+| `text_sanitize.rs`, `windows_fonts.rs`, `flag_font.rs`, `ui/icon.png` | folds mathematical Unicode text, registers Windows fallback fonts and the bundled flag font (`fonts/TwemojiFlags.ttf`, CC-BY 4.0; Windows has no flag glyphs), embeds window/taskbar icon |
 
 Navigation: the whole window is one `FocusScope`; keys a widget does not use bubble to it and go to
 `focus_navigation` (Home, grids, title page; Settings hands Down to its side menu, Tab to controls).
