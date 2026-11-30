@@ -3,13 +3,16 @@ package com.lagradost.runtime.loader.stubs
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.runtime.loader.stubs.CloudflareExchangeFormat.Ask
 import com.lagradost.runtime.loader.stubs.CloudflareExchangeFormat.Source
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
+import okio.AsyncTimeout
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -175,7 +178,7 @@ object CloudflareSolver {
         while (true) {
             val dir = exchangeDir
             if (dir != null && originOf(current.url) in browserOnly) {
-                when (val outcome = viaBrowser(current, dir)) {
+                when (val outcome = viaBrowser(chain.call(), current, dir)) {
                     is RequestOutcome.Done -> return outcome.response
                     is RequestOutcome.Redirect -> {
                         current = nextRedirect(current, outcome.redirect, ++redirects)
@@ -196,7 +199,7 @@ object CloudflareSolver {
             }
             // A clearance obtained after this request began was not the one it carried, so it is not expired.
             clearances[origin]?.takeIf { it.obtainedAt < startedAt }?.let { dropRefused(origin, it) }
-            when (val solved = solve(challenged, startedAt)) {
+            when (val solved = solve(chain.call(), challenged, startedAt)) {
                 is Solved.Cleared -> when (val retried = retryWithClearance(chain, challenged, dir, solved.clearance)) {
                     is RequestOutcome.Done -> return retried.response
                     is RequestOutcome.Redirect -> current = nextRedirect(challenged, retried.redirect, ++redirects)
@@ -255,14 +258,14 @@ object CloudflareSolver {
         var used = first
         var refusals = 0
         while (true) {
-            if (used.browserOnly) return viaBrowserOnly(request, dir)
+            if (used.browserOnly) return viaBrowserOnly(chain.call(), request, dir)
             val sentAt = clock()
             val retried = proceedLogged(chain, request, used)
-            if (used.source != Source.SAVED || !isChallenge(retried)) return afterRetry(request, dir, retried)
+            if (used.source != Source.SAVED || !isChallenge(retried)) return afterRetry(chain.call(), request, dir, retried)
             retried.close()
             dropRefused(origin, used)
             if (++refusals > MAX_SAVED_REFUSALS) break
-            when (val next = solve(request, sentAt)) {
+            when (val next = solve(chain.call(), request, sentAt)) {
                 is Solved.Cleared -> used = next.clearance
                 is Solved.Redirected -> return RequestOutcome.Redirect(next)
             }
@@ -286,15 +289,15 @@ object CloudflareSolver {
         }
 
     /** The browser was not challenged: there are no cookies to send, so the origin is served by its window. */
-    private fun viaBrowserOnly(request: Request, dir: File): RequestOutcome {
+    private fun viaBrowserOnly(call: Call, request: Request, dir: File): RequestOutcome {
         val origin = originOf(request.url)
         log("INFO", "${origin.host} does not challenge the browser, only this connection; its requests are made by the browser window")
         browserOnly.add(origin)
-        return viaBrowser(request, dir)
+        return viaBrowser(call, request, dir)
     }
 
     /** The retried request: a good answer is the goal; a challenge again means the cookies alone are not accepted. */
-    private fun afterRetry(request: Request, dir: File, retried: Response): RequestOutcome {
+    private fun afterRetry(call: Call, request: Request, dir: File, retried: Response): RequestOutcome {
         val origin = originOf(request.url)
         if (!isChallenge(retried)) {
             log("INFO", "retried request to ${origin.host} with the verification cookies: ${describe(retried)}; the site accepted them")
@@ -308,14 +311,14 @@ object CloudflareSolver {
                 "from now on its requests are made by the browser window",
         )
         browserOnly.add(origin)
-        return viaBrowser(request, dir)
+        return viaBrowser(call, request, dir)
     }
 
     /**
      * Makes [request] in the origin's browser window; verifies again once if the window is gone or its pass
      * has expired. If a fresh verification still leaves no way in, the origin is declined for a while.
      */
-    private fun viaBrowser(request: Request, dir: File): RequestOutcome {
+    private fun viaBrowser(call: Call, request: Request, dir: File): RequestOutcome {
         val origin = originOf(request.url)
         val first = try {
             BrowserFetch.fetch(request, dir)
@@ -326,7 +329,7 @@ object CloudflareSolver {
         if (first != null && !isChallenge(first)) return RequestOutcome.Done(first)
         first?.close()
         if (first != null) log("WARN", "the browser got a Cloudflare challenge again for ${origin.host}; verifying again")
-        when (val solved = solve(request, clock(), Ask(needsBrowser = true))) {
+        when (val solved = solve(call, request, clock(), Ask(needsBrowser = true))) {
             is Solved.Redirected -> {
                 browserOnly.remove(origin)
                 return RequestOutcome.Redirect(solved)
@@ -379,11 +382,40 @@ object CloudflareSolver {
     }
 
     /**
+     * [solveNow] for a request of [call], with the call's own time limit paused while it waits.
+     *
+     * A plugin gives each request a time limit (OkHttp's call timeout; a common plugin helper uses 10 s) for its
+     * network work. This solver sits on every client, so the plugin never asked for a Cloudflare check, and the
+     * check may wait for the viewer: a check slower than the limit made OkHttp cancel the request just before
+     * its retry, and that source was lost. So the limit stops while the check runs (or while this request
+     * queues behind another request's check of the same origin) and starts again, whole, for the retry. Our
+     * own bound on the wait stays ([solveTimeoutMs], or the viewer declining). A request already out of time is
+     * not revived and costs no check; a cancelled request still fails, since cancelling does not use the limit.
+     */
+    private fun solve(call: Call, challenged: Request, sentAt: Long, ask: Ask = Ask()): Solved =
+        outsideCallLimit(call) { solveNow(challenged, sentAt, ask) }
+
+    /**
+     * Runs [wait] with [call]'s time limit stopped, then starts the limit again in full. OkHttp keeps the limit
+     * in an [AsyncTimeout] (its watchdog cancels the call when it fires); leaving it stops the watchdog and says
+     * whether it had already fired. Any other [okio.Timeout] has no watchdog to stop, so [wait] just runs.
+     */
+    internal fun <T> outsideCallLimit(call: Call, wait: () -> T): T {
+        val limit = call.timeout() as? AsyncTimeout ?: return wait()
+        if (limit.exit()) throw InterruptedIOException("timeout")
+        try {
+            return wait()
+        } finally {
+            limit.enter()
+        }
+    }
+
+    /**
      * The origin of [challenged] has been verified, asking the app if needed. Requests to one origin share
      * the one check in flight whatever their paths; [sentAt] is when the request began, so a clearance
      * obtained since then is used instead of asking again.
      */
-    private fun solve(challenged: Request, sentAt: Long, ask: Ask = Ask()): Solved {
+    private fun solveNow(challenged: Request, sentAt: Long, ask: Ask = Ask()): Solved {
         val origin = originOf(challenged.url)
         val host = origin.host
         refuseIfDeclined(origin)
