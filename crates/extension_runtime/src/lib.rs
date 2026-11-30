@@ -28,7 +28,8 @@ mod sidecar_app_container_cmdline;
 mod sidecar_app_container_ffi;
 #[cfg(windows)]
 mod sidecar_app_container_launch;
-#[cfg(all(windows, test))]
+#[cfg(windows)]
+#[cfg(test)]
 mod sidecar_app_container_launch_tests;
 #[cfg(windows)]
 mod sidecar_app_container_mirror;
@@ -47,6 +48,8 @@ mod sidecar_linux_limits;
 mod sidecar_linux_paths;
 mod sidecar_output;
 mod sidecar_process_kill;
+#[cfg(any(windows, test))]
+mod sidecar_process_mitigation;
 mod sidecar_process_start;
 mod sidecar_process_transport;
 mod sidecar_replies;

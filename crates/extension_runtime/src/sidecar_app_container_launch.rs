@@ -15,13 +15,16 @@ use crate::sidecar_app_container_cmdline::{
     data_dir_from_config, java_command_line, java_exe, java_home_dir, sidecar_home,
 };
 use crate::sidecar_app_container_ffi::{
-    CloseHandle, ConvertStringSidToSidW, CreatePipe, CreateProcessW, GetLastError, LocalFree,
-    ProcessInformation, ResumeThread, SecurityAttributes, SetHandleInformation, StartupInfoExW,
-    StartupInfoW, TerminateProcess,
+    CloseHandle, ConvertStringSidToSidW, CreatePipe, CreateProcessW, GetLastError,
+    GetProcessMitigationPolicy, LocalFree, ProcessInformation, ResumeThread, SecurityAttributes,
+    SetHandleInformation, StartupInfoExW, StartupInfoW, TerminateProcess,
 };
 use crate::sidecar_app_container_mirror::ensure_readable;
 use crate::sidecar_app_container_profile::{get_or_create_sidecar_container, AppContainerSid};
 use crate::sidecar_job_object::SidecarJobObject;
+use crate::sidecar_process_mitigation::{
+    report, StrictHandleChecks, PROCESS_STRICT_HANDLE_CHECK_POLICY,
+};
 use crate::SidecarLaunchConfig;
 
 const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
@@ -237,6 +240,8 @@ unsafe fn finish_launch(
             return Err(error);
         }
     };
+    // Still suspended: no plugin code has run when the policy it got is read back.
+    log_strict_handle_checks(info.process_id, process.as_raw_handle());
     if ResumeThread(info.thread) == u32::MAX {
         return Err(launch_error("ResumeThread"));
     }
@@ -250,6 +255,54 @@ unsafe fn finish_launch(
         stderr: File::from_raw_handle(stderr_read as RawHandle),
         job,
     })
+}
+
+fn log_strict_handle_checks(pid: u32, process: RawHandle) {
+    match strict_handle_checks(process) {
+        Ok(state) => report(pid, state),
+        Err(error) => {
+            tracing::warn!(pid, %error, "could not read the sandboxed sidecar's handle checks");
+        }
+    }
+}
+
+/// Whether `process` dies on the use of a closed handle (`sidecar_process_mitigation.rs`).
+pub(crate) fn strict_handle_checks(process: RawHandle) -> Result<StrictHandleChecks, GatewayError> {
+    let mut flags = 0u32;
+    // SAFETY: `process` is a live process handle with query rights (from CreateProcess), and `flags` is a
+    // writable 4-byte buffer, the size of PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY.
+    let read = unsafe {
+        GetProcessMitigationPolicy(
+            process.cast(),
+            PROCESS_STRICT_HANDLE_CHECK_POLICY,
+            std::ptr::addr_of_mut!(flags).cast(),
+            std::mem::size_of::<u32>(),
+        )
+    };
+    if read == 0 {
+        return Err(launch_error(
+            "GetProcessMitigationPolicy(strict handle checks)",
+        ));
+    }
+    Ok(StrictHandleChecks::from_flags(flags))
+}
+
+/// Starts `java.exe <arguments>` in the sidecar's AppContainer with the same preparation and launch
+/// attributes as a plugin JVM (for the live tests that prove how the sandbox behaves).
+#[cfg(test)]
+pub(crate) fn start_java_in_app_container(
+    config: &SidecarLaunchConfig,
+    arguments: &[&str],
+) -> Result<AppContainerProcess, GatewayError> {
+    let sid = get_or_create_sidecar_container()?;
+    let data_dir = data_dir_from_config(config)?;
+    grant_sidecar_paths(&data_dir, &sid)?;
+    let paths = prepare_readable_paths(config, &sid, &data_dir)?;
+    let mut command_line = format!("\"{}\"", paths.java.display());
+    for argument in arguments {
+        command_line.push_str(&format!(" \"{argument}\""));
+    }
+    launch_command_line(&command_line, &sid, Some(&data_dir))
 }
 
 fn create_pipe(

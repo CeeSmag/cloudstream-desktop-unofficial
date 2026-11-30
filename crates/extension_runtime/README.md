@@ -28,7 +28,13 @@ startup calls (`load_extension`, settings).
 | `RpcProviderGateway` | Maps RPC replies to `ProviderGateway`; each reply's type is in `sidecar_replies.rs`, and `check_reply(method, value)` reads a reply with it (for tools) |
 
 **Windows:** untrusted → AppContainer (fail-closed) + Job Object (memory cap, kill-on-close);
-trusted / tests → Job Object only.
+trusted / tests → Job Object only. The AppContainer JVM is created with **strict handle checks off**
+(`sidecar_process_mitigation.rs`): Windows turns them on for AppContainer processes by itself, and then any
+use of a closed handle ends the process, while the JDK cancels a blocking connect or read by closing the
+socket's handle from another thread. With the check on, a cancelled or timed-out request killed the whole
+plugin. The policy is read back before the JVM resumes and logged (a warning if Windows kept it on).
+Live proof: `sidecar_app_container_launch_tests.rs` (`--ignored`; a JVM closing sockets mid-connect inside
+the AppContainer survives, and crashed with `0xc0000008` before).
 
 **Linux:** untrusted + data dir → Landlock allow-list + `RLIMIT_AS` + process group +
 headless AWT; trusted + data dir → rlimit/pgid/headless without Landlock. Tests without

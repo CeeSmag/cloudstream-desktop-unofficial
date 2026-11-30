@@ -30,4 +30,5 @@ required-features = ["test-support"]
 
 [dev-dependencies]
 extension_runtime = { path = ".", features = ["test-support"] }
+log_capture = { path = "../log_capture" }
 ureq = { version = "3.5.1", features = ["json"] }

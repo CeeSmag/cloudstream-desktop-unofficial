@@ -1929,6 +1929,7 @@ dependencies = [
  "extension_api",
  "extension_runtime",
  "libc",
+ "log_capture",
  "serde",
  "serde_json",
  "tracing",

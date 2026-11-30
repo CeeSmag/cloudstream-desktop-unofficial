@@ -106,6 +106,12 @@ extern "system" {
         process_information: *mut ProcessInformation,
     ) -> i32;
     pub(crate) fn ResumeThread(thread: *mut std::ffi::c_void) -> u32;
+    pub(crate) fn GetProcessMitigationPolicy(
+        process: *mut std::ffi::c_void,
+        policy: i32,
+        buffer: *mut std::ffi::c_void,
+        length: usize,
+    ) -> i32;
     pub(crate) fn TerminateProcess(process: *mut std::ffi::c_void, exit_code: u32) -> i32;
     pub(crate) fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     pub(crate) fn LocalFree(mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
