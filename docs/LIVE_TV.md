@@ -96,9 +96,10 @@ Nothing above needs a plugin change. These help both apps and use only the publi
 
 - `HomePageList(name, list, isHorizontalImages = true)` shows channel logos in wide frames in the
   official app.
-- One Home row per category (in the plugin's language: Arabic names for an Arabic plugin, else
-  English), a channel in each of its categories, in a fixed TV order (News, General,
-  Entertainment… Other last). Country rows would split a category across many groups.
+- A few Home rows by category (in the plugin's language: Arabic names for an Arabic plugin, else
+  English), for example News, General, Entertainment, Sports, Religious, with the playlist's other
+  categories folded into them; a channel in each of its rows. Country rows would split a category
+  across many groups, and dozens of small rows are slow to browse.
 - `posterUrl` = the channel's logo, `plot` = a short description (country · categories · streams ·
   notes such as geo-blocked), `tags` = categories and country.
 
