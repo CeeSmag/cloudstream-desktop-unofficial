@@ -29,6 +29,7 @@ mod plugin_index;
 mod plugin_setting_hints;
 mod plugin_settings;
 mod plugin_settings_service;
+mod plugin_updates;
 mod plugin_worker_setting;
 mod preferred_resolution_setting;
 mod regenerable_cleanup;
@@ -79,6 +80,9 @@ pub use plugin_index::{IndexedRepository, PluginHit, PluginIndex};
 pub use plugin_settings::{
     form_changes, is_hidden_key, is_secret_key, label_from_key, settings_form, FieldError,
     FieldInput, SettingField, SettingsForm,
+};
+pub use plugin_updates::{
+    outdated_plugins, plugin_update, PluginUpdate, ALWAYS_UPDATE_VERSION, STATUS_DOWN,
 };
 pub use plugin_worker_setting::PLUGIN_WORKER_LIMIT_CHOICES;
 pub use preferred_resolution_setting::{PreferredResolution, HD_MAX_QUALITY};

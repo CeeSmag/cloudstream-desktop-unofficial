@@ -74,8 +74,9 @@ impl ExtensionService {
     }
 }
 
-/// The catalog listing an installed extension came from.
-fn listing_of<'a>(
+/// The catalog listing an installed extension came from (same internal name, same repository
+/// however its address is spelled).
+pub(crate) fn listing_of<'a>(
     catalog: &'a [PluginHit],
     extension: &InstalledExtension,
 ) -> Option<&'a PluginHit> {
