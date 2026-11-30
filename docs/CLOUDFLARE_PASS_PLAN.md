@@ -34,7 +34,7 @@ A "pass" is the verified `cf_clearance` cookie (plus accompanying cookies) and b
 - **Automated Rust & Python tests (Windows & Linux):**
   - `cargo test -p cloudflare_bridge -p cloudflare_window -p extension_runtime`: unit/proptest rules, disk faults, contract suite, cross-platform `t2_saved_passes` + `t2_watch` via `fake_verify_helper`, Windows AppContainer `icacls` isolation, and multi-instance / single-scope NTFS `DELETE_PENDING` race tests.
   - `python -m unittest discover -s scripts -p "sidecar_stamp_test.py"`: Windows sidecar freshness & JAR contract tests.
-  - `python scripts/check_verify_window.py <cloudstream-verify>`: native WebView2 (Windows) / WebKitGTK (Linux) checks including `BrowserClear` and domain/host-only/expiry/session cookies (`*.localhost`).
+  - `python scripts/check_verify_window.py <cloudstream-verify>`: native WebView2 (Windows) / WebKitGTK (Linux) checks including `BrowserClear`, a site API's own JSON 403 (clear, then a browser fetch carrying the plugin's header) against an HTML 403 (never a passage), and domain/host-only/expiry/session cookies (`*.localhost`).
   - `cargo test -p cloudflare_bridge --test t4_windows_saved_passes -- --ignored`: live Windows WebView2 end-to-end test covering first check, restart without session cookies, sibling host reuse without starting the helper, `rejected=<id>` retirement + replacement, and zero cookie leaks in logs.
   - Kotlin sidecar (`scripts/test_sidecar.ps1`): `CloudflareSolverTest` & `CloudflareExchangeFormatTest` pass.
 - **Mutation testing:**
