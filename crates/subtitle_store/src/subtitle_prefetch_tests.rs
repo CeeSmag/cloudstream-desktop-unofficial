@@ -287,6 +287,22 @@ fn leaving_stops_the_downloads_and_ends_every_thread() {
     );
 }
 
+/// Deterministic window: a caller checked it still wants files, then the viewer left (stop), then
+/// its submit arrived. The files must not be queued: no worker is left to take them, so the
+/// queue would claim to be busy forever.
+#[test]
+fn submit_after_stop_is_ignored_and_leaves_nothing_queued() {
+    let fetcher = Arc::new(Behavior::instant());
+    let mut run = start(Arc::clone(&fetcher), 2);
+    run.prefetch.stop();
+    join(std::mem::take(&mut run.handles));
+    run.prefetch
+        .submit(vec![track("English", "https://s.test/late.vtt")]);
+    let summary = run.prefetch.summary();
+    assert_eq!((summary.submitted, summary.queued), (0, 0));
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 0);
+}
+
 #[path = "subtitle_prefetch_race_tests.rs"]
 mod race;
 

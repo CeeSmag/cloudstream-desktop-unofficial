@@ -73,6 +73,7 @@ export component SettingsPage inherits Rectangle {
     /// The chosen subtitle languages ("EN  English"), in the viewer's order.
     in property <[string]> subtitle-chosen: [];
     in property <bool> subtitle-full: false;
+    in property <string> subtitle-language-note: "";
     in property <[string]> preferred-resolution-labels: [];
     in property <string> preferred-resolution-value: "";
     in property <bool> autoplay-next: true;
@@ -227,6 +228,7 @@ export component SettingsPage inherits Rectangle {
                     subtitle-add-value: root.subtitle-add-value;
                     subtitle-chosen: root.subtitle-chosen;
                     subtitle-full: root.subtitle-full;
+                    subtitle-language-note: root.subtitle-language-note;
                     set-preferred-resolution(v) => { root.set-preferred-resolution(v); }
                     set-autoplay(v) => { root.set-autoplay(v); }
                     set-skip-lookup(v) => { root.set-skip-lookup(v); }

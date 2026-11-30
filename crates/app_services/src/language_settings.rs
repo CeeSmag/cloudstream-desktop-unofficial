@@ -9,8 +9,9 @@ const PREFERRED_AUDIO_KEY: &str = "preferred_audio";
 const NO_AUDIO_PREFERENCE: &str = "none";
 const PREFERRED_SUBTITLES_KEY: &str = "preferred_subtitles";
 const AUTO_SUBTITLES_KEY: &str = "auto_subtitles";
-/// Most subtitle languages the viewer can prefer; the player shows one flag for each.
-pub const MAX_PREFERRED_SUBTITLES: usize = 3;
+/// Most subtitle languages the viewer can prefer; the player shows one flag for each and only these
+/// languages are downloaded (the download budget is split evenly between them).
+pub const MAX_PREFERRED_SUBTITLES: usize = 4;
 
 impl SettingsService {
     /// The language whose audio track plays when a stream offers it. English until the viewer
@@ -29,8 +30,9 @@ impl SettingsService {
         self.store_value(PREFERRED_AUDIO_KEY, value)
     }
 
-    /// The languages whose subtitles get a flag in the player (at most
-    /// [`MAX_PREFERRED_SUBTITLES`]), in the order the viewer chose them. English until changed.
+    /// The languages whose subtitles are downloaded and get a flag in the player (at most
+    /// [`MAX_PREFERRED_SUBTITLES`]), in the order the viewer chose them. English until changed;
+    /// empty when the viewer removed them all (subtitle downloads are off then).
     pub fn preferred_subtitles(&self) -> Result<Vec<Language>, ServiceError> {
         Ok(match self.stored(PREFERRED_SUBTITLES_KEY)? {
             None => vec![ENGLISH],
@@ -94,14 +96,18 @@ mod tests {
     fn the_preferred_subtitles_are_english_until_changed_and_keep_their_order_and_limit() {
         let service = service();
         assert_eq!(service.preferred_subtitles().expect("read"), vec![ENGLISH]);
-        let chosen: Vec<Language> = ["spa", "fre", "ger", "ita"]
+        let chosen: Vec<Language> = ["spa", "fre", "ger", "ita", "ara"]
             .iter()
             .filter_map(|code| find_language(code))
             .collect();
         service.set_preferred_subtitles(&chosen).expect("set");
         let saved = service.preferred_subtitles().expect("read");
         let names: Vec<&str> = saved.iter().map(|language| language.name).collect();
-        assert_eq!(names, ["Spanish", "French", "German"], "three at most");
+        assert_eq!(
+            names,
+            ["Spanish", "French", "German", "Italian"],
+            "four at most"
+        );
         service.set_preferred_subtitles(&[]).expect("clear");
         assert!(service.preferred_subtitles().expect("read").is_empty());
     }

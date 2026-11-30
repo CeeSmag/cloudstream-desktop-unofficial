@@ -1,10 +1,11 @@
-//! Unit tests for `subtitle_budget`: failure refunding, healthy-host reserve promotion, and
+//! Unit tests for `subtitle_budget`: even shares per preferred language, other languages dropped,
+//! leftovers only after discovery, failure refunding, healthy-host reserve promotion, and
 //! per-preferred-language satisfaction thresholds.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use core_model::SubtitleTrack;
-use player_api::{find_language, ENGLISH};
+use player_api::{find_language, Language, ENGLISH};
 
 use super::*;
 
@@ -16,9 +17,27 @@ fn sub(lang: &str, url: &str) -> SubtitleTrack {
     }
 }
 
+fn many(lang: &str, host: &str, count: usize) -> Vec<SubtitleTrack> {
+    (0..count)
+        .map(|i| sub(lang, &format!("https://{host}/{lang}/{i}.vtt")))
+        .collect()
+}
+
+fn language(code: &str) -> Language {
+    find_language(code).expect("known language")
+}
+
+fn count_by_lang(tracks: &[SubtitleTrack]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for track in tracks {
+        *counts.entry(track.lang.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
 #[test]
 fn matches_subtitle_label_handles_iso_codes_and_qualified_names() {
-    let arabic = find_language("ara").expect("Arabic");
+    let arabic = language("ara");
     assert!(matches_subtitle_label("en", &ENGLISH));
     assert!(matches_subtitle_label("eng", &ENGLISH));
     assert!(matches_subtitle_label("en-US", &ENGLISH));
@@ -30,42 +49,163 @@ fn matches_subtitle_label_handles_iso_codes_and_qualified_names() {
 }
 
 #[test]
-fn budget_prioritizes_preferred_and_caps_non_preferred_per_language() {
-    let arabic = find_language("ara").expect("Arabic");
-    let mut budget = QueueBudget::new(vec![arabic, ENGLISH], HashSet::new());
+fn language_shares_split_forty_evenly_with_the_remainder_first() {
+    assert!(language_shares(0, MAX_SUBTITLE_DOWNLOADS).is_empty());
+    assert_eq!(language_shares(1, MAX_SUBTITLE_DOWNLOADS), [40]);
+    assert_eq!(language_shares(2, MAX_SUBTITLE_DOWNLOADS), [20, 20]);
+    assert_eq!(language_shares(3, MAX_SUBTITLE_DOWNLOADS), [14, 13, 13]);
+    assert_eq!(language_shares(4, MAX_SUBTITLE_DOWNLOADS), [10, 10, 10, 10]);
+}
+
+#[test]
+fn filter_accepted_other_languages_are_never_downloaded_or_reserved() {
+    let mut budget = QueueBudget::new(vec![language("ara"), ENGLISH], HashSet::new());
     let tracks = vec![
         sub("French", "https://s/fr1"),
         sub("French", "https://s/fr2"),
-        sub("French", "https://s/fr3"),
         sub("English (SDH)", "https://s/en1"),
         sub("ar", "https://s/ar1"),
         sub("ar", "https://s/ar1"),
     ];
     let accepted = budget.filter_accepted(&tracks);
     let urls: Vec<&str> = accepted.iter().map(|t| t.url.as_str()).collect();
+    assert_eq!(urls, ["https://s/ar1", "https://s/en1"]);
+    assert!(budget.reserve.is_empty());
+    assert!(budget.open_leftovers().is_empty());
+}
+
+#[test]
+fn filter_accepted_one_language_gets_all_forty() {
+    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
+    let accepted = budget.filter_accepted(&many("English", "h.test", 476));
+    assert_eq!(accepted.len(), MAX_SUBTITLE_DOWNLOADS);
+    assert_eq!(budget.reserve.len(), MAX_RESERVE_PER_LANGUAGE);
+}
+
+#[test]
+fn filter_accepted_holds_each_language_to_its_share_while_discovery_is_open() {
+    let mut budget = QueueBudget::new(vec![ENGLISH, language("ara")], HashSet::new());
+    // English is listed entirely first; Arabic only later.
+    let english = budget.filter_accepted(&many("English", "en.test", 200));
     assert_eq!(
-        urls,
-        [
-            "https://s/ar1",
-            "https://s/en1",
-            "https://s/fr1",
-            "https://s/fr2"
-        ]
+        english.len(),
+        20,
+        "English must not borrow Arabic's share early"
+    );
+    let arabic = budget.filter_accepted(&many("Arabic", "ar.test", 30));
+    assert_eq!(
+        arabic.len(),
+        20,
+        "Arabic listed last still gets its whole share"
+    );
+    assert_eq!(budget.active_total(), MAX_SUBTITLE_DOWNLOADS);
+    assert!(budget.open_leftovers().is_empty());
+}
+
+#[test]
+fn open_leftovers_gives_unfilled_slots_to_the_other_languages() {
+    let mut budget = QueueBudget::new(vec![ENGLISH, language("ara")], HashSet::new());
+    assert_eq!(
+        budget
+            .filter_accepted(&many("English", "en.test", 200))
+            .len(),
+        20
+    );
+    assert_eq!(
+        budget.filter_accepted(&many("Arabic", "ar.test", 3)).len(),
+        3
+    );
+    let leftovers = budget.open_leftovers();
+    assert_eq!(leftovers.len(), 17);
+    assert!(leftovers.iter().all(|track| track.lang == "English"));
+    assert_eq!(budget.active_total(), MAX_SUBTITLE_DOWNLOADS);
+    assert!(
+        budget.open_leftovers().is_empty(),
+        "a second call adds nothing"
     );
 }
 
 #[test]
-fn failed_preferred_track_refunds_slot_and_promotes_healthy_host_from_reserve() {
+fn open_leftovers_are_shared_fairly_between_languages_with_spares() {
+    let chosen = vec![ENGLISH, language("ara"), language("fre")];
+    let mut budget = QueueBudget::new(chosen, HashSet::new());
+    let mut tracks = many("English", "en.test", 200);
+    tracks.extend(many("Arabic", "ar.test", 1));
+    tracks.extend(many("French", "fr.test", 100));
+    let mut all = budget.filter_accepted(&tracks);
+    all.extend(budget.open_leftovers());
+    let counts = count_by_lang(&all);
+    assert_eq!(all.len(), MAX_SUBTITLE_DOWNLOADS);
+    assert_eq!(counts.get("Arabic"), Some(&1));
+    // Arabic left 12 slots; English (14) and French (13) share them: 20 / 19 or 19 / 20.
+    let english = counts.get("English").copied().unwrap_or(0);
+    let french = counts.get("French").copied().unwrap_or(0);
+    assert_eq!(english + french, 39);
+    assert!(english.abs_diff(french) <= 1, "{english} vs {french}");
+}
+
+#[test]
+fn reserve_is_per_language_so_a_late_language_keeps_its_spares() {
+    let chosen = vec![ENGLISH, language("ara"), language("fre")];
+    let mut budget = QueueBudget::new(chosen, HashSet::new());
+    budget.filter_accepted(&many("English", "en.test", 300));
+    budget.filter_accepted(&many("Arabic", "ar.test", 1));
+    budget.filter_accepted(&many("French", "fr.test", 100));
+    let leftovers = budget.open_leftovers();
+    let counts = count_by_lang(&leftovers);
+    assert!(
+        counts.get("French").copied().unwrap_or(0) >= 5,
+        "{counts:?}"
+    );
+}
+
+#[test]
+fn total_never_exceeds_forty_in_any_arrival_order() {
+    let chosen = vec![ENGLISH, language("ara"), language("fre"), language("spa")];
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    for round in 0..200 {
+        let mut tracks = many("English", "en.test", 30);
+        tracks.extend(many("Arabic", "ar.test", round % 12));
+        tracks.extend(many("French", "fr.test", 25));
+        tracks.extend(many("Spanish", "es.test", 4));
+        tracks.extend(many("German", "de.test", 10));
+        shuffle(&mut tracks, &mut seed);
+        let mut budget = QueueBudget::new(chosen.clone(), HashSet::new());
+        let mut accepted = Vec::new();
+        for batch in tracks.chunks(7) {
+            accepted.extend(budget.filter_accepted(batch));
+            assert!(budget.active_total() <= MAX_SUBTITLE_DOWNLOADS);
+        }
+        let counts = count_by_lang(&accepted);
+        assert!(counts.values().all(|&count| count <= 10), "{counts:?}");
+        accepted.extend(budget.open_leftovers());
+        assert_eq!(accepted.len(), MAX_SUBTITLE_DOWNLOADS);
+        assert!(!accepted.iter().any(|track| track.lang == "German"));
+        let unique: HashSet<&str> = accepted.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(unique.len(), accepted.len());
+    }
+}
+
+fn shuffle(tracks: &mut [SubtitleTrack], seed: &mut u64) {
+    for i in (1..tracks.len()).rev() {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let j = usize::try_from(*seed >> 33).unwrap_or(0) % (i + 1);
+        tracks.swap(i, j);
+    }
+}
+
+#[test]
+fn failed_track_refunds_slot_and_promotes_healthy_host_from_reserve() {
     let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
-    let mut tracks: Vec<SubtitleTrack> = (0..MAX_PREFERRED_EXTERNAL)
-        .map(|i| sub("English", &format!("https://dead.test/{i}.vtt")))
-        .collect();
+    let mut tracks = many("English", "dead.test", MAX_SUBTITLE_DOWNLOADS);
     // Reserve contains another dead-host track first, followed by a healthy-host track.
     tracks.push(sub("English", "https://dead.test/reserve-dead.vtt"));
     tracks.push(sub("English", "https://healthy.test/reserve-ok.vtt"));
 
     let initial = budget.filter_accepted(&tracks);
-    assert_eq!(initial.len(), MAX_PREFERRED_EXTERNAL);
+    assert_eq!(initial.len(), MAX_SUBTITLE_DOWNLOADS);
 
     let promoted = budget.on_failed(&initial[0]);
     assert_eq!(promoted.len(), 1);
@@ -76,25 +216,54 @@ fn failed_preferred_track_refunds_slot_and_promotes_healthy_host_from_reserve() 
 }
 
 #[test]
-fn failed_non_preferred_track_refunds_per_language_cap() {
-    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
-    let tracks = vec![
-        sub("French", "https://bad.test/fr1.vtt"),
-        sub("French", "https://bad.test/fr2.vtt"),
-        sub("French", "https://good.test/fr3.vtt"),
-    ];
-    let initial = budget.filter_accepted(&tracks);
-    assert_eq!(initial.len(), MAX_PER_OTHER_LANGUAGE);
-
-    let promoted = budget.on_failed(&initial[0]);
+fn failure_before_leftovers_promotes_only_the_same_language() {
+    let mut budget = QueueBudget::new(vec![ENGLISH, language("ara")], HashSet::new());
+    let english = budget.filter_accepted(&many("English", "en.test", 25));
+    let arabic = budget.filter_accepted(&many("Arabic", "ar.test", 2));
+    assert_eq!((english.len(), arabic.len()), (20, 2));
+    // Arabic failing frees an Arabic slot; English spares must not take it yet.
+    assert!(budget.on_failed(&arabic[0]).is_empty());
+    let promoted = budget.on_failed(&english[0]);
     assert_eq!(promoted.len(), 1);
-    assert_eq!(promoted[0].url, "https://good.test/fr3.vtt");
+    assert_eq!(promoted[0].lang, "English");
+}
+
+#[test]
+fn failure_after_leftovers_promotes_any_preferred_language() {
+    let mut budget = QueueBudget::new(vec![ENGLISH, language("ara")], HashSet::new());
+    budget.filter_accepted(&many("English", "en.test", 60));
+    let arabic = budget.filter_accepted(&many("Arabic", "ar.test", 2));
+    assert_eq!(budget.open_leftovers().len(), 18);
+    let promoted = budget.on_failed(&arabic[0]);
+    assert_eq!(promoted.len(), 1);
+    assert_eq!(promoted[0].lang, "English");
+    assert_eq!(budget.active_total(), MAX_SUBTITLE_DOWNLOADS);
+}
+
+#[test]
+fn equal_reserve_tracks_promote_in_discovery_order() {
+    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
+    let mut tracks = many("English", "a.test", MAX_SUBTITLE_DOWNLOADS);
+    tracks.push(sub("English", "https://b.test/first.vtt"));
+    tracks.push(sub("English", "https://b.test/second.vtt"));
+    let initial = budget.filter_accepted(&tracks);
+    let promoted = budget.on_failed(&initial[0]);
+    assert_eq!(promoted[0].url, "https://b.test/first.vtt");
+}
+
+#[test]
+fn failing_an_unknown_track_changes_nothing() {
+    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
+    budget.filter_accepted(&many("English", "a.test", 3));
+    assert!(budget
+        .on_failed(&sub("English", "https://x.test/1.vtt"))
+        .is_empty());
+    assert_eq!(budget.active_total(), 3);
 }
 
 #[test]
 fn preferred_satisfaction_requires_two_working_for_each_preferred_language() {
-    let arabic = find_language("ara").expect("Arabic");
-    let mut budget = QueueBudget::new(vec![arabic, ENGLISH], HashSet::new());
+    let mut budget = QueueBudget::new(vec![language("ara"), ENGLISH], HashSet::new());
 
     assert!(!budget.is_preferred_satisfied());
     budget.on_ready("English");
@@ -114,148 +283,39 @@ fn preferred_satisfaction_requires_two_working_for_each_preferred_language() {
 }
 
 #[test]
-fn preferred_satisfaction_falls_back_to_two_any_language_when_no_preferred_set() {
+fn without_preferred_languages_nothing_is_wanted_or_accepted() {
     let mut budget = QueueBudget::new(Vec::new(), HashSet::new());
-    assert!(!budget.is_preferred_satisfied());
-    budget.on_ready("Spanish");
-    assert!(!budget.is_preferred_satisfied());
-    budget.on_ready("French");
     assert!(budget.is_preferred_satisfied());
+    assert!(budget
+        .filter_accepted(&many("Spanish", "h.test", 5))
+        .is_empty());
+    assert!(!budget.accept_cached(&sub("Spanish", "https://h.test/c.vtt")));
+    assert!(budget.open_leftovers().is_empty());
 }
 
 #[test]
-fn cached_preferred_subtitles_count_toward_satisfaction_immediately() {
-    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
+fn cached_preferred_subtitles_count_toward_satisfaction_and_share() {
+    let mut budget = QueueBudget::new(vec![ENGLISH, language("ara")], HashSet::new());
     assert!(budget.accept_cached(&sub("English", "https://c/1.vtt")));
     assert!(!budget.accept_cached(&sub("English", "https://c/1.vtt")));
     assert!(!budget.accept_cached(&sub("English", "   ")));
-    assert!(!budget.is_preferred_satisfied());
+    assert!(!budget.accept_cached(&sub("French", "https://c/fr.vtt")));
     assert!(budget.accept_cached(&sub("en", "https://c/2.vtt")));
-    assert!(budget.is_preferred_satisfied());
+    assert_eq!(
+        budget
+            .filter_accepted(&many("English", "en.test", 30))
+            .len(),
+        18,
+        "cached files use the language's share"
+    );
 }
 
 #[test]
-fn empty_preferred_uses_combined_other_cap_and_caps_reserve_backlog() {
-    let mut budget = QueueBudget::new(Vec::new(), HashSet::new());
-    let total = MAX_PREFERRED_EXTERNAL + MAX_OTHER_EXTERNAL + MAX_RESERVE_TRACKS + 10;
-    let tracks: Vec<_> = (0..total)
-        .map(|i| sub(&format!("Lang{i}"), &format!("https://h.test/{i}.vtt")))
-        .collect();
-    let accepted = budget.filter_accepted(&tracks);
-    assert_eq!(accepted.len(), MAX_PREFERRED_EXTERNAL + MAX_OTHER_EXTERNAL);
-    assert_eq!(budget.reserve.len(), MAX_RESERVE_TRACKS);
-    assert!(!budget.accept_cached(&sub("Extra", "https://h.test/extra.vtt")));
-}
-
-#[test]
-fn release_slot_clears_zero_other_bucket_and_unknown_languages_share_bucket() {
-    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
-    let t1 = sub("Klingon (SDH)", "https://bad.test/k1.vtt");
-    let t2 = sub("Klingon - Forced", "https://bad.test/k2.vtt");
-    let t3 = sub("Klingon", "https://good.test/k3.vtt");
-    let accepted = budget.filter_accepted(&[t1.clone(), t2.clone(), t3]);
-    assert_eq!(accepted.len(), MAX_PER_OTHER_LANGUAGE);
-
-    let p1 = budget.on_failed(&t1);
-    assert_eq!(p1.len(), 1);
-    assert_eq!(p1[0].url, "https://good.test/k3.vtt");
-    let p2 = budget.on_failed(&t2);
-    assert!(p2.is_empty());
-    assert!(budget.on_failed(&p1[0]).is_empty());
-    assert!(budget.on_failed(&t1).is_empty());
-
-    let next = budget.filter_accepted(&[
-        sub("Klingon", "https://bad.test/k4.vtt"),
-        sub("Klingon", "https://fresh.test/k5.vtt"),
-    ]);
-    assert_eq!(next.len(), 2);
-    assert_eq!(next[0].url, "https://fresh.test/k5.vtt");
-}
-
-#[test]
-fn partial_other_failure_keeps_remaining_per_language_count_and_preserves_fifo_order() {
-    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
-    let fr1 = sub("French", "https://f.test/1.vtt");
-    let fr2 = sub("French", "https://f.test/2.vtt");
-    assert_eq!(budget.filter_accepted(&[fr1.clone(), fr2]).len(), 2);
-
-    // Failing 1 of 2 French tracks leaves count=1, so only 1 new French track fits (not 2).
-    assert!(budget.on_failed(&fr1).is_empty());
-    let added = budget.filter_accepted(&[
-        sub("French", "https://f.test/3.vtt"),
-        sub("French", "https://f.test/4.vtt"),
-        sub("French", "https://f.test/5.vtt"),
-    ]);
-    assert_eq!(added.len(), 1);
-    assert_eq!(added[0].url, "https://f.test/3.vtt");
-    // Equal-priority reserve tracks must promote in FIFO discovery order (4 before 5).
-    let promoted = budget.on_failed(&added[0]);
-    assert_eq!(promoted.len(), 1);
-    assert_eq!(promoted[0].url, "https://f.test/4.vtt");
-}
-
-#[test]
-fn reserve_promotion_preserves_ineligible_preferred_and_per_lang_candidates() {
-    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
-    let mut tracks: Vec<_> = (0..MAX_PREFERRED_EXTERNAL)
-        .map(|i| sub("English", &format!("https://en.test/{i}.vtt")))
-        .collect();
-    tracks.push(sub("English", "https://en.test/reserve.vtt"));
-    let fr1 = sub("French", "https://fr.test/1.vtt");
-    let fr2 = sub("French", "https://fr.test/2.vtt");
-    tracks.push(fr1.clone());
-    tracks.push(fr2);
-    tracks.push(sub("French", "https://fr.test/reserve.vtt"));
-
-    let initial = budget.filter_accepted(&tracks);
-    let en0 = initial[0].clone();
-
-    // Failing French must promote French reserve while keeping English reserve untouched.
-    let fr_promoted = budget.on_failed(&fr1);
-    assert_eq!(fr_promoted.len(), 1);
-    assert_eq!(fr_promoted[0].url, "https://fr.test/reserve.vtt");
-
-    // Now failing English must still find the preserved English reserve (and NOT discard French).
-    let en_promoted = budget.on_failed(&en0);
-    assert_eq!(en_promoted.len(), 1);
-    assert_eq!(en_promoted[0].url, "https://en.test/reserve.vtt");
-}
-
-#[test]
-fn reserve_promotion_preserves_other_tracks_blocked_by_total_or_per_lang_cap() {
-    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
-    let mut tracks = vec![
-        sub("English", "https://en.test/0.vtt"),
-        sub("English", "https://en.test/1.vtt"),
-    ];
-    // Fill MAX_OTHER_EXTERNAL (12) across 6 non-preferred languages (2 each).
-    for lang_idx in 0..(MAX_OTHER_EXTERNAL / MAX_PER_OTHER_LANGUAGE) {
-        for copy in 0..MAX_PER_OTHER_LANGUAGE {
-            tracks.push(sub(
-                &format!("Other{lang_idx}"),
-                &format!("https://o.test/{lang_idx}_{copy}.vtt"),
-            ));
-        }
-    }
-    // Blocked ONLY by per_lang == MAX_PER_OTHER_LANGUAGE once one other slot frees (placed first
-    // on a healthy host so an off-by-one `per_lang <= cap` would pop and drop it before Spanish).
-    tracks.push(sub("Other0", "https://o0-reserve.test/0_reserve.vtt"));
-    // Blocked ONLY by other_count == MAX_OTHER_EXTERNAL (per_lang == 0 < 2).
-    tracks.push(sub("Spanish", "https://es.test/reserve.vtt"));
-
-    let accepted = budget.filter_accepted(&tracks);
-    let en0 = accepted[0].clone();
-    let other1 = sub("Other1", "https://o.test/1_0.vtt");
-
-    // Failing English while other_count is full must not drop Spanish or Other0 from reserve.
-    assert!(budget.on_failed(&en0).is_empty());
-    // Failing Other1 frees 1 other_count slot (Other0 still has per_lang=2): Spanish wins, Other0 stays!
-    let promoted = budget.on_failed(&other1);
-    assert_eq!(promoted.len(), 1);
-    assert_eq!(promoted[0].url, "https://es.test/reserve.vtt");
-
-    // Now failing Other0 frees both other_count and Other0's per_lang slot: Other0 reserve promotes!
-    let promoted2 = budget.on_failed(&sub("Other0", "https://o.test/0_0.vtt"));
-    assert_eq!(promoted2.len(), 1);
-    assert_eq!(promoted2[0].url, "https://o0-reserve.test/0_reserve.vtt");
+fn already_delivered_urls_are_skipped() {
+    let delivered = HashSet::from(["https://en.test/English/0.vtt".to_owned()]);
+    let mut budget = QueueBudget::new(vec![ENGLISH], delivered);
+    assert_eq!(
+        budget.filter_accepted(&many("English", "en.test", 3)).len(),
+        2
+    );
 }

@@ -1,35 +1,40 @@
-//! Pure subtitle download budget, failure refunding, reserve promotion, and preferred-language
-//! satisfaction tracking.
+//! Pure subtitle download budget: an even share of [`MAX_SUBTITLE_DOWNLOADS`] per preferred
+//! language, failure refunding, reserve promotion, shared leftovers once every subtitle is known, and
+//! preferred-language satisfaction tracking.
+//!
+//! Only the viewer's preferred languages are ever downloaded. While the provider may still announce
+//! subtitles, each language is held to its share (providers often list one language first and another
+//! last, so lending early would starve the late one). Once [`QueueBudget::open_leftovers`] says every
+//! subtitle is known, the slots a language could not fill go to the others, the language with the
+//! fewest files first.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use core_model::SubtitleTrack;
-use player_api::{find_language, Language};
+use player_api::Language;
 use subtitle_store::host_of;
 
-/// Max active (in-flight + ready) external subtitle files in the viewer's preferred languages.
-pub const MAX_PREFERRED_EXTERNAL: usize = 12;
-/// Max active (in-flight + ready) external subtitle files in non-preferred languages.
-pub const MAX_OTHER_EXTERNAL: usize = 12;
-/// Max active files per single non-preferred language so duplicates do not crowd out other languages.
-pub const MAX_PER_OTHER_LANGUAGE: usize = 2;
-/// Bounded reserve backlog of overflow tracks eligible for promotion when an active download fails.
-pub const MAX_RESERVE_TRACKS: usize = 96;
-/// Working ready subtitles required per preferred language (or total when none configured) before
-/// automatic post-Play-now subtitle priority yields back to stream checking.
+/// Most external subtitle files (in flight + ready) downloaded for one video, over all languages.
+pub const MAX_SUBTITLE_DOWNLOADS: usize = 40;
+/// Most spare tracks kept per preferred language for replacing failed downloads and for leftovers.
+/// Per language, so a language listed first cannot crowd out the spares of one listed last.
+pub const MAX_RESERVE_PER_LANGUAGE: usize = 40;
+/// Working ready subtitles required per preferred language before automatic post-Play-now subtitle
+/// priority yields back to stream checking.
 pub const PREFERRED_READY_PER_LANGUAGE: usize = 2;
 
 /// Tracks accepted subtitle tracks, refunds failed downloads, promotes reserve backups from healthy
-/// hosts, and reports when preferred subtitle languages have enough working tracks.
+/// hosts, shares unused slots once discovery ends, and reports when preferred subtitle languages
+/// have enough working tracks.
 pub struct QueueBudget {
     preferred: Vec<Language>,
+    shares: Vec<usize>,
     seen_urls: HashSet<String>,
     active_urls: HashSet<String>,
-    preferred_count: usize,
-    other_count: usize,
-    other_per_lang: HashMap<String, usize>,
+    active_by_slot: Vec<usize>,
+    reserved_by_slot: Vec<usize>,
     preferred_ready_by_slot: Vec<usize>,
-    ready_count: usize,
+    leftovers_open: bool,
     failed_hosts: HashSet<String>,
     reserve: Vec<SubtitleTrack>,
 }
@@ -39,14 +44,14 @@ impl QueueBudget {
     pub fn new(preferred: Vec<Language>, already_delivered: HashSet<String>) -> Self {
         let slot_count = preferred.len();
         Self {
+            shares: language_shares(slot_count, MAX_SUBTITLE_DOWNLOADS),
             preferred,
             seen_urls: already_delivered,
             active_urls: HashSet::new(),
-            preferred_count: 0,
-            other_count: 0,
-            other_per_lang: HashMap::new(),
+            active_by_slot: vec![0; slot_count],
+            reserved_by_slot: vec![0; slot_count],
             preferred_ready_by_slot: vec![0; slot_count],
-            ready_count: 0,
+            leftovers_open: false,
             failed_hosts: HashSet::new(),
             reserve: Vec::new(),
         }
@@ -61,8 +66,8 @@ impl QueueBudget {
         true
     }
 
-    /// Accepts newly discovered tracks up to the budget caps; overflow tracks go into the reserve
-    /// backlog so failed downloads can be replaced automatically.
+    /// Accepts newly discovered preferred-language tracks up to their share; overflow tracks go into
+    /// the per-language reserve. Tracks in other languages are dropped.
     pub fn filter_accepted(&mut self, tracks: &[SubtitleTrack]) -> Vec<SubtitleTrack> {
         let mut ordered: Vec<&SubtitleTrack> = tracks.iter().collect();
         ordered.sort_by_key(|track| {
@@ -76,24 +81,34 @@ impl QueueBudget {
             if track.url.trim().is_empty() || self.seen_urls.contains(&track.url) {
                 continue;
             }
-            if self.try_claim_slot(track) {
+            let Some(slot) = self.slot_of(&track.lang) else {
+                continue;
+            };
+            if self.try_claim_slot(slot) {
                 self.seen_urls.insert(track.url.clone());
                 self.active_urls.insert(track.url.clone());
                 accepted.push(track.clone());
-            } else if self.reserve.len() < MAX_RESERVE_TRACKS {
-                self.seen_urls.insert(track.url.clone());
-                self.reserve.push(track.clone());
+            } else {
+                self.keep_in_reserve(slot, track);
             }
         }
         accepted
     }
 
+    /// Every subtitle of this open is known: slots a language could not fill go to the others.
+    /// Returns the reserve tracks that now fit. Calling it again only promotes what newly fits.
+    pub fn open_leftovers(&mut self) -> Vec<SubtitleTrack> {
+        self.leftovers_open = true;
+        self.promote_from_reserve()
+    }
+
     /// Records a working ready subtitle for preferred-language satisfaction tracking.
     pub fn on_ready(&mut self, language: &str) {
-        self.ready_count += 1;
-        let rank = subtitle_rank(&self.preferred, language);
-        if let Some(slot) = self.preferred_ready_by_slot.get_mut(rank) {
-            *slot += 1;
+        if let Some(count) = self
+            .slot_of(language)
+            .and_then(|slot| self.preferred_ready_by_slot.get_mut(slot))
+        {
+            *count += 1;
         }
     }
 
@@ -104,28 +119,32 @@ impl QueueBudget {
             self.failed_hosts.insert(host);
         }
         if self.active_urls.remove(&track.url) {
-            self.release_slot(track);
+            self.release_slot(&track.lang);
         }
         self.promote_from_reserve()
     }
 
     /// True once at least [`PREFERRED_READY_PER_LANGUAGE`] working subtitles are ready for every
-    /// configured preferred language (or total when no preferred languages are set).
+    /// preferred language; always true without preferred languages (nothing is downloaded then).
     pub fn is_preferred_satisfied(&self) -> bool {
-        if self.preferred.is_empty() {
-            self.ready_count >= PREFERRED_READY_PER_LANGUAGE
-        } else {
-            self.preferred_ready_by_slot
-                .iter()
-                .all(|&count| count >= PREFERRED_READY_PER_LANGUAGE)
-        }
+        self.preferred_ready_by_slot
+            .iter()
+            .all(|&count| count >= PREFERRED_READY_PER_LANGUAGE)
+    }
+
+    /// Files in flight or ready, over all languages.
+    pub fn active_total(&self) -> usize {
+        self.active_by_slot.iter().sum()
     }
 
     fn accept(&mut self, track: &SubtitleTrack) -> bool {
         if track.url.trim().is_empty() || self.seen_urls.contains(&track.url) {
             return false;
         }
-        if !self.try_claim_slot(track) {
+        let Some(slot) = self.slot_of(&track.lang) else {
+            return false;
+        };
+        if !self.try_claim_slot(slot) {
             return false;
         }
         self.seen_urls.insert(track.url.clone());
@@ -133,56 +152,59 @@ impl QueueBudget {
         true
     }
 
-    fn is_preferred(&self, label: &str) -> bool {
-        !self.preferred.is_empty() && subtitle_rank(&self.preferred, label) < self.preferred.len()
+    /// The preferred-language slot `label` belongs to, or `None` for other languages.
+    fn slot_of(&self, label: &str) -> Option<usize> {
+        let rank = subtitle_rank(&self.preferred, label);
+        (rank < self.preferred.len()).then_some(rank)
     }
 
-    fn other_cap(&self) -> usize {
-        if self.preferred.is_empty() {
-            MAX_PREFERRED_EXTERNAL + MAX_OTHER_EXTERNAL
-        } else {
-            MAX_OTHER_EXTERNAL
+    fn keep_in_reserve(&mut self, slot: usize, track: &SubtitleTrack) {
+        let Some(reserved) = self.reserved_by_slot.get_mut(slot) else {
+            return;
+        };
+        if *reserved < MAX_RESERVE_PER_LANGUAGE {
+            *reserved += 1;
+            self.seen_urls.insert(track.url.clone());
+            self.reserve.push(track.clone());
         }
     }
 
-    fn try_claim_slot(&mut self, track: &SubtitleTrack) -> bool {
-        if self.is_preferred(&track.lang) {
-            if self.preferred_count >= MAX_PREFERRED_EXTERNAL {
-                return false;
-            }
-            self.preferred_count += 1;
-            return true;
-        }
-        let bucket = language_bucket(&track.lang);
-        let per_lang = self.other_per_lang.get(&bucket).copied().unwrap_or(0);
-        if self.other_count >= self.other_cap() || per_lang >= MAX_PER_OTHER_LANGUAGE {
+    fn can_claim_slot(&self, slot: usize) -> bool {
+        let active = self.active_by_slot.get(slot).copied().unwrap_or(usize::MAX);
+        let share = self.shares.get(slot).copied().unwrap_or(0);
+        self.active_total() < MAX_SUBTITLE_DOWNLOADS && (active < share || self.leftovers_open)
+    }
+
+    fn try_claim_slot(&mut self, slot: usize) -> bool {
+        if !self.can_claim_slot(slot) {
             return false;
         }
-        self.other_count += 1;
-        self.other_per_lang.insert(bucket, per_lang + 1);
-        true
+        match self.active_by_slot.get_mut(slot) {
+            Some(active) => {
+                *active += 1;
+                true
+            }
+            None => false,
+        }
     }
 
-    fn release_slot(&mut self, track: &SubtitleTrack) {
-        if self.is_preferred(&track.lang) {
-            self.preferred_count = self.preferred_count.saturating_sub(1);
-            return;
-        }
-        self.other_count = self.other_count.saturating_sub(1);
-        let bucket = language_bucket(&track.lang);
-        if let Some(count) = self.other_per_lang.get_mut(&bucket) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.other_per_lang.remove(&bucket);
-            }
+    fn release_slot(&mut self, label: &str) {
+        if let Some(active) = self
+            .slot_of(label)
+            .and_then(|slot| self.active_by_slot.get_mut(slot))
+        {
+            *active = active.saturating_sub(1);
         }
     }
 
     fn promote_from_reserve(&mut self) -> Vec<SubtitleTrack> {
         let mut promoted = Vec::new();
-        while let Some(index) = self.pick_best_reserve_index() {
+        while let Some((index, slot)) = self.pick_best_reserve() {
             let candidate = self.reserve.remove(index);
-            if self.try_claim_slot(&candidate) {
+            if let Some(reserved) = self.reserved_by_slot.get_mut(slot) {
+                *reserved = reserved.saturating_sub(1);
+            }
+            if self.try_claim_slot(slot) {
                 self.active_urls.insert(candidate.url.clone());
                 promoted.push(candidate);
             }
@@ -190,35 +212,42 @@ impl QueueBudget {
         promoted
     }
 
-    fn pick_best_reserve_index(&self) -> Option<usize> {
-        let mut best: Option<(usize, (bool, usize))> = None;
+    /// The reserve track to promote next and its slot: healthy hosts first, then the language with
+    /// the fewest files (so leftovers are shared fairly), then the viewer's order, then discovery order.
+    fn pick_best_reserve(&self) -> Option<(usize, usize)> {
+        let mut best: Option<(usize, usize, (bool, usize, usize))> = None;
         for (index, track) in self.reserve.iter().enumerate() {
-            if !self.can_claim_slot(track) {
+            let Some(slot) = self.slot_of(&track.lang) else {
+                continue;
+            };
+            if !self.can_claim_slot(slot) {
                 continue;
             }
-            let key = (
-                self.is_failed_host(&track.url),
-                subtitle_rank(&self.preferred, &track.lang),
-            );
-            if best.is_none_or(|(_, best_key)| key < best_key) {
-                best = Some((index, key));
+            let active = self.active_by_slot.get(slot).copied().unwrap_or(usize::MAX);
+            let key = (self.is_failed_host(&track.url), active, slot);
+            if best.is_none_or(|(_, _, best_key)| key < best_key) {
+                best = Some((index, slot, key));
             }
         }
-        best.map(|(index, _)| index)
-    }
-
-    fn can_claim_slot(&self, track: &SubtitleTrack) -> bool {
-        if self.is_preferred(&track.lang) {
-            return self.preferred_count < MAX_PREFERRED_EXTERNAL;
-        }
-        let bucket = language_bucket(&track.lang);
-        let per_lang = self.other_per_lang.get(&bucket).copied().unwrap_or(0);
-        self.other_count < self.other_cap() && per_lang < MAX_PER_OTHER_LANGUAGE
+        best.map(|(index, slot, _)| (index, slot))
     }
 
     fn is_failed_host(&self, url: &str) -> bool {
         host_of(url).is_some_and(|host| self.failed_hosts.contains(&host))
     }
+}
+
+/// `total` split evenly over `languages`; the first languages get one more when it does not divide
+/// (40 over 3 languages: 14, 13, 13). Empty without languages.
+pub fn language_shares(languages: usize, total: usize) -> Vec<usize> {
+    if languages == 0 {
+        return Vec::new();
+    }
+    let base = total / languages;
+    let remainder = total % languages;
+    (0..languages)
+        .map(|slot| base + usize::from(slot < remainder))
+        .collect()
 }
 
 /// True when `label` (`"en"`, `"eng"`, `"en-US"`, `"English"`, `"English (SDH)"`) names `language`.
@@ -244,18 +273,6 @@ pub fn subtitle_rank(preferred: &[Language], label: &str) -> usize {
         .iter()
         .position(|language| matches_subtitle_label(label, language))
         .unwrap_or(preferred.len())
-}
-
-fn language_bucket(label: &str) -> String {
-    let trimmed = label.trim();
-    if let Some(language) = find_language(trimmed) {
-        return language.code().to_owned();
-    }
-    trimmed
-        .split([' ', '-', '(', '['])
-        .next()
-        .unwrap_or(trimmed)
-        .to_ascii_lowercase()
 }
 
 #[cfg(test)]

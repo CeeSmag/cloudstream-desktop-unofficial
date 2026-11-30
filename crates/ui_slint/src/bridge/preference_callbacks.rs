@@ -8,6 +8,7 @@ use crate::source_menu::parse_preferred_resolution_label;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
+use super::subtitle_language_change::apply_subtitle_language_change;
 use super::subtitle_languages::show_subtitle_languages;
 
 /// Sends the saved audio and subtitle preferences (honoring the auto-select toggle) to the player.
@@ -138,6 +139,7 @@ fn set_subtitle_languages(ctx: &BridgeContext, languages: &[Language]) {
     if let Some(ui) = ctx.window() {
         show_subtitle_languages(&ui, languages);
     }
+    apply_subtitle_language_change(ctx, languages);
 }
 
 fn find_language(label: &str) -> Option<Language> {

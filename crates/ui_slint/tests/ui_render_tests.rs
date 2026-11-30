@@ -599,6 +599,7 @@ fn verify_player_scroll_isolation(ui: &CloudStream, window: &MinimalSoftwareWind
     assert_eq!(*wheel_hits.borrow(), 2, "video outside Sources still works");
 
     verify_track_drawer_scroll(ui, window, &wheel_hits);
+    verify_subtitle_language_panel(ui, window);
 }
 
 fn verify_track_drawer_scroll(
@@ -630,6 +631,76 @@ fn verify_track_drawer_scroll(
         3,
         "video outside Subtitles still works"
     );
+}
+
+fn click_at(window: &MinimalSoftwareWindow, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let button = slint::platform::PointerEventButton::Left;
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
+/// The Subtitles panel's Languages button opens the language panel; Back returns. Draws the
+/// "downloads off" notice, the panel with two languages, and the full list of four.
+fn verify_subtitle_language_panel(ui: &CloudStream, window: &MinimalSoftwareWindow) {
+    ui.set_subtitle_downloads_off(true);
+    ui.set_subtitle_chosen(strings(&[]));
+    ui.set_subtitle_language_note(
+        "Subtitle downloads are off. Add a language to turn them on.".into(),
+    );
+    ui.set_player_open_panel(2);
+    assert_non_blank(
+        &render_frame(window, "09d_player_subtitles_off"),
+        "subtitles_off",
+    );
+    click_at(window, 1150.0, 102.0);
+    assert_eq!(
+        ui.get_player_open_panel(),
+        3,
+        "Languages opens the language panel"
+    );
+    assert_non_blank(
+        &render_frame(window, "09e_player_languages_off"),
+        "languages_off",
+    );
+    verify_subtitle_language_panel_full(ui, window);
+}
+
+/// The language panel with two and then four languages; a chip's remove button and Back work.
+fn verify_subtitle_language_panel_full(ui: &CloudStream, window: &MinimalSoftwareWindow) {
+    ui.set_subtitle_downloads_off(false);
+    ui.set_subtitle_chosen(strings(&["EN  English", "AR  Arabic"]));
+    ui.set_subtitle_labels(strings(&["French", "German", "Spanish"]));
+    ui.set_subtitle_language_note("Downloads up to 40 subtitles: 20 per language".into());
+    assert_non_blank(&render_frame(window, "09f_player_languages"), "languages");
+
+    ui.set_subtitle_chosen(strings(&[
+        "EN  English",
+        "AR  Arabic",
+        "FR  French",
+        "ES  Spanish",
+    ]));
+    ui.set_subtitle_full(true);
+    ui.set_subtitle_add_value("Up to 4 languages".into());
+    ui.set_subtitle_language_note("Downloads up to 40 subtitles: 10 per language".into());
+    assert_non_blank(
+        &render_frame(window, "09g_player_languages_full"),
+        "languages_full",
+    );
+    let removed = Rc::new(RefCell::new(-1));
+    let removed_ref = Rc::clone(&removed);
+    ui.on_remove_subtitle(move |at| *removed_ref.borrow_mut() = at);
+    click_at(window, 1213.0, 207.0);
+    assert_eq!(
+        *removed.borrow(),
+        1,
+        "the second chip's remove button removes Arabic"
+    );
+    click_at(window, 950.0, 102.0);
+    assert_eq!(ui.get_player_open_panel(), 2, "Back returns to Subtitles");
+    ui.set_subtitle_full(false);
+    ui.set_player_open_panel(0);
 }
 
 fn verify_details_backdrop_bottom_seamless(ui: &CloudStream, window: &MinimalSoftwareWindow) {

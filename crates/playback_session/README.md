@@ -14,7 +14,7 @@ working stream (largest file matching `PreferredResolution`, falling back across
 | `refresh_sources` / `RefreshRequest` | Drops cached links and re-searches while keeping the playing stream pinned |
 | `open_with` / `check_and_pick` / `OpenTarget` | Core open loop over a `StreamResolver` and optional `OpenCache` |
 | `OpenControl` / `LiveSources` / `CheckPriority` / `LoadFocus` | Shared skip/cancel/subtitle-priority/focus controls and live snapshot of streams/subtitles |
-| `QueueBudget` / `subtitle_rank` / `matches_subtitle_label` | Failure-refunded external subtitle budget, reserve promotion, and preferred-language satisfaction |
+| `QueueBudget` / `language_shares` / `subtitle_rank` / `matches_subtitle_label` | External subtitle budget: up to `MAX_SUBTITLE_DOWNLOADS` (40) files in preferred languages only, an even share each, unused shares lent out only after discovery ends (`open_leftovers`); failure refunds, per-language reserve, preferred-language satisfaction |
 | `save_open_kept` / `cached_title_from_open` / `title_key` | Converts `CheckedOpen` into `CachedTitle` and saves under `TitleCache::keep_only` |
 | `OpenProgress` / `CheckedOpen` / `OpenError` | Progress counters, verified link + subtitle list, and structured failure reasons |
 

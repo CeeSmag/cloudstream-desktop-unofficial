@@ -60,7 +60,9 @@ pub(crate) fn sync_subtitles_indicator(ctx: &BridgeContext, ui: &CloudStream) {
             .as_ref()
             .map(super::subtitle_delivery::SubtitleDeliveryHandle::snapshot)
             .unwrap_or_default();
-        (session.sources_searching, snapshot)
+        // Without a delivery (no preferred language) nothing is searched for or downloaded.
+        let searching = session.sources_searching && session.subtitle_delivery.is_some();
+        (searching, snapshot)
     };
     let mpv_pending = ctx
         .services

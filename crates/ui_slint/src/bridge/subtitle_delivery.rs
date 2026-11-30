@@ -1,9 +1,9 @@
 //! Downloads, normalizes, and delivers external subtitle files for the open video.
 //!
-//! Preferred languages are queued first (up to [`playback_session::MAX_PREFERRED_EXTERNAL`]),
-//! followed by other languages up to [`playback_session::MAX_OTHER_EXTERNAL`] (at most
-//! [`playback_session::MAX_PER_OTHER_LANGUAGE`] per language). Failed downloads refund their
-//! budget slot and automatically promote reserve tracks from healthy hosts.
+//! Only the viewer's preferred languages are downloaded, up to
+//! [`playback_session::MAX_SUBTITLE_DOWNLOADS`] files split evenly between them (see
+//! [`playback_session::QueueBudget`]). Failed downloads refund their budget slot and automatically
+//! promote reserve tracks from healthy hosts.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +14,7 @@ use playback_session::{subtitle_rank, QueueBudget};
 use player_api::Language;
 use subtitle_store::{
     PrefetchCallbacks, PrefetchConfig, ReadySubtitle, SubtitleLoader, SubtitlePrefetch,
+    SKIP_DOWNLOAD_RANK,
 };
 
 use crate::background_work::UiSender;
@@ -64,7 +65,7 @@ impl SubtitleDeliveryHandle {
         let rank_languages = request.preferred.clone();
         let config = PrefetchConfig {
             workers: DOWNLOADS_AT_ONCE,
-            rank_of: Arc::new(move |label| subtitle_rank(&rank_languages, label)),
+            rank_of: Arc::new(move |label| download_rank(&rank_languages, label)),
         };
         let callbacks = build_callbacks(
             &request,
@@ -110,8 +111,21 @@ impl SubtitleDeliveryHandle {
             .is_preferred_satisfied()
     }
 
-    /// No more tracks will be discovered for this open/refresh; workers exit once the queue drains.
+    /// No more tracks will be discovered for this open/refresh: every subtitle is known, so slots a
+    /// language could not fill go to the other preferred languages. They are queued before the
+    /// queue is closed so the workers are still there to take them; workers exit once it drains.
     pub(crate) fn finish_discovery(&self) {
+        if self.active.load(Ordering::SeqCst) {
+            let leftovers = self
+                .budget
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .open_leftovers();
+            if !leftovers.is_empty() {
+                tracing::debug!(files = leftovers.len(), "sharing unused subtitle slots");
+                self.prefetch.submit(leftovers);
+            }
+        }
         self.prefetch.finish();
     }
 
@@ -130,6 +144,17 @@ impl SubtitleDeliveryHandle {
             failed: summary.failed,
             busy: summary.queued > 0 || summary.in_flight > 0,
         }
+    }
+}
+
+/// The prefetch order of `label`; other languages are never queued (a second guard behind the
+/// budget, which already drops them).
+fn download_rank(preferred: &[Language], label: &str) -> usize {
+    let rank = subtitle_rank(preferred, label);
+    if rank < preferred.len() {
+        rank
+    } else {
+        SKIP_DOWNLOAD_RANK
     }
 }
 

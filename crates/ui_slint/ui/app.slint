@@ -185,6 +185,12 @@ export component CloudStream inherits Window {
     in property <string> subtitle-add-value: "";
     in property <[string]> subtitle-chosen: [];
     in property <bool> subtitle-full: false;
+    /// What the preferred subtitle languages download ("… 20 per language"), or that it is off.
+    in property <string> subtitle-language-note: "";
+    /// True when no subtitle language is chosen: nothing is downloaded.
+    in property <bool> subtitle-downloads-off: false;
+    /// Most preferred subtitle languages (`app_services::MAX_PREFERRED_SUBTITLES`).
+    in property <int> subtitle-max-languages: 4;
     in property <[string]> season-labels: [];
     in property <[TrackChoice]> audio-tracks: [];
     in property <[TrackChoice]> subtitle-tracks: [];
@@ -534,6 +540,7 @@ export component CloudStream inherits Window {
                 subtitle-add-value: root.subtitle-add-value;
                 subtitle-chosen: root.subtitle-chosen;
                 subtitle-full: root.subtitle-full;
+                subtitle-language-note: root.subtitle-language-note;
                 preferred-resolution-labels: root.preferred-resolution-labels;
                 preferred-resolution-value: root.preferred-resolution-value;
                 autoplay-next: root.autoplay-next;
@@ -632,6 +639,15 @@ export component CloudStream inherits Window {
             toggle-source-subtitle(i) => { toggle-source-subtitle(i); }
             audio-tracks: audio-tracks;
             subtitle-tracks: subtitle-tracks;
+            subtitle-chosen: root.subtitle-chosen;
+            subtitle-addable: root.subtitle-labels;
+            subtitle-full: root.subtitle-full;
+            subtitle-add-prompt: root.subtitle-add-value;
+            subtitle-language-note: root.subtitle-language-note;
+            subtitle-downloads-off: root.subtitle-downloads-off;
+            subtitle-max-languages: root.subtitle-max-languages;
+            add-subtitle-language(v) => { set-subtitle-add(v); }
+            remove-subtitle-language(i) => { remove-subtitle(i); }
             toggle-pause => { toggle-pause(); }
             video-clicked => { video-clicked(); }
             seek-to(v) => { seek-to(v); }
