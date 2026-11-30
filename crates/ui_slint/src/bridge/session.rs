@@ -15,6 +15,7 @@ use crate::source_menu::SourceFilter;
 use super::focus_screens::FocusScreen;
 use super::home_expanded::ExpandedShelfState;
 use super::home_loading::HomeShelf;
+use super::live_guide::LiveGuideState;
 use super::player_timeline::Timeline;
 use super::plugin_settings_dialog::PluginSettingsState;
 use super::security_dialog::PendingTrustAction;
@@ -71,6 +72,8 @@ pub(crate) struct Session {
     pub(crate) tickets: RequestTickets,
     /// The Home shelves of the active provider, with their paging metadata.
     pub(crate) home_shelves: Vec<HomeShelf>,
+    /// The live guide shown instead of the shelves for a live-channel provider.
+    pub(crate) live_guide: LiveGuideState,
     /// Currently expanded Home shelf, if any.
     pub(crate) home_expanded: Option<ExpandedShelfState>,
     /// The TMDB titles Browse shows, in the grid's order.

@@ -1,0 +1,97 @@
+// The channel list over a playing live channel (docs/LIVE_TV.md): the guide's chosen group, the
+// playing channel marked. Up / Down move, Enter switches, Esc or C closes. Placed by player.slint.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ChannelRow, LiveGuide } from "live_guide.slint";
+
+export component ChannelOverlay inherits Rectangle {
+    callback closed();
+
+    /// Height of one row plus its gap.
+    property <length> row-step: 60px;
+    property <int> highlight: LiveGuide.channel-index;
+
+    width: 380px;
+    background: #05070ce6;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    function reveal() {
+        let top = root.highlight * root.row-step;
+        if top < -list.content-y {
+            list.content-y = -top;
+        } else if top + root.row-step > -list.content-y + list.visible-height {
+            list.content-y = -(top + root.row-step - list.visible-height);
+        }
+    }
+
+    function switch-to(index: int) {
+        LiveGuide.select-channel(index);
+        LiveGuide.watch();
+        root.closed();
+    }
+
+    init => {
+        keys.focus();
+        root.reveal();
+    }
+
+    // Clicks on the video behind the list do not reach the player while it is open.
+    TouchArea {}
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.highlight = max(0, root.highlight - 1);
+                root.reveal();
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.highlight = min(LiveGuide.channels.length - 1, root.highlight + 1);
+                root.reveal();
+                return accept;
+            }
+            if event.text == Key.Return || event.text == " " {
+                root.switch-to(root.highlight);
+                return accept;
+            }
+            if event.text == Key.Escape || event.text == "c" || event.text == "C" {
+                root.closed();
+                return accept;
+            }
+            return accept;
+        }
+    }
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        Text {
+            text: "CHANNELS · " + LiveGuide.groups[LiveGuide.group-index];
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            overflow: elide;
+        }
+        list := ListView {
+            for channel[i] in LiveGuide.channels: VerticalLayout {
+                padding-bottom: 4px;
+                ChannelRow {
+                    item: channel;
+                    selected: i == root.highlight;
+                    focused: i == root.highlight;
+                    playing: channel.url != "" && channel.url == LiveGuide.playing-url;
+                    clicked => { root.switch-to(i); }
+                    double-clicked => { root.switch-to(i); }
+                }
+            }
+        }
+        Text {
+            text: "↑↓ choose   Enter switch   Esc close   PgUp/PgDn next channel";
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+    }
+}

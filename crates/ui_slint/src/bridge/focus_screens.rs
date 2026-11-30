@@ -4,7 +4,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::episode_groups::{episode_columns_for_width, MAX_SEASON_TABS};
 use crate::focus_grid::grid_rows;
-use crate::{CloudStream, HomeExpanded};
+use crate::{CloudStream, HomeExpanded, HomeLayout};
 
 /// The screens with their own focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,6 +86,13 @@ pub(crate) fn screen_rows(ui: &CloudStream, screen: FocusScreen) -> Vec<usize> {
 }
 
 fn home_rows(ui: &CloudStream, columns: usize) -> Vec<usize> {
+    if ui.get_home_layout() == HomeLayout::LiveGuide {
+        // The guide is one row for the grid; its own keys move inside it (`live_guide_focus`).
+        ui.set_hero_row(-1);
+        ui.set_continue_row(-1);
+        ui.set_shelf_row_base(0);
+        return vec![1];
+    }
     let mut rows = Vec::new();
     let continue_count = ui.get_continue_items().row_count();
     let has_hero = !ui.get_hero_title().is_empty();

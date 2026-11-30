@@ -1,6 +1,6 @@
 //! Results of background work, handed to the Slint event loop.
 
-use crate::bridge::{ExtensionsCatalog, HomeShelf, SearchSummary};
+use crate::bridge::{ChannelToOpen, ExtensionsCatalog, HomeContent, SearchSummary};
 use crate::request_tickets::Ticket;
 
 /// One finished piece of background work for the UI thread to show.
@@ -15,7 +15,9 @@ pub(crate) enum UiEvent {
         providers: Vec<String>,
         error: Option<String>,
     },
-    HomeLoaded(Ticket, Vec<HomeShelf>),
+    HomeLoaded(Ticket, HomeContent),
+    /// Answers for the live guide and for watching a channel.
+    Live(Ticket, LiveEvent),
     HomeSectionPageLoaded(Ticket, HomeSectionPage),
     SearchLoaded(Ticket, SearchSummary),
     BrowseLoaded(Ticket, Result<app_services::BrowsePage, String>),
@@ -84,10 +86,22 @@ impl UiEvent {
             | Self::SubtitleReady(ticket, _)
             | Self::SkipTimesFound(ticket, _)
             | Self::PluginSettingsListed(ticket, _)
-            | Self::PluginSettingsSaved(ticket, _) => Some(*ticket),
+            | Self::PluginSettingsSaved(ticket, _)
+            | Self::Live(ticket, _) => Some(*ticket),
             _ => None,
         }
     }
+}
+
+/// What the live guide and channel watching hear back from the workers.
+#[derive(Debug)]
+pub(crate) enum LiveEvent {
+    /// The chosen channel's description from the plugin, or why it could not be read.
+    Description(Result<String, String>),
+    /// A channel's stream data, ready to open.
+    ReadyToOpen(Box<ChannelToOpen>),
+    /// The channel could not be opened; the text says why.
+    OpenFailed(String),
 }
 
 /// A loaded title page.
@@ -171,6 +185,8 @@ pub(crate) enum PosterKind {
     Continue,
     Shelf,
     HomeExpanded,
+    /// The channel list of the live guide.
+    Channel,
 }
 
 /// Which Extensions list an icon belongs to.

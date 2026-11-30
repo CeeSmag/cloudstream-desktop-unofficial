@@ -131,7 +131,7 @@ fn toggle_bookmark(ctx: &BridgeContext) {
             url: details.url.clone(),
             name: ui.get_details_title().to_string(),
             poster_url: details.poster_url.clone(),
-            media_type: None,
+            media_type: Some(details.media_type.clone()).filter(|kind| !kind.is_empty()),
             added_at_ms: ctx.services.clock.now_ms(),
         })
     };

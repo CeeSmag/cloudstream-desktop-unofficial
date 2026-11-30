@@ -13,7 +13,7 @@ use crate::posters::{
 use crate::resume_hero::{pick_resume_hero, resume_facts};
 use crate::startup_progress::{home_loading_view, plugin_loading_view, StartupView};
 use crate::ui_events::{DetailsPage, PosterKind};
-use crate::{BrowseFilter, CloudStream};
+use crate::{BrowseFilter, CloudStream, HomeLayout};
 use app_services::BrowsePage;
 use slint::ComponentHandle;
 
@@ -26,8 +26,9 @@ use super::details_view::show_episode_list;
 use super::extension_catalog::refresh_plugins;
 use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
-use super::home_loading::{load_home, HomeShelf};
-use super::poster_hydrate::{hydrate_poster_images, request_artwork};
+use super::home_loading::{load_home, HomeContent};
+use super::live_guide::{clear_guide, show_guide};
+use super::poster_hydrate::{hydrate_poster_images, release_poster_images, request_artwork};
 use super::repository_discovery::watch_discovered_repositories;
 use super::session::DetailsTarget;
 use super::title_search::{search_message, SearchSummary};
@@ -134,15 +135,26 @@ pub(crate) fn show_continue_watching(ctx: &BridgeContext, ui: &CloudStream) {
     hydrate_poster_images(ctx, PosterKind::Continue);
 }
 
-pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, sections: &[HomeShelf]) {
+/// Shows the provider's Home: the shelves, or the TV-style guide for a live-channel provider.
+pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeContent) {
     close_expanded_shelf(ctx);
     // New shelves: an old position would point somewhere else in them.
     reset_home_scroll(ui);
-    ctx.session.borrow_mut().home_shelves = sections.to_vec();
+    ctx.session.borrow_mut().home_shelves = content.shelves.clone();
     ui.set_home_loading(false);
     mark_home_arrived(ctx, ui);
-    ui.set_home_shelves(shelves_from_sections(sections));
-    hydrate_poster_images(ctx, PosterKind::Shelf);
+    ui.set_home_layout(content.layout);
+    tracing::debug!(provider = %content.provider, layout = ?content.layout, "home layout");
+    if content.layout == HomeLayout::LiveGuide {
+        // The guide draws the channels itself; hidden shelves would only download their logos.
+        ui.set_home_shelves(shelves_from_sections(&[]));
+        release_poster_images(ctx, PosterKind::Shelf);
+        show_guide(ctx, ui, &content.provider);
+    } else {
+        clear_guide(ctx, ui);
+        ui.set_home_shelves(shelves_from_sections(&content.shelves));
+        hydrate_poster_images(ctx, PosterKind::Shelf);
+    }
 }
 
 fn mark_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {

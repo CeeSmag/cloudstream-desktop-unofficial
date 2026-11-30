@@ -1,0 +1,117 @@
+//! The Guide list's groups and numbered channels, built from a live provider's Home rows and the
+//! viewer's favourites (`docs/LIVE_TV.md`). Pure: no window, no services.
+
+use core_model::{Bookmark, SearchResult};
+
+/// The first group: the channels the viewer marked.
+pub(crate) const FAVOURITES_TITLE: &str = "★ Favourites";
+/// Shown when the favourites group is empty.
+pub(crate) const NO_FAVOURITES_TEXT: &str =
+    "No favourites yet. Pick a channel and press F or “Add to favourites”.";
+/// Shown when a country group has no channels.
+pub(crate) const EMPTY_GROUP_TEXT: &str = "No channels in this group.";
+
+/// One channel of a group, with its number in the whole guide (0 when it has none: a favourite
+/// the provider no longer lists).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GuideChannel {
+    pub(crate) number: usize,
+    pub(crate) result: SearchResult,
+}
+
+/// One group of the guide: favourites, or one of the provider's Home rows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GuideGroup {
+    pub(crate) title: String,
+    pub(crate) channels: Vec<GuideChannel>,
+}
+
+/// The groups of the guide: favourites first, then every Home row in order. Channels are
+/// numbered from 1 across the rows; a favourite keeps the number of its channel.
+pub(crate) fn guide_groups(
+    rows: &[(String, Vec<SearchResult>)],
+    favourites: &[SearchResult],
+) -> Vec<GuideGroup> {
+    let mut number = 0;
+    let row_groups: Vec<GuideGroup> = rows
+        .iter()
+        .map(|(title, items)| GuideGroup {
+            title: title.clone(),
+            channels: items
+                .iter()
+                .map(|result| {
+                    number += 1;
+                    GuideChannel {
+                        number,
+                        result: result.clone(),
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    let favourite_group = GuideGroup {
+        title: FAVOURITES_TITLE.to_owned(),
+        channels: favourites
+            .iter()
+            .map(|result| GuideChannel {
+                number: number_of(&row_groups, &result.url),
+                result: result.clone(),
+            })
+            .collect(),
+    };
+    std::iter::once(favourite_group).chain(row_groups).collect()
+}
+
+fn number_of(groups: &[GuideGroup], url: &str) -> usize {
+    groups
+        .iter()
+        .flat_map(|group| &group.channels)
+        .find(|channel| channel.result.url == url)
+        .map_or(0, |channel| channel.number)
+}
+
+/// The viewer's favourites of `provider`, newest first, as the provider's own search results.
+/// A live-only provider has nothing but channels, so every bookmark of it is a channel.
+pub(crate) fn favourite_results(bookmarks: &[Bookmark], provider: &str) -> Vec<SearchResult> {
+    let mut mine: Vec<&Bookmark> = bookmarks
+        .iter()
+        .filter(|bookmark| bookmark.provider == provider)
+        .collect();
+    mine.sort_by_key(|bookmark| std::cmp::Reverse(bookmark.added_at_ms));
+    mine.into_iter()
+        .map(|bookmark| SearchResult {
+            name: bookmark.name.clone(),
+            url: bookmark.url.clone(),
+            api_name: bookmark.provider.clone(),
+            media_type: bookmark.media_type.clone(),
+            poster_url: bookmark.poster_url.clone(),
+            ..SearchResult::default()
+        })
+        .collect()
+}
+
+/// `7` -> `"07"`; nothing for a channel without a number.
+pub(crate) fn number_label(number: usize) -> String {
+    if number == 0 {
+        String::new()
+    } else {
+        format!("{number:02}")
+    }
+}
+
+/// The channel `delta` places from `current` in a list of `count`, wrapping at both ends; `None`
+/// for an empty list.
+pub(crate) fn wrapped_index(count: usize, current: usize, delta: i32) -> Option<usize> {
+    let count = i64::try_from(count).ok().filter(|count| *count > 0)?;
+    let current = i64::try_from(current).ok()?.min(count - 1);
+    usize::try_from((current + i64::from(delta)).rem_euclid(count)).ok()
+}
+
+/// Keeps a remembered place inside a list that may have shrunk.
+pub(crate) fn clamped_index(count: usize, wanted: usize) -> usize {
+    wanted.min(count.saturating_sub(1))
+}
+
+#[cfg(test)]
+#[path = "live_guide_model_tests.rs"]
+mod tests;

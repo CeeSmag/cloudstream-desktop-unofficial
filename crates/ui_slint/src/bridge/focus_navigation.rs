@@ -4,13 +4,14 @@ use slint::{ComponentHandle, Model};
 
 use crate::episode_groups::MAX_SEASON_TABS;
 use crate::focus_grid::{Direction, FocusGrid, FocusPoint, NAV_ROW};
-use crate::{CloudStream, HomeExpanded, RepoDetail, SecurityDialog};
+use crate::{CloudStream, HomeExpanded, HomeLayout, RepoDetail, SecurityDialog};
 
 use super::bridge_context::BridgeContext;
 use super::focus_screens::{
     current_screen, screen_rows, DetailsAction, DetailsButtons, FocusScreen,
 };
 use super::library_actions::{remove_bookmark, remove_continue};
+use super::live_guide_callbacks::{handle_guide_key, GuideKeyOutcome};
 
 /// Tabs in the top bar.
 const NAV_ITEMS: usize = 5;
@@ -48,6 +49,13 @@ fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
     let Some(screen) = current_screen(ui) else {
         return;
     };
+    if is_on_live_guide(ctx, ui, screen) {
+        match handle_guide_key(ctx, ui, key) {
+            GuideKeyOutcome::Handled => return,
+            GuideKeyOutcome::LeaveUp => return focus_top_bar(ctx, ui, screen),
+            GuideKeyOutcome::NotMine => {}
+        }
+    }
     let direction = match key {
         "up" => Direction::Up,
         "down" => Direction::Down,
@@ -77,6 +85,26 @@ fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
     };
     let point = with_grid(ctx, screen, |grid| grid.step(direction, &rows, nav));
     show_point(ui, point);
+}
+
+/// True when the keys belong to the live guide: Home shows it and the focus is on it, not on
+/// the top bar (the first key only shows the focus).
+fn is_on_live_guide(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) -> bool {
+    screen == FocusScreen::Home
+        && ui.get_home_layout() == HomeLayout::LiveGuide
+        && ui.get_focus_visible()
+        && focus_of(ctx, screen).point().row != NAV_ROW
+}
+
+/// Puts the focus on the current tab of the top bar.
+fn focus_top_bar(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
+    let nav = FocusPoint {
+        row: NAV_ROW,
+        col: ui.get_tab(),
+    };
+    with_grid(ctx, screen, |grid| grid.set(nav));
+    ui.set_focus_visible(true);
+    show_point(ui, nav);
 }
 
 fn activate(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
@@ -188,13 +216,7 @@ fn go_back(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
     }
     let point = focus_of(ctx, screen).point();
     if point.row != NAV_ROW {
-        let nav = FocusPoint {
-            row: NAV_ROW,
-            col: ui.get_tab(),
-        };
-        with_grid(ctx, screen, |grid| grid.set(nav));
-        ui.set_focus_visible(true);
-        show_point(ui, nav);
+        focus_top_bar(ctx, ui, screen);
     } else if ui.get_tab() != 0 {
         ui.invoke_select_tab(0);
     }

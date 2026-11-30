@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use slint::{ComponentHandle, Model};
+use slint::ComponentHandle;
 
 use crate::cloudflare_prompts::{BannerPhase, BannerSnapshot, PromptQueue};
 use crate::{CloudStream, CloudflareBannerPhase, CloudflareBannerState};
@@ -76,7 +76,16 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
             ctx.services.settings.allow_cloudflare_host(&host),
         );
     }
-    if any_passed && ui.get_home_shelves().row_count() == 0 && !ui.get_home_loading() {
+    if any_passed {
+        reload_empty_home(ctx, ui);
+    }
+}
+
+/// A passed check may unblock a Home that came back empty (the live guide keeps its rows in the
+/// session, not in the shelves model).
+fn reload_empty_home(ctx: &BridgeContext, ui: &CloudStream) {
+    let home_empty = ctx.session.borrow().home_shelves.is_empty();
+    if home_empty && !ui.get_home_loading() {
         load_home(ctx);
     }
 }

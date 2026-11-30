@@ -3,10 +3,11 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvButton, TvProgressBar } from "controls.slint";
 import {
-    PosterItem, ShelfSection, SourceItem, SourceMenuInfo, FilterChip, SeekMark, SeekPreview, EpisodeItem, CastItem, DetailsMeta, PluginItem, TrackChoice,
+    HomeLayout, PosterItem, ShelfSection, SourceItem, SourceMenuInfo, FilterChip, SeekMark, SeekPreview, EpisodeItem, CastItem, DetailsMeta, PluginItem, TrackChoice,
     RepositoryItem, AvailablePlugin, PaginationItem
 } from "types.slint";
 import { HomePage } from "home.slint";
+import { LiveGuidePage } from "live_guide.slint";
 import { BrowsePage, SearchPage, LibraryPage } from "browse.slint";
 import { SettingsPage } from "settings.slint";
 import { DetailsOverlay } from "details.slint";
@@ -25,8 +26,9 @@ export { PluginSettingsDialog, PluginSettingRow } from "plugin_settings_dialog.s
 export { PluginList } from "extensions_plugins.slint";
 export { RepoList, RepoDetail } from "extensions_repos.slint";
 export { HomeExpanded, HomeScroll } from "home.slint";
+export { LiveGuide } from "live_guide.slint";
 export { BrowseFilter } from "browse.slint";
-export { PosterItem, ShelfSection, SourceItem, SourceMenuInfo, FilterChip, SeekMark, SeekPreview, EpisodeItem, CastItem, DetailsMeta, PluginItem, TrackChoice, RepositoryItem, AvailablePlugin, PaginationItem }
+export { HomeLayout, PosterItem, ShelfSection, SourceItem, SourceMenuInfo, FilterChip, SeekMark, SeekPreview, EpisodeItem, CastItem, DetailsMeta, PluginItem, TrackChoice, RepositoryItem, AvailablePlugin, PaginationItem }
 
 export component CloudStream inherits Window {
     title: "CloudStream";
@@ -47,6 +49,8 @@ export component CloudStream inherits Window {
     in-out property <int> focus-row: 0;
     in-out property <int> focus-col: 0;
     in-out property <bool> focus-visible: false;
+    /// Shelves, or the live guide of a live-channel provider (set from Rust).
+    in-out property <HomeLayout> home-layout: HomeLayout.shelves;
     // Home's rows: the hero button, the continue-watching row, the first shelf (-1 = none).
     in-out property <int> hero-row: -1;
     in-out property <int> continue-row: -1;
@@ -237,6 +241,8 @@ export component CloudStream inherits Window {
     pure callback preview-seek(float) -> SeekPreview;
     callback seek-to(float);
     callback seek-by(float);
+    /// Next (+1) or previous (-1) live channel (PageUp / PageDown in the player).
+    callback zap-channel(int);
     callback set-volume(float);
     callback wheel-volume(float);
     callback leave-player();
@@ -311,6 +317,7 @@ export component CloudStream inherits Window {
             if event.text == Key.Return || event.text == " " { root.nav-key("enter"); return accept; }
             if event.text == Key.Escape || event.text == Key.Backspace { root.nav-key("back"); return accept; }
             if event.text == Key.Delete { root.nav-key("delete"); return accept; }
+            if event.text == "f" || event.text == "F" { root.nav-key("favourite"); return accept; }
             return reject;
         }
 
@@ -454,7 +461,13 @@ export component CloudStream inherits Window {
                 select-episode-range(r) => { select-episode-range(r); }
             }
 
-            if details-title == "" && tab == 0: HomePage {
+            if details-title == "" && tab == 0 && home-layout == HomeLayout.live-guide: LiveGuidePage {
+                provider-name: root.selected-provider;
+                loading: root.home-loading;
+                focus-visible: root.focus-visible && root.focus-row == 0;
+            }
+
+            if details-title == "" && tab == 0 && home-layout == HomeLayout.shelves: HomePage {
                 continue-items: root.continue-items;
                 shelves: root.home-shelves;
                 provider-name: root.selected-provider;
@@ -654,6 +667,7 @@ export component CloudStream inherits Window {
             video-clicked => { video-clicked(); }
             seek-to(v) => { seek-to(v); }
             seek-by(v) => { seek-by(v); }
+            zap(d) => { zap-channel(d); }
             set-volume(v) => { set-volume(v); }
             wheel-volume(d) => { wheel-volume(d); }
             leave-player => { leave-player(); }

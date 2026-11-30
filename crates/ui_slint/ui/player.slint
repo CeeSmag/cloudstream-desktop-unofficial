@@ -8,6 +8,7 @@ import {
 import { SourcePanel } from "source_panel.slint";
 import { SubtitleLanguagePanel } from "subtitle_language_panel.slint";
 import { LivePill } from "live_controls.slint";
+import { ChannelOverlay } from "channel_overlay.slint";
 
 export component PlayerOverlay inherits Rectangle {
     in property <string> title: "";
@@ -73,6 +74,8 @@ export component PlayerOverlay inherits Rectangle {
     pure callback preview-seek(float) -> SeekPreview;
     callback seek-to(float);
     callback seek-by(float);
+    /// A live channel: switch to the next (+1) or previous (-1) channel of its group.
+    callback zap(int);
     callback set-volume(float);
     /// The wheel turned over the video (logical pixels, up positive).
     callback wheel-volume(float);
@@ -96,6 +99,8 @@ export component PlayerOverlay inherits Rectangle {
     property <float> last-nonzero-volume: 100;
     property <bool> any-drawer-open: root.open-panel != 0 || root.show-sources;
     property <bool> seek-dragging: false;
+    /// The channel list over the video (live channels).
+    property <bool> channels-open: false;
     property <bool> vol-dragging: false;
     property <bool> dragging-slider: root.seek-dragging || root.vol-dragging;
 
@@ -112,6 +117,7 @@ export component PlayerOverlay inherits Rectangle {
         if name == "audio" { return Icons.audio-lines; }
         if name == "subtitles" { return Icons.subtitles; }
         if name == "source" { return Icons.layers; }
+        if name == "channel" { return Icons.tv; }
         return "";
     }
 
@@ -177,6 +183,9 @@ export component PlayerOverlay inherits Rectangle {
             if event.text == Key.UpArrow { root.show-chrome(); root.set-volume(min(root.volume + 5, 130)); return accept; }
             if event.text == Key.DownArrow { root.show-chrome(); root.set-volume(max(root.volume - 5, 0)); return accept; }
             if event.text == "m" { root.toggle-mute(); return accept; }
+            if root.is-live && event.text == Key.PageUp { root.show-chrome(); root.zap(1); return accept; }
+            if root.is-live && event.text == Key.PageDown { root.show-chrome(); root.zap(-1); return accept; }
+            if root.is-live && (event.text == "c" || event.text == "C") { root.channels-open = !root.channels-open; return accept; }
             if event.text == "f" { root.toggle-fullscreen(); return accept; }
             if event.text == "s" && root.skip-label != "" { root.skip-segment(); return accept; }
             if event.text == "N" && root.has-next-episode { root.next-episode(); return accept; }
@@ -524,6 +533,13 @@ export component PlayerOverlay inherits Rectangle {
                 }
 
                 if root.is-live: LivePill {}
+                if root.is-live: PlayerActionButton {
+                    icon: Icons.tv;
+                    text: "Channels";
+                    accessible-name: "Channels (C)";
+                    size: 38px;
+                    clicked => { root.show-chrome(); root.channels-open = true; }
+                }
                 if !root.is-live: HorizontalLayout {
                     padding-left: 6px;
                     Text {
@@ -552,6 +568,12 @@ export component PlayerOverlay inherits Rectangle {
                 }
             }
         }
+    }
+
+    if root.channels-open: ChannelOverlay {
+        x: parent.width - self.width;
+        height: parent.height;
+        closed => { root.channels-open = false; keys.focus(); }
     }
 
     // Audio Track Dropdown (drops down cleanly from top-right menu bar)

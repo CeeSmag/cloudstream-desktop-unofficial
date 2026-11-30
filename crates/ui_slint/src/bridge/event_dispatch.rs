@@ -1,6 +1,6 @@
 //! Shows background results: one handler per kind of event.
 
-use crate::ui_events::{UiEvent, UpdateViewState};
+use crate::ui_events::{LiveEvent, UiEvent, UpdateViewState};
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
@@ -8,10 +8,12 @@ use super::browse_loading::show_browse_match;
 use super::catalog_events::{
     show_browse, show_details, show_home, show_search, show_startup_done, show_startup_progress,
 };
+use super::channel_playback::open_resolved_channel;
 use super::details_loading::show_details_failed;
 use super::extension_catalog::{load_extensions_catalog, show_catalog};
 use super::extension_changes::{show_change_done, show_security_blocked};
 use super::home_expanded::show_home_section_page;
+use super::live_guide::show_channel_info;
 use super::player_timeline::show_online_parts;
 use super::plugin_settings_dialog::{show_listed, show_saved};
 use super::repository_discovery::show_discovered_repositories;
@@ -44,7 +46,8 @@ fn apply_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
         UiEvent::StartupDone { providers, error } => {
             show_startup_done(ctx, ui, &providers, error);
         }
-        UiEvent::HomeLoaded(_, sections) => show_home(ctx, ui, &sections),
+        UiEvent::HomeLoaded(_, content) => show_home(ctx, ui, &content),
+        UiEvent::Live(_, event) => show_live_event(ctx, ui, event),
         UiEvent::HomeSectionPageLoaded(_, page) => show_home_section_page(ctx, ui, page),
         UiEvent::SearchLoaded(_, summary) => show_search(ctx, ui, &summary),
         UiEvent::BrowseLoaded(_, result) => show_browse(ctx, ui, result),
@@ -94,6 +97,14 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::PluginSettingsListed(_, listed) => show_listed(ctx, ui, listed),
         UiEvent::PluginSettingsSaved(_, outcome) => show_saved(ctx, ui, outcome),
         _ => {}
+    }
+}
+
+fn show_live_event(ctx: &BridgeContext, ui: &CloudStream, event: LiveEvent) {
+    match event {
+        LiveEvent::Description(info) => show_channel_info(ui, info),
+        LiveEvent::ReadyToOpen(channel) => open_resolved_channel(ctx, *channel),
+        LiveEvent::OpenFailed(error) => ui.set_notice(error.into()),
     }
 }
 

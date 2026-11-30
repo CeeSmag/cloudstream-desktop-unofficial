@@ -7,7 +7,7 @@ use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::posters::decode_poster_headers;
 use crate::ui_events::PosterKind;
-use crate::{CloudStream, HomeExpanded, PosterItem};
+use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 
 use super::bridge_context::BridgeContext;
 
@@ -202,6 +202,7 @@ fn poster_rows(ui: &CloudStream, kind: PosterKind) -> Vec<(usize, usize, PosterI
                 .collect()
         }
         PosterKind::HomeExpanded => model_rows(0, &ui.global::<HomeExpanded>().get_items()),
+        PosterKind::Channel => model_rows(0, &ui.global::<LiveGuide>().get_channels()),
     }
 }
 
@@ -225,6 +226,7 @@ fn model_of(ui: &CloudStream, slot: &PosterSlot) -> Option<ModelRc<PosterItem>> 
             .row_data(slot.shelf)
             .map(|section| section.items),
         PosterKind::HomeExpanded => Some(ui.global::<HomeExpanded>().get_items()),
+        PosterKind::Channel => Some(ui.global::<LiveGuide>().get_channels()),
     }
 }
 

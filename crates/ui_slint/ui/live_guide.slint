@@ -1,0 +1,332 @@
+// The Guide list Home of a live-channel provider (docs/LIVE_TV.md): groups, numbered channels and
+// an info panel. Filled and driven from Rust (`src/bridge/live_guide.rs`); the keys are read in
+// Rust too (`src/live_guide_focus.rs`), this file only draws.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+import { TvButton } from "controls.slint";
+import { PosterItem } from "types.slint";
+
+export global LiveGuide {
+    /// Group titles: "★ Favourites" first, then one per Home row of the provider (a country).
+    in-out property <[string]> groups;
+    in-out property <int> group-index: 0;
+    /// The chosen group's channels; `subtitle` holds the channel number ("07").
+    in-out property <[PosterItem]> channels;
+    in-out property <int> channel-index: 0;
+    /// Where the keys act: 0 groups, 1 channels, 2 the panel's buttons.
+    in-out property <int> focus-column: 1;
+    /// The panel button with the focus: 0 Watch, 1 Favourite.
+    in-out property <int> panel-button: 0;
+    /// The chosen channel's group and the plugin's description of it (loaded a moment later).
+    in-out property <string> panel-group;
+    in-out property <string> panel-plot;
+    in-out property <bool> panel-loading;
+    in-out property <bool> panel-favourite;
+    /// Address of the channel playing now: its row shows a LIVE dot.
+    in-out property <string> playing-url;
+    /// Shown instead of the channel list when the group is empty.
+    in-out property <string> empty-text;
+    callback select-group(int);
+    callback select-channel(int);
+    callback watch();
+    callback toggle-favourite();
+}
+
+component ColumnTitle inherits Text {
+    color: Theme.muted;
+    font-size: Theme.caption-size;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+}
+
+component GroupRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> focused;
+    callback clicked();
+
+    height: 44px;
+    border-radius: Theme.radius-sm;
+    background: root.selected ? Theme.accent-soft : (touch.has-hover ? #ffffff0c : transparent);
+    border-width: root.focused ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Text {
+        x: 14px;
+        width: parent.width - 28px;
+        height: parent.height;
+        text: root.text;
+        color: root.selected ? Theme.text : Theme.text-secondary;
+        font-size: Theme.body-size;
+        font-weight: root.selected ? 700 : 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// One channel of a list: number, logo, name, and a dot while it plays (also the player's list).
+export component ChannelRow inherits Rectangle {
+    in property <PosterItem> item;
+    in property <bool> selected;
+    in property <bool> focused;
+    in property <bool> playing;
+    callback clicked();
+    callback double-clicked();
+
+    height: 56px;
+    border-radius: Theme.radius-sm;
+    background: root.selected ? Theme.panel-hi : (touch.has-hover ? #ffffff0a : transparent);
+    border-width: root.focused ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.item.subtitle + " " + root.item.title;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.double-clicked(); }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Text {
+            width: 34px;
+            text: root.item.subtitle;
+            color: Theme.muted;
+            font-size: Theme.body-size;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 64px;
+            height: 36px;
+            border-radius: 6px;
+            background: #ffffff10;
+            clip: true;
+            Image {
+                width: parent.width - 6px;
+                height: parent.height - 6px;
+                source: root.item.image;
+                image-fit: contain;
+            }
+            if root.item.image.width == 0: TvIcon {
+                commands: Icons.tv;
+                size: 18px;
+                color: Theme.muted;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.title;
+            color: Theme.text;
+            font-size: Theme.body-size;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.playing: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.danger;
+            accessible-role: AccessibleRole.text;
+            accessible-label: "Playing now";
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+    }
+}
+
+component ChannelPanel inherits Rectangle {
+    in property <bool> focus-visible;
+    property <PosterItem> item: LiveGuide.channels[LiveGuide.channel-index];
+
+    border-radius: Theme.radius-lg;
+    background: Theme.panel-glass;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 22px;
+        spacing: 14px;
+        alignment: start;
+
+        Rectangle {
+            height: 170px;
+            border-radius: Theme.radius;
+            background: #ffffff0a;
+            clip: true;
+            Image {
+                width: parent.width - 40px;
+                height: parent.height - 40px;
+                source: root.item.image;
+                image-fit: contain;
+            }
+            if root.item.image.width == 0: TvIcon {
+                commands: Icons.tv;
+                size: 48px;
+                color: Theme.muted;
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.title;
+                color: Theme.text;
+                font-size: Theme.title-size;
+                font-weight: 800;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                y: 4px;
+                width: live-text.preferred-width + 18px;
+                height: 22px;
+                border-radius: 11px;
+                background: #e5484dd9;
+                live-text := Text {
+                    text: "● LIVE";
+                    color: white;
+                    font-size: 11px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: (root.item.subtitle != "" ? "CH " + root.item.subtitle + "  ·  " : "") + LiveGuide.panel-group;
+            color: Theme.text-secondary;
+            font-size: Theme.body-size;
+            overflow: elide;
+        }
+        Text {
+            text: LiveGuide.panel-loading ? "Loading channel details…" : LiveGuide.panel-plot;
+            color: Theme.muted;
+            font-size: Theme.body-size;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            TvButton {
+                text: "Watch";
+                icon: Icons.play;
+                icon-filled: true;
+                kind: "primary";
+                focused: root.focus-visible && LiveGuide.focus-column == 2 && LiveGuide.panel-button == 0;
+                clicked => { LiveGuide.watch(); }
+            }
+            TvButton {
+                text: LiveGuide.panel-favourite ? "Favourite" : "Add to favourites";
+                icon: Icons.star;
+                icon-filled: LiveGuide.panel-favourite;
+                kind: "tonal";
+                focused: root.focus-visible && LiveGuide.focus-column == 2 && LiveGuide.panel-button == 1;
+                clicked => { LiveGuide.toggle-favourite(); }
+            }
+        }
+        Text {
+            text: "↑↓ channel   ←→ column   Enter watch   F favourite   PgUp/PgDn in the player: next channel";
+            color: Theme.muted;
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component LiveGuidePage inherits Rectangle {
+    in property <string> provider-name;
+    in property <bool> loading;
+    /// True when the remote's focus is on the guide (not the top bar) and shown.
+    in property <bool> focus-visible;
+
+    /// Height of one channel row plus the list's spacing.
+    property <length> channel-step: 60px;
+    property <int> shown-group: LiveGuide.group-index;
+    property <int> shown-channel: LiveGuide.channel-index;
+
+    function reveal-channel() {
+        let top = LiveGuide.channel-index * root.channel-step;
+        if top < -channel-list.content-y {
+            channel-list.content-y = -top;
+        } else if top + root.channel-step > -channel-list.content-y + channel-list.visible-height {
+            channel-list.content-y = -(top + root.channel-step - channel-list.visible-height);
+        }
+    }
+
+    init => { root.reveal-channel(); }
+    changed shown-group => { channel-list.content-y = 0; }
+    changed shown-channel => { root.reveal-channel(); }
+
+    HorizontalLayout {
+        padding-left: Theme.page-pad;
+        padding-right: Theme.page-pad;
+        padding-top: 18px;
+        padding-bottom: 24px;
+        spacing: 18px;
+
+        VerticalLayout {
+            width: 230px;
+            spacing: 10px;
+            ColumnTitle { text: "GROUPS"; }
+            ListView {
+                for title[i] in LiveGuide.groups: GroupRow {
+                    text: title;
+                    selected: i == LiveGuide.group-index;
+                    focused: root.focus-visible && LiveGuide.focus-column == 0 && i == LiveGuide.group-index;
+                    clicked => { LiveGuide.select-group(i); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 300px;
+            spacing: 10px;
+            ColumnTitle { text: "CHANNELS · " + root.provider-name; }
+            channel-list := ListView {
+                for channel[i] in LiveGuide.channels: VerticalLayout {
+                    padding-bottom: 4px;
+                    ChannelRow {
+                        item: channel;
+                        selected: i == LiveGuide.channel-index;
+                        focused: root.focus-visible && LiveGuide.focus-column == 1 && i == LiveGuide.channel-index;
+                        playing: channel.url != "" && channel.url == LiveGuide.playing-url;
+                        clicked => { LiveGuide.select-channel(i); }
+                        double-clicked => { LiveGuide.select-channel(i); LiveGuide.watch(); }
+                    }
+                }
+            }
+        }
+
+        ChannelPanel {
+            width: 380px;
+            focus-visible: root.focus-visible;
+        }
+    }
+
+    if root.loading || LiveGuide.channels.length == 0: Rectangle {
+        x: 230px + Theme.page-pad + 18px;
+        y: 60px;
+        width: root.width - 2 * Theme.page-pad - 230px - 380px - 36px;
+        height: 80px;
+        Text {
+            text: root.loading ? "Loading channels…" : LiveGuide.empty-text;
+            color: Theme.muted;
+            font-size: Theme.body-size;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

@@ -19,6 +19,10 @@ pub(crate) enum RequestKind {
     Skips,
     /// The plugin settings dialog: reading a plugin's settings, or saving them.
     PluginSettings,
+    /// The description of the channel chosen on the live guide.
+    ChannelInfo,
+    /// Finding the stream data of a channel to watch (guide, or zapping in the player).
+    ChannelOpen,
 }
 
 /// Names one request; answers carry it back.
@@ -46,6 +50,8 @@ pub(crate) struct RequestTickets {
     open: u64,
     skips: u64,
     plugin_settings: u64,
+    channel_info: u64,
+    channel_open: u64,
 }
 
 impl RequestTickets {
@@ -59,6 +65,8 @@ impl RequestTickets {
             RequestKind::Open => &mut self.open,
             RequestKind::Skips => &mut self.skips,
             RequestKind::PluginSettings => &mut self.plugin_settings,
+            RequestKind::ChannelInfo => &mut self.channel_info,
+            RequestKind::ChannelOpen => &mut self.channel_open,
         }
     }
 
@@ -72,6 +80,8 @@ impl RequestTickets {
             RequestKind::Open => self.open,
             RequestKind::Skips => self.skips,
             RequestKind::PluginSettings => self.plugin_settings,
+            RequestKind::ChannelInfo => self.channel_info,
+            RequestKind::ChannelOpen => self.channel_open,
         }
     }
 
@@ -213,5 +223,63 @@ mod tests {
             }
         }
         assert_eq!(shown, Some(199));
+    }
+
+    /// Channel picks or zaps in a burst: every press issues a ticket; the descriptions and stream
+    /// data of the earlier channels answer in any order, from many workers.
+    fn burst_of(kind: RequestKind, presses: usize) -> (RequestTickets, Vec<(Ticket, usize)>) {
+        let mut tickets = RequestTickets::default();
+        let issued = (0..presses)
+            .map(|press| (tickets.issue(kind), press))
+            .collect();
+        (tickets, issued)
+    }
+
+    fn answers_in_scrambled_order(issued: Vec<(Ticket, usize)>) -> mpsc::Receiver<(Ticket, usize)> {
+        let (answers, received) = mpsc::channel();
+        let workers: Vec<_> = issued
+            .chunks(16)
+            .map(|chunk| {
+                let (chunk, answers) = (chunk.to_vec(), answers.clone());
+                std::thread::spawn(move || {
+                    for (ticket, press) in chunk.into_iter().rev() {
+                        answers.send((ticket, press)).expect("send");
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().expect("worker");
+        }
+        received
+    }
+
+    #[test]
+    fn is_current_channel_zap_burst_only_the_last_channel_opens() {
+        for kind in [RequestKind::ChannelInfo, RequestKind::ChannelOpen] {
+            let (tickets, issued) = burst_of(kind, 160);
+            let received = answers_in_scrambled_order(issued);
+            let opened: Vec<usize> = received
+                .try_iter()
+                .filter(|(ticket, _)| tickets.is_current(*ticket))
+                .map(|(_, press)| press)
+                .collect();
+            assert_eq!(opened, [159], "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn is_current_channel_info_delay_fires_after_a_newer_pick_is_skipped() {
+        // Interleaving: pick A, pick B, then A's delay fires (must not load), then B's (loads).
+        let mut tickets = RequestTickets::default();
+        let first = tickets.issue(RequestKind::ChannelInfo);
+        let second = tickets.issue(RequestKind::ChannelInfo);
+        assert!(!tickets.is_current(first));
+        assert!(tickets.is_current(second));
+        // Zapping does not drop a description, nor a description a zap.
+        let zap = tickets.issue(RequestKind::ChannelOpen);
+        assert!(tickets.is_current(second));
+        tickets.issue(RequestKind::ChannelInfo);
+        assert!(tickets.is_current(zap));
     }
 }

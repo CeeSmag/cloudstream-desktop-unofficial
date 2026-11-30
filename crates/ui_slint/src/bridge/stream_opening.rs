@@ -76,6 +76,10 @@ fn prepare_open_session(
     let ticket = session.tickets.issue(RequestKind::Open);
     session.open_ticket = Some(ticket);
     session.control = OpenControl::default();
+    if item.is_live {
+        // A channel starts on its first working source; the rest are still checked and listed.
+        session.control.skip.store(true, Ordering::SeqCst);
+    }
     session.live = LiveSources::new();
     session.target = Some(item.clone());
     session.episode_data = data.to_owned();

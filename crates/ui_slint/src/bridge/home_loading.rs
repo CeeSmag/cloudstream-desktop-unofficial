@@ -1,11 +1,12 @@
 //! Loads the Home shelves of the chosen provider in the background.
 
-use app_services::UiServices;
+use app_services::{is_live_provider, UiServices};
 use core_model::{MainPageEntry, ProviderInfo, SearchResult};
 
 use crate::background_work::spawn_work;
 use crate::request_tickets::RequestKind;
 use crate::ui_events::UiEvent;
+use crate::HomeLayout;
 
 use super::bridge_context::BridgeContext;
 
@@ -20,29 +21,62 @@ pub(crate) struct HomeShelf {
     pub(crate) has_next: bool,
 }
 
-/// Loads every main-page shelf of the selected provider (or the first one).
+/// Everything Home shows for one provider: which layout, and its shelves.
+#[derive(Debug, Clone)]
+pub(crate) struct HomeContent {
+    pub(crate) provider: String,
+    pub(crate) layout: HomeLayout,
+    pub(crate) shelves: Vec<HomeShelf>,
+}
+
+/// Loads every main-page shelf of the selected provider (or the first one). The layout switches
+/// at once (a live provider's guide shows its own loading state), the shelves follow.
 pub(crate) fn load_home(ctx: &BridgeContext) {
     let ticket = ctx.issue_ticket(RequestKind::Home);
     let services = ctx.owned_services();
     let sender = ctx.sender();
-    let provider = ctx
+    let wanted = ctx
         .window()
-        .map(|ui| {
-            ui.set_home_loading(true);
-            ui.get_selected_provider().to_string()
-        })
+        .map(|ui| ui.get_selected_provider().to_string())
         .unwrap_or_default();
+    let chosen = chosen_provider(&services, &wanted);
+    let layout = chosen.as_ref().map_or(HomeLayout::Shelves, home_layout);
+    if let Some(ui) = ctx.window() {
+        ui.set_home_loading(true);
+        ui.set_home_layout(layout);
+    }
     spawn_work("home", move || {
-        let providers = services.extensions.providers();
-        let chosen = providers
-            .iter()
-            .find(|info| info.name == provider)
-            .or_else(|| providers.first());
-        let sections = chosen
+        let shelves = chosen
+            .as_ref()
             .map(|info| provider_shelves(&services, info))
             .unwrap_or_default();
-        sender.send(UiEvent::HomeLoaded(ticket, sections));
+        let provider = chosen.map(|info| info.name).unwrap_or_default();
+        let content = HomeContent {
+            provider,
+            layout,
+            shelves,
+        };
+        sender.send(UiEvent::HomeLoaded(ticket, content));
     });
+}
+
+/// The provider named `wanted`, or the first one when it is gone.
+fn chosen_provider(services: &UiServices, wanted: &str) -> Option<ProviderInfo> {
+    let providers = services.extensions.providers();
+    providers
+        .iter()
+        .find(|info| info.name == wanted)
+        .or_else(|| providers.first())
+        .cloned()
+}
+
+/// The TV-style guide for a provider of live channels only, else the shelves.
+pub(crate) fn home_layout(info: &ProviderInfo) -> HomeLayout {
+    if is_live_provider(&info.types) {
+        HomeLayout::LiveGuide
+    } else {
+        HomeLayout::Shelves
+    }
 }
 
 fn provider_shelves(services: &UiServices, info: &ProviderInfo) -> Vec<HomeShelf> {
