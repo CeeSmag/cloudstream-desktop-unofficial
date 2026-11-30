@@ -102,6 +102,25 @@ fn flag_of_tag_without_two_letter_candidate_returns_none() {
 }
 
 #[test]
+fn region_subtag_is_two_or_three_letters_or_digits_after_the_last_separator() {
+    assert_eq!(region_subtag("pt-BR"), Some("BR"));
+    assert_eq!(region_subtag("es_419"), Some("419"));
+    assert_eq!(region_subtag("zh-hant-TW"), Some("TW"));
+}
+
+#[test]
+fn region_subtag_wrong_length_or_not_alphanumeric_is_no_region() {
+    assert_eq!(
+        region_subtag("zh-hant"),
+        None,
+        "four letters is a script, not a region"
+    );
+    assert_eq!(region_subtag("xx-1"), None, "one character is too short");
+    assert_eq!(region_subtag("pt-B!"), None, "letters and digits only");
+    assert_eq!(region_subtag("en"), None, "no separator, no region");
+}
+
+#[test]
 fn country_table_later_duplicate_wins() {
     assert_eq!(flag_of("lat").as_deref(), Some("🇱🇻"));
     assert_eq!(flag_of("pa").as_deref(), Some("🇵🇰"));

@@ -69,11 +69,9 @@ pub(crate) fn language_sort_name(code: &str) -> String {
 /// The flag of a language tag or two-letter country: the table's country for the tag, the
 /// region of the tag (`pt-BR` -> BR), the tag itself as a country (`es` -> ES), then the table's
 /// country for the region (`es-419` -> ES). The first candidate of two letters decides; it is a
-/// flag only when both are letters A-Z.
+/// flag only when both are letters A-Z. (The official early return for blank or one-letter tags
+/// is left out: such a tag has no two-letter candidate, so it gets no flag either way.)
 pub(crate) fn flag_of(tag: &str) -> Option<String> {
-    if tag.trim().is_empty() || tag.chars().count() < MIN_CODE_CHARS {
-        return None;
-    }
     let region = region_subtag(tag);
     let candidates = [
         country_for(tag),
