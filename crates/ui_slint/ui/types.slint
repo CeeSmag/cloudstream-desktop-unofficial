@@ -106,6 +106,11 @@ export struct PluginItem {
     supported: bool,
     /// Why it is not supported; empty when it is.
     note: string,
+    /// Icon address (`%size%` already filled in); empty when it has none.
+    icon-url: string,
+    /// The icon once loaded; `has-icon` says whether to show it instead of the fallback glyph.
+    icon: image,
+    has-icon: bool,
 }
 
 /// One row of the player's Audio or Subtitles menu.
@@ -125,16 +130,26 @@ export struct RepositoryItem {
     detail: string,
     /// Plugin count badge text (e.g. "42 plugins"), empty while loading.
     plugin-count: string,
+    /// Icon address (`%size%` already filled in); empty when it has none.
+    icon-url: string,
+    /// The icon once loaded; `has-icon` says whether to show it instead of the fallback glyph.
+    icon: image,
+    has-icon: bool,
 }
 
 export struct AvailablePlugin {
     /// Identifies the plugin to the app: its repository and internal name.
     key: string,
     name: string,
-    /// Version, language and repository.
+    /// Version, repository, language ("🇬🇧 English") and size.
     detail: string,
     description: string,
     installed: bool,
+    /// Icon address (`%size%` already filled in); empty when it has none.
+    icon-url: string,
+    /// The icon once loaded; `has-icon` says whether to show it instead of the fallback glyph.
+    icon: image,
+    has-icon: bool,
 }
 
 /// One slot in a numbered pagination bar (a clickable page number or an ellipsis).

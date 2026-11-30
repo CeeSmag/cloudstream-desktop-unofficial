@@ -215,6 +215,7 @@ fn verify_extensions_and_shelves(ui: &CloudStream) {
         url: "https://repo.example/repo.json".into(),
         detail: "repo.example".into(),
         plugin_count: "2 plugins".into(),
+        ..Default::default()
     }])));
     ui.set_plugins(ModelRc::new(VecModel::from(vec![PluginItem {
         name: "SampleCine".into(),
@@ -223,6 +224,7 @@ fn verify_extensions_and_shelves(ui: &CloudStream) {
         trusted: false,
         supported: true,
         note: "".into(),
+        ..Default::default()
     }])));
     ui.set_available_plugins(ModelRc::new(VecModel::from(vec![AvailablePlugin {
         key: "k1".into(),
@@ -230,6 +232,7 @@ fn verify_extensions_and_shelves(ui: &CloudStream) {
         detail: "v1".into(),
         description: "Movies".into(),
         installed: true,
+        ..Default::default()
     }])));
     ui.global::<RepoList>().set_total_count(1);
     ui.global::<RepoDetail>()

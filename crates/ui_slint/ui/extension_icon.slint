@@ -1,0 +1,38 @@
+import { Theme } from "theme.slint";
+import { TvIcon } from "icons.slint";
+
+/// A repository's or plugin's icon in a rounded box, as in the official app's Extensions lists.
+/// Shows `fallback` (an `Icons` path) until the picture arrives, or when it has none or it fails.
+export component ExtensionIcon inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <string> fallback;
+    in property <length> glyph-size: 16px;
+    in property <color> glyph-color: Theme.muted;
+    /// Space between the box's edge and the picture.
+    in property <length> inset: 4px;
+
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #ffffff0c;
+    border-width: 1px;
+    border-color: #ffffff12;
+    clip: true;
+
+    if !root.has-icon: TvIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.fallback;
+        size: root.glyph-size;
+        color: root.glyph-color;
+    }
+    if root.has-icon: Image {
+        x: root.inset;
+        y: root.inset;
+        width: parent.width - 2 * root.inset;
+        height: parent.height - 2 * root.inset;
+        source: root.icon;
+        image-fit: contain;
+    }
+}

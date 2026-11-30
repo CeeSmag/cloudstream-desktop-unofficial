@@ -1,9 +1,13 @@
 //! Map domain types into Slint poster / list models.
 
+use std::collections::HashMap;
+
 use core_model::{Bookmark, SearchResult, WatchProgress};
 use slint::{Image, ModelRc, VecModel};
 
 use crate::bridge::HomeShelf;
+use crate::icon_address::icon_address;
+use crate::language_flag::language_display;
 use crate::shelf_pager::collapsed_items;
 use crate::text_sanitize::clean_display_text;
 use crate::{CastItem, EpisodeItem, PluginItem, PosterItem, ShelfSection};
@@ -141,7 +145,12 @@ pub(crate) fn posters_from_continue(items: &[WatchProgress]) -> ModelRc<PosterIt
 
 /// Settings' installed plugins. One that is not a video plugin says so and why, and offers only
 /// Remove; one not judged yet (installed before content types were recorded) shows as usual.
-pub(crate) fn plugin_rows(installed: &[app_services::InstalledStatus]) -> ModelRc<PluginItem> {
+/// `languages` maps an internal name to the language its catalog listing names, shown as
+/// "v7 · 🇬🇧 English" when known.
+pub(crate) fn plugin_rows(
+    installed: &[app_services::InstalledStatus],
+    languages: &HashMap<String, String>,
+) -> ModelRc<PluginItem> {
     let rows: Vec<PluginItem> = installed
         .iter()
         .map(|status| {
@@ -154,15 +163,27 @@ pub(crate) fn plugin_rows(installed: &[app_services::InstalledStatus]) -> ModelR
             };
             PluginItem {
                 name: ext.internal_name.clone().into(),
-                detail: format!("v{}", ext.version).into(),
+                detail: installed_detail(ext.version, languages.get(&ext.internal_name)).into(),
                 file_name: ext.file_name.clone().into(),
                 trusted: ext.trusted,
                 supported: note.is_empty(),
                 note: note.into(),
+                icon_url: icon_address(ext.icon_url.as_deref())
+                    .unwrap_or_default()
+                    .into(),
+                ..PluginItem::default()
             }
         })
         .collect();
     ModelRc::new(VecModel::from(rows))
+}
+
+/// "v7", or "v7 · 🇬🇧 English" when the language is known.
+fn installed_detail(version: i64, language: Option<&String>) -> String {
+    match language {
+        Some(language) => format!("v{version} · {}", language_display(language)),
+        None => format!("v{version}"),
+    }
 }
 
 pub(crate) fn string_model(
@@ -392,7 +413,9 @@ mod tests {
             extension: ext,
             support: app_services::Support::Supported,
         };
-        let [row] = rows(&plugin_rows(&[status])).try_into().expect("one");
+        let [row] = rows(&plugin_rows(&[status], &HashMap::new()))
+            .try_into()
+            .expect("one");
         assert_eq!(
             (
                 row.name.as_str(),
@@ -407,6 +430,26 @@ mod tests {
     }
 
     #[test]
+    fn plugin_rows_show_the_catalog_language_and_the_icon_address() {
+        let status = app_services::InstalledStatus {
+            extension: core_model::InstalledExtension {
+                internal_name: "ExampleTube".to_owned(),
+                version: 3,
+                icon_url: Some("https://img.test/icon.png?s=%size%".to_owned()),
+                ..core_model::InstalledExtension::default()
+            },
+            support: app_services::Support::Supported,
+        };
+        let languages = HashMap::from([("ExampleTube".to_owned(), "hi".to_owned())]);
+        let [row] = rows(&plugin_rows(&[status], &languages))
+            .try_into()
+            .expect("one");
+        assert_eq!(row.detail.as_str(), "v3 · 🇮🇳\u{a0}Hindi");
+        assert_eq!(row.icon_url.as_str(), "https://img.test/icon.png?s=128");
+        assert!(!row.has_icon, "the picture arrives later");
+    }
+
+    #[test]
     fn a_plugin_that_is_not_video_says_why_and_one_not_judged_yet_shows_as_usual() {
         let status = |name: &str, support| app_services::InstalledStatus {
             extension: core_model::InstalledExtension {
@@ -416,13 +459,18 @@ mod tests {
             },
             support,
         };
-        let shown = rows(&plugin_rows(&[
-            status(
-                "ExampleGame",
-                app_services::Support::NotVideo("not a video plugin (it declares Others)".into()),
-            ),
-            status("Old", app_services::Support::Unknown),
-        ]));
+        let shown = rows(&plugin_rows(
+            &[
+                status(
+                    "ExampleGame",
+                    app_services::Support::NotVideo(
+                        "not a video plugin (it declares Others)".into(),
+                    ),
+                ),
+                status("Old", app_services::Support::Unknown),
+            ],
+            &HashMap::new(),
+        ));
         assert!(!shown[0].supported);
         assert_eq!(
             shown[0].note.as_str(),

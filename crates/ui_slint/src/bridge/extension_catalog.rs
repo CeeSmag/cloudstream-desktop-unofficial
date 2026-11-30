@@ -5,14 +5,16 @@ use std::collections::HashMap;
 use app_services::PluginHit;
 
 use crate::background_work::spawn_work;
+use crate::icon_address::icon_address;
 use crate::language_flag::language_display;
 use crate::plugin_filter::format_file_size;
 use crate::posters::{plugin_rows, string_model};
 use crate::text_sanitize::clean_display_text;
-use crate::ui_events::UiEvent;
+use crate::ui_events::{IconList, UiEvent};
 use crate::{AvailablePlugin, CloudStream};
 
 use super::bridge_context::BridgeContext;
+use super::icon_hydrate::hydrate_icons;
 use super::plugin_list::show_new_catalog;
 use super::repo_list::{show_repositories, sync_open_repo_detail};
 
@@ -50,6 +52,13 @@ pub(crate) fn load_extensions_catalog(ctx: &BridgeContext) {
             let every: Vec<PluginHit> = catalog.plugins.iter().cloned().chain(refused).collect();
             services.extensions.backfill_declared_types(&every);
         }
+        // Installed before icons were kept: the listings fill them in.
+        let offered: Vec<_> = catalog
+            .plugins
+            .iter()
+            .map(|hit| hit.plugin.clone())
+            .collect();
+        services.extensions.remember_icons(&offered);
         catalog.installed_times = services
             .extensions
             .installed()
@@ -116,6 +125,10 @@ pub(crate) fn available_row(
             .unwrap_or_default()
             .into(),
         installed: installed.contains_key(&plugin.internal_name),
+        icon_url: icon_address(plugin.icon_url.as_deref())
+            .unwrap_or_default()
+            .into(),
+        ..AvailablePlugin::default()
     }
 }
 
@@ -127,9 +140,24 @@ pub(crate) fn plugin_key(hit: &PluginHit) -> String {
 /// Shows the installed plugins in Settings.
 pub(crate) fn refresh_plugins(ctx: &BridgeContext, ui: &CloudStream) {
     match ctx.services.extensions.installed_with_status() {
-        Ok(list) => ui.set_plugins(plugin_rows(&list)),
+        Ok(list) => {
+            let languages = catalog_languages(&ctx.session.borrow().available);
+            ui.set_plugins(plugin_rows(&list, &languages));
+            hydrate_icons(ctx, IconList::Installed);
+        }
         Err(error) => tracing::warn!(%error, "could not list the installed plugins"),
     }
+}
+
+/// Each catalog plugin's language by internal name, for the installed rows (an installed plugin
+/// keeps no language of its own).
+fn catalog_languages(hits: &[PluginHit]) -> HashMap<String, String> {
+    hits.iter()
+        .filter_map(|hit| {
+            let language = hit.plugin.language.as_deref()?.trim();
+            (!language.is_empty()).then(|| (hit.plugin.internal_name.clone(), language.to_owned()))
+        })
+        .collect()
 }
 
 /// The provider drop-downs; the chosen provider stays unless it is gone.

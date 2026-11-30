@@ -4,6 +4,7 @@ import { AvailablePlugin, RepositoryItem } from "types.slint";
 import { TvBadge, TvButton, TvSelect, TvTextInput } from "controls.slint";
 import { Card, MutedLabel, SettingDivider } from "widgets.slint";
 import { PluginCatalogCard } from "extensions_plugins.slint";
+import { ExtensionIcon } from "extension_icon.slint";
 
 /// The Repositories tab's search, sort and open callback.
 export global RepoList {
@@ -22,6 +23,10 @@ export global RepoDetail {
     /// Non-empty when a repository is open.
     in-out property <string> open-url: "";
     in property <string> name: "";
+    /// The repository's icon address (empty when it has none), and the icon once loaded.
+    in property <string> icon-url: "";
+    in property <image> icon;
+    in property <bool> has-icon: false;
     /// e.g. "42 plugins · 5 installed".
     in property <string> summary: "";
     in-out property <string> search: "";
@@ -159,21 +164,14 @@ export component RepositoriesTab inherits VerticalLayout {
                             spacing: 12px;
                             cross-axis-alignment: center;
 
-                            Rectangle {
-                                width: 36px;
-                                height: 36px;
-                                border-radius: 10px;
+                            ExtensionIcon {
+                                icon: repository.icon;
+                                has-icon: repository.has-icon;
+                                fallback: Icons.link;
+                                glyph-color: open-touch.has-hover ? Theme.accent-hi : Theme.muted;
                                 background: open-touch.has-hover ? Theme.accent-soft : #ffffff0c;
-                                border-width: 1px;
                                 border-color: open-touch.has-hover ? Theme.accent-border : #ffffff12;
                                 animate background, border-color { duration: 120ms; }
-                                TvIcon {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    commands: Icons.link;
-                                    size: 16px;
-                                    color: open-touch.has-hover ? Theme.accent-hi : Theme.muted;
-                                }
                             }
 
                             VerticalLayout {
@@ -270,20 +268,17 @@ export component RepositoryDetailView inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 14px;
                 cross-axis-alignment: center;
-                Rectangle {
+                ExtensionIcon {
                     width: 44px;
                     height: 44px;
                     border-radius: 12px;
                     background: Theme.accent-soft;
-                    border-width: 1px;
                     border-color: Theme.accent-border;
-                    TvIcon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        commands: Icons.link;
-                        size: 20px;
-                        color: Theme.accent-hi;
-                    }
+                    icon: RepoDetail.icon;
+                    has-icon: RepoDetail.has-icon;
+                    fallback: Icons.link;
+                    glyph-size: 20px;
+                    glyph-color: Theme.accent-hi;
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;

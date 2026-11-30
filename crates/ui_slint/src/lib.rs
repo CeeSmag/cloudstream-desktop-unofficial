@@ -17,6 +17,7 @@ mod episode_groups;
 mod feedback_text;
 mod focus_grid;
 pub mod home_scroll;
+mod icon_address;
 mod language_country;
 mod language_flag;
 mod language_table;

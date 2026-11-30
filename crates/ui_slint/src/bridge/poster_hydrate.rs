@@ -183,7 +183,7 @@ fn provider_referers(ctx: &BridgeContext) -> HashMap<String, String> {
         .collect()
 }
 
-fn pixel_buffer(artwork: &DecodedArtwork) -> SharedPixelBuffer<Rgba8Pixel> {
+pub(crate) fn pixel_buffer(artwork: &DecodedArtwork) -> SharedPixelBuffer<Rgba8Pixel> {
     SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&artwork.rgba, artwork.width, artwork.height)
 }
 

@@ -27,6 +27,7 @@ mod gl_video;
 mod home_callbacks;
 mod home_expanded;
 mod home_loading;
+mod icon_hydrate;
 mod image_store;
 mod initial_settings;
 mod library_actions;

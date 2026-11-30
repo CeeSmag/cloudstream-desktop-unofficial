@@ -5,6 +5,7 @@ import { AvailablePlugin, PluginItem } from "types.slint";
 import { TvBadge, TvButton, TvSegmented, TvSelect, TvSwitch, TvTextInput } from "controls.slint";
 import { Card, MutedLabel } from "widgets.slint";
 import { PluginSettingsDialog } from "plugin_settings_dialog.slint";
+import { ExtensionIcon } from "extension_icon.slint";
 
 /// The Plugins tab's search, filters, sort and paging (read by the app when `changed` fires).
 export global PluginList {
@@ -123,6 +124,11 @@ export component PluginCatalogCard inherits Card {
                 padding-bottom: 10px;
                 spacing: 12px;
                 cross-axis-alignment: center;
+                ExtensionIcon {
+                    icon: plugin.icon;
+                    has-icon: plugin.has-icon;
+                    fallback: Icons.puzzle;
+                }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 3px;
@@ -220,6 +226,11 @@ export component PluginsTab inherits VerticalLayout {
                     padding-bottom: 10px;
                     spacing: 12px;
                     cross-axis-alignment: center;
+                    ExtensionIcon {
+                        icon: plugin.icon;
+                        has-icon: plugin.has-icon;
+                        fallback: Icons.puzzle;
+                    }
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 3px;

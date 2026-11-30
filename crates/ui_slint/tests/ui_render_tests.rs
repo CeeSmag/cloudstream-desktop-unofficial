@@ -148,18 +148,21 @@ fn sample_repositories() -> ModelRc<RepositoryItem> {
             url: "https://raw.githubusercontent.com/cloudstream/main/repo.json".into(),
             detail: "raw.githubusercontent.com · Added 2026-11-19".into(),
             plugin_count: "42 plugins".into(),
+            ..Default::default()
         },
         RepositoryItem {
             name: "Anime Community Repo".into(),
             url: "https://anime-repo.example/repo.json".into(),
             detail: "anime-repo.example · Added 2026-11-12".into(),
             plugin_count: "18 plugins".into(),
+            ..Default::default()
         },
         RepositoryItem {
             name: "Cinema Archive".into(),
             url: "https://cinema.example/repo.json".into(),
             detail: "cinema.example · Added 2026-10-03".into(),
             plugin_count: "9 plugins".into(),
+            ..Default::default()
         },
     ]))
 }
@@ -175,19 +178,25 @@ fn populate_extensions(ui: &CloudStream) {
         AvailablePlugin {
             key: "k1".into(),
             name: "StreamFlix".into(),
-            detail: "v14 · Official Main Repository · en · 148.2 KB".into(),
+            detail: "v14 · Official Main Repository · 🇬🇧\u{a0}English · 148.2 KB".into(),
             description: "High-bitrate movies and series with multi-language subtitles.".into(),
             installed: true,
+            ..Default::default()
         },
         AvailablePlugin {
             key: "k2".into(),
             name: "AnimePulse".into(),
-            detail: "v9 · Official Main Repository · ja · 94.5 KB".into(),
+            detail: "v9 · Official Main Repository · 🇯🇵\u{a0}Japanese · 94.5 KB".into(),
             description: "Subbed and dubbed anime catalog with AniSkip metadata.".into(),
             installed: false,
+            ..Default::default()
         },
     ])));
-    ui.set_plugins(ModelRc::new(VecModel::from(vec![
+    ui.set_plugins(sample_installed_plugins());
+}
+
+fn sample_installed_plugins() -> ModelRc<PluginItem> {
+    ModelRc::new(VecModel::from(vec![
         PluginItem {
             name: "StreamFlix".into(),
             detail: "v14 · Official Main Repository".into(),
@@ -195,6 +204,7 @@ fn populate_extensions(ui: &CloudStream) {
             trusted: false,
             supported: true,
             note: "".into(),
+            ..Default::default()
         },
         PluginItem {
             name: "CineVault".into(),
@@ -203,8 +213,9 @@ fn populate_extensions(ui: &CloudStream) {
             trusted: true,
             supported: true,
             note: "".into(),
+            ..Default::default()
         },
-    ])));
+    ]))
 }
 
 fn populate_repo_detail(ui: &CloudStream) {
@@ -213,21 +224,27 @@ fn populate_repo_detail(ui: &CloudStream) {
     detail.set_name("Official Main Repository".into());
     detail.set_summary("42 plugins · 1 installed".into());
     detail.set_count_text("2 of 42".into());
-    detail.set_languages(strings(&["All languages", "en", "ja"]));
+    detail.set_languages(strings(&[
+        "All languages",
+        "🇬🇧\u{a0}English",
+        "🇯🇵\u{a0}Japanese",
+    ]));
     detail.set_plugins(ModelRc::new(VecModel::from(vec![
         AvailablePlugin {
             key: "k1".into(),
             name: "StreamFlix".into(),
-            detail: "v14 · en · 148.2 KB".into(),
+            detail: "v14 · 🇬🇧\u{a0}English · 148.2 KB".into(),
             description: "High-bitrate movies and series with multi-language subtitles.".into(),
             installed: true,
+            ..Default::default()
         },
         AvailablePlugin {
             key: "k2".into(),
             name: "AnimePulse".into(),
-            detail: "v9 · ja · 94.5 KB".into(),
+            detail: "v9 · 🇯🇵\u{a0}Japanese · 94.5 KB".into(),
             description: "Subbed and dubbed anime catalog with AniSkip metadata.".into(),
             installed: false,
+            ..Default::default()
         },
     ])));
 }

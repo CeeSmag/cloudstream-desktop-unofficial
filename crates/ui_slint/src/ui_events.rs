@@ -173,6 +173,38 @@ pub(crate) enum PosterKind {
     HomeExpanded,
 }
 
+/// Which Extensions list an icon belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum IconList {
+    /// The Repositories tab.
+    Repositories,
+    /// The Plugins tab's catalog.
+    Catalog,
+    /// The installed plugins.
+    Installed,
+    /// One repository's plugins and its header.
+    RepositoryDetail,
+}
+
+/// Who keeps a picture on screen: a poster model or an Extensions icon list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ImageOwner {
+    Posters(PosterKind),
+    Icons(IconList),
+}
+
+impl From<PosterKind> for ImageOwner {
+    fn from(kind: PosterKind) -> Self {
+        Self::Posters(kind)
+    }
+}
+
+impl From<IconList> for ImageOwner {
+    fn from(list: IconList) -> Self {
+        Self::Icons(list)
+    }
+}
+
 /// Snapshot of the Settings > App updates card and top-bar update pill.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct UpdateViewState {

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
+use crate::icon_address::icon_address;
 use crate::plugin_filter::{
     filter_plugins, language_choices, language_key_for_label, PluginQuery, PluginView,
 };
@@ -11,10 +12,12 @@ use crate::posters::string_model;
 use crate::repository_filter::{
     filter_repositories, repository_detail, RepositoryQuery, RepositorySort,
 };
+use crate::ui_events::IconList;
 use crate::{CloudStream, RepoDetail, RepoList, RepositoryItem};
 
 use super::bridge_context::BridgeContext;
 use super::extension_catalog::available_row;
+use super::icon_hydrate::{hydrate_icons, release_icons};
 use super::plugin_list::sort_of;
 
 /// Plugins shown at first inside a repository and added by each "Show more".
@@ -66,11 +69,17 @@ pub(crate) fn show_repositories(ctx: &BridgeContext) {
             detail: repository_detail(repo).into(),
             plugin_count: plugin_count_badge(counts.get(repo.url.as_str()).copied(), loading)
                 .into(),
+            icon_url: icon_address(repo.icon_url.as_deref())
+                .unwrap_or_default()
+                .into(),
+            ..RepositoryItem::default()
         })
         .collect();
     list.set_total_count(i32::try_from(total).unwrap_or(i32::MAX));
     list.set_count_text(repo_count_text(found.len(), total, !query.text.trim().is_empty()).into());
     ui.set_repositories(ModelRc::new(VecModel::from(rows)));
+    drop(session);
+    hydrate_icons(ctx, IconList::Repositories);
 }
 
 /// Opens the plugins view for one clicked repository.
@@ -78,25 +87,18 @@ pub(crate) fn open_repo_detail(ctx: &BridgeContext, url: String) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    let (name, languages) = {
+    let (name, icon, languages) = {
         let session = ctx.session.borrow();
-        let name = session
-            .repositories
-            .iter()
-            .find(|repo| repo.url == url)
-            .map(|repo| repo.name.clone())
-            .unwrap_or_else(|| url.clone());
-        let repo_hits: Vec<_> = session
-            .available
-            .iter()
-            .filter(|hit| hit.repository_url == url)
-            .cloned()
-            .collect();
-        (name, language_labels(&repo_hits))
+        let repository = session.repositories.iter().find(|repo| repo.url == url);
+        let name = repository.map_or_else(|| url.clone(), |repo| repo.name.clone());
+        let icon = repository.and_then(|repo| icon_address(repo.icon_url.as_deref()));
+        let repo_hits = plugins_of(&session.available, &url);
+        (name, icon, language_labels(&repo_hits))
     };
     let detail = ui.global::<RepoDetail>();
     detail.set_open_url(url.into());
     detail.set_name(name.into());
+    show_header_icon(&detail, icon.unwrap_or_default());
     detail.set_search("".into());
     detail.set_languages(string_model(languages));
     detail.set_language(ALL_LANGUAGES.into());
@@ -117,27 +119,24 @@ pub(crate) fn sync_open_repo_detail(ctx: &BridgeContext) {
     }
     let meta = {
         let session = ctx.session.borrow();
-        let name = session
+        let repository = session
             .repositories
             .iter()
-            .find(|repo| repo.url == open_url)
-            .map(|repo| repo.name.clone());
-        name.map(|name| {
-            let repo_hits: Vec<_> = session
-                .available
-                .iter()
-                .filter(|hit| hit.repository_url == open_url)
-                .cloned()
-                .collect();
-            (name, language_labels(&repo_hits))
+            .find(|repo| repo.url == open_url);
+        repository.map(|repo| {
+            let name = repo.name.clone();
+            let icon = icon_address(repo.icon_url.as_deref()).unwrap_or_default();
+            let repo_hits = plugins_of(&session.available, &open_url);
+            (name, icon, language_labels(&repo_hits))
         })
     };
-    let Some((name, languages)) = meta else {
+    let Some((name, icon, languages)) = meta else {
         close_repo_detail(ctx);
         return;
     };
     let detail = ui.global::<RepoDetail>();
     detail.set_name(name.into());
+    show_header_icon(&detail, icon);
     detail.set_languages(string_model(languages));
     show_repo_detail(ctx);
 }
@@ -153,12 +152,7 @@ pub(crate) fn show_repo_detail(ctx: &BridgeContext) {
         return;
     }
     let session = ctx.session.borrow();
-    let repo_hits: Vec<_> = session
-        .available
-        .iter()
-        .filter(|hit| hit.repository_url == open_url)
-        .cloned()
-        .collect();
+    let repo_hits = plugins_of(&session.available, &open_url);
     let query = detail_query(&detail, &open_url, &repo_hits);
     let total_in_repo = repo_hits.len();
     let installed_in_repo = repo_hits
@@ -184,6 +178,8 @@ pub(crate) fn show_repo_detail(ctx: &BridgeContext) {
         format!("{} of {}", found.len(), total_in_repo).into()
     });
     detail.set_plugins(ModelRc::new(VecModel::from(rows)));
+    drop(session);
+    hydrate_icons(ctx, IconList::RepositoryDetail);
 }
 
 /// Closes the per-repository detail view and returns to the Repositories list.
@@ -194,10 +190,22 @@ pub(crate) fn close_repo_detail(ctx: &BridgeContext) {
     let detail = ui.global::<RepoDetail>();
     detail.set_open_url("".into());
     detail.set_name("".into());
+    show_header_icon(&detail, String::new());
     detail.set_summary("".into());
     detail.set_count_text("".into());
     detail.set_has_more(false);
     detail.set_plugins(ModelRc::new(VecModel::from(Vec::new())));
+    release_icons(ctx, IconList::RepositoryDetail);
+}
+
+/// Points the open repository's header at `icon_url`; its picture is shown once loaded.
+fn show_header_icon(detail: &RepoDetail<'_>, icon_url: String) {
+    if detail.get_icon_url() == icon_url.as_str() {
+        return;
+    }
+    detail.set_icon_url(icon_url.into());
+    detail.set_icon(slint::Image::default());
+    detail.set_has_icon(false);
 }
 
 fn detail_query(
@@ -226,6 +234,17 @@ fn language_labels(hits: &[app_services::PluginHit]) -> Vec<String> {
             .map(|choice| choice.label),
     );
     labels
+}
+
+/// The plugins one repository offers.
+fn plugins_of(
+    hits: &[app_services::PluginHit],
+    repository_url: &str,
+) -> Vec<app_services::PluginHit> {
+    hits.iter()
+        .filter(|hit| hit.repository_url == repository_url)
+        .cloned()
+        .collect()
 }
 
 fn plugin_counts_by_repo(hits: &[app_services::PluginHit]) -> HashMap<&str, usize> {

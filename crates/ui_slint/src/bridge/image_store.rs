@@ -1,7 +1,7 @@
 //! One decoded picture per poster address, shared by every tile that shows it.
 //!
 //! Memory rule: the pictures held are those on screen (pinned) plus a few just released (kept, up
-//! to the budget, so going back is instant). A pin is owned by a screen (`PosterKind`): the owner
+//! to the budget, so going back is instant). A pin is owned by a screen (`ImageOwner`: a poster model or an icon list): the owner
 //! lists the addresses it shows, and replacing that list is how a screen lets go. Only unpinned
 //! pictures are ever evicted, least recently used first, so what the viewer sees never vanishes.
 
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-use crate::ui_events::PosterKind;
+use crate::ui_events::ImageOwner;
 
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
@@ -26,7 +26,7 @@ pub(crate) struct ImageStore {
     used_bytes: usize,
     clock: u64,
     entries: HashMap<String, Entry>,
-    pins: HashMap<PosterKind, HashSet<String>>,
+    pins: HashMap<ImageOwner, HashSet<String>>,
 }
 
 impl ImageStore {
@@ -72,8 +72,12 @@ impl ImageStore {
 
     /// Sets the addresses `owner` shows, replacing what it listed before; released pictures can be
     /// evicted from now on.
-    pub(crate) fn set_pins(&mut self, owner: PosterKind, urls: impl IntoIterator<Item = String>) {
-        self.pins.insert(owner, urls.into_iter().collect());
+    pub(crate) fn set_pins(
+        &mut self,
+        owner: impl Into<ImageOwner>,
+        urls: impl IntoIterator<Item = String>,
+    ) {
+        self.pins.insert(owner.into(), urls.into_iter().collect());
         self.evict_over_budget();
     }
 

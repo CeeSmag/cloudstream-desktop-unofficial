@@ -9,10 +9,12 @@ use crate::plugin_filter::{
     PluginSort, PluginView,
 };
 use crate::posters::string_model;
+use crate::ui_events::IconList;
 use crate::{CloudStream, PluginList};
 
 use super::bridge_context::BridgeContext;
 use super::extension_catalog::available_row;
+use super::icon_hydrate::hydrate_icons;
 
 /// Plugins shown at first and added by each "Show more".
 const PAGE: usize = 50;
@@ -70,6 +72,8 @@ pub(crate) fn show_available(ctx: &BridgeContext) {
         .into(),
     );
     ui.set_available_plugins(ModelRc::new(VecModel::from(rows)));
+    drop(session);
+    hydrate_icons(ctx, IconList::Catalog);
 }
 
 fn query_of(list: &PluginList<'_>, hits: &[PluginHit]) -> PluginQuery {
