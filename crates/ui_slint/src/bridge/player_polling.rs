@@ -33,6 +33,13 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_duration_ms(status.duration_ms.max(1) as f32);
     ui.set_position_text(format_time(position_ms).into());
     ui.set_duration_text(format_time(status.duration_ms).into());
+    let is_live = ctx
+        .session
+        .borrow()
+        .target
+        .as_ref()
+        .is_some_and(|item| item.is_live);
+    ui.set_player_live(is_live);
     ui.set_paused(status.state == PlaybackState::Paused);
     ui.set_player_waiting(waiting_text(&status).into());
     ui.set_player_audio_only(audio_only(&status));

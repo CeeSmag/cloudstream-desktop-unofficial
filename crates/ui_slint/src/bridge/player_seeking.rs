@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use crate::feedback_text::seek_text;
+use crate::live_playback::relative_seek_target;
 use crate::seek_bar::format_time;
 use crate::CloudStream;
 
@@ -46,12 +47,14 @@ fn seek_by(ctx: &BridgeContext, delta_ms: i64) {
     };
     let now = Instant::now();
     let status = playback.tick();
-    let base = ctx
-        .session
-        .borrow()
-        .seeks
-        .seek_base(status.position_ms, now);
-    let target = (base + delta_ms).clamp(0, status.duration_ms.max(0));
+    let (base, is_live) = {
+        let session = ctx.session.borrow();
+        let is_live = session.target.as_ref().is_some_and(|item| item.is_live);
+        (session.seeks.seek_base(status.position_ms, now), is_live)
+    };
+    let Some(target) = relative_seek_target(base, delta_ms, status.duration_ms, is_live) else {
+        return;
+    };
     let send = ctx.session.borrow_mut().seeks.press(target, now);
     if let Some(target) = send {
         report("seek", playback.seek_to(target));

@@ -7,6 +7,7 @@ import {
 } from "player_controls.slint";
 import { SourcePanel } from "source_panel.slint";
 import { SubtitleLanguagePanel } from "subtitle_language_panel.slint";
+import { LivePill } from "live_controls.slint";
 
 export component PlayerOverlay inherits Rectangle {
     in property <string> title: "";
@@ -15,6 +16,8 @@ export component PlayerOverlay inherits Rectangle {
     in property <float> duration-ms: 1;
     in property <string> position-text: "0:00";
     in property <string> duration-text: "0:00";
+    /// A live channel: no seek bar or ±10 s, a LIVE pill instead of the time.
+    in property <bool> is-live: false;
     in property <bool> paused: false;
     /// "Loading stream…" or "Buffering 45%"; empty while the picture plays.
     in property <string> waiting-text: "";
@@ -169,8 +172,8 @@ export component PlayerOverlay inherits Rectangle {
     keys := FocusScope {
         key-pressed(event) => {
             if event.text == " " || event.text == "k" { root.show-chrome(); root.toggle-pause(); return accept; }
-            if event.text == Key.LeftArrow { root.nudge(-10000); return accept; }
-            if event.text == Key.RightArrow { root.nudge(10000); return accept; }
+            if event.text == Key.LeftArrow && !root.is-live { root.nudge(-10000); return accept; }
+            if event.text == Key.RightArrow && !root.is-live { root.nudge(10000); return accept; }
             if event.text == Key.UpArrow { root.show-chrome(); root.set-volume(min(root.volume + 5, 130)); return accept; }
             if event.text == Key.DownArrow { root.show-chrome(); root.set-volume(max(root.volume - 5, 0)); return accept; }
             if event.text == "m" { root.toggle-mute(); return accept; }
@@ -466,7 +469,7 @@ export component PlayerOverlay inherits Rectangle {
             alignment: end;
 
             // Row 1: Full-width segmented seek bar (Intro / Recap / Credits / Preview + chapters)
-            seek-bar := DragBar {
+            if !root.is-live: DragBar {
                 rest-height: 7px;
                 hover-height: 10px;
                 buffered: root.buffered-fraction;
@@ -493,13 +496,13 @@ export component PlayerOverlay inherits Rectangle {
                     size: 42px;
                     clicked => { root.show-chrome(); root.toggle-pause(); }
                 }
-                PlayerActionButton {
+                if !root.is-live: PlayerActionButton {
                     icon: Icons.rotate-ccw;
                     accessible-name: "Rewind 10 seconds";
                     size: 38px;
                     clicked => { root.nudge(-10000); }
                 }
-                PlayerActionButton {
+                if !root.is-live: PlayerActionButton {
                     icon: Icons.rotate-cw;
                     accessible-name: "Forward 10 seconds";
                     size: 38px;
@@ -520,7 +523,8 @@ export component PlayerOverlay inherits Rectangle {
                     clicked => { root.show-chrome(); root.next-episode(); }
                 }
 
-                HorizontalLayout {
+                if root.is-live: LivePill {}
+                if !root.is-live: HorizontalLayout {
                     padding-left: 6px;
                     Text {
                         text: root.position-text + "  /  " + root.duration-text;

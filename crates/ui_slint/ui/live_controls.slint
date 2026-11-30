@@ -1,0 +1,34 @@
+// Player pieces for live channels (docs/LIVE_TV.md); placed by player.slint.
+import { Theme } from "theme.slint";
+
+/// "● LIVE": stands where the time and the seek bar are for a film.
+export component LivePill inherits Rectangle {
+    height: 26px;
+    width: live-row.preferred-width + 20px;
+    border-radius: 13px;
+    background: #e5484dd9;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Live";
+
+    live-row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: white;
+        }
+        Text {
+            text: "LIVE";
+            color: white;
+            font-size: 12px;
+            font-weight: 800;
+            letter-spacing: 1px;
+            vertical-alignment: center;
+        }
+    }
+}

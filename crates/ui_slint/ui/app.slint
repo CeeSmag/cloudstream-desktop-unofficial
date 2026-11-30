@@ -122,6 +122,7 @@ export component CloudStream inherits Window {
     in-out property <bool> fullscreen: false;
     in-out property <string> position-text: "0:00";
     in-out property <string> duration-text: "0:00";
+    in-out property <bool> player-live: false;
     in-out property <float> volume: 100;
     in-out property <image> video-frame;
     in-out property <bool> show-sources: false;
@@ -611,6 +612,7 @@ export component CloudStream inherits Window {
             duration-ms: duration-ms;
             position-text: position-text;
             duration-text: duration-text;
+            is-live: player-live;
             paused: paused;
             waiting-text: player-waiting;
             audio-only: player-audio-only;
