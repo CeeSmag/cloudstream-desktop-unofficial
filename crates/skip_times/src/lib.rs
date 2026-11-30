@@ -17,8 +17,6 @@ mod skip_lookup;
 mod skip_segment;
 #[cfg(test)]
 mod test_fetcher;
-#[cfg(test)]
-mod test_logs;
 mod the_intro_db;
 mod to_ms;
 

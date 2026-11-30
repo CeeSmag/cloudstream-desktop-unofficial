@@ -8,10 +8,10 @@ use crate::pass_book::MemoryPassBook;
 use crate::pass_cookie::{CookieExpiry, PassCookie};
 use crate::pass_fixtures::{cookie, folder, now, run};
 use crate::pass_ids::PassId;
-use crate::test_logs::captured;
 use crate::wall_clock::FixedClock;
 use crate::watch_requests::{PendingRequest, RequestStage};
 use crate::{AllowedHosts, AskReason, CloudflareEvent, HelperStatus, RequestNeed};
+use log_capture::{captured, Captured};
 
 use super::*;
 
@@ -339,7 +339,7 @@ fn without_saved_passes_everything_routes_as_before() {
 #[test]
 fn no_cookie_value_reaches_the_log() {
     let rig = Rig::new("logs");
-    let ((), logs) = captured(|| {
+    let ((), Captured { text: logs, .. }) = captured(|| {
         let mut watcher = rig.watcher(&["www.site.test"]);
         pass_check(
             &mut watcher,
@@ -375,7 +375,7 @@ fn opening_the_desk_prunes_what_ended_and_says_so() {
     let book = MemoryPassBook::default();
     book.save(crate::pass_fixtures::pass("p1", "a"), now())
         .expect("save");
-    let (desk, logs) = captured(|| desk_over(book, &clock));
+    let (desk, Captured { text: logs, .. }) = captured(|| desk_over(book, &clock));
     assert!(logs.contains("pruned saved Cloudflare passes"), "{logs}");
     let again = desk.passes.book.prune(desk.now()).expect("prune");
     assert_eq!(
@@ -391,7 +391,7 @@ fn opening_the_desk_over_nothing_to_prune_logs_nothing() {
     let book = MemoryPassBook::default();
     book.save(crate::pass_fixtures::pass("p1", "a"), now())
         .expect("save");
-    let (desk, logs) = captured(|| desk_over(book, &clock));
+    let (desk, Captured { text: logs, .. }) = captured(|| desk_over(book, &clock));
     assert!(!logs.contains("pruned"), "{logs}");
     assert_eq!(desk.passes.book.live_passes(desk.now()).len(), 1);
 }
@@ -437,7 +437,7 @@ fn a_failing_pass_book_is_logged_and_every_request_still_routes() {
         run: run(),
     };
     let allowed = AllowedHosts::new(["www.site.test".to_owned()]);
-    let ((), logs) = captured(|| {
+    let ((), Captured { text: logs, .. }) = captured(|| {
         let mut watcher =
             Watcher::for_tests(rig.dir.clone(), allowed, &rig.events_tx, Some(passes));
         pass_check(

@@ -23,6 +23,7 @@ required-features = ["test-support"]
 
 [dev-dependencies]
 cloudflare_bridge = { path = ".", features = ["test-support"] }
+log_capture = { path = "../log_capture" }
 proptest = "1"
 tracing-subscriber.workspace = true
 

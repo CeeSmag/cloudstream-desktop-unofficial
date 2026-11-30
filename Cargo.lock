@@ -1098,6 +1098,7 @@ name = "cloudflare_bridge"
 version = "0.5.10"
 dependencies = [
  "cloudflare_bridge",
+ "log_capture",
  "proptest",
  "serde",
  "serde_json",
@@ -3844,6 +3845,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "log_capture"
+version = "0.5.10"
+dependencies = [
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "lyon_algorithms"
 version = "1.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5975,12 +5984,12 @@ dependencies = [
 name = "skip_times"
 version = "0.5.10"
 dependencies = [
+ "log_capture",
  "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
- "tracing-subscriber",
  "ureq",
 ]
 

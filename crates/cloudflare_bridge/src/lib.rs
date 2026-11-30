@@ -29,8 +29,6 @@ mod pass_scope;
 mod prompt_owners;
 mod reask_guard;
 mod saved_pass;
-#[cfg(test)]
-mod test_logs;
 mod verify_helper;
 mod wall_clock;
 mod watch;

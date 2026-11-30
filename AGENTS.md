@@ -388,6 +388,10 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
 - **Tool**: `cargo run -p content_policy --features cli --bin plugin-content-policy < listings.json` prints a verdict per listing (used by `tools/extension_recorder`, so the tool and the app share one rule).
 - **Tests**: unit tests per module (made-up plugins); `tests/census.rs` pins the verdicts for every real listing of the gitignored `local_data/content_policy/census.json` (Nov 2026: 771 listings, 736 supported, 35 refused, 16 by review; skipped without the file, so CI does not run it). A rule change that moves a plugin fails it on purpose.
 
+#### `crates/log_capture` (test helper, not shipped)
+- **Location**: `crates/log_capture/` (`tracing`, `tracing-subscriber`; taken only as a `dev-dependency`)
+- **Responsibility**: `captured(work) -> (T, Captured { text, levels })`: what the calling thread logged while `work` ran, as formatted text and as each event's level (`nothing_above`, `count`). Tests use it to prove a secret never reaches a log and that an expected answer (a 404 "title not known") is not logged as a warning or error. One global subscriber per test binary with per-thread capture (a scoped subscriber would miss events: `tracing` caches per call site whether anyone listens). Used by `cloudflare_bridge`, `skip_times`, `subtitle_store`.
+
 #### `crates/playback_session`
 - **Location**: `crates/playback_session/`
 - **Dependencies**: `app_services`, `core_model`, `extension_repo`, `thiserror`, `title_cache`, `tracing`

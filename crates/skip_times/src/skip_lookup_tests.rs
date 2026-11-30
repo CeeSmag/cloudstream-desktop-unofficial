@@ -141,12 +141,11 @@ fn answers_are_cut_to_the_video_length() {
 #[test]
 fn databases_that_do_not_know_the_title_log_no_warning() {
     let fetcher = Arc::new(ScriptedFetcher::failing(SkipError::Status { status: 404 }));
-    let (found, levels) =
-        crate::test_logs::levels_logged(|| lookup(&fetcher).find(&query(TitleKind::Movie)));
+    let (found, logged) = log_capture::captured(|| lookup(&fetcher).find(&query(TitleKind::Movie)));
     assert_eq!(found, Ok(Vec::new()));
     assert!(
-        levels.iter().all(|level| *level >= tracing::Level::DEBUG),
-        "\"nobody knows this title\" is a normal answer: {levels:?}"
+        logged.nothing_above(tracing::Level::DEBUG),
+        "\"nobody knows this title\" is a normal answer: {logged:?}"
     );
 }
 
@@ -156,19 +155,16 @@ fn databases_that_cannot_be_reached_warn_once_each_and_never_log_an_error() {
         reason: "connection refused".to_owned(),
     };
     let fetcher = Arc::new(ScriptedFetcher::failing(unreachable.clone()));
-    let (found, levels) =
-        crate::test_logs::levels_logged(|| lookup(&fetcher).find(&query(TitleKind::Movie)));
+    let (found, logged) = log_capture::captured(|| lookup(&fetcher).find(&query(TitleKind::Movie)));
     assert_eq!(found, Err(unreachable));
-    let warnings = levels
-        .iter()
-        .filter(|level| **level == tracing::Level::WARN);
     assert_eq!(
-        warnings.count(),
+        logged.count(tracing::Level::WARN),
         fetcher.calls(),
-        "one warning per database: {levels:?}"
+        "one warning per database: {logged:?}"
     );
-    assert!(
-        !levels.contains(&tracing::Level::ERROR),
-        "the player goes on without skip buttons; that is not an error: {levels:?}"
+    assert_eq!(
+        logged.count(tracing::Level::ERROR),
+        0,
+        "the player goes on without skip buttons; that is not an error: {logged:?}"
     );
 }

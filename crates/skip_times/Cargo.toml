@@ -13,8 +13,8 @@ tracing.workspace = true
 ureq = "3"
 
 [dev-dependencies]
+log_capture = { path = "../log_capture" }
 proptest = "1"
-tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

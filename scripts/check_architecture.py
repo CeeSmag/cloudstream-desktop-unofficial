@@ -44,6 +44,7 @@ LEAF_CRATES = {
     "cloudflare_window",
     "portable_launcher",
     "webview_runtime",
+    "log_capture",
 }
 
 

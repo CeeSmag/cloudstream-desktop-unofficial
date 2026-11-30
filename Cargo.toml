@@ -18,6 +18,7 @@ members = [
     "crates/poster_artwork",
     "crates/memory_budget",
     "crates/content_policy",
+    "crates/log_capture",
     "crates/ui_slint",
     "crates/app_shell",
     "crates/portable_launcher",

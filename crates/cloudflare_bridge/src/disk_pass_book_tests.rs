@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::pass_book::contract_tests::pass_book_contract;
 use crate::pass_fixtures::{folder, later, now, pass, Spec};
-use crate::test_logs::captured;
+use log_capture::{captured, Captured};
 
 use super::*;
 
@@ -105,7 +105,7 @@ fn an_unreadable_file_is_removed_and_logged_without_its_content() {
     for (name, text) in cases {
         let made = book(&format!("unreadable_{name}"));
         fs::write(scope_path(&made), &text).expect("write");
-        let (found, logs) = captured(|| made.live_passes(now()));
+        let (found, Captured { text: logs, .. }) = captured(|| made.live_passes(now()));
         assert!(found.is_empty(), "{name}");
         assert!(!scope_path(&made).exists(), "{name}: removed");
         assert!(!logs.contains("secret-cookie"), "{name}: {logs}");
@@ -246,7 +246,7 @@ fn two_instances_on_one_folder_never_lose_a_rejection_or_see_a_partial_file() {
         .collect();
     let mut rejected = Vec::new();
     for worker in workers {
-        let (values, logs) = worker.join().expect("instance");
+        let (values, Captured { text: logs, .. }) = worker.join().expect("instance");
         assert!(!logs.contains("removing a saved Cloudflare pass"), "{logs}");
         rejected.extend(values);
     }
@@ -314,7 +314,7 @@ fn a_file_one_byte_over_the_limit_is_refused_for_its_size() {
     let made = book("over_limit");
     let limit = usize::try_from(MAX_PASS_FILE_BYTES).expect("fits");
     fs::write(scope_path(&made), padded_scope_file(limit + 1)).expect("write");
-    let (found, logs) = captured(|| made.live_passes(now()));
+    let (found, Captured { text: logs, .. }) = captured(|| made.live_passes(now()));
     assert!(found.is_empty());
     assert!(logs.contains("larger than a pass file can be"), "{logs}");
     let _ = fs::remove_dir_all(made.dir());
@@ -324,7 +324,7 @@ fn a_file_one_byte_over_the_limit_is_refused_for_its_size() {
 fn a_scope_file_that_cannot_be_read_is_logged_and_kept_and_a_missing_one_is_quiet() {
     let made = book("unreadable_entry");
     fs::create_dir_all(scope_path(&made)).expect("a folder where the file should be");
-    let (found, logs) = captured(|| made.read_scope(&scope_path(&made)));
+    let (found, Captured { text: logs, .. }) = captured(|| made.read_scope(&scope_path(&made)));
     assert!(found.is_none());
     assert!(
         logs.contains("cannot read a saved Cloudflare pass"),
@@ -335,7 +335,7 @@ fn a_scope_file_that_cannot_be_read_is_logged_and_kept_and_a_missing_one_is_quie
         "an I/O error is not damage: nothing is removed"
     );
     let missing = made.dir().join("domain-gone.test.json");
-    let (found, logs) = captured(|| made.read_scope(&missing));
+    let (found, Captured { text: logs, .. }) = captured(|| made.read_scope(&missing));
     assert!(found.is_none());
     assert!(
         logs.is_empty(),
@@ -441,7 +441,7 @@ fn a_read_only_folder_fails_writes_and_keeps_a_damaged_file_it_cannot_remove() {
         ),
         "{error}"
     );
-    let (found, logs) = captured(|| made.live_passes(now()));
+    let (found, Captured { text: logs, .. }) = captured(|| made.live_passes(now()));
     assert_eq!(found.len(), 1, "the good pass is still read");
     assert!(
         logs.contains("could not remove an unreadable saved pass"),
@@ -465,7 +465,7 @@ fn spawn_live_readers(
     count: usize,
     stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     start: &std::sync::Arc<std::sync::Barrier>,
-) -> Vec<thread::JoinHandle<(usize, String)>> {
+) -> Vec<thread::JoinHandle<(usize, Captured)>> {
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
     (0..count)
@@ -535,13 +535,13 @@ fn single_scope_concurrent_readers_and_writers_never_log_read_errors_or_lose_rej
         .collect();
     let mut rejected = Vec::new();
     for writer in writers {
-        let (values, logs) = writer.join().expect("writer");
+        let (values, Captured { text: logs, .. }) = writer.join().expect("writer");
         assert_clean_pass_logs("writer", &logs);
         rejected.extend(values);
     }
     stop.store(true, Ordering::Relaxed);
     for reader in readers {
-        let (reads, logs) = reader.join().expect("reader");
+        let (reads, Captured { text: logs, .. }) = reader.join().expect("reader");
         assert!(reads > 0, "reader exercised concurrent reads");
         assert_clean_pass_logs("reader", &logs);
     }
@@ -602,9 +602,9 @@ fn concurrent_prune_delete_and_read_on_one_scope_never_fails_or_warns() {
     })
     .1;
     stop.store(true, Ordering::Relaxed);
-    assert_clean_pass_logs("writer", &writer_logs);
+    assert_clean_pass_logs("writer", &writer_logs.text);
     for reader in readers {
-        let (reads, logs) = reader.join().expect("reader");
+        let (reads, Captured { text: logs, .. }) = reader.join().expect("reader");
         assert!(reads > 0);
         assert_clean_pass_logs("reader", &logs);
     }
@@ -620,7 +620,7 @@ fn live_passes_times_out_cleanly_when_another_instance_holds_the_lock() {
         .open(made.dir().join(LOCK_FILE))
         .expect("lock file");
     holder.lock().expect("exclusive lock");
-    let (found, logs) = captured(|| made.live_passes(now()));
+    let (found, Captured { text: logs, .. }) = captured(|| made.live_passes(now()));
     assert!(found.is_empty());
     assert!(logs.contains("cannot acquire lock"), "{logs}");
     holder.unlock().expect("release");
@@ -655,7 +655,7 @@ fn live_passes_reads_cleanly_when_lock_is_read_only_absent_or_unopenable() {
     assert_eq!(made.live_passes(now()).len(), 1, "absent lock still reads");
 
     fs::create_dir_all(&lock_path).expect("dir in place of lock");
-    let (found, logs) = captured(|| made.live_passes(now()));
+    let (found, Captured { text: logs, .. }) = captured(|| made.live_passes(now()));
     assert!(found.is_empty());
     assert!(
         logs.contains("cannot open the pass book's lock for reading"),

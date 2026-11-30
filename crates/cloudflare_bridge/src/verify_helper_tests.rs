@@ -1,4 +1,4 @@
-use crate::test_logs::captured;
+use log_capture::{captured, Captured};
 
 use super::*;
 
@@ -11,7 +11,7 @@ fn a_malformed_status_line_is_reported_by_its_word_only() {
         format!("passed\t{SECRET}"),
         format!("failed\t{SECRET}"),
     ] {
-        let (status, logs) = captured(|| status_of(&line));
+        let (status, Captured { text: logs, .. }) = captured(|| status_of(&line));
         assert_eq!(status, None);
         assert!(!logs.contains(SECRET), "{logs}");
         assert!(logs.contains("malformed status line"), "{logs}");
@@ -21,7 +21,7 @@ fn a_malformed_status_line_is_reported_by_its_word_only() {
 #[test]
 fn an_unreadable_pass_keeps_the_status_and_hides_the_payload() {
     let line = format!("passed\tsite.test\tr1\t{{\"user_agent\":\"{SECRET}\",\"cookies\":7}}");
-    let (status, logs) = captured(|| status_of(&line));
+    let (status, Captured { text: logs, .. }) = captured(|| status_of(&line));
     assert_eq!(
         status,
         Some(HelperStatus::Passed {
@@ -36,7 +36,7 @@ fn an_unreadable_pass_keeps_the_status_and_hides_the_payload() {
 
 #[test]
 fn the_helper_s_own_log_lines_are_logged_at_their_level() {
-    let (status, logs) = captured(|| {
+    let (status, Captured { text: logs, .. }) = captured(|| {
         [
             "2026 ERROR boom",
             "2026 WARN careful",
@@ -62,7 +62,7 @@ fn the_helper_s_own_log_lines_are_logged_at_their_level() {
 
 #[test]
 fn a_valid_status_is_forwarded_without_a_log_line() {
-    let (status, logs) = captured(|| status_of("open\tsite.test\tr1"));
+    let (status, Captured { text: logs, .. }) = captured(|| status_of("open\tsite.test\tr1"));
     assert_eq!(
         status,
         Some(HelperStatus::WindowOpen {
