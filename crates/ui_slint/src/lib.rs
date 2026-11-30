@@ -29,6 +29,7 @@ mod pagination;
 mod performance_text;
 mod playback_watch;
 mod plugin_filter;
+mod plugin_rows;
 mod poster_limits;
 mod posters;
 mod repository_discovery;
