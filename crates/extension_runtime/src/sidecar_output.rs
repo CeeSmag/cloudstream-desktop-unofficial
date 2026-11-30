@@ -3,6 +3,8 @@
 use std::io::{BufRead, BufReader, Read};
 use std::sync::mpsc::Sender;
 
+use crate::jvm_crash_report::{CrashHeader, StdoutLine};
+
 /// Lines the sidecar's Cloudflare handling prints carry this tag; they get their own log file and
 /// are always kept in the main log (the whole story of a verification must be traceable).
 const CLOUDFLARE_TAG: &str = "[cloudflare]";
@@ -23,13 +25,28 @@ pub(crate) enum LineLevel {
     Trace,
 }
 
-/// Passes the child's reply lines on to the caller waiting for them.
+/// Passes the child's reply lines on to the caller waiting for them. A crashing JVM prints its
+/// fatal-error header here too: it is logged once as the plugin's crash (when the pipe closes or a
+/// reply follows), and other stray text is logged, so neither reaches a waiting call as a reply.
 pub(crate) fn forward_stdout(stdout: impl Read, sender: &Sender<String>) {
+    let mut crash = CrashHeader::default();
     for line in lossy_lines(stdout) {
-        if sender.send(line).is_err() {
-            break;
+        match StdoutLine::of(&line) {
+            StdoutLine::Reply => {
+                crash.report_and_clear();
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+            StdoutLine::CrashHeader => crash.push(&line),
+            StdoutLine::Stray => tracing::warn!(
+                target: "sidecar",
+                line = shortened(&line),
+                "unexpected text on the sidecar's reply channel"
+            ),
         }
     }
+    crash.report_and_clear();
 }
 
 /// Everything the runtime and the extensions print ends up in the app log with its own level,
@@ -227,6 +244,31 @@ mod tests {
         assert_eq!(
             classify("[sidecar] ready", LineLevel::Info),
             LineLevel::Info
+        );
+    }
+
+    #[test]
+    fn only_replies_reach_the_caller_and_a_crash_header_is_one_error() {
+        let stdout: &[u8] = b"{\"id\":1,\"result\":null}\n\
+[main] INFO stray text\n\
+#\n\
+# A fatal error has been detected by the Java Runtime Environment:\n\
+#  EXCEPTION_INVALID_HANDLE (0xc0000008) at pc=0x1, pid=2, tid=3\n\
+[thread 4 also had an error]\n";
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let ((), logged) = log_capture::captured(|| forward_stdout(stdout, &sender));
+        drop(sender);
+        let forwarded: Vec<String> = receiver.iter().collect();
+        assert_eq!(forwarded, [r#"{"id":1,"result":null}"#]);
+        assert_eq!(logged.count(tracing::Level::ERROR), 1, "{logged:?}");
+        assert!(
+            logged.text.contains("EXCEPTION_INVALID_HANDLE"),
+            "{logged:?}"
+        );
+        assert_eq!(
+            logged.count(tracing::Level::WARN),
+            1,
+            "the stray line: {logged:?}"
         );
     }
 

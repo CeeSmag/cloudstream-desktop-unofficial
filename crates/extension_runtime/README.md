@@ -36,6 +36,11 @@ plugin. The policy is read back before the JVM resumes and logged (a warning if 
 Live proof: `sidecar_app_container_launch_tests.rs` (`--ignored`; a JVM closing sockets mid-connect inside
 the AppContainer survives, and crashed with `0xc0000008` before).
 
+**A crashing plugin JVM** (`jvm_crash_report.rs`): HotSpot prints its fatal-error header on stdout, the
+reply channel, and no JVM option moves it. The stdout reader logs it once as the plugin's crash (problem,
+faulting frame, report path) instead of passing it to a waiting call, and `-XX:ErrorFile` puts the full
+report in `<data>/sidecar/hs_err_pid<pid>.log`.
+
 **Linux:** untrusted + data dir → Landlock allow-list + `RLIMIT_AS` + process group +
 headless AWT; trusted + data dir → rlimit/pgid/headless without Landlock. Tests without
 `data.dir` stay plain spawn.

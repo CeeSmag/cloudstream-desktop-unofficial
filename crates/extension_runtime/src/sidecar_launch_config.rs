@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use extension_api::GatewayError;
 
+use crate::jvm_crash_report::crash_report_options;
 use crate::SidecarSpawner;
 
 /// Environment variable holding the sidecar install directory.
@@ -84,6 +85,8 @@ impl SidecarLaunchConfig {
         );
         // AppContainer cannot open HKCU\Software\JavaSoft\Prefs; keep prefs in memory.
         self.add_java_option("-Djava.util.prefs.PreferencesFactory=sidecar.NoOpPreferencesFactory");
+        // A crash report belongs where the sandbox can write and someone looks (`jvm_crash_report.rs`).
+        self.add_java_option(&crash_report_options(data_dir));
         self.os_fs_sandbox = true;
         self
     }
@@ -167,6 +170,18 @@ mod tests {
         assert!(
             value.contains("PreferencesFactory=sidecar.NoOpPreferencesFactory"),
             "AppContainer-safe prefs factory must be set"
+        );
+    }
+
+    #[test]
+    fn with_data_dir_writes_a_jvm_crash_report_inside_the_data_dir() {
+        let config = SidecarLaunchConfig::for_install(Path::new("h"), None)
+            .with_data_dir(Path::new("/my data/sidecar"));
+        let (_, value) = &config.environment[0];
+        let report = Path::new("/my data/sidecar").join("hs_err_pid%p.log");
+        assert!(
+            value.contains(&format!("-XX:ErrorFile=\"{}\"", report.display())),
+            "the crash report goes to the data dir the sandbox can write, quoted: {value}"
         );
     }
 

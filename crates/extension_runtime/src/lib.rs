@@ -9,6 +9,7 @@ mod call_timeouts;
 pub mod fake_link_search;
 #[cfg(feature = "test-support")]
 pub mod fake_search_runtime;
+mod jvm_crash_report;
 mod jvm_profile;
 mod plugin_setting_reply;
 mod plugin_worker_maps;
