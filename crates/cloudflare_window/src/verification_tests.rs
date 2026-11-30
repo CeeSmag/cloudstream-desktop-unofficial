@@ -9,7 +9,7 @@ fn response(url: &str, status: u16, challenge: bool) -> MainResponse {
         url: Url::parse(url).expect("fixture URL"),
         status,
         challenge,
-        html: true,
+        body: BodyKind::Html,
         attachment: false,
         redirect: None,
     }
@@ -269,7 +269,9 @@ fn a_main_response_reads_the_challenge_type_and_download_headers() {
         ("cf-mitigated", " Challenge "),
         ("content-type", "TEXT/HTML; charset=utf-8"),
     ]);
-    assert!(interstitial.challenge && interstitial.html && !interstitial.attachment);
+    assert!(
+        interstitial.challenge && interstitial.body == BodyKind::Html && !interstitial.attachment
+    );
     assert!(interstitial.is_interstitial());
     let block = read(&[("cf-mitigated", "block"), ("content-type", "text/html")]);
     assert!(!block.challenge && !block.is_interstitial());
@@ -277,7 +279,7 @@ fn a_main_response_reads_the_challenge_type_and_download_headers() {
         ("cf-mitigated", "challenge"),
         ("content-type", "application/json"),
     ]);
-    assert!(json.challenge && !json.html && !json.is_interstitial());
+    assert!(json.challenge && json.body == BodyKind::Structured && !json.is_interstitial());
     let download = read(&[
         ("cf-mitigated", "challenge"),
         ("content-type", "text/html"),
@@ -285,7 +287,7 @@ fn a_main_response_reads_the_challenge_type_and_download_headers() {
     ]);
     assert!(download.attachment && !download.is_interstitial());
     let inline = read(&[("content-disposition", "inline")]);
-    assert!(!inline.attachment && !inline.challenge && !inline.html);
+    assert!(!inline.attachment && !inline.challenge && inline.body == BodyKind::Undeclared);
 }
 
 #[test]
@@ -429,7 +431,7 @@ fn redirect_refuses_downloads_challenges_and_post_challenge_hops_without_a_fresh
     );
     let mut challenged = with_dest(302);
     challenged.challenge = true;
-    challenged.html = false;
+    challenged.body = BodyKind::Undeclared;
     assert_eq!(
         check.response(DocumentId(1), &challenged, Vec::new()),
         Decision::Unconfirmed
@@ -534,7 +536,7 @@ fn follow_same_origin_hop_ignores_challenged_non_redirect_and_unrelated_response
     let dest = Some(Url::parse("https://source.test/other").unwrap());
 
     let mut cf_redir = response(TARGET, 302, true);
-    cf_redir.html = false;
+    cf_redir.body = BodyKind::Undeclared;
     cf_redir.redirect = dest.clone();
     assert_hop_not_followed(cf_redir, "challenged redirect must not advance target");
 
@@ -559,4 +561,101 @@ fn should_read_cookies_only_for_same_origin_non_challenge_responses() {
         &target,
         &response("https://other.test/watch/title?ticket=one", 200, false)
     ));
+}
+
+/// A fresh check of `reply` with no challenge seen and no cookies.
+fn first_verdict(reply: &MainResponse) -> Decision {
+    let mut check = Verification::new(Url::parse(TARGET).unwrap(), Vec::new());
+    let id = DocumentId(1);
+    check.start(id);
+    check.response(id, reply, Vec::new())
+}
+
+fn typed(status: u16, content_type: Option<&str>) -> MainResponse {
+    let url = Url::parse(TARGET).unwrap();
+    MainResponse::from_headers(url, status, |name| {
+        name.eq_ignore_ascii_case("content-type")
+            .then(|| content_type.map(str::to_owned))
+            .flatten()
+    })
+}
+
+#[test]
+fn a_site_api_that_refuses_the_browser_without_its_headers_is_clear() {
+    for status in [403, 429, 503] {
+        assert_eq!(
+            first_verdict(&typed(status, Some("application/json; charset=UTF-8"))),
+            Decision::BrowserClear,
+            "status {status} with a JSON body: the site refused a request without its headers; \
+             Cloudflare's gate does not stand in front of the browser"
+        );
+    }
+}
+
+#[test]
+fn a_gate_status_that_could_be_cloudflare_stays_unconfirmed() {
+    for status in [403, 429, 503] {
+        for content_type in [Some("text/html"), Some("text/plain; charset=UTF-8"), None] {
+            assert_eq!(
+                first_verdict(&typed(status, content_type)),
+                Decision::Unconfirmed,
+                "status {status} as {content_type:?}: Cloudflare's own block, rate limit or error page \
+                 looks like this, so it is not evidence that the browser is through"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_passed_challenge_followed_by_the_sites_own_refusal_is_passed() {
+    let refusal = typed(403, Some("application/json"));
+    let verdict = |baseline: Cookies, after: Cookies| {
+        let mut check = Verification::new(Url::parse(TARGET).unwrap(), baseline);
+        let (challenge, answer) = (DocumentId(1), DocumentId(2));
+        check.start(challenge);
+        check.response(challenge, &response(TARGET, 403, true), Vec::new());
+        check.start(answer);
+        check.response(answer, &refusal, after)
+    };
+    assert_eq!(
+        verdict(Vec::new(), clearance("fresh")),
+        Decision::Passed(clearance("fresh")),
+        "the gate was passed; the site's API itself refuses a request without its headers"
+    );
+    assert_eq!(
+        verdict(clearance("stale"), clearance("stale")),
+        Decision::Unconfirmed,
+        "a cookie the browser already held proves nothing after a challenge"
+    );
+    assert_eq!(verdict(Vec::new(), Vec::new()), Decision::Unconfirmed);
+}
+
+#[test]
+fn a_challenge_header_always_wins_over_the_body_kind() {
+    let url = Url::parse(TARGET).unwrap();
+    let challenged_json = MainResponse::from_headers(
+        url,
+        403,
+        headers(&[
+            ("cf-mitigated", "challenge"),
+            ("content-type", "application/json"),
+        ]),
+    );
+    assert!(!challenged_json.site_answered());
+    assert_ne!(first_verdict(&challenged_json), Decision::BrowserClear);
+}
+
+#[test]
+fn a_main_response_reads_what_kind_of_body_it_declares() {
+    let kind = |content_type: Option<&str>| typed(200, content_type).body;
+    assert_eq!(
+        kind(Some("application/json; charset=UTF-8")),
+        BodyKind::Structured
+    );
+    assert_eq!(kind(Some("application/xml")), BodyKind::Structured);
+    assert_eq!(kind(Some(" TEXT/HTML ")), BodyKind::Html);
+    assert_eq!(kind(Some("Text/Plain;charset=utf-8")), BodyKind::PlainText);
+    assert_eq!(kind(Some("")), BodyKind::Undeclared);
+    assert_eq!(kind(Some(" ; charset=utf-8")), BodyKind::Undeclared);
+    assert_eq!(kind(None), BodyKind::Undeclared);
 }

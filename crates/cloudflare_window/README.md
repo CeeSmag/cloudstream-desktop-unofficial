@@ -17,12 +17,18 @@ with `--exchange <dir> --profile <dir>` and communicates over stdin and stdout.
   challenged and lands on a same-origin 2xx document (only the sidecar's own connection is challenged), there
   are no cookies to hand over: the result says `transport=browser` and the sidecar makes that origin's
   requests through the browser document. A challenge followed by a missing or stale cookie is not that.
+- Who answered decides, not the status alone (`MainResponse::site_answered`). 403, 429 and 503 can be
+  Cloudflare's own block or rate limit, which Cloudflare sends a browser as an HTML page (and a non-browser
+  client as plain text), so with those bodies they never count. The same statuses with a data body (JSON,
+  XML) are the site's own answer, for example a site API refusing a request without the plugin's headers:
+  the browser is through the gate, and the plugin's request then runs as a browser fetch with its headers.
   When passage is confirmed, it hides the window, delivers the results, and retires the requests. A later
   close or duplicate click cannot change them.
 - A verified same-origin document can stay hidden for sidecar browser fetches. An
   off-origin redirect cannot become that document (the sidecar then stops asking for that origin for a
   while, see `CloudflareSolver`). TLS uses the browser's default validation.
-- The debug log of each main response names where a redirect leads and which cookies exist (names only).
+- The debug log of each main response names the declared body kind, whether the site answered, where a
+  redirect leads and which cookies exist (names only).
   Cookies carry domain, path, flags and expiry (`browser_cookies.rs`); a pass is also reported to the app on
   the `passed` status line, so the app can keep it (`cloudflare_bridge` saved passes).
 - On Windows the app grants foreground permission to its child. The helper uses that grant

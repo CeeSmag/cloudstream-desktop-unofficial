@@ -9,12 +9,47 @@ pub(crate) type Cookies = Vec<PassCookie>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DocumentId(pub(crate) u64);
 
+/// Statuses that Cloudflare's gate itself answers with (a block, a rate limit, an overloaded or paused
+/// site). The site can send them too, so the status alone does not say who answered.
+const GATE_STATUSES: [u16; 3] = [403, 429, 503];
+
+/// What kind of body a response declares in its `Content-Type`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BodyKind {
+    /// `text/html`: a page, which is also how Cloudflare answers a browser navigation itself.
+    Html,
+    /// `text/plain`: how Cloudflare answers a non-browser client itself (`error code: 1020`).
+    PlainText,
+    /// Any other declared type (JSON, XML…): data written by the site, never one of Cloudflare's pages.
+    Structured,
+    /// No type, or an empty one.
+    Undeclared,
+}
+
+impl BodyKind {
+    fn from_content_type(value: Option<&str>) -> Self {
+        let mime = value
+            .and_then(|value| value.split(';').next())
+            .map(str::trim)
+            .unwrap_or_default();
+        if mime.is_empty() {
+            Self::Undeclared
+        } else if mime.eq_ignore_ascii_case("text/html") {
+            Self::Html
+        } else if mime.eq_ignore_ascii_case("text/plain") {
+            Self::PlainText
+        } else {
+            Self::Structured
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct MainResponse {
     pub(crate) url: Url,
     pub(crate) status: u16,
     pub(crate) challenge: bool,
-    pub(crate) html: bool,
+    pub(crate) body: BodyKind,
     pub(crate) attachment: bool,
     pub(crate) redirect: Option<Url>,
 }
@@ -36,7 +71,7 @@ impl MainResponse {
             challenge: header("cf-mitigated")
                 .as_deref()
                 .is_some_and(is_challenge_header),
-            html: header("content-type").as_deref().is_some_and(is_html_type),
+            body: BodyKind::from_content_type(header("content-type").as_deref()),
             attachment: header("content-disposition")
                 .as_deref()
                 .is_some_and(is_attachment),
@@ -44,14 +79,23 @@ impl MainResponse {
     }
 
     pub(crate) fn is_interstitial(&self) -> bool {
-        self.challenge && self.html && !self.attachment
+        self.challenge && self.body == BodyKind::Html && !self.attachment
     }
 
     /// The site itself answered, whatever it said: Cloudflare's gate is behind the browser. A 404 or a
-    /// 500 is the site's own answer. 403, 429 and 503 can still be the gate's (a block or a rate limit),
-    /// which no cookie opens, so they are not evidence of a passage.
-    fn answered(&self) -> bool {
-        !self.challenge && self.status >= 200 && !matches!(self.status, 403 | 429 | 503)
+    /// 500 is the site's own answer. A [`GATE_STATUSES`] status can still be the gate's (a block or a
+    /// rate limit, which no cookie opens), so it counts only when its body says the site wrote it.
+    ///
+    /// The window's navigation asks for HTML, and Cloudflare answers a browser with an HTML page (a
+    /// non-browser client with plain text). A site's API that refuses a request without its own headers
+    /// answers with data instead (JSON, XML), and that is the site speaking. A site that set up a
+    /// Cloudflare block rule with a custom JSON body would be read as the site too; the cost is small,
+    /// because no credentials are handed over for it and the plugin then gets, through the browser, the
+    /// same answer a browser gets.
+    pub(crate) fn site_answered(&self) -> bool {
+        !self.challenge
+            && self.status >= 200
+            && (!GATE_STATUSES.contains(&self.status) || self.body == BodyKind::Structured)
     }
 
     pub(crate) fn leaves_origin(&self, target: &Url) -> bool {
@@ -231,7 +275,7 @@ impl Verification {
         !self.encountered_challenge
             && !response.challenge
             && !response.attachment
-            && response.answered()
+            && response.site_answered()
             && !(300..400).contains(&response.status)
             && response.url.origin() == self.target.origin()
     }
@@ -242,7 +286,7 @@ impl Verification {
         } else {
             matches_target(&self.effective_target, &response.url)
         };
-        response.answered()
+        response.site_answered()
             && url_matches
             && cookies.iter().any(|cookie| {
                 cookie.name() == CLEARANCE_COOKIE
@@ -268,13 +312,6 @@ pub(crate) fn matches_target(target: &Url, candidate: &Url) -> bool {
 
 fn is_challenge_header(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("challenge")
-}
-
-fn is_html_type(value: &str) -> bool {
-    value
-        .split(';')
-        .next()
-        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/html"))
 }
 
 fn is_attachment(value: &str) -> bool {

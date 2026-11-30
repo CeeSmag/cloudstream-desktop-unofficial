@@ -284,7 +284,8 @@ impl SiteWindow {
         }
     }
 
-    /// What the browser's main response says: where a redirect leads and which cookies exist (names only).
+    /// What the browser's main response says: who wrote it (the declared body and whether the site
+    /// answered, not Cloudflare's gate), where a redirect leads and which cookies exist (names only).
     fn log_response(&self, document: DocumentId, response: &MainResponse, cookies: &Cookies) {
         let names: Vec<&str> = cookies.iter().map(PassCookie::name).collect();
         let redirect_origin = response
@@ -294,6 +295,7 @@ impl SiteWindow {
         let leaves_origin = response.leaves_origin(&self.target);
         tracing::debug!(
             id = %self.waiters.owner().id, ?document, status = response.status, challenged = response.challenge,
+            body = ?response.body, site_answered = response.site_answered(),
             leaves_origin, ?redirect_origin, cookie_names = ?names, "verification main response"
         );
     }
