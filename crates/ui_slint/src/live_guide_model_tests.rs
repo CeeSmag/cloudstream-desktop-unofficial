@@ -107,3 +107,77 @@ fn clamped_index_keeps_place_inside_a_shrunk_list() {
     assert_eq!(clamped_index(3, 7), 2);
     assert_eq!(clamped_index(0, 4), 0);
 }
+
+fn rows_for_search() -> Vec<(String, Vec<SearchResult>)> {
+    vec![
+        (
+            "Country A".to_owned(),
+            vec![channel("News One"), channel("Sport Max")],
+        ),
+        (
+            "Country B".to_owned(),
+            vec![channel("News Two"), channel("Kids")],
+        ),
+    ]
+}
+
+fn names(found: &[GuideChannel]) -> Vec<&str> {
+    found
+        .iter()
+        .map(|channel| channel.result.name.as_str())
+        .collect()
+}
+
+#[test]
+fn search_channels_finds_in_every_group_in_guide_order() {
+    let groups = guide_groups(&rows_for_search(), &[]);
+    assert_eq!(
+        names(&search_channels(&groups, "news")),
+        ["News One", "News Two"]
+    );
+}
+
+#[test]
+fn search_channels_any_case_and_every_word() {
+    let groups = guide_groups(&rows_for_search(), &[]);
+    assert_eq!(names(&search_channels(&groups, "NEWS  two")), ["News Two"]);
+}
+
+#[test]
+fn search_channels_matches_the_group_name() {
+    let groups = guide_groups(&rows_for_search(), &[]);
+    assert_eq!(
+        names(&search_channels(&groups, "country b")),
+        ["News Two", "Kids"]
+    );
+}
+
+#[test]
+fn search_channels_favourites_are_not_listed_twice() {
+    let groups = guide_groups(&rows_for_search(), &[channel("Kids")]);
+    let found = search_channels(&groups, "kids");
+    assert_eq!(names(&found), ["Kids"]);
+    assert_eq!(found.first().map(|channel| channel.number), Some(4));
+}
+
+#[test]
+fn search_channels_empty_query_finds_nothing() {
+    let groups = guide_groups(&rows_for_search(), &[]);
+    assert!(search_channels(&groups, "   ").is_empty());
+}
+
+#[test]
+fn guide_groups_every_channel_knows_its_group() {
+    let groups = guide_groups(&rows(), &[channel("Three"), channel("Gone")]);
+    let favourites: Vec<&str> = groups
+        .first()
+        .map(|group| {
+            group
+                .channels
+                .iter()
+                .map(|channel| channel.group.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(favourites, ["Country B", FAVOURITES_TITLE]);
+}

@@ -4,7 +4,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
-import { TvButton } from "controls.slint";
+import { TvButton, TvTextInput } from "controls.slint";
 import { PosterItem } from "types.slint";
 
 export global LiveGuide {
@@ -14,7 +14,13 @@ export global LiveGuide {
     /// The chosen group's channels; `subtitle` holds the channel number ("07").
     in-out property <[PosterItem]> channels;
     in-out property <int> channel-index: 0;
-    /// Where the keys act: 0 groups, 1 channels, 2 the panel's buttons.
+    /// What the search box holds; the channel list shows every group's matches while not empty.
+    in-out property <string> search-text;
+    /// Bumped from Rust to give the search box the keyboard focus (Up from the first channel, `/`).
+    in-out property <int> search-focus-request;
+    /// The channel list's title: the chosen group, or the search.
+    in-out property <string> list-title;
+    /// Where the keys act: 0 groups, 1 channels, 2 the panel's buttons, 3 the search box.
     in-out property <int> focus-column: 1;
     /// The panel button with the focus: 0 Watch, 1 Favourite.
     in-out property <int> panel-button: 0;
@@ -31,6 +37,9 @@ export global LiveGuide {
     callback select-channel(int);
     callback watch();
     callback toggle-favourite();
+    callback search-changed(string);
+    /// Enter in the search box (the box keeps the key): the focus goes to the channels found.
+    callback search-accepted();
 }
 
 component ColumnTitle inherits Text {
@@ -237,7 +246,7 @@ component ChannelPanel inherits Rectangle {
             }
         }
         Text {
-            text: "↑↓ channel   ←→ column   Enter watch   F favourite   PgUp/PgDn in the player: next channel";
+            text: "↑↓ channel   ←→ column   / search   Enter watch   F favourite   PgUp/PgDn in the player: next channel";
             color: Theme.muted;
             font-size: Theme.caption-size;
             wrap: word-wrap;
@@ -254,6 +263,8 @@ export component LiveGuidePage inherits Rectangle {
     /// Height of one channel row plus the list's spacing.
     property <length> channel-step: 60px;
     property <int> shown-group: LiveGuide.group-index;
+    property <int> search-request: LiveGuide.search-focus-request;
+    property <string> shown-title: LiveGuide.list-title;
     property <int> shown-channel: LiveGuide.channel-index;
 
     function reveal-channel() {
@@ -267,6 +278,8 @@ export component LiveGuidePage inherits Rectangle {
 
     init => { root.reveal-channel(); }
     changed shown-group => { channel-list.content-y = 0; }
+    changed shown-title => { channel-list.content-y = 0; }
+    changed search-request => { search-box.focus(); }
     changed shown-channel => { root.reveal-channel(); }
 
     HorizontalLayout {
@@ -294,7 +307,15 @@ export component LiveGuidePage inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 300px;
             spacing: 10px;
-            ColumnTitle { text: "CHANNELS · " + root.provider-name; }
+            ColumnTitle { text: "CHANNELS · " + LiveGuide.list-title; }
+            search-box := TvTextInput {
+                text <=> LiveGuide.search-text;
+                placeholder-text: "Search all channels of " + root.provider-name + "  ( / )";
+                leading-icon: Icons.search;
+                focused-ring: root.focus-visible && LiveGuide.focus-column == 3;
+                edited(text) => { LiveGuide.search-changed(text); }
+                accepted => { LiveGuide.search-accepted(); }
+            }
             channel-list := ListView {
                 for channel[i] in LiveGuide.channels: VerticalLayout {
                     padding-bottom: 4px;
@@ -318,7 +339,7 @@ export component LiveGuidePage inherits Rectangle {
 
     if root.loading || LiveGuide.channels.length == 0: Rectangle {
         x: 230px + Theme.page-pad + 18px;
-        y: 60px;
+        y: 120px;
         width: root.width - 2 * Theme.page-pad - 230px - 380px - 36px;
         height: 80px;
         Text {

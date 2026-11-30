@@ -12,10 +12,11 @@ pub(crate) const NO_FAVOURITES_TEXT: &str =
 pub(crate) const EMPTY_GROUP_TEXT: &str = "No channels in this group.";
 
 /// One channel of a group, with its number in the whole guide (0 when it has none: a favourite
-/// the provider no longer lists).
+/// the provider no longer lists) and the provider's row it is listed in.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GuideChannel {
     pub(crate) number: usize,
+    pub(crate) group: String,
     pub(crate) result: SearchResult,
 }
 
@@ -43,6 +44,7 @@ pub(crate) fn guide_groups(
                     number += 1;
                     GuideChannel {
                         number,
+                        group: title.clone(),
                         result: result.clone(),
                     }
                 })
@@ -53,21 +55,59 @@ pub(crate) fn guide_groups(
         title: FAVOURITES_TITLE.to_owned(),
         channels: favourites
             .iter()
-            .map(|result| GuideChannel {
-                number: number_of(&row_groups, &result.url),
-                result: result.clone(),
+            .map(|result| {
+                let listed = listed_channel(&row_groups, &result.url);
+                GuideChannel {
+                    number: listed.map_or(0, |channel| channel.number),
+                    group: listed.map_or_else(
+                        || FAVOURITES_TITLE.to_owned(),
+                        |channel| channel.group.clone(),
+                    ),
+                    result: result.clone(),
+                }
             })
             .collect(),
     };
     std::iter::once(favourite_group).chain(row_groups).collect()
 }
 
-fn number_of(groups: &[GuideGroup], url: &str) -> usize {
+fn listed_channel<'a>(groups: &'a [GuideGroup], url: &str) -> Option<&'a GuideChannel> {
     groups
         .iter()
         .flat_map(|group| &group.channels)
         .find(|channel| channel.result.url == url)
-        .map_or(0, |channel| channel.number)
+}
+
+/// The channels of every group whose name or group holds every word of `query` (any case), in
+/// guide order, each once. The favourites group (the first) is skipped: its channels are in the
+/// provider's rows too. An empty query finds nothing.
+pub(crate) fn search_channels(groups: &[GuideGroup], query: &str) -> Vec<GuideChannel> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut seen = std::collections::HashSet::new();
+    groups
+        .iter()
+        .skip(1)
+        .flat_map(|group| &group.channels)
+        .filter(|channel| {
+            let text = format!("{} {}", channel.result.name, channel.group).to_lowercase();
+            words.iter().all(|word| text.contains(word.as_str()))
+        })
+        .filter(|channel| seen.insert(channel.result.url.clone()))
+        .cloned()
+        .collect()
+}
+
+/// Shown when a search finds no channel.
+pub(crate) fn no_match_text(query: &str) -> String {
+    format!("No channel matches “{}”.", query.trim())
+}
+
+/// The channel list's title while searching.
+pub(crate) fn search_title(query: &str) -> String {
+    format!("Search: “{}”", query.trim())
 }
 
 /// The viewer's favourites of `provider`, newest first, as the provider's own search results.

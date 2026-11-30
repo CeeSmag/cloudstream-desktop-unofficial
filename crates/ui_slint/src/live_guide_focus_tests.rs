@@ -30,11 +30,7 @@ fn press_channels_down_at_the_end_stays() {
 
 #[test]
 fn press_up_at_the_top_of_a_list_leaves_for_the_top_bar() {
-    for column in [
-        GuideColumn::Groups,
-        GuideColumn::Channels,
-        GuideColumn::Panel,
-    ] {
+    for column in [GuideColumn::Groups, GuideColumn::Panel, GuideColumn::Search] {
         let (_, action) = press(at(column, 0, 0), GuideKey::Up, SIZES);
         assert_eq!(action, GuideAction::LeaveUp, "{column:?}");
     }
@@ -118,5 +114,49 @@ fn press_favourite_key_works_anywhere_with_channels() {
 #[test]
 fn guide_key_from_name_reads_the_window_names() {
     assert_eq!(GuideKey::from_name("favourite"), Some(GuideKey::Favourite));
-    assert_eq!(GuideKey::from_name("back"), None);
+    assert_eq!(GuideKey::from_name("back"), Some(GuideKey::Back));
+    assert_eq!(GuideKey::from_name("delete"), None);
+}
+
+#[test]
+fn press_up_from_the_first_channel_reaches_the_search_box() {
+    let (focus, action) = press(at(GuideColumn::Channels, 1, 0), GuideKey::Up, SIZES);
+    assert_eq!(
+        (focus.column, action),
+        (GuideColumn::Search, GuideAction::EnterSearch)
+    );
+}
+
+#[test]
+fn press_search_key_goes_to_the_search_box_from_anywhere() {
+    for column in [
+        GuideColumn::Groups,
+        GuideColumn::Channels,
+        GuideColumn::Panel,
+    ] {
+        let (focus, action) = press(at(column, 1, 2), GuideKey::Search, SIZES);
+        assert_eq!(
+            (focus.column, action),
+            (GuideColumn::Search, GuideAction::EnterSearch),
+            "{column:?}"
+        );
+    }
+}
+
+#[test]
+fn press_down_enter_or_back_in_the_search_box_return_to_the_channels() {
+    for key in [GuideKey::Down, GuideKey::Enter, GuideKey::Back] {
+        let (focus, action) = press(at(GuideColumn::Search, 1, 0), key, SIZES);
+        assert_eq!(
+            (focus.column, action),
+            (GuideColumn::Channels, GuideAction::LeaveSearch),
+            "{key:?}"
+        );
+    }
+}
+
+#[test]
+fn press_back_outside_the_search_box_is_passed_on() {
+    let (_, action) = press(at(GuideColumn::Channels, 1, 2), GuideKey::Back, SIZES);
+    assert_eq!(action, GuideAction::PassOn);
 }

@@ -11,7 +11,8 @@ use super::bridge_context::BridgeContext;
 use super::catalog_events::show_library;
 use super::channel_playback::play_channel;
 use super::live_guide::{
-    chosen_channel, rebuild_favourites, refresh_group, show_channel, show_focus,
+    chosen_channel, clear_search, rebuild_favourites, refresh_group, search_guide, show_channel,
+    show_focus,
 };
 
 /// What a key did on the guide.
@@ -35,6 +36,21 @@ pub(crate) fn wire_live_guide(ctx: &BridgeContext, ui: &CloudStream) {
     guide.on_watch(move || watch_chosen(&c));
     let c = ctx.clone();
     guide.on_toggle_favourite(move || toggle_favourite(&c));
+    let c = ctx.clone();
+    guide.on_search_changed(move |text| {
+        if let Some(ui) = c.window() {
+            search_guide(&c, &ui, &text);
+        }
+    });
+    let c = ctx.clone();
+    guide.on_search_accepted(move || {
+        if let Some(ui) = c.window() {
+            // The box holds the focus (typed or clicked into): Enter only leaves it, never watches.
+            c.session.borrow_mut().live_guide.focus.column = GuideColumn::Search;
+            ui.set_focus_visible(true);
+            handle_guide_key(&c, &ui, "enter");
+        }
+    });
 }
 
 /// A remote key on the guide.
@@ -49,25 +65,44 @@ pub(crate) fn handle_guide_key(
     let (focus, sizes) = {
         let session = ctx.session.borrow();
         let state = &session.live_guide;
-        let channels = state
-            .groups
-            .get(state.focus.group)
-            .map_or(0, |group| group.channels.len());
         let sizes = GuideSizes {
             groups: state.groups.len(),
-            channels,
+            channels: state.shown_channels().len(),
         };
         (state.focus, sizes)
     };
     let (next, action) = press(focus, key, sizes);
+    if action == GuideAction::PassOn {
+        return GuideKeyOutcome::NotMine;
+    }
     ctx.session.borrow_mut().live_guide.focus = next;
+    apply_action(ctx, ui, action)
+}
+
+fn apply_action(ctx: &BridgeContext, ui: &CloudStream, action: GuideAction) -> GuideKeyOutcome {
     match action {
-        GuideAction::Moved => show_focus(ctx, ui),
-        GuideAction::GroupChanged => refresh_group(ctx, ui),
+        GuideAction::Moved | GuideAction::PassOn => show_focus(ctx, ui),
+        GuideAction::GroupChanged => {
+            clear_search(ctx, ui);
+            refresh_group(ctx, ui);
+        }
         GuideAction::ChannelChanged => show_channel(ctx, ui),
         GuideAction::Watch => watch_chosen(ctx),
         GuideAction::ToggleFavourite => toggle_favourite(ctx),
-        GuideAction::LeaveUp => return GuideKeyOutcome::LeaveUp,
+        GuideAction::EnterSearch => {
+            show_focus(ctx, ui);
+            let guide = ui.global::<LiveGuide>();
+            guide.set_search_focus_request(guide.get_search_focus_request().wrapping_add(1));
+        }
+        GuideAction::LeaveSearch => {
+            show_focus(ctx, ui);
+            ui.invoke_focus_main();
+        }
+        GuideAction::LeaveUp => {
+            // The search box may hold the keyboard focus: the top bar needs it back.
+            ui.invoke_focus_main();
+            return GuideKeyOutcome::LeaveUp;
+        }
     }
     GuideKeyOutcome::Handled
 }
@@ -83,6 +118,7 @@ fn pick_group(ctx: &BridgeContext, index: i32) {
         focus.channel = 0;
         focus.column = GuideColumn::Groups;
     }
+    clear_search(ctx, &ui);
     refresh_group(ctx, &ui);
 }
 

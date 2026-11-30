@@ -1,6 +1,7 @@
 //! What the remote's keys do on the Guide list (`docs/LIVE_TV.md`): Left / Right move between
-//! the groups, the channels and the panel's buttons; Up / Down move inside a list; Enter watches;
-//! F marks a favourite. Pure: the bridge applies the answer.
+//! the groups, the channels and the panel's buttons; Up / Down move inside a list (Up from the
+//! first channel reaches the search box); Enter watches; F marks a favourite; `/` searches.
+//! Pure: the bridge applies the answer.
 
 /// The guide's three columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -9,6 +10,8 @@ pub(crate) enum GuideColumn {
     #[default]
     Channels,
     Panel,
+    /// The search box above the channels (it has the keyboard focus while there).
+    Search,
 }
 
 impl GuideColumn {
@@ -18,6 +21,7 @@ impl GuideColumn {
             Self::Groups => 0,
             Self::Channels => 1,
             Self::Panel => 2,
+            Self::Search => 3,
         }
     }
 }
@@ -49,6 +53,9 @@ pub(crate) enum GuideKey {
     Right,
     Enter,
     Favourite,
+    /// `/`: straight to the search box.
+    Search,
+    Back,
 }
 
 impl GuideKey {
@@ -61,6 +68,8 @@ impl GuideKey {
             "right" => Some(Self::Right),
             "enter" => Some(Self::Enter),
             "favourite" => Some(Self::Favourite),
+            "search" => Some(Self::Search),
+            "back" => Some(Self::Back),
             _ => None,
         }
     }
@@ -95,6 +104,12 @@ pub(crate) enum GuideAction {
     ToggleFavourite,
     /// Up from the top of a list: the focus goes to the top bar.
     LeaveUp,
+    /// The search box takes the keyboard focus.
+    EnterSearch,
+    /// The search box gives the keyboard focus back (the focus is on the channels again).
+    LeaveSearch,
+    /// Not a guide key here: the usual handling applies (Back outside the search box).
+    PassOn,
 }
 
 /// The focus after `key`, and what it asks for.
@@ -103,6 +118,16 @@ pub(crate) fn press(
     key: GuideKey,
     sizes: GuideSizes,
 ) -> (GuideFocus, GuideAction) {
+    let to_search = GuideFocus {
+        column: GuideColumn::Search,
+        ..focus
+    };
+    match (key, focus.column) {
+        (GuideKey::Search, _) => return (to_search, GuideAction::EnterSearch),
+        (GuideKey::Back, GuideColumn::Search) => return leave_search(focus),
+        (GuideKey::Back, _) => return (focus, GuideAction::PassOn),
+        _ => {}
+    }
     if key == GuideKey::Favourite {
         let action = if sizes.channels > 0 {
             GuideAction::ToggleFavourite
@@ -115,6 +140,25 @@ pub(crate) fn press(
         GuideColumn::Groups => press_in_groups(focus, key, sizes),
         GuideColumn::Channels => press_in_channels(focus, key, sizes),
         GuideColumn::Panel => press_in_panel(focus, key),
+        GuideColumn::Search => press_in_search(focus, key),
+    }
+}
+
+fn leave_search(focus: GuideFocus) -> (GuideFocus, GuideAction) {
+    let to_channels = GuideFocus {
+        column: GuideColumn::Channels,
+        ..focus
+    };
+    (to_channels, GuideAction::LeaveSearch)
+}
+
+/// The search box keeps the letters and Left / Right for itself; Up leaves for the top bar,
+/// Down or Enter goes to the channels it found.
+fn press_in_search(focus: GuideFocus, key: GuideKey) -> (GuideFocus, GuideAction) {
+    match key {
+        GuideKey::Up => (focus, GuideAction::LeaveUp),
+        GuideKey::Down | GuideKey::Enter => leave_search(focus),
+        _ => (focus, GuideAction::Moved),
     }
 }
 
@@ -159,7 +203,13 @@ fn press_in_channels(
 ) -> (GuideFocus, GuideAction) {
     let at_channel = |channel| GuideFocus { channel, ..focus };
     match key {
-        GuideKey::Up if focus.channel == 0 => (focus, GuideAction::LeaveUp),
+        GuideKey::Up if focus.channel == 0 => (
+            GuideFocus {
+                column: GuideColumn::Search,
+                ..focus
+            },
+            GuideAction::EnterSearch,
+        ),
         GuideKey::Up => (at_channel(focus.channel - 1), GuideAction::ChannelChanged),
         GuideKey::Down if focus.channel + 1 < sizes.channels => {
             (at_channel(focus.channel + 1), GuideAction::ChannelChanged)

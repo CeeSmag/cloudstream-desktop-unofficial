@@ -51,13 +51,13 @@ fn zap(ctx: &BridgeContext, delta: i32) {
     });
 }
 
-/// Moves the guide's chosen channel `delta` places (wrapping), and counts the press; `None` when
-/// the group has no channels. The chosen channel is the playing one (Watch and the channel list
+/// Moves the guide's chosen channel `delta` places (wrapping) in the list it shows (a group, or
+/// the search results), and counts the press; `None` when the list is empty. The chosen channel is the playing one (Watch and the channel list
 /// choose before they play), or the target of the presses still settling.
 fn step_channel(ctx: &BridgeContext, delta: i32) -> Option<u64> {
     let mut session = ctx.session.borrow_mut();
     let state = &mut session.live_guide;
-    let count = state.groups.get(state.focus.group)?.channels.len();
+    let count = state.shown_channels().len();
     let next = wrapped_index(count, state.focus.channel, delta)?;
     state.focus.channel = next;
     state.zap_press = state.zap_press.wrapping_add(1);

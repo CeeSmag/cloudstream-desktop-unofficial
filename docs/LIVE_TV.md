@@ -41,9 +41,18 @@ intentional UI deviation (RULES.md §10), approved by the owner.
 | Channels | the group's channels, numbered across the whole guide (`01 [logo] Name`), a dot on the one playing |
 | Panel | large logo, name, group, LIVE badge, the plugin's description (read 300 ms after the channel is chosen), **Watch** and **Add to favourites** |
 
-Keys (`src/live_guide_focus.rs`, pure): ↑ ↓ inside a list (↑ at the top goes to the top bar),
-← → between the columns and the panel buttons, Enter watches (or presses the focused button), F
-toggles the favourite. Mouse: click chooses, double-click watches.
+Keys (`src/live_guide_focus.rs`, pure): ↑ ↓ inside a list (↑ at the top of the groups or the
+panel goes to the top bar; ↑ from the first channel goes to the search box), ← → between the
+columns and the panel buttons, Enter watches (or presses the focused button), F toggles the
+favourite, `/` goes to the search box. Mouse: click chooses, double-click watches.
+
+**Search** (the box above the channels): as the viewer types, the list shows the channels of
+**every** group whose name or group holds every typed word, in any case and in guide order, each
+listed once (`live_guide_model::search_channels`; favourites are skipped because their channels
+are in the provider's rows too). The panel then shows each result's own group. While searching no
+group is highlighted, and channel up / down in the player move through the results. Enter, ↓ or
+Back leaves the box for the results. Choosing a group or emptying the box shows the group again.
+The search works on the rows Home already loaded, so it never asks the plugin.
 
 Favourites are Library bookmarks of the provider (no new storage). A favourite keeps its channel's
 number; one the provider no longer lists has none.

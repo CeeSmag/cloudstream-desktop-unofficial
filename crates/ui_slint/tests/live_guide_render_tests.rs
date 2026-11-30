@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{
-    ComponentHandle, Image, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, SharedPixelBuffer,
-    SharedString, VecModel,
+    ComponentHandle, Image, Model, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel,
+    SharedPixelBuffer, SharedString, VecModel,
 };
 use ui_slint::{CloudStream, HomeLayout, LiveGuide, PosterItem, ShelfSection};
 
@@ -128,6 +128,30 @@ fn verify_guide_follows_the_channel(ui: &CloudStream, window: &MinimalSoftwareWi
     );
 }
 
+/// The search box shows what was typed and the list its matches; emptying it brings the group
+/// back as it was.
+fn verify_search_redraws_and_restores(ui: &CloudStream, window: &MinimalSoftwareWindow) {
+    let guide = ui.global::<LiveGuide>();
+    guide.set_channel_index(0);
+    let group = render_settled(window);
+    let channels = guide.get_channels();
+    let found: Vec<PosterItem> = (0..2).filter_map(|i| channels.row_data(i)).collect();
+    guide.set_search_text("Channel 1".into());
+    guide.set_list_title("Search: “Channel 1”".into());
+    guide.set_group_index(-1);
+    guide.set_channels(ModelRc::new(VecModel::from(found)));
+    let searching = render_settled(window);
+    assert!(searching != group, "the search shows its text and matches");
+    guide.set_search_text("".into());
+    guide.set_list_title("".into());
+    guide.set_group_index(1);
+    guide.set_channels(channels);
+    assert!(
+        render_settled(window) == group,
+        "an empty search shows the group again"
+    );
+}
+
 fn verify_player_live_mode(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     ui.set_player_open(true);
     ui.set_duration_ms(100_000.0);
@@ -161,6 +185,7 @@ fn live_guide_switches_with_the_layout_and_back() {
         "the guide is drawn, not blank"
     );
     verify_guide_follows_the_channel(&ui, &window);
+    verify_search_redraws_and_restores(&ui, &window);
     verify_player_live_mode(&ui, &window);
 
     ui.set_home_layout(HomeLayout::Shelves);

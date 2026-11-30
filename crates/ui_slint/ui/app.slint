@@ -318,6 +318,7 @@ export component CloudStream inherits Window {
             if event.text == Key.Escape || event.text == Key.Backspace { root.nav-key("back"); return accept; }
             if event.text == Key.Delete { root.nav-key("delete"); return accept; }
             if event.text == "f" || event.text == "F" { root.nav-key("favourite"); return accept; }
+            if event.text == "/" { root.nav-key("search"); return accept; }
             return reject;
         }
 
