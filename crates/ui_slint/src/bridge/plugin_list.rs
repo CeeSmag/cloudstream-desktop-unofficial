@@ -1,10 +1,12 @@
 //! The Extensions > Plugins tab's catalog list: search, language, installed / not installed,
 //! sort (Name, Language, Size, Date added), and a page at a time.
 
+use app_services::PluginHit;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::plugin_filter::{
-    catalog_count_text, filter_plugins, language_choices, PluginQuery, PluginSort, PluginView,
+    catalog_count_text, filter_plugins, language_choices, language_key_for_label, PluginQuery,
+    PluginSort, PluginView,
 };
 use crate::posters::string_model;
 use crate::{CloudStream, PluginList};
@@ -33,7 +35,11 @@ pub(crate) fn wire_plugin_list(ctx: &BridgeContext, ui: &CloudStream) {
 /// Fills the language list from a new catalog and shows its first page.
 pub(crate) fn show_new_catalog(ctx: &BridgeContext, ui: &CloudStream) {
     let mut labels = vec![ALL_LANGUAGES.to_owned()];
-    labels.extend(language_choices(&ctx.session.borrow().available));
+    labels.extend(
+        language_choices(&ctx.session.borrow().available)
+            .into_iter()
+            .map(|choice| choice.label),
+    );
     ui.global::<PluginList>()
         .set_languages(string_model(labels));
     ctx.session.borrow_mut().plugin_page = PAGE;
@@ -45,8 +51,8 @@ pub(crate) fn show_available(ctx: &BridgeContext) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    let query = query_of(&ui.global::<PluginList>());
     let session = ctx.session.borrow();
+    let query = query_of(&ui.global::<PluginList>(), &session.available);
     let found = filter_plugins(&session.available, &session.installed_times, &query);
     let rows: Vec<_> = found
         .iter()
@@ -66,15 +72,10 @@ pub(crate) fn show_available(ctx: &BridgeContext) {
     ui.set_available_plugins(ModelRc::new(VecModel::from(rows)));
 }
 
-fn query_of(list: &PluginList<'_>) -> PluginQuery {
-    let language = list.get_language();
+fn query_of(list: &PluginList<'_>, hits: &[PluginHit]) -> PluginQuery {
     PluginQuery {
         text: list.get_search().to_string(),
-        language: if language == ALL_LANGUAGES {
-            String::new()
-        } else {
-            language.to_string()
-        },
+        language: language_key_for_label(hits, &list.get_language()),
         repository_url: String::new(),
         view: match list.get_view() {
             1 => PluginView::NotInstalled,

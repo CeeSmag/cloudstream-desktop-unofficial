@@ -49,7 +49,7 @@ fn filter_plugins_sorts_by_name_language_size_or_date_added() {
     let by_language = filter_plugins(&hits, &empty, &query);
     assert_eq!(
         names(&by_language),
-        ["Cine Stream", "Zoro", "Animeflv", "Anime World"]
+        ["Cine Stream", "Zoro", "Anime World", "Animeflv"]
     );
     query.sort = PluginSort::Size;
     let by_size = filter_plugins(&hits, &empty, &query);
@@ -132,9 +132,53 @@ fn filter_plugins_language_repository_and_installed_views() {
     assert_eq!(names(&filter_plugins(&hits, &installed, &query)), ["Zoro"]);
 }
 
+fn labels(choices: &[LanguageChoice]) -> Vec<&str> {
+    choices.iter().map(|choice| choice.label.as_str()).collect()
+}
+
 #[test]
-fn language_choices_lists_each_language_once() {
-    assert_eq!(language_choices(&catalog()), ["en", "es", "hi"]);
+fn language_choices_lists_each_language_once_by_name_with_its_flag() {
+    assert_eq!(
+        labels(&language_choices(&catalog())),
+        ["🇬🇧\u{a0}English", "🇮🇳\u{a0}Hindi", "🇪🇸\u{a0}Spanish"]
+    );
+}
+
+#[test]
+fn language_choices_joins_two_codes_of_one_language() {
+    let hits = vec![hit("Sample A", "hi", None), hit("Sample B", "HIN", None)];
+    let choices = language_choices(&hits);
+    assert_eq!(labels(&choices), ["🇮🇳\u{a0}Hindi"]);
+    assert_eq!(
+        choices.first().map(|choice| choice.key.as_str()),
+        Some("hi")
+    );
+}
+
+#[test]
+fn language_choices_keeps_an_unknown_code_as_its_label() {
+    let hits = vec![hit("Sample A", "Multi", None), hit("Sample B", "", None)];
+    assert_eq!(labels(&language_choices(&hits)), ["multi"]);
+}
+
+#[test]
+fn language_key_for_label_finds_the_key_or_every_language() {
+    let hits = catalog();
+    assert_eq!(language_key_for_label(&hits, "🇮🇳\u{a0}Hindi"), "hi");
+    assert_eq!(language_key_for_label(&hits, "All languages"), "");
+}
+
+#[test]
+fn filter_plugins_language_key_matches_every_code_of_that_language() {
+    let hits = vec![hit("Sample A", "hi", None), hit("Sample B", "hin", None)];
+    let query = PluginQuery {
+        language: "hi".into(),
+        ..PluginQuery::default()
+    };
+    assert_eq!(
+        names(&filter_plugins(&hits, &HashMap::new(), &query)),
+        ["Sample A", "Sample B"]
+    );
 }
 
 #[test]

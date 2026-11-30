@@ -10,6 +10,8 @@ use std::collections::HashMap;
 
 use app_services::PluginHit;
 
+use crate::language_flag::{language_display, language_key, language_sort_name};
+
 /// Which plugins the list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum PluginView {
@@ -35,7 +37,7 @@ pub(crate) enum PluginSort {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PluginQuery {
     pub(crate) text: String,
-    /// A language code as the repositories write it (`en`); empty for every language.
+    /// A language key (`language_key`: `en`, `hi`…); empty for every language.
     pub(crate) language: String,
     /// Repository URL to scope to; empty for all repositories.
     pub(crate) repository_url: String,
@@ -59,7 +61,7 @@ pub(crate) fn filter_plugins<'a>(
             PluginView::NotInstalled => !is_installed(hit),
             PluginView::Installed => is_installed(hit),
         })
-        .filter(|hit| query.language.is_empty() || language_of(hit) == query.language)
+        .filter(|hit| query.language.is_empty() || language_key_of(hit) == query.language)
         .collect();
     kept.sort_by(|a, b| compare(a, b, installed, query.sort));
     let whole = query.text.trim().to_lowercase();
@@ -75,16 +77,41 @@ pub(crate) fn filter_plugins<'a>(
     ranked.into_iter().map(|(_, hit)| hit).collect()
 }
 
-/// The languages the plugins are in, each once, in alphabetical order.
-pub(crate) fn language_choices(hits: &[PluginHit]) -> Vec<String> {
-    let mut languages: Vec<String> = hits
+/// One entry of the language drop-down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LanguageChoice {
+    /// What the filter compares (`language_key`).
+    pub(crate) key: String,
+    /// What the viewer sees: "🇬🇧 English", or the code when unknown.
+    pub(crate) label: String,
+}
+
+/// The languages the plugins are in, each once, ordered by name as the official app does
+/// (the flag is not part of the order).
+pub(crate) fn language_choices(hits: &[PluginHit]) -> Vec<LanguageChoice> {
+    let mut keys: Vec<String> = hits
         .iter()
-        .map(language_of)
-        .filter(|language| !language.is_empty())
+        .map(language_key_of)
+        .filter(|key| !key.is_empty())
         .collect();
-    languages.sort();
-    languages.dedup();
-    languages
+    keys.sort_by_cached_key(|key| (language_sort_name(key), key.clone()));
+    keys.dedup();
+    keys.into_iter()
+        .map(|key| LanguageChoice {
+            label: language_display(&key),
+            key,
+        })
+        .collect()
+}
+
+/// The language key a drop-down label stands for; empty (every language) when no language of
+/// `hits` has that label, such as "All languages".
+pub(crate) fn language_key_for_label(hits: &[PluginHit], label: &str) -> String {
+    language_choices(hits)
+        .into_iter()
+        .find(|choice| choice.label == label)
+        .map(|choice| choice.key)
+        .unwrap_or_default()
 }
 
 /// The list's count ("12 of 732"), noting how many non-video plugins the catalog left out
@@ -122,6 +149,10 @@ fn language_of(hit: &PluginHit) -> String {
         .to_lowercase()
 }
 
+fn language_key_of(hit: &PluginHit) -> String {
+    language_key(&language_of(hit))
+}
+
 fn compare(
     a: &PluginHit,
     b: &PluginHit,
@@ -136,7 +167,10 @@ fn compare(
     };
     match sort {
         PluginSort::Name => by_name(),
-        PluginSort::Language => language_of(a).cmp(&language_of(b)).then_with(by_name),
+        PluginSort::Language => {
+            let language = |hit: &PluginHit| language_sort_name(&language_of(hit));
+            language(a).cmp(&language(b)).then_with(by_name)
+        }
         PluginSort::Size => {
             let size = |hit: &PluginHit| Reverse(hit.plugin.file_size);
             size(a).cmp(&size(b)).then_with(by_name)

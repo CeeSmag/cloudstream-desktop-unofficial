@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use app_services::PluginHit;
 
 use crate::background_work::spawn_work;
+use crate::language_flag::language_display;
 use crate::plugin_filter::format_file_size;
 use crate::posters::{plugin_rows, string_model};
 use crate::text_sanitize::clean_display_text;
@@ -99,7 +100,7 @@ pub(crate) fn available_row(
         .as_deref()
         .filter(|language| !language.is_empty())
     {
-        parts.push(language.to_owned());
+        parts.push(language_display(language));
     }
     if let Some(size) = format_file_size(plugin.file_size) {
         parts.push(size);

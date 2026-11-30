@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::plugin_filter::{filter_plugins, language_choices, PluginQuery, PluginView};
+use crate::plugin_filter::{
+    filter_plugins, language_choices, language_key_for_label, PluginQuery, PluginView,
+};
 use crate::posters::string_model;
 use crate::repository_filter::{
     filter_repositories, repository_detail, RepositoryQuery, RepositorySort,
@@ -150,21 +152,21 @@ pub(crate) fn show_repo_detail(ctx: &BridgeContext) {
     if open_url.is_empty() {
         return;
     }
-    let query = detail_query(&detail, &open_url);
     let session = ctx.session.borrow();
-    let total_in_repo = session
+    let repo_hits: Vec<_> = session
         .available
         .iter()
         .filter(|hit| hit.repository_url == open_url)
-        .count();
-    let installed_in_repo = session
-        .available
+        .cloned()
+        .collect();
+    let query = detail_query(&detail, &open_url, &repo_hits);
+    let total_in_repo = repo_hits.len();
+    let installed_in_repo = repo_hits
         .iter()
         .filter(|hit| {
-            hit.repository_url == open_url
-                && session
-                    .installed_times
-                    .contains_key(&hit.plugin.internal_name)
+            session
+                .installed_times
+                .contains_key(&hit.plugin.internal_name)
         })
         .count();
     let found = filter_plugins(&session.available, &session.installed_times, &query);
@@ -198,15 +200,14 @@ pub(crate) fn close_repo_detail(ctx: &BridgeContext) {
     detail.set_plugins(ModelRc::new(VecModel::from(Vec::new())));
 }
 
-fn detail_query(detail: &RepoDetail<'_>, open_url: &str) -> PluginQuery {
-    let language = detail.get_language();
+fn detail_query(
+    detail: &RepoDetail<'_>,
+    open_url: &str,
+    repo_hits: &[app_services::PluginHit],
+) -> PluginQuery {
     PluginQuery {
         text: detail.get_search().to_string(),
-        language: if language == ALL_LANGUAGES {
-            String::new()
-        } else {
-            language.to_string()
-        },
+        language: language_key_for_label(repo_hits, &detail.get_language()),
         repository_url: open_url.to_owned(),
         view: match detail.get_view() {
             1 => PluginView::NotInstalled,
@@ -219,7 +220,11 @@ fn detail_query(detail: &RepoDetail<'_>, open_url: &str) -> PluginQuery {
 
 fn language_labels(hits: &[app_services::PluginHit]) -> Vec<String> {
     let mut labels = vec![ALL_LANGUAGES.to_owned()];
-    labels.extend(language_choices(hits));
+    labels.extend(
+        language_choices(hits)
+            .into_iter()
+            .map(|choice| choice.label),
+    );
     labels
 }
 
