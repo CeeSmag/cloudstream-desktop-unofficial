@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use core_model::PluginListing;
 
 use crate::plugin_download_guard::{check_download_bytes, check_download_url};
+use crate::plugin_replacement::{StagedPlugin, STAGED_EXTENSION};
 use crate::safe_file_name::plugin_file_name;
 use crate::{HttpFetcher, RepoError};
 
@@ -39,6 +40,23 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
         listing: &PluginListing,
         repository_url: &str,
     ) -> Result<PathBuf, RepoError> {
+        let staged = self.download_staged(listing, repository_url)?;
+        let path = staged.target().to_path_buf();
+        // A plain install keeps no copy of what it replaced.
+        staged.replace()?.discard()?;
+        tracing::info!(plugin = %listing.internal_name, path = %path.display(), "installed plugin");
+        Ok(path)
+    }
+
+    /// Downloads a plugin next to the installed one (`<name>.cs3.part`) without touching the
+    /// installed file, after the same checks as [`Self::install`]. The caller unloads the running
+    /// plugin and then calls [`StagedPlugin::replace`]; a failed download changes nothing.
+    #[tracing::instrument(level = "debug", skip_all, fields(repository_url = ?repository_url), err)]
+    pub fn download_staged(
+        &self,
+        listing: &PluginListing,
+        repository_url: &str,
+    ) -> Result<StagedPlugin, RepoError> {
         let file_name = plugin_file_name(&listing.internal_name)?;
         check_download_url(&listing.url, repository_url).map_err(|reject| RepoError::Rejected {
             url: listing.url.clone(),
@@ -49,7 +67,7 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
             url: listing.url.clone(),
             reason: reject.reason(),
         })?;
-        self.write_plugin_file(&file_name, &bytes, &listing.internal_name)
+        self.write_staged_file(&file_name, &bytes)
     }
 
     /// Deletes an installed plugin file by `internal_name`; a missing file counts as success.
@@ -70,23 +88,18 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
         }
     }
 
-    fn write_plugin_file(
-        &self,
-        file_name: &str,
-        bytes: &[u8],
-        plugin: &str,
-    ) -> Result<PathBuf, RepoError> {
+    fn write_staged_file(&self, file_name: &str, bytes: &[u8]) -> Result<StagedPlugin, RepoError> {
         let disk = |path: &Path| {
             let path = path.to_path_buf();
             move |source| RepoError::Disk { path, source }
         };
         fs::create_dir_all(&self.extensions_dir).map_err(disk(&self.extensions_dir))?;
         let final_path = self.extensions_dir.join(file_name);
-        let temp_path = final_path.with_extension("cs3.part");
+        let temp_path = final_path.with_extension(STAGED_EXTENSION);
+        // Owned before the write, so a half-written file is removed too.
+        let staged = StagedPlugin::new(temp_path.clone(), final_path);
         fs::write(&temp_path, bytes).map_err(disk(&temp_path))?;
-        fs::rename(&temp_path, &final_path).map_err(disk(&final_path))?;
-        tracing::info!(plugin, path = %final_path.display(), "installed plugin");
-        Ok(final_path)
+        Ok(staged)
     }
 }
 
