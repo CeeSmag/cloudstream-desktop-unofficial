@@ -368,8 +368,13 @@ export component ChoicePanel inherits Rectangle {
     in property <bool> show-focus: false;
     in property <bool> focus-active: false;
     in property <string> focus-tooltip: "";
+    /// Text of a header button (Subtitles: "Languages"); no button when empty.
+    in property <string> settings-label: "";
+    /// A notice above the list (Subtitles: downloads are off); none when empty.
+    in property <string> notice: "";
     callback picked(int);
     callback toggle-focus();
+    callback settings();
     callback close();
 
     property <bool> focus-hovered: false;
@@ -380,7 +385,9 @@ export component ChoicePanel inherits Rectangle {
     }
 
     width: 320px;
-    height: min(max(132px, root.choices.length * 46px + 88px + (root.loading ? 36px : 0px)), 460px);
+    height: min(
+        max(132px, root.choices.length * 46px + 88px + (root.loading ? 36px : 0px) + (root.notice != "" ? 56px : 0px)),
+        460px);
     background: #0b101cd0;
     border-radius: Theme.radius-lg;
     border-width: 1px;
@@ -427,6 +434,40 @@ export component ChoicePanel inherits Rectangle {
             if root.choices.length > 0: TvBadge {
                 text: root.choices.length;
                 tone: "neutral";
+            }
+            if root.settings-label != "": Rectangle {
+                height: 28px;
+                width: settings-row.preferred-width;
+                border-radius: 8px;
+                background: settings-touch.has-hover ? #ffffff24 : #ffffff12;
+                border-width: 1px;
+                border-color: #ffffff24;
+                animate background { duration: 110ms; }
+                accessible-role: AccessibleRole.button;
+                accessible-label: root.settings-label;
+                accessible-action-default => { root.settings(); }
+                settings-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    TvIcon {
+                        commands: Icons.globe;
+                        size: 13px;
+                        color: Theme.accent-hi;
+                    }
+                    Text {
+                        text: root.settings-label;
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                settings-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.settings(); }
+                }
             }
             Rectangle {
                 width: 28px;
@@ -477,6 +518,24 @@ export component ChoicePanel inherits Rectangle {
                 bar-height: 3px;
                 indeterminate: true;
                 fill: Theme.accent;
+            }
+        }
+
+        if root.notice != "": Rectangle {
+            height: notice-text.preferred-height + 18px;
+            border-radius: 10px;
+            background: Theme.warn-soft;
+            border-width: 1px;
+            border-color: #f5b9424d;
+            notice-text := Text {
+                x: 12px;
+                width: parent.width - 24px;
+                text: root.notice;
+                color: Theme.warn;
+                font-size: 12px;
+                font-weight: 600;
+                wrap: word-wrap;
+                vertical-alignment: center;
             }
         }
 

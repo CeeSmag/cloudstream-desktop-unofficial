@@ -1,0 +1,169 @@
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+import { TvBadge, TvSelect } from "controls.slint";
+
+/// A small round icon button of the player's panels (back, close, remove).
+component PanelIconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <length> icon-size: 14px;
+    callback clicked();
+
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: touch.has-hover ? #ffffff1c : transparent;
+    animate background { duration: 110ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    TvIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.icon;
+        size: root.icon-size;
+        color: touch.has-hover ? Theme.text : Theme.muted;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The player's subtitle language chooser, opened from the Subtitles panel: the preferred
+/// languages (the only ones downloaded) with a remove button each, a list to add one while there
+/// is room, and what they download, or that downloads are off.
+export component SubtitleLanguagePanel inherits Rectangle {
+    /// "EN  English" per chosen language, in the viewer's order.
+    in property <[string]> chosen;
+    /// Languages that can still be added.
+    in property <[string]> addable;
+    in property <bool> full: false;
+    /// What the add list says before a pick ("Choose…", "Up to 4 languages").
+    in property <string> add-prompt: "Choose…";
+    /// What the chosen languages download ("Downloads up to 40 subtitles: 20 per language").
+    in property <string> note: "";
+    in property <bool> downloads-off: false;
+    in property <int> max-languages: 4;
+    callback add(string);
+    callback remove(int);
+    callback back();
+    callback close();
+
+    width: 320px;
+    height: body.preferred-height;
+    background: #0b101cd0;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: #ffffff22;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000099;
+
+    // Blocks clicks and wheel events from leaking through to the video surface underneath.
+    TouchArea {
+        scroll-event(event) => { return accept; }
+    }
+
+    body := VerticalLayout {
+        padding: 15px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            PanelIconButton {
+                icon: Icons.chevron-left;
+                label: "Back to Subtitles";
+                icon-size: 16px;
+                clicked => { root.back(); }
+            }
+            Text {
+                text: "Subtitle languages";
+                color: Theme.text;
+                font-size: 15.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            TvBadge {
+                text: "\{root.chosen.length}/\{root.max-languages}";
+                tone: root.full ? "accent" : "neutral";
+            }
+            PanelIconButton {
+                icon: Icons.close;
+                label: "Close subtitle languages";
+                clicked => { root.close(); }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.divider; }
+
+        if root.downloads-off: Rectangle {
+            height: off-text.preferred-height + 20px;
+            border-radius: 10px;
+            background: Theme.warn-soft;
+            border-width: 1px;
+            border-color: #f5b9424d;
+            off-text := Text {
+                x: 12px;
+                width: parent.width - 24px;
+                text: "Subtitle downloads are off. Add a language to download subtitles again.";
+                color: Theme.warn;
+                font-size: 12.5px;
+                font-weight: 600;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+
+        for chip[i] in root.chosen: Rectangle {
+            height: 40px;
+            border-radius: 10px;
+            background: Theme.accent-soft;
+            border-width: 1px;
+            border-color: Theme.accent-border;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 6px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    text: chip;
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                PanelIconButton {
+                    icon: Icons.close;
+                    label: "Remove " + chip;
+                    icon-size: 12px;
+                    clicked => { root.remove(i); }
+                }
+            }
+        }
+
+        add-select := TvSelect {
+            enabled: !root.full;
+            model: root.addable;
+            current-value: "";
+            placeholder: root.full ? root.add-prompt : "Add language…";
+            selected(value) => {
+                // The list is a picker, not a value: it shows its prompt again after a pick.
+                self.current-value = "";
+                root.add(value);
+            }
+        }
+
+        if !root.downloads-off: Text {
+            text: root.note;
+            color: Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+}

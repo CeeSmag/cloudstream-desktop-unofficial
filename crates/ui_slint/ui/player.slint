@@ -6,6 +6,7 @@ import {
     ChoicePanel, DragBar, PlayerActionButton, SkipPromptPill, VolumeCapsule
 } from "player_controls.slint";
 import { SourcePanel } from "source_panel.slint";
+import { SubtitleLanguagePanel } from "subtitle_language_panel.slint";
 
 export component PlayerOverlay inherits Rectangle {
     in property <string> title: "";
@@ -39,7 +40,7 @@ export component PlayerOverlay inherits Rectangle {
     in property <float> volume: 100;
     in property <bool> fullscreen: false;
     in-out property <bool> show-sources: false;
-    /// Open track chooser dropdown: 0 none, 1 audio, 2 subtitles.
+    /// Open track chooser dropdown: 0 none, 1 audio, 2 subtitles, 3 subtitle languages.
     in-out property <int> open-panel: 0;
     in-out property <bool> chrome-visible: true;
     in property <[SourceItem]> sources: [];
@@ -53,6 +54,14 @@ export component PlayerOverlay inherits Rectangle {
     in property <bool> focus-subtitles: false;
     in property <[TrackChoice]> audio-tracks: [];
     in property <[TrackChoice]> subtitle-tracks: [];
+    /// The preferred subtitle languages ("EN  English"), the only ones downloaded.
+    in property <[string]> subtitle-chosen: [];
+    in property <[string]> subtitle-addable: [];
+    in property <bool> subtitle-full: false;
+    in property <string> subtitle-add-prompt: "";
+    in property <string> subtitle-language-note: "";
+    in property <bool> subtitle-downloads-off: false;
+    in property <int> subtitle-max-languages: 4;
 
     callback toggle-pause();
     /// A click on the video: pauses, or goes fullscreen when it is the second of a double click.
@@ -75,6 +84,8 @@ export component PlayerOverlay inherits Rectangle {
     callback toggle-source-subtitle(int);
     callback select-audio(int);
     callback select-subtitle(int);
+    callback add-subtitle-language(string);
+    callback remove-subtitle-language(int);
     callback toggle-focus-sources();
     callback toggle-focus-subtitles();
     callback toggle-fullscreen();
@@ -420,9 +431,15 @@ export component PlayerOverlay inherits Rectangle {
                     icon: Icons.subtitles;
                     accessible-name: "Subtitles";
                     size: 40px;
-                    kind: root.open-panel == 2 ? "active" : "frosted";
+                    kind: root.open-panel == 2 || root.open-panel == 3 ? "active" : "frosted";
                     loading: root.subtitles-loading;
-                    clicked => { root.toggle-track-panel(2); }
+                    clicked => {
+                        if root.open-panel == 3 {
+                            root.open-panel = 0;
+                        } else {
+                            root.toggle-track-panel(2);
+                        }
+                    }
                 }
                 PlayerActionButton {
                     icon: Icons.audio-lines;
@@ -556,9 +573,29 @@ export component PlayerOverlay inherits Rectangle {
         show-focus: true;
         focus-active: root.focus-subtitles;
         focus-tooltip: "Prioritize finding and downloading subtitles faster. Temporarily pauses source checking.";
+        settings-label: "Languages";
+        notice: root.subtitle-downloads-off ? "Subtitle downloads are off: no language chosen. Pick one under Languages." : "";
         picked(v) => { root.select-subtitle(v); root.open-panel = 0; }
         toggle-focus => { root.toggle-focus-subtitles(); }
+        settings => { root.open-panel = 3; }
         close => { root.open-panel = 0; }
+    }
+
+    // Subtitle languages (from the Subtitles panel's Languages button)
+    if root.open-panel == 3: SubtitleLanguagePanel {
+        x: parent.width - self.width - 32px;
+        y: 72px;
+        chosen: root.subtitle-chosen;
+        addable: root.subtitle-addable;
+        full: root.subtitle-full;
+        add-prompt: root.subtitle-add-prompt;
+        note: root.subtitle-language-note;
+        downloads-off: root.subtitle-downloads-off;
+        max-languages: root.subtitle-max-languages;
+        add(label) => { root.add-subtitle-language(label); }
+        remove(i) => { root.remove-subtitle-language(i); }
+        back => { root.open-panel = 2; keys.focus(); }
+        close => { root.open-panel = 0; keys.focus(); }
     }
 
     // Sources Dropdown (drops down cleanly from top-right menu bar)

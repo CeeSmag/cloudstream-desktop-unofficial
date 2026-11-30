@@ -19,6 +19,7 @@ pub(crate) fn show_subtitle_languages(ui: &CloudStream, chosen: &[Language]) {
     ui.set_subtitle_add_value(add_prompt(chosen).into());
     ui.set_subtitle_language_note(download_note(chosen).into());
     ui.set_subtitle_downloads_off(chosen.is_empty());
+    ui.set_subtitle_max_languages(i32::try_from(MAX_PREFERRED_SUBTITLES).unwrap_or(i32::MAX));
 }
 
 /// "EN  English": the tag the player shows, then the name.
