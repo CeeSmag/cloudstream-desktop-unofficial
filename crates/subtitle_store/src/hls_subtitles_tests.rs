@@ -134,3 +134,36 @@ fn a_long_playlist_of_a_few_megabytes_is_joined_whole() {
         "every piece is in the file"
     );
 }
+
+#[test]
+fn a_missing_piece_is_one_warning_that_names_the_host_not_the_address() {
+    let fetcher = Table(HashMap::from([(
+        "https://h.test/private-path/one.vtt",
+        "WEBVTT
+
+00:01.000 --> 00:02.000
+first
+",
+    )]));
+    let playlist = "#EXTM3U
+#EXTINF:10,
+one.vtt
+#EXTINF:10,
+gone.vtt
+#EXT-X-ENDLIST
+";
+    let (joined, logged) = log_capture::captured(|| {
+        flatten_playlist(
+            playlist,
+            "https://h.test/private-path/list.m3u8?token=secret",
+            &fetcher,
+        )
+    });
+    assert!(joined.is_some_and(|text| text.contains("first")));
+    assert_eq!(logged.count(tracing::Level::WARN), 1, "{logged:?}");
+    assert!(logged.text.contains("h.test#"), "{logged:?}");
+    assert!(
+        !logged.text.contains("private-path") && !logged.text.contains("token"),
+        "{logged:?}"
+    );
+}

@@ -3,7 +3,7 @@
 use std::io::Read;
 use std::time::Duration;
 
-use core_model::DEFAULT_STREAM_USER_AGENT;
+use core_model::{redact_url, DEFAULT_STREAM_USER_AGENT};
 
 /// How long one download may take in all; a host slower than this is given up on.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -76,7 +76,10 @@ impl UreqSubtitleFetcher {
 }
 
 impl SubtitleFetcher for UreqSubtitleFetcher {
-    #[tracing::instrument(level = "debug", skip_all, fields(url = ?url), err)]
+    // No `err` here: a refusal or a lost connection is the caller's to judge (the loader retries,
+    // the prefetch warns once and opens the host's circuit). Only the host and a fingerprint of the
+    // address are logged, never the address itself (it may carry a token).
+    #[tracing::instrument(level = "debug", skip_all, fields(url = %redact_url(url)))]
     fn fetch(&self, url: &str, headers: &[(String, String)]) -> Result<Vec<u8>, FetchError> {
         let network = |error: String| FetchError::Network { reason: error };
         let has_ua = headers
@@ -92,6 +95,7 @@ impl SubtitleFetcher for UreqSubtitleFetcher {
         let response = request.call().map_err(|error| network(error.to_string()))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
+            tracing::debug!(status, "subtitle host answered with an error status");
             return Err(FetchError::Status { status });
         }
         let mut body = Vec::new();
@@ -174,5 +178,47 @@ mod tests {
     #[test]
     fn a_file_one_byte_over_the_limit_is_refused() {
         assert_eq!(fetch_sized(limit() + 1), Err(FetchError::TooLarge));
+    }
+
+    /// Answers one request with `403 Forbidden`.
+    fn refuse_once() -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!(
+            "http://{}/subs/private-path.vtt?token=secret",
+            listener.local_addr().expect("address")
+        );
+        let worker = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("a request");
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                line.clear();
+            }
+            let head = "HTTP/1.1 403 Forbidden
+Content-Length: 0
+Connection: close
+
+";
+            let _ = reader.get_mut().write_all(head.as_bytes());
+        });
+        (url, worker)
+    }
+
+    #[test]
+    fn a_refusal_is_left_to_the_caller_and_the_address_never_reaches_the_log() {
+        let (url, worker) = refuse_once();
+        let (result, logged) =
+            log_capture::captured(|| UreqSubtitleFetcher::default().fetch(&url, &[]));
+        worker.join().expect("server thread");
+        assert_eq!(result, Err(FetchError::Status { status: 403 }));
+        assert!(
+            logged.nothing_above(tracing::Level::DEBUG),
+            "the caller decides what a refusal means and warns once: {logged:?}"
+        );
+        assert!(
+            !logged.text.contains("private-path") && !logged.text.contains("token"),
+            "only the host and a fingerprint may be logged: {logged:?}"
+        );
     }
 }

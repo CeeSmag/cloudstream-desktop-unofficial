@@ -624,3 +624,22 @@ fn fresh_network_success_resets_host_failure_streak() {
     join(net_handles);
     assert_eq!(net.summary().reasons.get("host skipped"), None);
 }
+
+#[test]
+fn a_failed_file_is_one_warning_that_names_the_host_not_the_address() {
+    let failed = track(
+        "Arabic",
+        "https://subs.test/private-path/ar.vtt?token=secret",
+    );
+    let error = LoadError::Download {
+        reason: FetchError::Status { status: 403 },
+        attempts: 1,
+    };
+    let ((), logged) = log_capture::captured(|| log_failure(&failed, &error, 350));
+    assert_eq!(logged.count(tracing::Level::WARN), 1, "{logged:?}");
+    assert!(logged.text.contains("subs.test#"), "{logged:?}");
+    assert!(
+        !logged.text.contains("private-path") && !logged.text.contains("token"),
+        "{logged:?}"
+    );
+}

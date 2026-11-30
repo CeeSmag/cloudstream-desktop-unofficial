@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use core_model::SubtitleTrack;
+use core_model::{redact_url, SubtitleTrack};
 
 use crate::host_circuit::{host_of, HostCircuit};
 use crate::subtitle_cache::ReadySubtitle;
@@ -328,11 +328,7 @@ impl Shared {
         summary.failed += 1;
         *summary.reasons.entry(reason.clone()).or_default() += 1;
         drop(summary);
-        if matches!(error, LoadError::HostSkipped { .. }) {
-            tracing::debug!(%error, language = %job.track.lang, url = %job.track.url, "skipped subtitle on failed host");
-        } else {
-            tracing::warn!(%error, language = %job.track.lang, url = %job.track.url, elapsed_ms, "subtitle file could not be made ready");
-        }
+        log_failure(&job.track, error, elapsed_ms);
         (self.on_failed)(&job.track, &reason);
     }
 
@@ -360,6 +356,15 @@ impl Shared {
 }
 
 /// The failure without what is particular to one file, so equal failures count together.
+/// One log line for a file that could not be made ready (a skipped host's files are only detail).
+fn log_failure(track: &SubtitleTrack, error: &LoadError, elapsed_ms: u128) {
+    if matches!(error, LoadError::HostSkipped { .. }) {
+        tracing::debug!(%error, language = %track.lang, url = %redact_url(&track.url), "skipped subtitle on failed host");
+    } else {
+        tracing::warn!(%error, language = %track.lang, url = %redact_url(&track.url), elapsed_ms, "subtitle file could not be made ready");
+    }
+}
+
 fn reason_of(error: &LoadError) -> String {
     match error {
         LoadError::Download { reason, .. } => format!("download failed ({reason})"),

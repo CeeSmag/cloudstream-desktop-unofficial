@@ -1,6 +1,8 @@
 //! Some providers offer a subtitle as an HLS playlist of small WebVTT pieces. mpv cannot show that
 //! as a subtitle file, so the pieces are downloaded and joined into one WebVTT file.
 
+use core_model::redact_url;
+
 use crate::subtitle_fetcher::SubtitleFetcher;
 
 /// The most pieces joined; a film's subtitles never need more.
@@ -71,11 +73,11 @@ pub(crate) fn flatten_playlist(
     let mut has_cues = false;
     for line in media_lines(&text).into_iter().take(MAX_SEGMENTS) {
         if joined.len() >= MAX_JOINED_BYTES {
-            tracing::warn!(url = %base, "a subtitle playlist passed the size cap; the rest is not joined");
+            tracing::warn!(url = %redact_url(&base), "a subtitle playlist passed the size cap; the rest is not joined");
             break;
         }
         let Ok(body) = fetcher.fetch(&resolve_url(&base, line), &[]) else {
-            tracing::warn!(url = %base, "a piece of a subtitle playlist could not be downloaded");
+            tracing::warn!(url = %redact_url(&base), "a piece of a subtitle playlist could not be downloaded");
             continue;
         };
         for cue_line in String::from_utf8_lossy(&body)

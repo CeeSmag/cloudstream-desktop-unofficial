@@ -16,6 +16,7 @@ tracing.workspace = true
 ureq = "3"
 
 [dev-dependencies]
+log_capture = { path = "../log_capture" }
 criterion = { version = "0.5", default-features = false }
 proptest = "1"
 

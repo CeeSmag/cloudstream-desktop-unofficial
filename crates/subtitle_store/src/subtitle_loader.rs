@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use core_model::SubtitleTrack;
+use core_model::{redact_url, SubtitleTrack};
 
 use crate::hls_subtitles::flatten_playlist;
 use crate::normalize_subtitle::{normalize_subtitle, NormalizeError};
@@ -97,7 +97,7 @@ impl SubtitleLoader {
 
     /// Makes `track` ready. `keep_going` is asked between tries, so a file nobody wants any more
     /// is not tried again.
-    #[tracing::instrument(level = "debug", skip_all, fields(language = %track.lang, url = %track.url))]
+    #[tracing::instrument(level = "debug", skip_all, fields(language = %track.lang, url = %redact_url(&track.url)))]
     pub fn load(
         &self,
         track: &SubtitleTrack,
@@ -149,7 +149,7 @@ impl SubtitleLoader {
             match self.fetcher.fetch(&track.url, &headers) {
                 Ok(body) => return Ok(body),
                 Err(reason) if reason.is_transient() && attempt < self.options.attempts => {
-                    tracing::debug!(%reason, attempt, url = %track.url, "subtitle download failed, trying again");
+                    tracing::debug!(%reason, attempt, url = %redact_url(&track.url), "subtitle download failed, trying again");
                     std::thread::sleep(self.options.backoff * attempt);
                 }
                 Err(reason) => {

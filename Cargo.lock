@@ -6377,6 +6377,7 @@ dependencies = [
  "core_model",
  "criterion",
  "flate2",
+ "log_capture",
  "proptest",
  "serde",
  "serde_json",

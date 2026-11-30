@@ -263,3 +263,21 @@ fn each_new_try_waits_longer_than_the_one_before() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_retried_download_logs_the_host_not_the_address() {
+    let scratch = Scratch::new();
+    let url = "https://subs.test/private-path/ar.vtt?token=secret";
+    let fetcher = Arc::new(ScriptedFetcher::answering(
+        url,
+        vec![Err(FetchError::Status { status: 503 }), Ok(VTT.to_vec())],
+    ));
+    let loader = loader(&scratch, fetcher);
+    let (loaded, logged) = log_capture::captured(|| loader.load(&track(url), &always));
+    assert!(loaded.is_ok());
+    assert!(logged.text.contains("subs.test#"), "{logged:?}");
+    assert!(
+        !logged.text.contains("private-path") && !logged.text.contains("token"),
+        "{logged:?}"
+    );
+}
