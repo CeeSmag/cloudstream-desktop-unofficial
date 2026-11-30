@@ -14,8 +14,8 @@ mod artwork_memory_cache;
 
 pub use artwork_address::poster_address;
 pub use artwork_decode::{
-    decode_artwork, decode_artwork_to, ArtworkSize, DecodedArtwork, MAX_ARTWORK_WIDTH,
-    TILE_ARTWORK_WIDTH,
+    decode_artwork, decode_artwork_to, ArtworkSize, DecodedArtwork, ICON_ARTWORK_WIDTH,
+    MAX_ARTWORK_WIDTH, TILE_ARTWORK_WIDTH,
 };
 pub use artwork_disk_cache::DiskCache;
 pub use artwork_error::ArtworkError;

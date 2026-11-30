@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::{
     ArtworkError, ArtworkFetcher, ArtworkLoader, ArtworkLoaderConfig, ArtworkRequest,
-    ArtworkResult, ArtworkSize,
+    ArtworkResult, ArtworkSize, ICON_ARTWORK_WIDTH,
 };
 
 /// Counts downloads per address; can hold every download until released.
@@ -405,6 +405,29 @@ fn a_tile_loaded_once_is_answered_from_memory_the_second_time() {
         .expect("second")
         .expect("ok");
     assert_eq!(fetcher.calls_for("https://img.test/b.jpg"), 1);
+}
+
+#[test]
+fn an_icon_is_kept_apart_from_other_sizes_and_forgotten_with_them() {
+    let fetcher = Arc::new(ScriptedFetcher::default());
+    let loader = loader(&fetcher, 1);
+    let (tx, rx) = mpsc::channel();
+    let url = "https://img.test/icon.jpg";
+    let request = ArtworkRequest {
+        raw_url: url,
+        size: ArtworkSize::Icon,
+        headers: Vec::new(),
+    };
+    loader.request_sized(request, reporter(&tx));
+    let icon = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("icon")
+        .expect("ok");
+    assert!(icon.width <= ICON_ARTWORK_WIDTH);
+    assert!(loader.cached_sized(url, ArtworkSize::Icon).is_some());
+    assert!(loader.cached_sized(url, ArtworkSize::Tile).is_none());
+    loader.forget_memory(url);
+    assert!(loader.cached_sized(url, ArtworkSize::Icon).is_none());
 }
 
 fn tile(raw_url: &str) -> ArtworkRequest<'_> {

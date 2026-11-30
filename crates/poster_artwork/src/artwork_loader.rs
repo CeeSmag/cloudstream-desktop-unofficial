@@ -185,6 +185,7 @@ impl ArtworkLoader {
         let mut memory = self.shared.lock_memory();
         let _ = memory.forget(&ArtworkSize::Full.cache_key(&url));
         let _ = memory.forget(&ArtworkSize::Tile.cache_key(&url));
+        let _ = memory.forget(&ArtworkSize::Icon.cache_key(&url));
     }
 
     fn enqueue(&self, spec: JobSpec<'_>) {

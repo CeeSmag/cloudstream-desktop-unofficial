@@ -9,6 +9,9 @@ pub const MAX_ARTWORK_WIDTH: u32 = 360;
 /// memory costs 4 bytes, so a tile at 240 px costs 0.35 MB instead of 0.78 MB at 360 px. A fixed
 /// choice for every PC (see `docs/MEMORY.md`).
 pub const TILE_ARTWORK_WIDTH: u32 = 240;
+/// Repository and plugin icons are decoded this wide: they are drawn in a 36-44 px box, and 96 px
+/// keeps them sharp at 2x scaling while costing 36 KB each instead of 230 KB as a tile.
+pub const ICON_ARTWORK_WIDTH: u32 = 96;
 
 /// How wide a decoded image may be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -17,6 +20,8 @@ pub enum ArtworkSize {
     Tile,
     /// Hero and details artwork: [`MAX_ARTWORK_WIDTH`].
     Full,
+    /// A repository or plugin icon: [`ICON_ARTWORK_WIDTH`].
+    Icon,
 }
 
 impl ArtworkSize {
@@ -25,15 +30,17 @@ impl ArtworkSize {
         match self {
             Self::Tile => TILE_ARTWORK_WIDTH,
             Self::Full => MAX_ARTWORK_WIDTH,
+            Self::Icon => ICON_ARTWORK_WIDTH,
         }
     }
 
-    /// The key a decoded image of this size is kept under: the plain address for `Full`, so the two
+    /// The key a decoded image of this size is kept under: the plain address for `Full`, so the
     /// sizes of one address never answer each other.
     pub(crate) fn cache_key(self, url: &str) -> String {
         match self {
             Self::Tile => format!("tile|{url}"),
             Self::Full => url.to_owned(),
+            Self::Icon => format!("icon|{url}"),
         }
     }
 }
@@ -142,6 +149,25 @@ mod tests {
         assert_eq!(ArtworkSize::Tile.max_width(), TILE_ARTWORK_WIDTH);
         assert_eq!(ArtworkSize::Full.max_width(), MAX_ARTWORK_WIDTH);
         assert!(ArtworkSize::Tile.max_width() < ArtworkSize::Full.max_width());
+    }
+
+    #[test]
+    fn an_icon_is_decoded_narrower_than_a_tile() {
+        assert_eq!(ArtworkSize::Icon.max_width(), ICON_ARTWORK_WIDTH);
+        assert!(ArtworkSize::Icon.max_width() < ArtworkSize::Tile.max_width());
+        let decoded =
+            decode_artwork_to(&png(512, 512), ArtworkSize::Icon.max_width()).expect("decode");
+        assert_eq!((decoded.width, decoded.height), (96, 96));
+        let small = decode_artwork_to(&png(32, 32), ArtworkSize::Icon.max_width()).expect("decode");
+        assert_eq!((small.width, small.height), (32, 32));
+    }
+
+    #[test]
+    fn an_icon_never_shares_a_cache_key_with_another_size() {
+        let url = "https://img.test/icon.png";
+        let icon = ArtworkSize::Icon.cache_key(url);
+        assert_ne!(icon, ArtworkSize::Tile.cache_key(url));
+        assert_ne!(icon, ArtworkSize::Full.cache_key(url));
     }
 
     #[test]
