@@ -37,6 +37,14 @@ class Page(BaseHTTPRequestHandler):
         elif address.path == "/exposed":
             self.server.exposed.set()
             self.html("")
+        elif address.path == "/api-refusal":
+            # A site API that refuses requests without its own header, as the site (not Cloudflare) does.
+            if self.headers.get("X-Fixture-Ticket") == "ok":
+                self.reply('{"ok":true}', "application/json")
+            else:
+                self.reply('{"ok":false,"error":"forbidden"}', "application/json; charset=UTF-8", 403)
+        elif address.path == "/blocked":
+            self.html("<title>Access denied</title>", 403)
         else:
             self.html("""<title>Just a moment</title><body style="background:#fa00fb">
             <script>
@@ -97,8 +105,11 @@ class Page(BaseHTTPRequestHandler):
             self.html("", 302, headers)
 
     def html(self, body, status=200, headers=None):
+        self.reply(body, "text/html", status, headers)
+
+    def reply(self, body, content_type, status=200, headers=None):
         self.send_response(status)
-        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
         pairs = headers.items() if isinstance(headers, dict) else (headers or ())
         for name, value in pairs:
@@ -194,6 +205,20 @@ class Helper:
 
     def result(self, request):
         return (self.folder / f"result-{request}.txt").read_text()
+
+    def browser_fetch(self, request, host, path, header, timeout=15):
+        """Asks the helper for a GET in the window of `host`, the way the sidecar does, and returns the answer."""
+        url = f"http://{host}:{self.server.server_port}{path}"
+        pending = self.folder / f"fetch-{request}.tmp"
+        pending.write_text(f"id={request}\nhost={host}\nmethod=GET\nurl={url}\nheader={header}\n")
+        pending.rename(self.folder / f"fetch-{request}.txt")
+        answer = self.folder / f"fetchresult-{request}.txt"
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if answer.is_file():
+                return answer.read_text()
+            time.sleep(0.05)
+        raise AssertionError(f"No browser fetch answer for {request}")
 
 
 def check_redirect(helper):
@@ -327,6 +352,26 @@ def check_unchallenged_redirect(helper):
     assert not helper.server.exposed.is_set(), "The redirect destination was visible"
 
 
+def check_site_refusal(helper):
+    # A site API's own JSON 403 (no cf-mitigated) means the browser is not gated: BrowserClear, and the
+    # window's fetch then carries the plugin's own header to the API.
+    host = "refusal.localhost"
+    helper.start("refusal", "/api-refusal", host=host)
+    extra = helper.expect("passed", "refusal", host=host)
+    assert extra == [], f"BrowserClear must carry no pass payload: {extra}"
+    assert not visible_windows(helper.proc.pid)
+    refusal = helper.result("refusal")
+    assert "ok=true\n" in refusal and "transport=browser\n" in refusal, refusal
+    answer = helper.browser_fetch("refusal-fetch", host, "/api-refusal", "X-Fixture-Ticket: ok")
+    assert "ok=true\n" in answer and "status=200\n" in answer, answer
+
+    # The same status as a page may be Cloudflare's own block: never a passage.
+    helper.start("blocked", "/blocked")
+    assert "could not confirm" in " ".join(helper.expect("failed", "blocked"))
+    assert not visible_windows(helper.proc.pid)
+    assert "ok=false" in helper.result("blocked")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("helper", type=Path)
@@ -358,6 +403,7 @@ def run_helper(args, server):
                 if not args.redirect_only:
                     check_other_pages(helper)
                     check_unchallenged_redirect(helper)
+                    check_site_refusal(helper)
                     check_cookie_scopes(helper)
                     check_script_redirect(helper)
                     check_terminal_order(helper)
