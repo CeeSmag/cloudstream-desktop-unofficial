@@ -1,6 +1,8 @@
 use std::io::Read;
 use std::time::Duration;
 
+use core_model::redact_url;
+
 use crate::RepoError;
 
 /// How long one probe may take; a host that is slower than this is not a good source anyway.
@@ -53,7 +55,7 @@ impl Default for UreqProbe {
 }
 
 impl HttpProbe for UreqProbe {
-    #[tracing::instrument(level = "debug", skip_all, fields(url = ?url))]
+    #[tracing::instrument(level = "debug", skip_all, fields(url = %redact_url(url)))]
     fn probe(&self, url: &str, headers: &[(String, String)]) -> Result<ProbeResponse, RepoError> {
         let first = self.probe_once(url, headers, true)?;
         if RANGE_REFUSED.contains(&first.status) {
@@ -74,8 +76,10 @@ impl UreqProbe {
         headers: &[(String, String)],
         with_range: bool,
     ) -> Result<ProbeResponse, RepoError> {
+        // Stream addresses carry signatures and tokens; the error is logged and shown as the
+        // source's "broken" reason, so it names the address only by host and fingerprint.
         let fail = |reason: String| RepoError::Download {
-            url: url.to_owned(),
+            url: redact_url(url),
             reason,
         };
         let mut request = self.agent.get(url);
@@ -310,6 +314,41 @@ mod tests {
         let response = UreqProbe::default().probe(&url, &[]).expect("answers");
         assert_eq!(response.status, 200);
         assert_eq!(response.head, b"abcd");
+    }
+
+    /// Stream addresses carry signatures and tokens (`?sign=…`): only the host and a fingerprint
+    /// may reach the log, also when the host refuses the range and the probe asks again.
+    #[test]
+    fn the_stream_address_never_reaches_the_log() {
+        let url = serve_scripted(vec![
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd",
+        ]) + "?sign=secret-token";
+        let (response, logged) = log_capture::captured(|| UreqProbe::default().probe(&url, &[]));
+        assert_eq!(response.expect("answers").status, 200);
+        assert!(
+            logged.text.contains("probing without Range"),
+            "the span is logged with its event: {logged:?}"
+        );
+        assert!(
+            !logged.text.contains("secret-token") && !logged.text.contains("video.mp4"),
+            "only the host and a fingerprint: {logged:?}"
+        );
+    }
+
+    /// The error ends up in the source's "broken" reason, which is logged and shown.
+    #[test]
+    fn a_failed_probe_names_the_address_only_by_host_and_fingerprint() {
+        let url = "http://127.0.0.1:1/private-path/video.mp4?sign=secret-token";
+        let error = UreqProbe::default()
+            .probe(url, &[])
+            .expect_err("nothing listens")
+            .to_string();
+        assert!(
+            !error.contains("secret-token") && !error.contains("private-path"),
+            "{error}"
+        );
+        assert!(error.contains("127.0.0.1"), "the host stays: {error}");
     }
 
     #[test]

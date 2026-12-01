@@ -1916,6 +1916,7 @@ name = "extension_repo"
 version = "0.5.10"
 dependencies = [
  "core_model",
+ "log_capture",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

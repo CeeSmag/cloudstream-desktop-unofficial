@@ -13,5 +13,8 @@ thiserror.workspace = true
 tracing.workspace = true
 ureq = "3"
 
+[dev-dependencies]
+log_capture = { path = "../log_capture" }
+
 [lints]
 workspace = true
