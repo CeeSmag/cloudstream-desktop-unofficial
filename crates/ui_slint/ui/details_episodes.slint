@@ -58,16 +58,18 @@ component EpisodeCard inherits Rectangle {
     vertical-stretch: 0;
     border-radius: Theme.radius-lg;
     clip: true;
-    background: root.focused ? Theme.panel-hi : (touch.has-hover ? #182032 : #121723bf);
-    border-width: root.focused ? 2px : (root.resume-here ? 1.5px : 1px);
+    background: root.focused ? Theme.panel-hi : (touch.has-hover && !root.episode.upcoming ? #182032 : #121723bf);
+    border-width: root.focused ? 2px : (root.resume-here && !root.episode.upcoming ? 1.5px : 1px);
     border-color: root.focused ? Theme.focus-ring
-        : (root.resume-here ? Theme.accent
-        : (touch.has-hover ? Theme.accent-border : #ffffff0e));
-    drop-shadow-blur: root.focused ? 16px : (root.resume-here ? 14px : 0px);
+        : (root.resume-here && !root.episode.upcoming ? Theme.accent
+        : (touch.has-hover && !root.episode.upcoming ? Theme.accent-border : #ffffff0e));
+    drop-shadow-blur: root.focused ? 16px : (root.resume-here && !root.episode.upcoming ? 14px : 0px);
     drop-shadow-color: root.focused ? Theme.focus-glow : #5b8cff55;
     animate background, border-color { duration: 130ms; }
     accessible-role: AccessibleRole.button;
-    accessible-label: root.episode.episode-label + " " + root.episode.name;
+    accessible-label: root.episode.upcoming
+        ? root.episode.episode-label + " " + root.episode.name + " (Upcoming)"
+        : root.episode.episode-label + " " + root.episode.name;
     accessible-action-default => { root.clicked(); }
 
     HorizontalLayout {
@@ -87,6 +89,7 @@ component EpisodeCard inherits Rectangle {
                 border-radius: 10px;
                 clip: true;
                 background: Theme.bg;
+                opacity: root.episode.upcoming ? 0.55 : 1.0;
 
             if root.thumb-src.width > 1: Image {
                 width: 100%;
@@ -155,12 +158,31 @@ component EpisodeCard inherits Rectangle {
                 cross-axis-alignment: center;
                 Text {
                     text: root.episode.episode-label;
-                    color: Theme.accent-hi;
+                    color: root.episode.upcoming ? Theme.muted : Theme.accent-hi;
                     font-size: 11px;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
-                if root.episode.watched: HorizontalLayout {
+                if root.episode.upcoming: Rectangle {
+                    height: 17px;
+                    width: upcoming-badge.preferred-width + 10px;
+                    horizontal-stretch: 0;
+                    vertical-stretch: 0;
+                    border-radius: 4px;
+                    background: Theme.warn-soft;
+                    border-width: 1px;
+                    border-color: #f5b94266;
+                    upcoming-badge := Text {
+                        text: "UPCOMING";
+                        color: Theme.warn;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.episode.watched && !root.episode.upcoming: HorizontalLayout {
                     spacing: 3px;
                     cross-axis-alignment: center;
                     TvIcon {
@@ -177,7 +199,7 @@ component EpisodeCard inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
-                if !root.episode.watched && root.episode.progress > 0.01: Text {
+                if !root.episode.watched && root.episode.progress > 0.01 && !root.episode.upcoming: Text {
                     text: Math.round(root.episode.progress * 100) + "% watched";
                     color: Theme.muted;
                     font-size: 10.5px;
@@ -196,7 +218,10 @@ component EpisodeCard inherits Rectangle {
 
             Text {
                 text: root.episode.name;
-                color: touch.has-hover || root.focused ? #ffffff : Theme.text;
+                color: root.episode.upcoming
+                    ? Theme.text-secondary
+                    : (touch.has-hover || root.focused ? #ffffff : Theme.text);
+                opacity: root.episode.upcoming ? 0.78 : 1.0;
                 font-size: 13.5px;
                 font-weight: 600;
                 overflow: elide;
@@ -221,7 +246,7 @@ component EpisodeCard inherits Rectangle {
     }
 
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: root.episode.upcoming ? default : pointer;
         clicked => { root.clicked(); }
     }
 }
