@@ -167,7 +167,7 @@ impl ResolveSessionState {
         });
     }
 
-    /// Queues a `scriptCallback` value (base64-encoded), bounded to [`MAX_SCRIPT_EVENTS`].
+    /// Queues a `scriptCallback` value (base64-encoded), capped per resolve to keep memory bounded.
     pub fn push_script_base64(&mut self, value_base64: String) {
         if self.stopped || self.fixed.is_some() || self.script_events_seen >= MAX_SCRIPT_EVENTS {
             return;

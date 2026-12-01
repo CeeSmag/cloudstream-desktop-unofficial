@@ -125,7 +125,7 @@ impl HelperState {
             }
             HelperEvent::ResolveBrowser { id } => {
                 let host = ResolveHost {
-                    site_windows: self.sites.len(),
+                    site_windows: self.resolve_busy_sites(),
                     target,
                     proxy: &self.proxy,
                     out: &self.outbox,
@@ -159,7 +159,7 @@ impl HelperState {
             }
             HelperCommand::Resolve { id } => {
                 let host = ResolveHost {
-                    site_windows: self.sites.len(),
+                    site_windows: self.resolve_busy_sites(),
                     target,
                     proxy: &self.proxy,
                     out: &self.outbox,
@@ -169,7 +169,7 @@ impl HelperState {
             }
             HelperCommand::CancelResolve { id } => {
                 let host = ResolveHost {
-                    site_windows: self.sites.len(),
+                    site_windows: self.resolve_busy_sites(),
                     target,
                     proxy: &self.proxy,
                     out: &self.outbox,
@@ -179,6 +179,10 @@ impl HelperState {
             }
             HelperCommand::Quit => {}
         }
+    }
+
+    fn resolve_busy_sites(&self) -> usize {
+        self.sites.values().filter(|site| site.fetching()).count()
     }
 
     fn show(&mut self, id: &str, activate: bool) {
@@ -283,7 +287,7 @@ impl HelperState {
         }
         self.release_unused_windows();
         let host = ResolveHost {
-            site_windows: self.sites.len(),
+            site_windows: self.resolve_busy_sites(),
             target,
             proxy: &self.proxy,
             out: &self.outbox,

@@ -5,6 +5,7 @@ On Linux run under X11 with xdotool and a window manager.
 """
 
 import argparse
+import base64
 import json
 import os
 import subprocess
@@ -45,6 +46,22 @@ class Page(BaseHTTPRequestHandler):
                 self.reply('{"ok":false,"error":"forbidden"}', "application/json; charset=UTF-8", 403)
         elif address.path == "/blocked":
             self.html("<title>Access denied</title>", 403)
+        elif address.path == "/resolve-page":
+            self.server.resolve_headers = dict(self.headers.items())
+            self.html("""<title>Resolve Fixture</title>
+            <link rel="stylesheet" href="/resolve-asset/style.css">
+            <img src="/resolve-asset/banner.png">
+            <script>
+            fetch('/resolve-subs/en.vtt').catch(() => {});
+            setTimeout(() => { fetch('/resolve-stream/master.m3u8?token=ok').catch(() => {}); }, 120);
+            </script>""")
+        elif address.path.startswith("/resolve-asset/"):
+            self.server.resolve_blocked_hit.set()
+            self.reply("", "application/octet-stream")
+        elif address.path == "/resolve-subs/en.vtt":
+            self.reply("WEBVTT\n", "text/vtt")
+        elif address.path == "/resolve-stream/master.m3u8":
+            self.reply("#EXTM3U\n", "application/vnd.apple.mpegurl")
         else:
             self.html("""<title>Just a moment</title><body style="background:#fa00fb">
             <script>
@@ -143,7 +160,7 @@ def visible_windows(pid):
         if owner.value == pid and user32.IsWindowVisible(hwnd):
             title = ctypes.create_unicode_buffer(256)
             user32.GetWindowTextW(hwnd, title, len(title))
-            if title.value.startswith("Verify "):
+            if title.value.startswith(("Verify ", "Resolve ")):
                 windows.add(hwnd)
         return True
 
@@ -160,11 +177,13 @@ def close_window(handle):
 
 
 class Helper:
-    def __init__(self, proc, folder, server):
+    def __init__(self, proc, folder, server, resolve_profiles=None):
         self.proc = proc
         self.folder = folder
         self.server = server
+        self.resolve_profiles = resolve_profiles
         self.statuses = Queue()
+        self.resolved = Queue()
         self.logs = []
         self.reader = Thread(target=self.read, daemon=True)
         self.reader.start()
@@ -174,6 +193,8 @@ class Helper:
             fields = line.rstrip().split("\t")
             if fields[0] in ("open", "passed", "failed"):
                 self.statuses.put(fields)
+            elif fields[0] == "resolved":
+                self.resolved.put(fields)
             else:
                 self.logs.append(line)
 
@@ -372,6 +393,71 @@ def check_site_refusal(helper):
     assert "ok=false" in helper.result("blocked")
 
 
+def check_page_resolve(helper):
+    """Verify hidden isolated WebViewResolver flow, header injection, blacklisting, and profile cleanup."""
+    req_id = "res1"
+    script_b64 = base64.b64encode(b"document.title").decode("ascii")
+    body = (
+        f"id={req_id}\n"
+        f"url=http://{HOST}:{helper.server.server_port}/resolve-page\n"
+        "method=GET\n"
+        "referer=https://referer.example/watch\n"
+        "header=X-Resolve-Custom: ticket-42\n"
+        "interceptUrl=\\.m3u8\n"
+        "additionalUrl=\\.vtt\n"
+        f"script={script_b64}\n"
+        "timeoutMs=15000\n"
+    )
+    tmp = helper.folder / f"resolve-{req_id}.tmp"
+    tmp.write_text(body, encoding="utf-8")
+    tmp.rename(helper.folder / f"resolve-{req_id}.txt")
+    helper.send("resolve", req_id)
+
+    events = []
+    seq = 0
+    result_path = helper.folder / f"resolveresult-{req_id}.txt"
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        assert not visible_windows(helper.proc.pid), "WebViewResolver window must stay hidden"
+        event_path = helper.folder / f"resolveevent-{req_id}-{seq}.txt"
+        if event_path.is_file():
+            text = event_path.read_text(encoding="utf-8")
+            events.append(text)
+            stop = "matched=intercept\n" in text
+            reply_tmp = helper.folder / f"resolvereply-{req_id}-{seq}.tmp"
+            reply_tmp.write_text("action=stop\n" if stop else "action=continue\n", encoding="utf-8")
+            reply_tmp.rename(helper.folder / f"resolvereply-{req_id}-{seq}.txt")
+            seq += 1
+            continue
+        if result_path.is_file():
+            break
+        time.sleep(0.025)
+
+    assert result_path.is_file(), f"No resolveresult for {req_id}; events={events}"
+    status = helper.resolved.get(timeout=5)
+    assert status[:3] == ["resolved", req_id, "0"], status
+
+    result_text = result_path.read_text(encoding="utf-8")
+    assert "ok=true\n" in result_text and "gone=false\n" in result_text, result_text
+    assert "userAgent=" in result_text, result_text
+    assert f"url=http://{HOST}:{helper.server.server_port}/resolve-stream/master.m3u8?token=ok\n" in result_text, result_text
+    assert any("matched=additional\n" in e and "/resolve-subs/en.vtt" in e for e in events), events
+    assert any("matched=intercept\n" in e and "/resolve-stream/master.m3u8?token=ok" in e for e in events), events
+    assert any("kind=script\n" in e for e in events), events
+
+    lowered = {k.lower(): v for k, v in helper.server.resolve_headers.items()}
+    assert lowered.get("x-resolve-custom") == "ticket-42", lowered
+    assert lowered.get("referer") == "https://referer.example/watch", lowered
+    if os.name == "nt":
+        assert not helper.server.resolve_blocked_hit.is_set(), "Blacklisted .png/.css hit the server"
+
+    profile_dir = helper.resolve_profiles / req_id
+    cleanup_deadline = time.monotonic() + 10
+    while profile_dir.exists() and time.monotonic() < cleanup_deadline:
+        time.sleep(0.05)
+    assert not profile_dir.exists(), f"Throwaway resolve profile was not deleted: {profile_dir}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("helper", type=Path)
@@ -380,6 +466,8 @@ def main():
     with ThreadingHTTPServer((HOST, 0), Page) as server:
         server.ready = defaultdict(Event)
         server.exposed = Event()
+        server.resolve_blocked_hit = Event()
+        server.resolve_headers = {}
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             run_helper(args, server)
@@ -391,13 +479,20 @@ def main():
 def run_helper(args, server):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         folder = Path(temporary)
+        resolve_profiles = folder / "resolve_profiles"
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         with subprocess.Popen(
-            [args.helper.resolve(), "--exchange", folder, "--profile", folder / "profile", "--debug"],
+            [
+                args.helper.resolve(),
+                "--exchange", folder,
+                "--profile", folder / "profile",
+                "--resolve-profiles", resolve_profiles,
+                "--debug",
+            ],
             cwd=folder, creationflags=flags, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, text=True, encoding="utf-8",
         ) as proc:
-            helper = Helper(proc, folder, server)
+            helper = Helper(proc, folder, server, resolve_profiles=resolve_profiles)
             try:
                 check_redirect(helper)
                 if not args.redirect_only:
@@ -409,6 +504,7 @@ def run_helper(args, server):
                     check_terminal_order(helper)
                     check_unproven_redirect(helper)
                     check_failed_delivery(helper)
+                    check_page_resolve(helper)
             except Exception:
                 print("".join(helper.logs))
                 raise
