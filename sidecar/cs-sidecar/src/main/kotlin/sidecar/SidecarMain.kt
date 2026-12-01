@@ -17,7 +17,10 @@ internal val replyMapper: ObjectMapper = jacksonObjectMapper()
 /** Longest part of a request's parameters written to the log. */
 private const val MAX_LOGGED_PARAMS = 300
 
-/** Protocol: one JSON object per line on stdin, one JSON reply per line on stdout. Logs go to stderr. */
+/**
+ * Protocol: one JSON object per line on stdin, one JSON reply per line on stdout, in the order calls
+ * finish (matched by id; see [CallRunner]). Logs go to stderr.
+ */
 fun main() {
     val protocolOut = PrintStream(System.out, true, "UTF-8")
     // Debug output of plugins is dropped here unless the app switched debug logging on.
@@ -28,11 +31,9 @@ fun main() {
     CloudflareSetup.install()
     val service = ProviderService()
     val settings = PluginSettingsHost()
+    val calls = CallRunner(SidecarRequests(service, settings), protocolOut::println)
     SidecarLog.info("ready")
-    generateSequence(::readLine).forEach { line ->
-        val reply = handleLine(service, settings, line)
-        protocolOut.println(replyMapper.writeValueAsString(reply))
-    }
+    generateSequence(::readLine).forEach(calls::accept)
     // The app closed our input: it is gone. Plugin threads would keep this process alive for ever,
     // holding the plugin files open, so end it here.
     SidecarLog.info("input closed, exiting")
@@ -48,28 +49,18 @@ internal fun loggedParams(method: String, params: JsonNode): String =
         params.toString().take(MAX_LOGGED_PARAMS)
     }
 
-private fun elapsedMillis(startedAt: Long) = (System.nanoTime() - startedAt) / 1_000_000
-
-private fun handleLine(service: ProviderService, settings: PluginSettingsHost, line: String): Map<String, Any?> {
-    var id: JsonNode? = null
-    var method = "?"
-    val startedAt = System.nanoTime()
-    return try {
-        val request = replyMapper.readTree(line)
-        id = request["id"]
-        method = request["method"].asText()
-        val params = request["params"] ?: replyMapper.createObjectNode()
-        SidecarLog.debug { "request id=$id method=$method params=${loggedParams(method, params)}" }
-        val result = when (method) {
+/** The sidecar's methods; each runs on a call thread of [CallRunner]. */
+private class SidecarRequests(
+    private val service: ProviderService,
+    private val settings: PluginSettingsHost,
+) : RequestHandler {
+    override fun handle(request: Request): Any? {
+        val params = request.params
+        return when (request.method) {
             "plugin_settings" -> settings.list(params["path"].asText())
             "save_plugin_settings" -> settings.save(params["path"].asText(), params["changes"]).let { null }
-            else -> dispatch(service, method, params)
+            else -> dispatch(service, request.method, params)
         }
-        SidecarLog.debug { "reply id=$id method=$method ok after ${elapsedMillis(startedAt)} ms" }
-        mapOf("id" to id, "result" to result)
-    } catch (failure: Throwable) {
-        SidecarLog.error("request id=$id method=$method failed after ${elapsedMillis(startedAt)} ms: $failure", failure)
-        mapOf("id" to id, "error" to encodeError(failure))
     }
 }
 
