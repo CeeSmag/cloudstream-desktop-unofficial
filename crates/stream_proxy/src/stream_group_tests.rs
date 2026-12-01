@@ -22,6 +22,7 @@ fn stream(url: String, header: &str) -> StreamSpec {
         url,
         headers: vec![("X-Who".to_owned(), header.to_owned())],
         referer: String::new(),
+        ..StreamSpec::default()
     }
 }
 

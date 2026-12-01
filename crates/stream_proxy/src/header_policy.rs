@@ -115,6 +115,7 @@ mod tests {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             referer: referer.to_owned(),
+            ..StreamSpec::default()
         }
     }
 

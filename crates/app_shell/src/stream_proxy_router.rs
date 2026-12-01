@@ -130,6 +130,7 @@ fn group_spec(request: &PlaybackRequest) -> StreamGroupSpec {
             url: request.url.clone(),
             headers: request.headers.clone(),
             referer: request.referer.clone(),
+            ..StreamSpec::default()
         },
         extras: request
             .audio_files
@@ -138,6 +139,7 @@ fn group_spec(request: &PlaybackRequest) -> StreamGroupSpec {
                 url: audio.url.clone(),
                 headers: audio.headers.clone(),
                 referer: String::new(),
+                ..StreamSpec::default()
             })
             .collect(),
     }

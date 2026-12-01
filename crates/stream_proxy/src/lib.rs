@@ -45,3 +45,4 @@ pub use proxy_config::ProxyConfig;
 pub use proxy_error::ProxyError;
 pub use stream_proxy::StreamProxy;
 pub use stream_spec::{ProxiedGroup, StreamGroupSpec, StreamSpec};
+pub use upstream::{Hop, HopResponse, Upstream, UpstreamError};

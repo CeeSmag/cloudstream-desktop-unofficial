@@ -24,6 +24,7 @@ pub(crate) fn spec(url: String) -> StreamSpec {
         url,
         headers: vec![("X-Token".to_owned(), "t".to_owned())],
         referer: REFERER.to_owned(),
+        ..StreamSpec::default()
     }
 }
 

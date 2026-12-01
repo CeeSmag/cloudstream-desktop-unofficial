@@ -217,3 +217,64 @@ f.ts
         (200, b"0123456789".as_slice())
     );
 }
+
+struct HookUpstream {
+    calls: std::sync::atomic::AtomicUsize,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+impl crate::Upstream for HookUpstream {
+    fn get(&self, hop: &crate::Hop) -> Result<crate::HopResponse, crate::UpstreamError> {
+        use std::sync::atomic::Ordering;
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(crate::UpstreamError::Request {
+                host: "hook.test".to_owned(),
+                reason: "interceptor closed".to_owned(),
+            });
+        }
+        let body: &[u8] = if hop.url.ends_with(".m3u8") {
+            b"#EXTM3U\n#EXTINF:4,\nchunk.ts\n"
+        } else {
+            b"INTERCEPTED-SEG"
+        };
+        Ok(crate::HopResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: Box::new(std::io::Cursor::new(body.to_vec())),
+        })
+    }
+}
+
+#[test]
+fn per_session_custom_upstream_serves_playlist_and_segments_and_errors_become_502() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let hook = Arc::new(HookUpstream {
+        calls: AtomicUsize::new(0),
+        fail: AtomicBool::new(false),
+    });
+    let proxy = proxy();
+    let url = proxy
+        .open(&StreamSpec {
+            url: "https://hook.test/live.m3u8".to_owned(),
+            upstream: Some(Arc::clone(&hook) as Arc<dyn crate::Upstream>),
+            ..StreamSpec::default()
+        })
+        .expect("opens");
+    let playlist = request("GET", &url, &[]).expect("playlist");
+    assert_eq!(playlist.status, 200);
+    let seg_url = media_lines(&playlist.text()).remove(0);
+    let seg = request("GET", &seg_url, &[]).expect("segment");
+    assert_eq!(
+        (seg.status, seg.body.as_slice()),
+        (200, b"INTERCEPTED-SEG".as_slice())
+    );
+    assert_eq!(hook.calls.load(Ordering::SeqCst), 2);
+    hook.fail.store(true, Ordering::SeqCst);
+    assert_eq!(
+        request("GET", &seg_url, &[]).expect("502 answer").status,
+        502
+    );
+}

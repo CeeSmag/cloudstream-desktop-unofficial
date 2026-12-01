@@ -5,22 +5,28 @@ use std::io::Read;
 
 /// One request: the headers to send and, when the player asked for a part, its `Range`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Hop {
-    pub(crate) url: String,
-    pub(crate) headers: Vec<(String, String)>,
-    pub(crate) range: Option<String>,
+pub struct Hop {
+    /// Upstream URL to fetch on this hop.
+    pub url: String,
+    /// HTTP headers to send on this hop.
+    pub headers: Vec<(String, String)>,
+    /// Optional HTTP `Range` header value.
+    pub range: Option<String>,
 }
 
 /// What a host answered; the body is read by the caller, as far as it wants.
-pub(crate) struct HopResponse {
-    pub(crate) status: u16,
-    pub(crate) headers: Vec<(String, String)>,
-    pub(crate) body: Box<dyn Read + Send>,
+pub struct HopResponse {
+    /// HTTP status code returned by the origin.
+    pub status: u16,
+    /// Response headers in wire order.
+    pub headers: Vec<(String, String)>,
+    /// Streaming response body.
+    pub body: Box<dyn Read + Send>,
 }
 
 impl HopResponse {
     /// The value of a response header, whatever its case.
-    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(own, _)| own.eq_ignore_ascii_case(name))
@@ -29,14 +35,14 @@ impl HopResponse {
 }
 
 /// Anything that can make one request. Error statuses are answers, not errors.
-pub(crate) trait Upstream: Send + Sync {
+pub trait Upstream: Send + Sync {
     /// Sends `hop` and returns the answer's status, headers and body.
     fn get(&self, hop: &Hop) -> Result<HopResponse, UpstreamError>;
 }
 
 /// Why a stream's host could not be asked.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum UpstreamError {
+pub enum UpstreamError {
     /// The connection, the sending or the waiting failed (the host is named, never the whole address).
     #[error("the request to {host} failed: {reason}")]
     Request {

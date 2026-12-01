@@ -1,11 +1,13 @@
 //! What the proxy knows about one open stream.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::entry_kind::EntryKind;
 use crate::header_policy::HeaderPolicy;
 use crate::stream_spec::StreamSpec;
+use crate::upstream::Upstream;
 use crate::url_table::{Entry, UrlTable};
 
 /// The number the stream's own playlist always has.
@@ -13,12 +15,22 @@ pub(crate) const FIRST_PLAYLIST_ID: usize = 0;
 
 /// One stream the player was given: its secret token, its headers and the addresses its playlists
 /// have named so far.
-#[derive(Debug)]
 pub(crate) struct StreamSession {
     token: String,
     revoked: AtomicBool,
     headers: HeaderPolicy,
+    upstream: Option<Arc<dyn Upstream>>,
     table: Mutex<UrlTable>,
+}
+
+impl fmt::Debug for StreamSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamSession")
+            .field("token", &self.token)
+            .field("revoked", &self.is_revoked())
+            .field("custom_upstream", &self.upstream.is_some())
+            .finish()
+    }
 }
 
 impl StreamSession {
@@ -30,6 +42,7 @@ impl StreamSession {
             token,
             revoked: AtomicBool::new(false),
             headers: HeaderPolicy::new(spec),
+            upstream: spec.upstream.clone(),
             table: Mutex::new(table),
         }
     }
@@ -40,6 +53,11 @@ impl StreamSession {
 
     pub(crate) fn headers(&self) -> &HeaderPolicy {
         &self.headers
+    }
+
+    /// Optional per-session upstream fetcher overriding the proxy's default HTTP client.
+    pub(crate) fn upstream(&self) -> Option<&dyn Upstream> {
+        self.upstream.as_deref()
     }
 
     /// True once the stream was closed or replaced; work in progress for it should stop.

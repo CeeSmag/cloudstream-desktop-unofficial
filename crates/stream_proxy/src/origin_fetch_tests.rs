@@ -11,6 +11,7 @@ fn policy() -> HeaderPolicy {
         url: "https://home.test/master.m3u8".to_owned(),
         headers: vec![("Cookie".to_owned(), "a=1".to_owned())],
         referer: "https://site.test/".to_owned(),
+        ..StreamSpec::default()
     })
 }
 

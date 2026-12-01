@@ -1,5 +1,10 @@
+use std::fmt;
+use std::sync::Arc;
+
+use crate::upstream::Upstream;
+
 /// What the proxy needs to open one stream on the player's behalf.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, Default)]
 pub struct StreamSpec {
     /// Address of the stream's master or media playlist.
     pub url: String,
@@ -7,11 +12,25 @@ pub struct StreamSpec {
     pub headers: Vec<(String, String)>,
     /// The referer the host expects; empty for none.
     pub referer: String,
+    /// Optional per-session upstream fetcher (e.g. a plugin's video interceptor); `None` uses the
+    /// proxy's default HTTP client.
+    pub upstream: Option<Arc<dyn Upstream>>,
+}
+
+impl fmt::Debug for StreamSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamSpec")
+            .field("url", &self.url)
+            .field("headers", &self.headers)
+            .field("referer", &self.referer)
+            .field("custom_upstream", &self.upstream.is_some())
+            .finish()
+    }
 }
 
 /// Streams the player opens together: a video and the separate audio files it plays with. Each
 /// is fetched with only its own headers.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct StreamGroupSpec {
     /// The video (or the only stream).
     pub main: StreamSpec,

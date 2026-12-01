@@ -103,12 +103,8 @@ impl Handler {
 
     /// Asks the stream's host; a failure is logged (host only, never the whole address).
     fn fetch_logged(&self, target: &Target, range: Option<&str>) -> Option<OriginResponse> {
-        let fetched = fetch(
-            &*self.upstream,
-            target.session.headers(),
-            &target.entry.url,
-            range,
-        );
+        let upstream = target.session.upstream().unwrap_or(&*self.upstream);
+        let fetched = fetch(upstream, target.session.headers(), &target.entry.url, range);
         match fetched {
             Ok(response) => {
                 tracing::debug!(
