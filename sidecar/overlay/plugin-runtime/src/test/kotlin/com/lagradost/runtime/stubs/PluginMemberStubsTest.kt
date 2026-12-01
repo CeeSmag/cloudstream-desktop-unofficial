@@ -1,11 +1,18 @@
 package com.lagradost.runtime.stubs
 
+import android.app.Dialog
+import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Message
+import android.os.SystemClock
 import android.webkit.DownloadListener
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -39,6 +46,11 @@ class PluginMemberStubsTest {
             returnType(WebViewClient::class.java, "doUpdateVisitedHistory", WebView::class.java, String::class.java, bool),
         )
         assertNotNull(Canvas::class.java.getConstructor(Bitmap::class.java))
+        assertEquals(Int::class.javaPrimitiveType!!, returnType(Canvas::class.java, "save"))
+        assertEquals(Void.TYPE, returnType(Canvas::class.java, "drawPath", Path::class.java, Paint::class.java))
+        assertNotNull(Dialog::class.java.getConstructor(Context::class.java, Int::class.javaPrimitiveType!!))
+        assertEquals(Int::class.javaPrimitiveType!!, returnType(UiModeManager::class.java, "getCurrentModeType"))
+        assertEquals(Long::class.javaPrimitiveType!!, returnType(SystemClock::class.java, "uptimeMillis"))
     }
 
     @Test
@@ -48,6 +60,10 @@ class PluginMemberStubsTest {
         assertNotNull(Message::class.java.getMethod("obtain"))
         assertNotNull(Message::class.java.getField("obj"))
         assertNotNull(Canvas::class.java.getConstructor())
+        assertNotNull(Dialog::class.java.getConstructor(Context::class.java))
+        assertNotNull(Dialog::class.java.getMethod("show"))
+        assertNotNull(Dialog::class.java.getMethod("dismiss"))
+        assertNotNull(Dialog::class.java.getMethod("getWindow"))
         assertNotNull(WebViewClient::class.java.getMethod("onPageFinished", WebView::class.java, String::class.java))
         assertNotNull(PackageManager::class.java.getMethod("getPackageInfo", String::class.java, Int::class.javaPrimitiveType))
     }
@@ -106,10 +122,36 @@ class PluginMemberStubsTest {
     }
 
     @Test
-    fun `a canvas over a bitmap draws nothing and does not fail`() {
+    fun `a canvas over a bitmap tracks save depth and draws paths safely`() {
         val canvas = Canvas(Bitmap())
+        val path = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(10f, 10f)
+            close()
+        }
+        assertFalse(path.isEmpty)
         canvas.drawColor(0)
-        canvas.save()
+        assertEquals(1, canvas.save())
+        assertEquals(2, canvas.save())
+        canvas.drawPath(path, Paint())
         canvas.restore()
+        assertEquals(1, canvas.saveCount)
+        canvas.restoreToCount(0)
+        assertEquals(0, canvas.saveCount)
+    }
+
+    @Test
+    fun `themed Dialog, UiModeManager, LayerDrawable, and SystemClock behave safely`() {
+        val context = Context()
+        val dialog = Dialog(context, 0x0103000a)
+        assertEquals(context, dialog.context)
+        val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
+        assertEquals(UiModeManager.UI_MODE_TYPE_TELEVISION, uiMode.currentModeType)
+        val layer = LayerDrawable(arrayOf(ColorDrawable(0), ColorDrawable(1)))
+        assertEquals(2, layer.numberOfLayers)
+        assertNotNull(layer.getDrawable(1))
+        assertNull(layer.getDrawable(2))
+        assertTrue(SystemClock.uptimeMillis() >= 0L)
+        assertTrue(SystemClock.elapsedRealtime() >= 0L)
     }
 }

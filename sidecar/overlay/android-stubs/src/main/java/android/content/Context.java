@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class Context {
     public static final int MODE_PRIVATE = 0;
     public static final String WINDOW_SERVICE = "window";
+    public static final String UI_MODE_SERVICE = "uimode";
 
     private static final String DEFAULT_PACKAGE_NAME = "com.lagradost.cloudstream3.desktop";
 
@@ -109,6 +110,9 @@ public class Context {
         }
         if (WINDOW_SERVICE.equals(name)) {
             return windowManager;
+        }
+        if (UI_MODE_SERVICE.equals(name)) {
+            return new android.app.UiModeManager();
         }
         return null;
     }
