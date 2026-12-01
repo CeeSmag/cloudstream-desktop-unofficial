@@ -142,6 +142,8 @@ pub(crate) struct DetailsTarget {
     pub(crate) ephemeral_urls: Vec<String>,
     /// The language group shown (`None` for a title without episodes).
     pub(crate) dub: Option<core_model::DubStatus>,
+    /// The provider's extras of the page (season names, logo, trailers…).
+    pub(crate) extras: crate::ui_events::TitleExtras,
 }
 
 impl Session {

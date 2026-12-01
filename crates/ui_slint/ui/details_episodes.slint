@@ -103,7 +103,7 @@ component EpisodeCard inherits Rectangle {
                 vertical-alignment: center;
             }
 
-            if touch.has-hover || root.focused: Rectangle {
+            if (touch.has-hover || root.focused) && !root.episode.upcoming: Rectangle {
                 width: 100%;
                 height: 100%;
                 background: #080b1255;
@@ -127,7 +127,7 @@ component EpisodeCard inherits Rectangle {
                 }
             }
 
-                if root.has-progress: Rectangle {
+                if root.has-progress && !root.episode.upcoming: Rectangle {
                     x: 0px;
                     y: parent.height - self.height;
                     width: 100%;
@@ -182,6 +182,14 @@ component EpisodeCard inherits Rectangle {
                     color: Theme.muted;
                     font-size: 10.5px;
                     font-weight: 500;
+                    vertical-alignment: center;
+                }
+                if root.episode.facts != "": Text {
+                    text: root.episode.facts;
+                    color: root.episode.upcoming ? Theme.warn : Theme.muted;
+                    font-size: 10.5px;
+                    font-weight: 500;
+                    overflow: elide;
                     vertical-alignment: center;
                 }
             }

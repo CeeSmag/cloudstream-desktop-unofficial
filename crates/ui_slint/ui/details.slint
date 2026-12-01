@@ -4,7 +4,11 @@ import { Icons, TvIcon } from "icons.slint";
 import { CastItem, DetailsMeta, EpisodeItem } from "types.slint";
 import { MutedLabel } from "widgets.slint";
 import { CastRow, EpisodeSection } from "details_episodes.slint";
-import { BackPill, DetailsActionButton, DetailsMetaRow, OpenProgressCard, TagChip } from "details_widgets.slint";
+import {
+    BackPill, ComingSoonBadge, DetailsActionButton, DetailsMetaRow, NextAiringLine, OpenProgressCard, TagChip,
+} from "details_widgets.slint";
+import { DetailsRecommendations } from "details_recommendations.slint";
+import { TitlePageExtras } from "title_page_extras.slint";
 import { DubChoice } from "dub_choice.slint";
 
 /// Classic desktop Details screen: full-page scroll, wide backdrop, hero, episode grid, and cast row.
@@ -53,17 +57,23 @@ export component DetailsOverlay inherits Rectangle {
     callback toggle-bookmark();
 
     property <image> backdrop-src: root.backdrop.width > 1 ? root.backdrop : root.poster;
-    property <bool> has-resume: root.resume-label != "";
-    property <bool> has-play: !root.has-resume || root.show-secondary-play;
+    // An announced title shows "Coming soon…" instead of Play / Resume and its episodes.
+    property <bool> coming-soon: TitlePageExtras.coming-soon;
+    property <bool> has-resume: !root.coming-soon && root.resume-label != "";
+    property <bool> has-play: !root.coming-soon && (!root.has-resume || root.show-secondary-play);
 
     // Focus rows and action button indices (must match `focus_screens.rs`).
     // The picker row (Dub / Sub pills, then season pills) has the focus row 1 when it shows pills.
     out property <int> seasons-row: DubChoice.labels.length > 1 || (root.season-labels.length > 1 && root.season-labels.length <= 6) ? 1 : -1;
     out property <int> episodes-row: root.seasons-row == 1 ? 2 : 1;
+    /// The recommendations row comes after the episode grid's rows (`focus_screens.rs`).
+    property <int> episode-grid-rows: root.coming-soon ? 0 : Math.ceil(root.episodes.length / max(1, root.episode-columns));
+    out property <int> recommendations-row: root.episodes-row + root.episode-grid-rows;
     property <int> resume-idx: root.has-resume ? 0 : -1;
     property <int> play-idx: !root.has-resume ? 0 : (root.show-secondary-play ? 1 : -1);
     property <int> bookmark-idx: (root.has-resume ? 1 : 0) + (root.has-play ? 1 : 0);
-    property <int> back-idx: root.loading ? 0 : root.bookmark-idx + 1;
+    property <int> trailer-idx: TitlePageExtras.has-trailer ? root.bookmark-idx + 1 : -1;
+    property <int> back-idx: root.loading ? 0 : root.bookmark-idx + (TitlePageExtras.has-trailer ? 2 : 1);
     property <int> play-now-idx: root.back-idx + 1;
 
     pure function action-focused(index: int) -> bool {
@@ -260,8 +270,21 @@ export component DetailsOverlay inherits Rectangle {
                         // Metadata badges & facts ABOVE the title
                         DetailsMetaRow { meta: root.meta-info; }
 
-                        // Bold title
-                        HorizontalLayout {
+                        // The title's logo once it has loaded, else the bold title
+                        if TitlePageExtras.logo.width > 1: HorizontalLayout {
+                            alignment: start;
+                            padding-bottom: 12px;
+                            Image {
+                                source: TitlePageExtras.logo;
+                                height: 96px;
+                                max-width: 520px;
+                                image-fit: contain;
+                                horizontal-alignment: left;
+                                accessible-role: AccessibleRole.image;
+                                accessible-label: root.title;
+                            }
+                        }
+                        if TitlePageExtras.logo.width <= 1: HorizontalLayout {
                             padding-bottom: 12px;
                             Text {
                                 text: root.title;
@@ -284,6 +307,11 @@ export component DetailsOverlay inherits Rectangle {
                             }
                         }
 
+                        if TitlePageExtras.next-airing-what != "": NextAiringLine {
+                            what: TitlePageExtras.next-airing-what;
+                            when: TitlePageExtras.next-airing-when;
+                        }
+
                         // Wrapping genre / tag pills
                         if root.tags.length > 0: Rectangle {
                             height: tag-flow.preferred-height + 20px;
@@ -301,6 +329,8 @@ export component DetailsOverlay inherits Rectangle {
                         HorizontalLayout {
                             spacing: 12px;
                             alignment: start;
+
+                            if root.coming-soon: ComingSoonBadge { }
 
                             if root.has-resume: DetailsActionButton {
                                 text: root.open-busy ? "Opening…" : root.resume-label;
@@ -329,6 +359,15 @@ export component DetailsOverlay inherits Rectangle {
                                 focused: root.action-focused(root.bookmark-idx);
                                 clicked => { root.toggle-bookmark(); }
                             }
+
+                            if TitlePageExtras.has-trailer: DetailsActionButton {
+                                text: TitlePageExtras.trailer-busy ? "Finding trailer…" : "Trailer";
+                                icon: Icons.film;
+                                kind: "secondary";
+                                enabled: !TitlePageExtras.trailer-busy && !root.open-busy;
+                                focused: root.action-focused(root.trailer-idx);
+                                clicked => { TitlePageExtras.play-trailer(); }
+                            }
                         }
 
                         // Source-check progress card while opening a stream
@@ -344,7 +383,7 @@ export component DetailsOverlay inherits Rectangle {
                 }
 
                 // Episodes section
-                if root.episode-total-count > 0: VerticalLayout {
+                if root.episode-total-count > 0 && !root.coming-soon: VerticalLayout {
                     padding-top: 38px;
                     EpisodeSection {
                         episodes: root.episodes;
@@ -378,6 +417,14 @@ export component DetailsOverlay inherits Rectangle {
                     padding-top: 38px;
                     CastRow {
                         cast: root.cast-items;
+                    }
+                }
+
+                // Recommendations of the same provider
+                if TitlePageExtras.recommendations.length > 0: VerticalLayout {
+                    padding-top: 38px;
+                    DetailsRecommendations {
+                        focused-index: root.focus-visible && root.focus-row == root.recommendations-row ? root.focus-col : -1;
                     }
                 }
             }

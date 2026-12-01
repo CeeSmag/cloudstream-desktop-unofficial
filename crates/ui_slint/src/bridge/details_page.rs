@@ -6,7 +6,8 @@ use slint::{ModelRc, VecModel};
 
 use crate::dub_groups::{dub_of_key, dub_options, initial_dub, DubHints};
 use crate::text_sanitize::clean_display_text;
-use crate::ui_events::{DetailsPage, EpisodeRow};
+use crate::title_facts::show_status_text;
+use crate::ui_events::{DetailsPage, EpisodeRow, TitleExtras};
 use crate::{CastItem, DetailsMeta};
 
 use super::session::DetailsTarget;
@@ -34,6 +35,7 @@ pub(crate) fn details_page(
     let episodes = episode_rows(&details, &progress);
     let resume_media_key = pointer.as_ref().map(|pointer| pointer.media_key.clone());
     let dub = opening_dub(services, &target, &episodes, resume_media_key.as_deref());
+    let extras = title_extras(&details, &target.provider);
     DetailsPage {
         title,
         plot,
@@ -57,6 +59,37 @@ pub(crate) fn details_page(
         duration_minutes: details.duration,
         tags,
         cast_members: details.actors,
+        extras,
+    }
+}
+
+/// The provider's extras of the page. Recommendations keep only the same provider's titles, as
+/// the official app (they open on this provider).
+fn title_extras(details: &LoadDetails, provider: &str) -> TitleExtras {
+    let mut poster_headers: Vec<(String, String)> = details
+        .poster_headers
+        .iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    poster_headers.sort();
+    TitleExtras {
+        show_status: details.show_status,
+        content_rating: details
+            .content_rating
+            .clone()
+            .filter(|text| !text.is_empty()),
+        next_airing: details.next_airing,
+        coming_soon: details.coming_soon,
+        season_names: details.season_names.clone(),
+        logo_url: details.logo_url.clone().filter(|url| !url.is_empty()),
+        poster_headers,
+        recommendations: details
+            .recommendations
+            .iter()
+            .filter(|item| item.api_name == provider)
+            .cloned()
+            .collect(),
     }
 }
 
@@ -151,6 +184,18 @@ pub(crate) fn format_details_meta(page: &DetailsPage) -> DetailsMeta {
             .map(|minutes| format!("{minutes} min"))
             .unwrap_or_default()
             .into(),
+        status: page
+            .extras
+            .show_status
+            .map(show_status_text)
+            .unwrap_or_default()
+            .into(),
+        content_rating: page
+            .extras
+            .content_rating
+            .clone()
+            .unwrap_or_default()
+            .into(),
     }
 }
 
@@ -234,7 +279,8 @@ fn episode_rows(details: &LoadDetails, progress: &[WatchProgress]) -> Vec<Episod
         .collect()
 }
 
-fn episode_row(episode: &core_model::EpisodeInfo, progress: &[WatchProgress]) -> EpisodeRow {
+/// `S1E2` (or `E2`, or nothing) and `Episode 2` (or `Episode`).
+fn episode_codes(episode: &core_model::EpisodeInfo) -> (String, String) {
     let code = match (episode.season, episode.episode) {
         (Some(season), Some(number)) => format!("S{season}E{number}"),
         (None, Some(number)) => format!("E{number}"),
@@ -244,6 +290,11 @@ fn episode_row(episode: &core_model::EpisodeInfo, progress: &[WatchProgress]) ->
         Some(number) => format!("Episode {number}"),
         None => "Episode".to_owned(),
     };
+    (code, episode_label)
+}
+
+fn episode_row(episode: &core_model::EpisodeInfo, progress: &[WatchProgress]) -> EpisodeRow {
+    let (code, episode_label) = episode_codes(episode);
     let (fraction, watched) = progress
         .iter()
         .find(|seen| seen.media_key == episode.data)
@@ -272,6 +323,9 @@ fn episode_row(episode: &core_model::EpisodeInfo, progress: &[WatchProgress]) ->
         episode: episode.episode,
         poster_url: episode.poster_url.clone(),
         dub: episode.dub,
+        date_ms: episode.date_ms,
+        score: episode.score,
+        run_time_minutes: episode.run_time_minutes,
     }
 }
 

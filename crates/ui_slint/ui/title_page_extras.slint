@@ -1,0 +1,21 @@
+import { PosterItem } from "types.slint";
+
+/// The provider's extras of the open title page, set from Rust (`src/bridge/title_extras_view.rs`).
+export global TitlePageExtras {
+    /// "Season 2 Episode 5 will be released in"; empty when nothing is announced.
+    in property <string> next-airing-what: "";
+    /// "3d 4h 5m".
+    in property <string> next-airing-when: "";
+    /// Announced, not playable yet: the page shows "Coming soon…" instead of Play and episodes.
+    in property <bool> coming-soon: false;
+    /// The title's logo, shown instead of its name once loaded.
+    in property <image> logo;
+    /// Titles of the same provider recommended with this one.
+    in property <[PosterItem]> recommendations: [];
+    /// The title has a trailer.
+    in property <bool> has-trailer: false;
+    /// The trailer is being looked up.
+    in property <bool> trailer-busy: false;
+    callback open-recommendation(int);
+    callback play-trailer();
+}

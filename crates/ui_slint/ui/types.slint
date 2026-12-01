@@ -82,6 +82,10 @@ export struct EpisodeItem {
     /// Optional episode still URL (falls back to the show poster when empty).
     poster: string,
     image: image,
+    /// "June 19, 2023 · 24m · Rated: 8.0" (or "Upcoming in 2d 3h 4m · …"); empty when unknown.
+    facts: string,
+    /// Not aired yet: no play button and no progress on the card.
+    upcoming: bool,
 }
 
 export struct CastItem {
@@ -98,6 +102,10 @@ export struct DetailsMeta {
     year: string,
     rating: string,
     duration: string,
+    /// "Ongoing" / "Completed"; empty when the provider does not say.
+    status: string,
+    /// Age rating label ("TV-14"); empty when none.
+    content-rating: string,
 }
 
 /// What the repository says about an installed plugin's version (docs/PLUGIN_UPDATES.md).

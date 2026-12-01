@@ -15,7 +15,7 @@ use ui_slint::{
     CloudflareBannerState, DetailsMeta, DubChoice, EpisodeItem, FilterChip, HomeExpanded,
     PaginationItem, PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog, PosterItem,
     RepoDetail, RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview, ShelfSection,
-    SourceItem, SourceMenuInfo, TrackChoice, WebViewDialog,
+    SourceItem, SourceMenuInfo, TitlePageExtras, TrackChoice, WebViewDialog,
 };
 
 const WIDTH: u32 = 1280;
@@ -345,6 +345,12 @@ fn sample_details_episodes() -> ModelRc<EpisodeItem> {
                 index: idx,
                 poster: "".into(),
                 image: sample_episode_thumb(rgb.0, rgb.1, rgb.2),
+                facts: if idx == 5 {
+                    "Upcoming in 2d 3h 4m · 58m".into()
+                } else {
+                    "September 1, 2022 · 66m · Rated: 7.9".into()
+                },
+                upcoming: idx == 5,
             }
         };
     ModelRc::new(VecModel::from(vec![
@@ -390,6 +396,8 @@ fn populate_details(ui: &CloudStream) {
         year: "2022".into(),
         rating: "6.8".into(),
         duration: "".into(),
+        status: "Ongoing".into(),
+        content_rating: "TV-14".into(),
     });
     ui.set_details_plot(
         "[1 win & 7 nominations total] Beginning in a time of relative peace, we follow an ensemble cast of characters as they confront the re-emergence of evil to Middle-earth. From the darkest depths of the Misty Mountains, to the majestic forests of Lindon, to the breathtaking island kingdom of Numenor, these kingdoms and characters will carve out legacies that live on long after they are gone.".into(),
@@ -412,6 +420,11 @@ fn populate_details(ui: &CloudStream) {
     ui.set_episodes(sample_details_episodes());
     ui.set_details_cast_items(sample_details_cast());
     ui.set_details_resume_key("ep2".into());
+    // The provider's extras: next airing and recommended titles.
+    let extras = ui.global::<TitlePageExtras>();
+    extras.set_next_airing_what("Season 3 Episode 2 will be released in".into());
+    extras.set_next_airing_when("2d 4h 10m".into());
+    extras.set_recommendations(sample_posters());
 }
 
 fn verify_settings_and_browse(ui: &CloudStream, window: &MinimalSoftwareWindow) {

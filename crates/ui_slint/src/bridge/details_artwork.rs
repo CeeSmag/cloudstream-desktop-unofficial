@@ -5,7 +5,10 @@ use slint::Model;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
-use super::poster_hydrate::{provider_referer, request_ephemeral_with_referer};
+use super::poster_hydrate::{
+    artwork_headers, provider_referer, request_ephemeral_with_headers,
+    request_ephemeral_with_referer,
+};
 
 /// Drops every ephemeral Details image from in-memory artwork cache when leaving or switching titles.
 pub(crate) fn forget_details_artwork(ctx: &BridgeContext) {
@@ -19,20 +22,23 @@ pub(crate) fn forget_details_artwork(ctx: &BridgeContext) {
 pub(crate) fn show_details_artwork(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_details_poster(slint::Image::default());
     ui.set_details_backdrop(slint::Image::default());
-    let (provider, poster_url, background_url) = {
+    let (provider, poster_url, background_url, own_headers) = {
         let session = ctx.session.borrow();
         (
             session.details.provider.clone(),
             session.details.poster_url.clone(),
             session.details.background_url.clone(),
+            session.details.extras.poster_headers.clone(),
         )
     };
     let referer = provider_referer(ctx, &provider);
+    // The provider's `posterHeaders` apply to the poster, the background and the logo.
+    let headers = artwork_headers(&own_headers, referer.as_deref());
     let title = ui.get_details_title();
     if let Some(url) = poster_url.as_deref().filter(|u| !u.is_empty()) {
         remember_ephemeral(ctx, url);
         let expected = title.clone();
-        request_ephemeral_with_referer(ctx, url, referer.as_deref(), move |ui, image| {
+        request_ephemeral_with_headers(ctx, url, headers.clone(), move |ui, image| {
             if ui.get_details_title() == expected {
                 ui.set_details_poster(image);
             }
@@ -43,7 +49,7 @@ pub(crate) fn show_details_artwork(ctx: &BridgeContext, ui: &CloudStream) {
         .filter(|u| !u.is_empty() && Some(*u) != poster_url.as_deref())
     {
         remember_ephemeral(ctx, url);
-        request_ephemeral_with_referer(ctx, url, referer.as_deref(), move |ui, image| {
+        request_ephemeral_with_headers(ctx, url, headers, move |ui, image| {
             if ui.get_details_title() == title {
                 ui.set_details_backdrop(image);
             }
@@ -99,7 +105,8 @@ pub(crate) fn hydrate_cast_portraits(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-fn remember_ephemeral(ctx: &BridgeContext, url: &str) {
+/// Notes a picture of the open page, so leaving the page drops it from memory.
+pub(crate) fn remember_ephemeral(ctx: &BridgeContext, url: &str) {
     let mut session = ctx.session.borrow_mut();
     if !session.details.ephemeral_urls.iter().any(|u| u == url) {
         session.details.ephemeral_urls.push(url.to_owned());

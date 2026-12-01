@@ -9,8 +9,10 @@ use crate::{DetailsMeta, PosterItem};
 use super::bridge_context::BridgeContext;
 use super::details_artwork::forget_details_artwork;
 use super::details_page::details_page;
+use super::dub_picker::show_dub_picker;
 use super::focus_navigation::focus_details_start;
 use super::session::DetailsTarget;
+use super::title_extras_view::clear_title_extras;
 
 /// Opens the title page of `item`.
 pub(crate) fn load_details(ctx: &BridgeContext, item: &PosterItem) {
@@ -64,6 +66,8 @@ pub(crate) fn show_details_pending(ctx: &BridgeContext, title: &str, status: &st
     ui.set_episode_range_labels(empty_strings());
     ui.set_episode_total_count(0);
     ui.set_episodes(empty_episodes());
+    clear_title_extras(&ui);
+    show_dub_picker(&ui, &[], None);
     ui.set_details_loading(true);
     focus_details_start(ctx, &ui);
 }

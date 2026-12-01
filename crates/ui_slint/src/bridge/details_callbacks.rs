@@ -3,7 +3,7 @@
 use app_services::{is_live_media, NextEpisode, PlaybackItem};
 use core_model::Bookmark;
 
-use crate::episode_groups::{first_episode_in_season, parse_season_label, MACRO_CHUNK_COUNT};
+use crate::episode_groups::{first_episode_in_season, season_for_label, MACRO_CHUNK_COUNT};
 use crate::posters::{empty_cast, empty_episodes};
 use crate::request_tickets::RequestKind;
 use crate::ui_events::EpisodeRow;
@@ -18,6 +18,7 @@ use super::focus_navigation::restore_focus;
 use super::home_callbacks::row;
 use super::session::DetailsTarget;
 use super::stream_opening::begin_open;
+use super::title_extras_view::{clear_title_extras, wire_title_extras};
 
 pub(crate) fn wire_details(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -34,17 +35,12 @@ pub(crate) fn wire_details(ctx: &BridgeContext, ui: &CloudStream) {
     ui.on_skip_checks(move || c.session.borrow().control.skip_checks());
     wire_episode_controls(ctx, ui);
     wire_dub_picker(ctx, ui);
+    wire_title_extras(ctx, ui);
 }
 
 fn wire_episode_controls(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
-    ui.on_season_chosen(move |label| {
-        if let Some(ui) = c.window() {
-            ui.set_season_filter(parse_season_label(&label));
-            c.session.borrow_mut().details.episode_chunk = 0;
-            show_episode_list(&c, &ui);
-        }
-    });
+    ui.on_season_chosen(move |label| choose_season(&c, &label));
     let c = ctx.clone();
     ui.on_toggle_episode_sort(move || {
         if let Some(ui) = c.window() {
@@ -71,6 +67,28 @@ fn wire_episode_controls(ctx: &BridgeContext, ui: &CloudStream) {
             show_episode_list(&c, &ui);
         }
     });
+}
+
+/// Shows the season whose tab says `label`.
+fn choose_season(ctx: &BridgeContext, label: &str) {
+    let Some(ui) = ctx.window() else {
+        return;
+    };
+    let season = {
+        let session = ctx.session.borrow();
+        season_for_label(
+            &session.episodes,
+            &session.details.extras.season_names,
+            label,
+        )
+    };
+    let Some(season) = season else {
+        tracing::warn!(%label, "a season tab that the page does not list was picked");
+        return;
+    };
+    ui.set_season_filter(season);
+    ctx.session.borrow_mut().details.episode_chunk = 0;
+    show_episode_list(ctx, &ui);
 }
 
 /// What the title page shows after close (loading must be off or the busy strip sticks).
@@ -116,6 +134,7 @@ pub(crate) fn close_details(ctx: &BridgeContext) {
     ui.set_episode_total_count(0);
     ui.set_episodes(empty_episodes());
     show_dub_picker(&ui, &[], None);
+    clear_title_extras(&ui);
     restore_focus(ctx, &ui);
 }
 

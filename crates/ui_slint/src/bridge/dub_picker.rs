@@ -91,7 +91,11 @@ fn choose_dub(ctx: &BridgeContext, index: usize) {
         )
     };
     ui.set_season_filter(season);
-    ui.set_season_labels(string_model(season_labels(&ctx.session.borrow().episodes)));
+    let labels = {
+        let session = ctx.session.borrow();
+        season_labels(&session.episodes, &session.details.extras.season_names)
+    };
+    ui.set_season_labels(string_model(labels));
     ui.global::<DubChoice>()
         .set_active(i32::try_from(index).unwrap_or(0));
     show_episode_list(ctx, &ui);

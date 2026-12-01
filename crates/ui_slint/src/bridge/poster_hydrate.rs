@@ -91,7 +91,16 @@ fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, refere
 
 /// The provider's own poster headers, plus its site as `Referer` when it named none.
 fn poster_request_headers(encoded: &str, referer: Option<&str>) -> Vec<(String, String)> {
-    let mut headers = decode_poster_headers(encoded);
+    artwork_headers(&decode_poster_headers(encoded), referer)
+}
+
+/// An artwork's own headers (the provider's `posterHeaders`), plus the provider's site as
+/// `Referer` when they name none.
+pub(crate) fn artwork_headers(
+    own: &[(String, String)],
+    referer: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut headers = own.to_vec();
     let has_referer = headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("referer"));
@@ -132,6 +141,21 @@ pub(crate) fn request_ephemeral_with_referer(
     referer: Option<&str>,
     on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
 ) {
+    let headers = referer
+        .filter(|value| !value.is_empty())
+        .map(|value| vec![("Referer".to_owned(), value.to_owned())])
+        .unwrap_or_default();
+    request_ephemeral_with_headers(ctx, url, headers, on_ready);
+}
+
+/// Loads one picture of the open page (not kept in the tile store) with `headers`, and hands it
+/// to `on_ready` on the UI thread.
+pub(crate) fn request_ephemeral_with_headers(
+    ctx: &BridgeContext,
+    url: &str,
+    headers: Vec<(String, String)>,
+    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
+) {
     if url.is_empty() {
         return;
     }
@@ -141,10 +165,6 @@ pub(crate) fn request_ephemeral_with_referer(
         }
         return;
     }
-    let headers = referer
-        .filter(|value| !value.is_empty())
-        .map(|value| vec![("Referer".to_owned(), value.to_owned())])
-        .unwrap_or_default();
     let weak = ctx.ui.clone();
     let callback: poster_artwork::ArtworkCallback = Box::new(move |result| {
         let Ok(artwork) = result else {

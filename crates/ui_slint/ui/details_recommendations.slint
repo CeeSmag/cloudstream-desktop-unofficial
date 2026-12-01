@@ -1,0 +1,32 @@
+import { Theme } from "theme.slint";
+import { PosterRow } from "poster.slint";
+import { TitlePageExtras } from "title_page_extras.slint";
+
+/// "Recommended": the provider's titles that go with this one, as a poster row.
+export component DetailsRecommendations inherits VerticalLayout {
+    /// The poster the remote's focus is on, or -1.
+    in property <int> focused-index: -1;
+
+    spacing: 14px;
+    alignment: start;
+
+    VerticalLayout {
+        spacing: 12px;
+        Text {
+            text: "Recommended";
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 700;
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+
+    PosterRow {
+        items: TitlePageExtras.recommendations;
+        focused-index: root.focused-index;
+        open-at(index) => { TitlePageExtras.open-recommendation(index); }
+    }
+}

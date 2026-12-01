@@ -7103,6 +7103,7 @@ version = "0.5.10"
 dependencies = [
  "app_services",
  "app_updater",
+ "chrono",
  "cloudflare_bridge",
  "core_model",
  "memory_budget",

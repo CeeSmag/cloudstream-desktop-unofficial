@@ -6,11 +6,13 @@ use crate::episode_pickers::PickerPill;
 use crate::focus_grid::{Direction, FocusGrid, FocusPoint, NAV_ROW};
 use crate::{
     CloudStream, DubChoice, HomeExpanded, HomeLayout, PluginUpdates, RepoDetail, SecurityDialog,
+    TitlePageExtras,
 };
 
 use super::bridge_context::BridgeContext;
 use super::focus_screens::{
-    current_screen, episode_pickers, screen_rows, DetailsAction, DetailsButtons, FocusScreen,
+    current_screen, episode_grid_rows, episode_pickers, screen_rows, DetailsAction, DetailsButtons,
+    FocusScreen,
 };
 use super::library_actions::{remove_bookmark, remove_continue};
 use super::live_guide_callbacks::{handle_guide_key, GuideKeyOutcome};
@@ -180,6 +182,9 @@ fn activate_details(ctx: &BridgeContext, ui: &CloudStream, point: FocusPoint) {
         }
     } else if point.row == pickers_row {
         activate_picker(ui, pickers.pill(usize::try_from(point.col).unwrap_or(0)));
+    } else if point.row == episodes_row + i32::try_from(episode_grid_rows(ui)).unwrap_or(0) {
+        ui.global::<TitlePageExtras>()
+            .invoke_open_recommendation(point.col);
     } else {
         let cols = ui.get_episode_columns().max(1);
         let shown =

@@ -13,7 +13,7 @@ use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, PlatformError, Shared
 use ui_slint::{
     AvailablePlugin, BrowseFilter, CloudStream, CloudflareBannerPhase, CloudflareBannerState,
     DubChoice, EpisodeItem, PluginItem, PosterItem, PreferredDub, RepoDetail, RepoList,
-    RepositoryItem, SecurityDialog, ShelfSection, SourceItem, TrackChoice,
+    RepositoryItem, SecurityDialog, ShelfSection, SourceItem, TitlePageExtras, TrackChoice,
 };
 
 struct HeadlessPlatform {
@@ -75,6 +75,8 @@ fn verify_details_and_episodes(ui: &CloudStream) {
             index: 0,
             poster: "".into(),
             image: slint::Image::default(),
+            facts: "".into(),
+            upcoming: false,
         },
         EpisodeItem {
             name: "Second".into(),
@@ -86,6 +88,8 @@ fn verify_details_and_episodes(ui: &CloudStream) {
             index: 1,
             poster: "".into(),
             image: slint::Image::default(),
+            facts: "".into(),
+            upcoming: false,
         },
     ])));
     assert_eq!(ui.get_episodes().row_count(), 2);
@@ -119,6 +123,17 @@ fn verify_dub_picker(ui: &CloudStream) {
     preferred.invoke_chosen("Dub".into());
     assert_eq!(picked.borrow().as_str(), "Dub");
     picker.set_labels(strings(&[]));
+
+    let extras = ui.global::<TitlePageExtras>();
+    let opened = Rc::new(RefCell::new(-1i32));
+    let opened_ref = Rc::clone(&opened);
+    extras.on_open_recommendation(move |index| *opened_ref.borrow_mut() = index);
+    extras.invoke_open_recommendation(2);
+    assert_eq!(*opened.borrow(), 2);
+    assert!(
+        !extras.get_coming_soon(),
+        "playable unless the provider says otherwise"
+    );
 }
 
 fn verify_player_controls(ui: &CloudStream) {

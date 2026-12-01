@@ -33,6 +33,7 @@ use super::live_guide::{clear_guide, show_guide};
 use super::poster_hydrate::{hydrate_poster_images, release_poster_images, request_artwork};
 use super::repository_discovery::watch_discovered_repositories;
 use super::session::DetailsTarget;
+use super::title_extras_view::show_title_extras;
 use super::title_search::{search_message, SearchSummary};
 
 /// Longest the start-up screen waits for Home after the plugins loaded; then Home shows its own
@@ -239,7 +240,10 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     let meta_info = format_details_meta(&page);
     let cast_model = cast_items_model(&page.cast_members);
     show_dub_picker(ui, &dub_options(&page.episodes), page.dub);
-    ui.set_season_labels(string_model(season_labels(&shown)));
+    ui.set_season_labels(string_model(season_labels(
+        &shown,
+        &page.extras.season_names,
+    )));
     store_details_session(ctx, &page, shown, resume_chunk.unwrap_or(0));
     ui.set_details_loading(false);
     ui.set_details_bookmarked(bookmarked.unwrap_or(false));
@@ -253,6 +257,7 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     ui.set_details_resume_key(page.resume_media_key.unwrap_or_default().into());
     show_episode_list(ctx, ui);
     show_details_artwork(ctx, ui);
+    show_title_extras(ctx, ui, &ctx.session.borrow().details.extras.clone());
     hydrate_cast_portraits(ctx, ui);
 }
 
@@ -281,6 +286,7 @@ fn store_details_session(
         episode_chunk,
         ephemeral_urls: Vec::new(),
         dub: page.dub,
+        extras: page.extras.clone(),
     };
     session.episodes = shown;
     session.all_episodes.clone_from(&page.episodes);

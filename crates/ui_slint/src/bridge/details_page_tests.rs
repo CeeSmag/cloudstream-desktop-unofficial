@@ -54,6 +54,7 @@ fn format_details_meta_extracts_badges_and_facts() {
         duration_minutes: Some(52),
         tags: Vec::new(),
         cast_members: Vec::new(),
+        extras: crate::ui_events::TitleExtras::default(),
     };
     let meta = format_details_meta(&page);
     assert_eq!(meta.media_type.as_str(), "TVSERIES");

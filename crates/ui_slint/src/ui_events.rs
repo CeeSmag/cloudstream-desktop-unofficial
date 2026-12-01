@@ -133,6 +133,26 @@ pub(crate) struct DetailsPage {
     pub tags: Vec<String>,
     /// Cast members in the provider's order (with optional portraits and roles).
     pub cast_members: Vec<core_model::CastMember>,
+    /// The provider's extras: status, next airing, season names, logo, trailers…
+    pub extras: TitleExtras,
+}
+
+/// What a title page shows beyond its episodes, as the provider sent it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TitleExtras {
+    pub show_status: Option<core_model::ShowStatus>,
+    /// Age rating label ("PG-13").
+    pub content_rating: Option<String>,
+    pub next_airing: Option<core_model::NextAiring>,
+    /// Announced, not playable yet: the page shows "Coming soon…" instead of Play and episodes.
+    pub coming_soon: bool,
+    pub season_names: Vec<core_model::SeasonName>,
+    /// Shown instead of the title text once it loads.
+    pub logo_url: Option<String>,
+    /// The provider's headers for the poster, background and logo downloads.
+    pub poster_headers: Vec<(String, String)>,
+    /// Titles of the same provider recommended with this one.
+    pub recommendations: Vec<core_model::SearchResult>,
 }
 
 /// One episode line of a title page.
@@ -157,6 +177,12 @@ pub(crate) struct EpisodeRow {
     pub poster_url: Option<String>,
     /// The language group the provider listed it in.
     pub dub: core_model::DubStatus,
+    /// Air date, milliseconds since the Unix epoch (UTC).
+    pub date_ms: Option<i64>,
+    /// The episode's own rating.
+    pub score: Option<core_model::Score>,
+    /// Running time in minutes.
+    pub run_time_minutes: Option<i32>,
 }
 
 /// The provider's entry found for a Browse title, if any.

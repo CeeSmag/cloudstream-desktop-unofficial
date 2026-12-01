@@ -64,6 +64,7 @@ mod stream_refresh;
 mod subtitle_delivery;
 mod subtitle_language_change;
 mod subtitle_languages;
+mod title_extras_view;
 mod title_search;
 mod update_callbacks;
 mod webview_dialog;

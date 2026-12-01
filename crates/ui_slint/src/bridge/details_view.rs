@@ -1,7 +1,9 @@
 //! The title page's episode list (selected season, sort order, 20-episode ranges, and thumbnails).
 
+use chrono::FixedOffset;
 use slint::{ModelRc, VecModel};
 
+use crate::episode_facts::{episode_facts_line, EpisodeFacts};
 use crate::episode_groups::{
     chunk_count, chunk_slice, first_episode_in_season, macro_labels, range_labels_for_macro,
     season_episodes, season_label, MACRO_CHUNK_COUNT,
@@ -32,15 +34,17 @@ pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
     let active_macro = clamped_chunk / MACRO_CHUNK_COUNT;
     let active_range = clamped_chunk % MACRO_CHUNK_COUNT;
 
+    let now = Now::read(ctx);
     let rows: Vec<EpisodeItem> = chunk_slice(&sorted, clamped_chunk)
         .iter()
-        .map(|(index, row)| to_episode_item(*index, row))
+        .map(|(index, row)| to_episode_item(*index, row, now))
         .collect();
 
     ui.set_episodes(ModelRc::new(VecModel::from(rows)));
     ui.set_episode_total_count(i32::try_from(sorted.len()).unwrap_or(i32::MAX));
     ui.set_episodes_ascending(ascending);
-    ui.set_active_season_label(season_label(season).into());
+    let names = ctx.session.borrow().details.extras.season_names.clone();
+    ui.set_active_season_label(season_label(season, &names).into());
     ui.set_episode_macro_labels(string_model(macro_labels(&sorted)));
     ui.set_episode_active_macro(i32::try_from(active_macro).unwrap_or(0));
     ui.set_episode_range_labels(string_model(range_labels_for_macro(&sorted, active_macro)));
@@ -49,7 +53,13 @@ pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
     hydrate_episode_thumbnails(ctx, ui);
 }
 
-fn to_episode_item(index: usize, row: &EpisodeRow) -> EpisodeItem {
+fn to_episode_item(index: usize, row: &EpisodeRow, now: Now) -> EpisodeItem {
+    let facts = EpisodeFacts {
+        date_ms: row.date_ms,
+        run_time_minutes: row.run_time_minutes,
+        score: row.score,
+    };
+    let (facts, upcoming) = episode_facts_line(facts, now.ms, now.zone);
     EpisodeItem {
         name: row.name.clone().into(),
         episode_label: row.episode_label.clone().into(),
@@ -60,6 +70,24 @@ fn to_episode_item(index: usize, row: &EpisodeRow) -> EpisodeItem {
         index: i32::try_from(index).unwrap_or(i32::MAX),
         poster: row.poster_url.clone().unwrap_or_default().into(),
         image: slint::Image::default(),
+        facts: facts.into(),
+        upcoming,
+    }
+}
+
+/// The time the cards are built at, in the viewer's time zone.
+#[derive(Debug, Clone, Copy)]
+struct Now {
+    ms: i64,
+    zone: FixedOffset,
+}
+
+impl Now {
+    fn read(ctx: &BridgeContext) -> Self {
+        Self {
+            ms: ctx.services.clock.now_ms(),
+            zone: *chrono::Local::now().offset(),
+        }
     }
 }
 

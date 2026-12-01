@@ -5,7 +5,7 @@ use slint::{ComponentHandle, Model};
 use crate::episode_groups::episode_columns_for_width;
 use crate::episode_pickers::EpisodePickers;
 use crate::focus_grid::grid_rows;
-use crate::{CloudStream, DubChoice, HomeExpanded, HomeLayout};
+use crate::{CloudStream, DubChoice, HomeExpanded, HomeLayout, TitlePageExtras};
 
 /// The screens with their own focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -138,8 +138,28 @@ fn details_rows(ui: &CloudStream) -> Vec<usize> {
     let cols = usize::try_from(ui.get_episode_columns())
         .unwrap_or(1)
         .max(1);
-    rows.extend(grid_rows(ui.get_episodes().row_count(), cols));
+    if !ui.global::<TitlePageExtras>().get_coming_soon() {
+        rows.extend(grid_rows(ui.get_episodes().row_count(), cols));
+    }
+    let recommended = ui
+        .global::<TitlePageExtras>()
+        .get_recommendations()
+        .row_count();
+    if recommended > 0 {
+        rows.push(recommended);
+    }
     rows
+}
+
+/// How many focus rows the title page's episode grid takes (none for an announced title).
+pub(crate) fn episode_grid_rows(ui: &CloudStream) -> usize {
+    if ui.global::<TitlePageExtras>().get_coming_soon() {
+        return 0;
+    }
+    let cols = usize::try_from(ui.get_episode_columns())
+        .unwrap_or(1)
+        .max(1);
+    grid_rows(ui.get_episodes().row_count(), cols).len()
 }
 
 /// A button of the title page's first row.
@@ -159,6 +179,8 @@ pub(crate) struct DetailsButtons {
     pub(crate) has_resume: bool,
     pub(crate) show_secondary_play: bool,
     pub(crate) opening: bool,
+    /// Announced, not playable yet: no Resume or Play.
+    pub(crate) coming_soon: bool,
 }
 
 impl DetailsButtons {
@@ -168,6 +190,7 @@ impl DetailsButtons {
             has_resume: !ui.get_resume_label().is_empty(),
             show_secondary_play: ui.get_show_secondary_play(),
             opening: ui.get_open_busy(),
+            coming_soon: ui.global::<TitlePageExtras>().get_coming_soon(),
         }
     }
 
@@ -177,10 +200,11 @@ impl DetailsButtons {
             return vec![DetailsAction::Back];
         }
         let mut order = Vec::new();
-        if self.has_resume {
+        let has_resume = self.has_resume && !self.coming_soon;
+        if has_resume {
             order.push(DetailsAction::Resume);
         }
-        if !self.has_resume || self.show_secondary_play {
+        if !self.coming_soon && (!has_resume || self.show_secondary_play) {
             order.push(DetailsAction::Play);
         }
         order.extend([DetailsAction::Bookmark, DetailsAction::Back]);
@@ -206,6 +230,7 @@ mod tests {
             has_resume,
             show_secondary_play,
             opening,
+            coming_soon: false,
         };
         assert_eq!(
             buttons(false, false, false, false).order(),
@@ -236,6 +261,21 @@ mod tests {
         assert_eq!(
             buttons(true, true, true, false).order(),
             [DetailsAction::Back]
+        );
+    }
+
+    #[test]
+    fn details_buttons_announced_title_has_no_play_or_resume() {
+        let announced = DetailsButtons {
+            loading: false,
+            has_resume: true,
+            show_secondary_play: true,
+            opening: false,
+            coming_soon: true,
+        };
+        assert_eq!(
+            announced.order(),
+            [DetailsAction::Bookmark, DetailsAction::Back]
         );
     }
 

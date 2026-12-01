@@ -151,7 +151,59 @@ export component TagChip inherits Rectangle {
     }
 }
 
-/// Metadata badges and facts shown above the title: kind, provider, year, rating, running time.
+/// A small outlined fact chip (show status, age rating).
+component MetaChip inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: chip-text.preferred-width + 18px;
+    border-radius: 6px;
+    background: transparent;
+    border-width: 1px;
+    border-color: #ffffff2a;
+    chip-text := Text {
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// When the next episode airs: "Season 2 Episode 5 will be released in 3d 4h 5m".
+export component NextAiringLine inherits HorizontalLayout {
+    in property <string> what;
+    in property <string> when;
+    spacing: 6px;
+    alignment: start;
+    padding-bottom: 14px;
+    TvIcon { commands: Icons.calendar; size: 13px; color: Theme.accent-hi; }
+    Text { text: root.what; color: Theme.text-secondary; font-size: 13px; vertical-alignment: center; }
+    Text { text: root.when; color: Theme.accent-hi; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+}
+
+/// Shown in place of Play and the episodes for an announced title.
+export component ComingSoonBadge inherits Rectangle {
+    height: 44px;
+    width: soon-text.preferred-width + 40px;
+    border-radius: Theme.radius;
+    background: #ffffff12;
+    border-width: 1px;
+    border-color: #ffffff1c;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Coming soon";
+    soon-text := Text {
+        text: "Coming soon…";
+        color: Theme.text-secondary;
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// Metadata badges and facts shown above the title: kind, provider, year, rating, status, age
+/// rating, running time.
 export component DetailsMetaRow inherits HorizontalLayout {
     in property <DetailsMeta> meta;
 
@@ -219,6 +271,10 @@ export component DetailsMetaRow inherits HorizontalLayout {
             vertical-alignment: center;
         }
     }
+
+    if root.meta.status != "": MetaChip { text: root.meta.status; }
+
+    if root.meta.content-rating != "": MetaChip { text: root.meta.content-rating; }
 
     if root.meta.duration != "": HorizontalLayout {
         spacing: 4px;

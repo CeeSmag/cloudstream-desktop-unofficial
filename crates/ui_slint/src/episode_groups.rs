@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use core_model::SeasonName;
+
+use crate::title_facts::season_title;
 use crate::ui_events::EpisodeRow;
 
 /// Episodes shown per page; longer seasons split into 20-episode range pills.
@@ -13,7 +16,7 @@ pub(crate) const MACRO_CHUNK_COUNT: usize = 5;
 /// Above this many seasons the picker switches from pills to a dropdown.
 pub(crate) const MAX_SEASON_TABS: usize = 6;
 
-/// Episodes without a known season belong to Season 1; season 0 is Specials.
+/// Episodes without a known season belong to Season 1; season 0 is "No Season".
 pub(crate) fn normalized_season(raw: i32) -> i32 {
     if raw < 0 {
         1
@@ -33,32 +36,29 @@ pub(crate) fn season_numbers(episodes: &[EpisodeRow]) -> Vec<i32> {
     regular.chain(specials).collect()
 }
 
-/// Display label of a season tab (`"Season 1"`, or `"Specials"` for season 0 and below).
-pub(crate) fn season_label(season: i32) -> String {
-    if season <= 0 {
-        "Specials".to_owned()
-    } else {
-        format!("Season {season}")
-    }
+/// Display label of a season tab, with the provider's season names (see [`season_title`]).
+pub(crate) fn season_label(season: i32, names: &[SeasonName]) -> String {
+    season_title(season, names)
 }
 
-/// Display labels of every season present in `episodes`.
-pub(crate) fn season_labels(episodes: &[EpisodeRow]) -> Vec<String> {
+/// Display labels of every season present in `episodes`, in [`season_numbers`] order.
+pub(crate) fn season_labels(episodes: &[EpisodeRow], names: &[SeasonName]) -> Vec<String> {
     season_numbers(episodes)
         .into_iter()
-        .map(season_label)
+        .map(|season| season_label(season, names))
         .collect()
 }
 
-/// Parses a label produced by [`season_label`] back into its season number.
-pub(crate) fn parse_season_label(label: &str) -> i32 {
-    if label == "Specials" {
-        return 0;
-    }
-    label
-        .strip_prefix("Season ")
-        .and_then(|number| number.parse().ok())
-        .unwrap_or(1)
+/// The season a tab label names: labels come from [`season_labels`] in the same order as
+/// [`season_numbers`], so the label's place gives the number (names need not contain one).
+pub(crate) fn season_for_label(
+    episodes: &[EpisodeRow],
+    names: &[SeasonName],
+    label: &str,
+) -> Option<i32> {
+    let labels = season_labels(episodes, names);
+    let index = labels.iter().position(|shown| shown == label)?;
+    season_numbers(episodes).get(index).copied()
 }
 
 /// The season Details opens on: the resumed episode's season, else the first season.
@@ -210,11 +210,30 @@ mod tests {
         ];
         assert_eq!(season_numbers(&episodes), [1, 2, 0]);
         assert_eq!(
-            season_labels(&episodes),
-            ["Season 1", "Season 2", "Specials"]
+            season_labels(&episodes, &[]),
+            ["Season 1", "Season 2", "No Season"]
         );
-        assert_eq!(parse_season_label("Season 2"), 2);
-        assert_eq!(parse_season_label("Specials"), 0);
+        assert_eq!(season_for_label(&episodes, &[], "Season 2"), Some(2));
+        assert_eq!(season_for_label(&episodes, &[], "No Season"), Some(0));
+        assert_eq!(season_for_label(&episodes, &[], "Season 9"), None);
+    }
+
+    #[test]
+    fn season_labels_use_the_providers_names_and_map_back_by_place() {
+        let episodes = [ep(1, Some(1), "a"), ep(2, Some(1), "b")];
+        let names = [SeasonName {
+            season: 2,
+            name: Some("The Final Arc".to_owned()),
+            display_season: None,
+        }];
+        assert_eq!(
+            season_labels(&episodes, &names),
+            ["Season 1", "The Final Arc"]
+        );
+        assert_eq!(
+            season_for_label(&episodes, &names, "The Final Arc"),
+            Some(2)
+        );
     }
 
     #[test]
