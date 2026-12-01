@@ -94,6 +94,8 @@ pub(crate) struct Session {
     pub(crate) source_filter: SourceFilter,
     /// How each source of the open list fared in its check.
     pub(crate) source_checks: Vec<SourceCheck>,
+    /// The sources that failed in the player for the open video (kept across check results).
+    pub(crate) player_failures: crate::player_failures::PlayerFailures,
     /// Token from `TitleCache::keep_only` so leave/close can save only this title.
     pub(crate) kept_sources: Option<title_cache::KeptTitle>,
     /// The saved repositories, in the database's order.
@@ -186,15 +188,20 @@ impl Session {
         self.seeks.cancel();
         self.timeline = Timeline::default();
         self.source_checks.clear();
+        self.player_failures.clear();
         self.shown_tracks.clear();
     }
 
-    /// Stops the in-flight open/refresh and starts a new one under a fresh ticket and control.
+    /// The open video's sources as the viewer sees them: the checks' list with every source that
+    /// failed in the player marked broken.
+    pub(crate) fn sources_seen(&self) -> playback_session::CheckedOpen {
+        self.player_failures.apply(self.live.snapshot())
+    }
+
     /// Whether source `index` of the open video can skip ahead; an unchecked one counts as
     /// seekable, as the player treated every source before the check knew.
     pub(crate) fn seek_of(&self, index: usize) -> SeekSupport {
-        self.live
-            .snapshot()
+        self.sources_seen()
             .links
             .get(index)
             .and_then(|(_, health)| health.as_ref())
@@ -202,6 +209,7 @@ impl Session {
             .unwrap_or_default()
     }
 
+    /// Stops the in-flight open/refresh and starts a new one under a fresh ticket and control.
     pub(crate) fn begin_source_refresh(&mut self) -> (OpenControl, crate::request_tickets::Ticket) {
         self.control.cancel_open();
         if let Some(delivery) = self.subtitle_delivery.take() {

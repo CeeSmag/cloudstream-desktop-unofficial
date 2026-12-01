@@ -46,7 +46,7 @@ pub(crate) fn show_sources(ctx: &BridgeContext) {
     let preferred = preferred_subtitles(ctx);
     let allow_from_start = allows_from_start(ctx);
     let session = ctx.session.borrow();
-    let open = session.live.snapshot();
+    let open = session.sources_seen();
     let list = SourceList {
         links: &open.links,
         subtitles: &open.subtitles,

@@ -64,6 +64,7 @@ pub(crate) fn show_open_update(ctx: &BridgeContext, ui: &CloudStream, open: Chec
         } else if let Some(index) = open.play_index {
             session.selected = index;
         }
+        let open = session.player_failures.apply(open);
         session.source_checks = open
             .links
             .iter()

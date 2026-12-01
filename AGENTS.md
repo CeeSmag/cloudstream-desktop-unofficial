@@ -577,7 +577,7 @@ flowchart LR
 | **Stream open / check gate** | `crates/playback_session/` (`open_with`, `run_open`, `open_gate`, `open_run`) |
 | **Plugin updates (check, notice, update)** | `docs/PLUGIN_UPDATES.md`; `app_services/src/plugin_updates.rs`, `extension_update.rs`; `extension_repo/src/plugin_replacement.rs`; `ui_slint/src/plugin_rows.rs`, `bridge/plugin_update_callbacks.rs`, `bridge/extension_catalog.rs` (`check_plugin_updates_at_launch`), `ui/plugin_updates.slint` |
 | **Live TV guide / zapping** | `docs/LIVE_TV.md`; `app_services/src/live_content.rs`; `ui_slint/src/live_guide_*.rs`, `bridge/live_guide*.rs`, `bridge/channel_playback.rs`, `bridge/channel_zapping.rs`, `ui/live_guide.slint`, `ui/channel_overlay.slint` |
-| **Playback failure fallback** | `crates/ui_slint/src/playback_watch.rs`, `bridge/stream_opening.rs` (`switch_source`) |
+| **Playback failure fallback** | `crates/ui_slint/src/playback_watch.rs`, `bridge/stream_opening.rs` (`switch_source`); a source that failed in the player stays broken for the rest of the video (`player_failures.rs`, `Session::sources_seen`) |
 | **Plugin settings (HomeMedia server address…)** | `docs/PLUGIN_SETTINGS.md`; sidecar `PluginSettings*.kt`; `app_services/src/plugin_settings*.rs`; Slint `ui/plugin_settings_dialog.slint`, `bridge/plugin_settings_dialog.rs` |
 | **Self-updater** | `crates/app_updater/`; Slint wiring `ui_slint/src/bridge/update_callbacks.rs` |
 | **WebView2 runtime check / install** | `crates/webview_runtime/`; Slint `ui/webview_dialog.slint`, `src/webview_prompt.rs`, `bridge/webview_dialog.rs`; wiring `app_shell/src/webview_wiring.rs` |

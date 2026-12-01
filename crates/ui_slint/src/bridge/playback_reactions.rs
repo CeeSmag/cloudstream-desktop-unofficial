@@ -11,6 +11,7 @@ use super::catalog_events::show_continue_watching;
 use super::details_callbacks::play_episode;
 use super::player_callbacks::report;
 use super::seek_source_preference::allows_from_start;
+use super::source_picker::show_sources;
 use super::stream_events::sync_focus_ui;
 use super::stream_opening::{begin_open, switch_source};
 
@@ -49,10 +50,14 @@ fn fallback_to_source(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
         let mut session = ctx.session.borrow_mut();
         let selected = session.selected;
         mark_selected_broken(&mut session.source_checks, selected);
+        if let Some(url) = session.links.get(selected).map(|link| link.url.clone()) {
+            session.player_failures.record(&url);
+        }
         session.on_playback_failed_focus()
     };
     sync_focus_ui(ui, next_focus);
     switch_source(ctx, index);
+    show_sources(ctx);
 }
 
 fn close_after_end(ctx: &BridgeContext, ui: &CloudStream, reason: Option<String>) {
@@ -117,3 +122,7 @@ fn next_item(current: &PlaybackItem) -> Option<PlaybackItem> {
         ..current.clone()
     })
 }
+
+#[cfg(test)]
+#[path = "playback_reactions_window_tests.rs"]
+mod window_tests;

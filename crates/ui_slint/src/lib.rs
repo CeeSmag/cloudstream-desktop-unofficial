@@ -32,6 +32,7 @@ mod live_playback;
 mod pagination;
 mod performance_text;
 mod playback_watch;
+mod player_failures;
 mod plugin_filter;
 mod plugin_rows;
 mod poster_limits;
