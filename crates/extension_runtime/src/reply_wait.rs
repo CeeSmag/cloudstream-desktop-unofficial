@@ -38,7 +38,6 @@ impl DeadlineHold {
 pub(crate) struct PendingCall<'a> {
     pub id: u64,
     pub method: &'a str,
-    pub params: &'a Value,
     pub timeout: Duration,
     pub hold: &'a DeadlineHold,
 }
@@ -95,11 +94,10 @@ mod tests {
 
     use super::*;
 
-    fn call<'a>(hold: &'a DeadlineHold, params: &'a Value, timeout_ms: u64) -> PendingCall<'a> {
+    fn call(hold: &DeadlineHold, timeout_ms: u64) -> PendingCall<'_> {
         PendingCall {
             id: 7,
             method: "main_page",
-            params,
             timeout: Duration::from_millis(timeout_ms),
             hold,
         }
@@ -115,17 +113,17 @@ mod tests {
         sender.send(reply_line(3)).expect("stale");
         sender.send("not json".to_owned()).expect("garbage");
         sender.send(reply_line(7)).expect("reply");
-        let (hold, params) = (DeadlineHold::default(), json!({}));
-        let value = await_reply(&replies, &call(&hold, &params, 500)).expect("reply");
+        let hold = DeadlineHold::default();
+        let value = await_reply(&replies, &call(&hold, 500)).expect("reply");
         assert_eq!(value, json!("done"));
     }
 
     #[test]
     fn without_a_reply_the_call_times_out() {
         let (_sender, replies) = mpsc::channel::<String>();
-        let (hold, params) = (DeadlineHold::default(), json!({}));
+        let hold = DeadlineHold::default();
         let started = Instant::now();
-        let error = await_reply(&replies, &call(&hold, &params, 80)).expect_err("timeout");
+        let error = await_reply(&replies, &call(&hold, 80)).expect_err("timeout");
         assert!(matches!(error, GatewayError::Timeout { .. }), "{error:?}");
         assert!(started.elapsed() >= Duration::from_millis(80));
     }
@@ -134,8 +132,8 @@ mod tests {
     fn a_closed_channel_means_the_sidecar_died() {
         let (sender, replies) = mpsc::channel::<String>();
         drop(sender);
-        let (hold, params) = (DeadlineHold::default(), json!({}));
-        let error = await_reply(&replies, &call(&hold, &params, 500)).expect_err("gone");
+        let hold = DeadlineHold::default();
+        let error = await_reply(&replies, &call(&hold, 500)).expect_err("gone");
         assert!(matches!(error, GatewayError::Transport(_)), "{error:?}");
     }
 
@@ -155,8 +153,7 @@ mod tests {
                 }
                 sender.send(reply_line(7)).expect("reply");
             });
-            let params = json!({});
-            let value = await_reply(&replies, &call(&hold, &params, 30)).expect("held call");
+            let value = await_reply(&replies, &call(&hold, 30)).expect("held call");
             assert_eq!(value, json!("done"));
             helper.join().expect("helper");
         }
@@ -167,9 +164,8 @@ mod tests {
         let hold = DeadlineHold::default();
         hold.extend(Duration::from_millis(100));
         let (_sender, replies) = mpsc::channel::<String>();
-        let params = json!({});
         let started = Instant::now();
-        let error = await_reply(&replies, &call(&hold, &params, 10)).expect_err("timeout");
+        let error = await_reply(&replies, &call(&hold, 10)).expect_err("timeout");
         assert!(matches!(error, GatewayError::Timeout { .. }));
         let waited = started.elapsed();
         assert!(

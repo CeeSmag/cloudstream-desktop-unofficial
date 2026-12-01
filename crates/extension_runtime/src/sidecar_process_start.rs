@@ -1,20 +1,21 @@
 //! Spawns the sidecar child and wires its stdin/stdout/stderr pipes.
-use std::io::Write;
-use std::sync::mpsc::{self, Receiver};
+use std::io::{Read, Write};
+use std::sync::Arc;
 
 use extension_api::GatewayError;
 
+use crate::reply_router::ReplyRouter;
 use crate::sidecar_output::{forward_stdout, log_stderr};
 #[cfg(target_os = "linux")]
 use crate::sidecar_spawn_mode::uses_linux_process_limits;
 use crate::sidecar_spawn_mode::uses_os_fs_sandbox;
 use crate::SidecarLaunchConfig;
 
-/// A running child process and the channel its reply lines arrive on.
+/// A running child process and the router its reply lines go through to the calls waiting.
 pub(crate) struct RunningSidecar {
     pub(crate) pid: u32,
     pub(crate) stdin: Box<dyn Write + Send>,
-    pub(crate) replies: Receiver<String>,
+    pub(crate) router: Arc<ReplyRouter>,
     #[cfg(windows)]
     _guards: WindowsGuards,
     #[cfg(not(windows))]
@@ -130,15 +131,12 @@ struct WiredSidecar {
 
 #[cfg(windows)]
 fn wire_windows(parts: WiredSidecar) -> Result<RunningSidecar, GatewayError> {
-    let (sender, replies) = mpsc::channel();
-    spawn_reader("sidecar-stdout", move || {
-        forward_stdout(parts.stdout, &sender)
-    })?;
+    let router = spawn_reply_reader(parts.stdout)?;
     spawn_reader("sidecar-stderr", move || log_stderr(parts.stderr))?;
     Ok(RunningSidecar {
         pid: parts.pid,
         stdin: parts.stdin,
-        replies,
+        router,
         _guards: WindowsGuards {
             _process: parts.process,
             _job: parts.job,
@@ -243,13 +241,12 @@ fn finish_linux_child(
     let stdin = child.stdin.take().ok_or_else(missing_pipe)?;
     let stdout = child.stdout.take().ok_or_else(missing_pipe)?;
     let stderr = child.stderr.take().ok_or_else(missing_pipe)?;
-    let (sender, replies) = mpsc::channel();
-    spawn_reader("sidecar-stdout", move || forward_stdout(stdout, &sender))?;
+    let router = spawn_reply_reader(stdout)?;
     spawn_reader("sidecar-stderr", move || log_stderr(stderr))?;
     Ok(RunningSidecar {
         pid,
         stdin: Box::new(stdin),
-        replies,
+        router,
         child,
         linux_guards,
     })
@@ -277,18 +274,31 @@ fn start_plain(config: &SidecarLaunchConfig) -> Result<RunningSidecar, GatewayEr
     let stdin = child.stdin.take().ok_or_else(missing_pipe)?;
     let stdout = child.stdout.take().ok_or_else(missing_pipe)?;
     let stderr = child.stderr.take().ok_or_else(missing_pipe)?;
-    let (sender, replies) = mpsc::channel();
-    spawn_reader("sidecar-stdout", move || forward_stdout(stdout, &sender))?;
+    let router = spawn_reply_reader(stdout)?;
     spawn_reader("sidecar-stderr", move || log_stderr(stderr))?;
     let pid = child.id();
     Ok(RunningSidecar {
         pid,
         stdin: Box::new(stdin),
-        replies,
+        router,
         child,
         #[cfg(target_os = "linux")]
         linux_guards: None,
     })
+}
+
+/// Reads the child's replies on their own thread and routes each to its call; when the output
+/// ends (the child exited or was killed), every call still waiting hears it at once.
+fn spawn_reply_reader(
+    stdout: impl Read + Send + 'static,
+) -> Result<Arc<ReplyRouter>, GatewayError> {
+    let router = Arc::new(ReplyRouter::default());
+    let reader = Arc::clone(&router);
+    spawn_reader("sidecar-stdout", move || {
+        forward_stdout(stdout, reader.as_ref());
+        reader.close();
+    })?;
+    Ok(router)
 }
 
 fn spawn_reader(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), GatewayError> {

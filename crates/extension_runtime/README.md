@@ -1,9 +1,10 @@
 # extension_runtime
 
 Runs each loaded `.cs3` in its own out-of-process JVM sidecar and exposes them through
-`ProviderGateway` (`PluginWorkerPool`). JSON-lines RPC over stdin/stdout; on crash or
-timeout the process is killed and restarted on the next call, replaying remembered
-startup calls (`load_extension`, settings).
+`ProviderGateway` (`PluginWorkerPool`). JSON-lines RPC over stdin/stdout, several calls at
+once per sidecar (see "Several calls at once" below); a sidecar that crashes, or stops
+answering `ping` after a call timed out, is killed and restarted on the next call, replaying
+remembered startup calls (`load_extension`, settings).
 
 ## PluginWorkerPool
 
@@ -24,8 +25,33 @@ startup calls (`load_extension`, settings).
 | Piece | Role |
 |---|---|
 | `SidecarLaunchConfig` | `CS_SIDECAR_HOME` / `CS_SIDECAR_JAVA_HOME`, `-Xmx512m`, data dir, UTF-8 I/O; `with_data_dir` enables `os_fs_sandbox` |
-| `SidecarProcessTransport` | Lazy start, kill-on-timeout, restart + startup replay |
+| `SidecarProcessTransport` | Lazy start, several calls at once, cancel on timeout, restart of a stuck or dead sidecar + startup replay |
+| `ReplyRouter` | Hands each reply line to the call waiting for its id; when the output ends, every waiting call hears it at once |
 | `RpcProviderGateway` | Maps RPC replies to `ProviderGateway`; each reply's type is in `sidecar_replies.rs`, and `check_reply(method, value)` reads a reply with it (for tools) |
+
+### Several calls at once
+
+The sidecar (`CallRunner.kt`) runs up to 16 calls side by side and keeps 64 waiting; beyond that
+a call is answered `Busy` at once. It answers in the order calls finish, one whole line per reply,
+exactly once. `load_extension`, `unload_extension`, `plugin_settings` and `save_plugin_settings`
+run alone (a fair read-write lock); `ping` and `set_debug_logging` never wait for them.
+
+`SidecarProcessTransport` holds its lock only to start the sidecar, register the call's waiter
+with the `ReplyRouter` and write the request; the call then waits on its own channel. So a plugin
+waiting a minute for a site no longer holds back its other calls (a stream's requests next to the
+same plugin's link search).
+
+- **Timeout:** the call answers `Timeout`, the sidecar is sent `cancel_call {id}` (the call's
+  thread is interrupted and it answers `Cancelled`, which nobody waits for), then `ping` with
+  `ALIVE_CHECK_TIMEOUT` (10 s). Only a sidecar that does not answer is discarded.
+- **Busy:** the call fails with `Remote { kind: "Busy" }` and the sidecar gets the same `ping`
+  check (a sidecar whose threads are all stuck answers nothing else).
+- **Output ended** (crash, kill): every waiting call gets `Transport` at once; calls not tied to
+  that process (`is_per_process_method`) are sent once more to a fresh sidecar.
+- Each sidecar has a generation: a late failure only ever discards the sidecar it was sent to.
+
+Race tests: `reply_router_tests.rs`, `tests/sidecar_concurrent_calls.rs` (the fake sidecar answers
+out of order like the real one; `freeze` stands for a stuck JVM), Kotlin `CallRunnerTest`.
 
 **Windows:** untrusted → AppContainer (fail-closed) + Job Object (memory cap, kill-on-close);
 trusted / tests → Job Object only. The AppContainer JVM is created with **strict handle checks off**

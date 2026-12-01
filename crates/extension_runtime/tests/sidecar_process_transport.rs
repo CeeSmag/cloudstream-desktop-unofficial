@@ -54,18 +54,63 @@ fn non_json_noise_on_stdout_is_skipped() {
     );
 }
 
+/// The process id a search answers with: tells a restarted sidecar from the one before.
+fn sidecar_pid(transport: &SidecarProcessTransport) -> String {
+    let page = transport
+        .call("search", json!({"query": "q"}), SHORT)
+        .expect("search");
+    page["items"][0]["name"].as_str().expect("name").to_owned()
+}
+
 #[test]
-fn hanging_call_times_out_and_next_call_restarts_the_process() {
+fn a_call_that_times_out_is_cancelled_and_a_sidecar_that_still_answers_is_kept() {
     let transport = transport();
+    let before = sidecar_pid(&transport);
     let outcome = transport.call("hang", Value::Null, Duration::from_millis(300));
     assert!(
         matches!(outcome, Err(GatewayError::Timeout { .. })),
         "got {outcome:?}"
     );
     assert_eq!(
-        transport.call("ping", Value::Null, SHORT),
-        Ok(json!("pong"))
+        sidecar_pid(&transport),
+        before,
+        "a slow call ended the sidecar"
     );
+    let cancelled = transport
+        .call("cancelled", Value::Null, SHORT)
+        .expect("cancelled");
+    assert_eq!(
+        cancelled.as_array().map(Vec::len),
+        Some(1),
+        "the call was not cancelled in the sidecar"
+    );
+}
+
+#[test]
+fn a_frozen_sidecar_is_restarted_after_a_call_times_out() {
+    let transport = transport().with_alive_check_timeout(Duration::from_millis(300));
+    let before = sidecar_pid(&transport);
+    let outcome = transport.call("freeze", Value::Null, Duration::from_millis(300));
+    assert!(
+        matches!(outcome, Err(GatewayError::Timeout { .. })),
+        "got {outcome:?}"
+    );
+    assert_ne!(
+        sidecar_pid(&transport),
+        before,
+        "the stuck sidecar was kept"
+    );
+}
+
+#[test]
+fn a_busy_sidecar_that_answers_ping_is_kept() {
+    let transport = transport();
+    let before = sidecar_pid(&transport);
+    assert!(matches!(
+        transport.call("busy", Value::Null, SHORT),
+        Err(GatewayError::Remote { kind, .. }) if kind == "Busy"
+    ));
+    assert_eq!(sidecar_pid(&transport), before);
 }
 
 #[test]

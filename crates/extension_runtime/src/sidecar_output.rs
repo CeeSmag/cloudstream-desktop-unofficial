@@ -1,9 +1,9 @@
 //! Reading what the sidecar prints: protocol replies on stdout, logs on stderr.
 
 use std::io::{BufRead, BufReader, Read};
-use std::sync::mpsc::Sender;
 
 use crate::jvm_crash_report::{CrashHeader, StdoutLine};
+use crate::reply_router::ReplySink;
 
 /// Lines the sidecar's Cloudflare handling prints carry this tag; they get their own log file and
 /// are always kept in the main log (the whole story of a verification must be traceable).
@@ -28,13 +28,13 @@ pub(crate) enum LineLevel {
 /// Passes the child's reply lines on to the caller waiting for them. A crashing JVM prints its
 /// fatal-error header here too: it is logged once as the plugin's crash (when the pipe closes or a
 /// reply follows), and other stray text is logged, so neither reaches a waiting call as a reply.
-pub(crate) fn forward_stdout(stdout: impl Read, sender: &Sender<String>) {
+pub(crate) fn forward_stdout(stdout: impl Read, sink: &dyn ReplySink) {
     let mut crash = CrashHeader::default();
     for line in lossy_lines(stdout) {
         match StdoutLine::of(&line) {
             StdoutLine::Reply => {
                 crash.report_and_clear();
-                if sender.send(line).is_err() {
+                if !sink.deliver(line) {
                     break;
                 }
             }
