@@ -2,8 +2,11 @@ package sidecar
 
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.insecureApp
+import com.lagradost.cloudstream3.network.PageResolveBackend
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.nicehttp.Requests
 import com.lagradost.runtime.loader.stubs.CloudflareSolver
+import com.lagradost.runtime.loader.stubs.PageResolve
 import org.conscrypt.Conscrypt
 import java.io.File
 import java.security.Security
@@ -54,7 +57,13 @@ object CloudflareSetup {
             CloudflareSolver.log("WARN", "no data folder: Cloudflare verification is off")
             return
         }
-        CloudflareSolver.exchangeDir = File(dataDir, "cloudflare")
+        val exchangeDir = File(dataDir, "cloudflare")
+        CloudflareSolver.exchangeDir = exchangeDir
+        WebViewResolver.installBackend(
+            PageResolveBackend { spec, requestCallBack ->
+                PageResolve.resolve(spec, exchangeDir, requestCallBack)
+            },
+        )
         addTo(app)
         runCatching { addTo(insecureApp) }
         CloudflareSolver.log("INFO", "verification is on; exchange folder ${CloudflareSolver.exchangeDir}; the app answers within ${CloudflareSolver.solveTimeoutMs / 1000}s at most")

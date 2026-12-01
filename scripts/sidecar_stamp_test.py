@@ -59,6 +59,26 @@ class SidecarStampTests(unittest.TestCase):
             after_script = sidecar_stamp.compute_stamp(repo)
             self.assertNotEqual(after_kotlin, after_script)
 
+            library_overlay = (
+                repo
+                / "sidecar"
+                / "overlay"
+                / "android-reference"
+                / "library"
+                / "src"
+                / "jvmMain"
+                / "kotlin"
+                / "com"
+                / "lagradost"
+                / "cloudstream3"
+                / "network"
+                / "WebViewResolver.jvm.kt"
+            )
+            library_overlay.parent.mkdir(parents=True, exist_ok=True)
+            library_overlay.write_text("actual class WebViewResolver\n", encoding="utf-8")
+            after_library_overlay = sidecar_stamp.compute_stamp(repo)
+            self.assertNotEqual(after_script, after_library_overlay)
+
     def test_verify_install_rejects_missing_stamp(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
