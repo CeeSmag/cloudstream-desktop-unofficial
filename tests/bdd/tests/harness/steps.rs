@@ -21,7 +21,8 @@ use playback_session::{run_open, OpenControl, OpenRequest};
 use player_api::{Chapter, PlaybackState, PlaybackStatus};
 use skip_times::{ExternalIds, SkipKind, SkipLookup, SkipQuery, SkipSegment, TitleKind};
 use storage::{
-    BookmarkStore, InstalledExtensionStore, RepositoryStore, ResumeStore, WatchProgressStore,
+    BookmarkStore, DubChoiceStore, InstalledExtensionStore, RepositoryStore, ResumeStore,
+    WatchProgressStore,
 };
 use subtitle_store::{
     KeepGoing, LoadOptions, PrefetchConfig, ReadySubtitle, SubtitleCache, SubtitleLoader,
@@ -58,7 +59,8 @@ fn library_service(world: &AppWorld) -> LibraryService {
     LibraryService::new(
         BookmarkStore::new(Arc::clone(&db)),
         WatchProgressStore::new(Arc::clone(&db)),
-        ResumeStore::new(db),
+        ResumeStore::new(Arc::clone(&db)),
+        DubChoiceStore::new(db),
     )
 }
 
