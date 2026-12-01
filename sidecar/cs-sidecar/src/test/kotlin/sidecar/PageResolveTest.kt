@@ -53,8 +53,9 @@ class PageResolveTest {
                 }.orEmpty()
                 for (file in files) {
                     val id = file.name.removePrefix("resolve-").removeSuffix(".txt")
-                    if (!seen.add(id)) continue
+                    if (id in seen) continue
                     val content = runCatching { file.readText() }.getOrNull() ?: continue
+                    if (!seen.add(id)) continue
                     pool.submit { onRequest(id, content) }
                 }
                 Thread.sleep(15)
@@ -76,7 +77,9 @@ class PageResolveTest {
         val replyFile = File(dir, "resolvereply-$id-$seq.txt")
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (replyFile.isFile) return replyFile.readText().trim()
+            if (replyFile.isFile) {
+                runCatching { replyFile.readText().trim() }.getOrNull()?.let { return it }
+            }
             Thread.sleep(10)
         }
         error("timed out waiting for ${replyFile.name}")
