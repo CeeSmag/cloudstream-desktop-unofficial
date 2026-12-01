@@ -1,0 +1,29 @@
+// A small glass bubble that explains a control on hover (the Focus toggles, the title page's
+// notice about sources that can't skip ahead).
+
+import { Theme } from "theme.slint";
+
+/// Floating obsidian glass tooltip bubble.
+export component InfoTooltip inherits Rectangle {
+    in property <string> text;
+
+    width: 248px;
+    height: body.preferred-height + 16px;
+    border-radius: 10px;
+    background: #080b12f2;
+    border-width: 1px;
+    border-color: #ffffff2c;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #000000aa;
+
+    body := Text {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        text: root.text;
+        color: Theme.text;
+        font-size: 11.5px;
+        font-weight: 500;
+        wrap: word-wrap;
+    }
+}

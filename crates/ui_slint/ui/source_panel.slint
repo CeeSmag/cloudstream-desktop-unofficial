@@ -3,7 +3,8 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { FilterChip, SourceItem, SourceMenuInfo } from "types.slint";
 import { TvBadge, TvButton, TvProgressBar } from "controls.slint";
-import { FocusChip, FocusTooltip } from "player_controls.slint";
+import { FocusChip } from "player_controls.slint";
+import { InfoTooltip } from "info_tooltip.slint";
 import { StartOverCard, StartOverConfirm } from "skip_ahead.slint";
 
 /// Small rounded metadata tag (stream kind, checking state, subtitle language, file size).
@@ -348,7 +349,7 @@ export component SourcePanel inherits Rectangle {
         }
     }
 
-    if root.loading && root.focus-hovered: FocusTooltip {
+    if root.loading && root.focus-hovered: InfoTooltip {
         x: parent.width - self.width - 16px;
         y: 84px;
         text: "Prioritize finding and checking sources faster. Temporarily pauses subtitle downloads.";

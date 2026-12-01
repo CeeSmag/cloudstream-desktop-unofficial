@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvBadge, TvProgressBar } from "controls.slint";
 import { SeekMark, SeekPreview, TrackChoice } from "types.slint";
+import { InfoTooltip } from "info_tooltip.slint";
 
 /// Horizontal cinema scrubber / slider; follows `value` (0..1) until dragged and emits `committed`
 /// on release (avoids `std-widgets` Slider overwriting its own binding after the first seek).
@@ -332,31 +333,6 @@ export component FocusChip inherits Rectangle {
     }
 }
 
-/// Floating obsidian glass tooltip bubble explaining a `Focus` toggle on hover.
-export component FocusTooltip inherits Rectangle {
-    in property <string> text;
-
-    width: 248px;
-    height: body.preferred-height + 16px;
-    border-radius: 10px;
-    background: #080b12f2;
-    border-width: 1px;
-    border-color: #ffffff2c;
-    drop-shadow-blur: 16px;
-    drop-shadow-color: #000000aa;
-
-    body := Text {
-        x: 10px;
-        y: 8px;
-        width: parent.width - 20px;
-        text: root.text;
-        color: Theme.text;
-        font-size: 11.5px;
-        font-weight: 500;
-        wrap: word-wrap;
-    }
-}
-
 /// Translucent obsidian track chooser dropdown (audio / subtitles).
 /// Absorbs wheel scrolling when hovered so scrolling the list never changes volume underneath.
 export component ChoicePanel inherits Rectangle {
@@ -606,7 +582,7 @@ export component ChoicePanel inherits Rectangle {
         }
     }
 
-    if root.loading && root.show-focus && root.focus-hovered && root.focus-tooltip != "": FocusTooltip {
+    if root.loading && root.show-focus && root.focus-hovered && root.focus-tooltip != "": InfoTooltip {
         x: parent.width - self.width - 15px;
         y: 92px;
         text: root.focus-tooltip;

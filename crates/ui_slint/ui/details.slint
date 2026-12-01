@@ -75,6 +75,8 @@ export component DetailsOverlay inherits Rectangle {
     property <int> trailer-idx: TitlePageExtras.has-trailer ? root.bookmark-idx + 1 : -1;
     property <int> back-idx: root.loading ? 0 : root.bookmark-idx + (TitlePageExtras.has-trailer ? 2 : 1);
     property <int> play-now-idx: root.back-idx + 1;
+    // After Play now, while opening with sources that can't skip ahead turned off.
+    property <int> skip-ahead-idx: root.play-now-idx + 1;
 
     pure function action-focused(index: int) -> bool {
         return index >= 0 && root.focus-visible && root.focus-row == 0 && root.focus-col == index;
@@ -377,6 +379,7 @@ export component DetailsOverlay inherits Rectangle {
                             fraction: root.open-fraction;
                             can-skip-checks: root.can-skip-checks;
                             skip-focused: root.action-focused(root.play-now-idx);
+                            notice-focused: root.action-focused(root.skip-ahead-idx);
                             skip-checks => { root.skip-checks(); }
                         }
                     }

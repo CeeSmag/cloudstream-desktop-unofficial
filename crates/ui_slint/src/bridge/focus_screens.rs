@@ -5,7 +5,7 @@ use slint::{ComponentHandle, Model};
 use crate::episode_groups::episode_columns_for_width;
 use crate::episode_pickers::EpisodePickers;
 use crate::focus_grid::grid_rows;
-use crate::{CloudStream, DubChoice, HomeExpanded, HomeLayout, TitlePageExtras};
+use crate::{CloudStream, DubChoice, HomeExpanded, HomeLayout, SkipAheadSources, TitlePageExtras};
 
 /// The screens with their own focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -171,6 +171,8 @@ pub(crate) enum DetailsAction {
     Trailer,
     Back,
     PlayNow,
+    /// The notice that sources that can't skip ahead are off (opens the setting).
+    SkipAheadSetting,
 }
 
 /// Which buttons the title page shows (the same rules as `details.slint`).
@@ -183,6 +185,8 @@ pub(crate) struct DetailsButtons {
     /// Announced, not playable yet: no Resume or Play.
     pub(crate) coming_soon: bool,
     pub(crate) has_trailer: bool,
+    /// Sources that can't skip ahead are turned off: the opening card shows its notice.
+    pub(crate) skip_ahead_off: bool,
 }
 
 impl DetailsButtons {
@@ -194,6 +198,7 @@ impl DetailsButtons {
             opening: ui.get_open_busy(),
             coming_soon: ui.global::<TitlePageExtras>().get_coming_soon(),
             has_trailer: ui.global::<TitlePageExtras>().get_has_trailer(),
+            skip_ahead_off: !ui.global::<SkipAheadSources>().get_allowed(),
         }
     }
 
@@ -217,6 +222,9 @@ impl DetailsButtons {
         order.push(DetailsAction::Back);
         if self.opening {
             order.push(DetailsAction::PlayNow);
+            if self.skip_ahead_off {
+                order.push(DetailsAction::SkipAheadSetting);
+            }
         }
         order
     }
@@ -239,6 +247,7 @@ mod tests {
             opening,
             coming_soon: false,
             has_trailer: false,
+            skip_ahead_off: false,
         };
         assert_eq!(
             buttons(false, false, false, false).order(),
@@ -281,6 +290,7 @@ mod tests {
             opening: false,
             coming_soon: true,
             has_trailer: true,
+            skip_ahead_off: true,
         };
         assert_eq!(
             announced.order(),
@@ -291,6 +301,36 @@ mod tests {
             ],
             "an announced title can still show its trailer"
         );
+    }
+
+    #[test]
+    fn details_buttons_the_notice_about_sources_that_cant_skip_ahead_follows_play_now() {
+        let opening = DetailsButtons {
+            loading: false,
+            has_resume: false,
+            show_secondary_play: false,
+            opening: true,
+            coming_soon: false,
+            has_trailer: false,
+            skip_ahead_off: true,
+        };
+        assert_eq!(
+            opening.order(),
+            [
+                DetailsAction::Play,
+                DetailsAction::Bookmark,
+                DetailsAction::Back,
+                DetailsAction::PlayNow,
+                DetailsAction::SkipAheadSetting
+            ]
+        );
+        let not_opening = DetailsButtons {
+            opening: false,
+            ..opening
+        };
+        assert!(!not_opening
+            .order()
+            .contains(&DetailsAction::SkipAheadSetting));
     }
 
     #[test]

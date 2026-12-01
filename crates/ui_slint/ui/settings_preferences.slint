@@ -4,6 +4,7 @@ import { TvSelect, TvSwitch } from "controls.slint";
 import { Card, MutedLabel, SectionTitle, SettingDivider, SettingRow } from "widgets.slint";
 import { PreferredDub } from "dub_choice.slint";
 import { TrailerPreference } from "title_page_extras.slint";
+import { SkipAheadSources } from "skip_ahead.slint";
 
 /// Settings > Preferences: playback toggles, Home provider, audio & subtitle languages.
 export component SettingsPreferencesPage inherits VerticalLayout {
@@ -73,6 +74,21 @@ export component SettingsPreferencesPage inherits VerticalLayout {
                     model: PreferredDub.labels;
                     current-value: PreferredDub.value;
                     selected(value) => { PreferredDub.chosen(value); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
+                label: "Sources that can't skip ahead";
+                description: "Some hosts send a video only from its start, so resuming means downloading everything before that point. Off hides them; on, they play only when nothing else works";
+                highlighted: SkipAheadSources.highlight;
+                TvSwitch {
+                    checked: SkipAheadSources.allowed;
+                    toggled => { SkipAheadSources.changed(self.checked); }
+                }
+                highlight-timer := Timer {
+                    interval: 2500ms;
+                    running: SkipAheadSources.highlight;
+                    triggered => { SkipAheadSources.highlight = false; }
                 }
             }
             SettingDivider { }

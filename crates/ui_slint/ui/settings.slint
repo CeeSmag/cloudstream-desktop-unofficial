@@ -7,6 +7,7 @@ import { SettingsGeneralPage } from "settings_general.slint";
 import { SettingsPreferencesPage } from "settings_preferences.slint";
 import { SideNav } from "widgets.slint";
 import { PluginUpdates } from "plugin_updates.slint";
+import { SkipAheadSources } from "skip_ahead.slint";
 
 export component SettingsPage inherits Rectangle {
     in-out property <int> page-index: 0;
@@ -49,6 +50,9 @@ export component SettingsPage inherits Rectangle {
     /// (outdated ones are listed first).
     property <int> plugin-reveal: PluginUpdates.reveal-request;
     changed plugin-reveal => { scroll.content-y = 0px; }
+    /// The title page's notice was clicked: Preferences from the top, where its Playback card is.
+    property <int> skip-ahead-reveal: SkipAheadSources.reveal-request;
+    changed skip-ahead-reveal => { scroll.content-y = 0px; }
     in property <[string]> cache-size-labels: [];
     in property <string> cache-size-value: "";
     in property <[string]> ahead-labels: [];

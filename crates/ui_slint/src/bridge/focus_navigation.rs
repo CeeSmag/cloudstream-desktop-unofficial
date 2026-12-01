@@ -17,6 +17,7 @@ use super::focus_screens::{
 use super::library_actions::{remove_bookmark, remove_continue};
 use super::live_guide_callbacks::{handle_guide_key, GuideKeyOutcome};
 use super::plugin_update_callbacks::open_installed_plugins;
+use super::seek_source_preference::open_seek_setting;
 
 /// Tabs in the top bar.
 const NAV_ITEMS: usize = 5;
@@ -179,6 +180,7 @@ fn activate_details(ctx: &BridgeContext, ui: &CloudStream, point: FocusPoint) {
             Some(DetailsAction::Trailer) => ui.global::<TitlePageExtras>().invoke_play_trailer(),
             Some(DetailsAction::Back) => close_details(ctx, ui),
             Some(DetailsAction::PlayNow) => ui.invoke_skip_checks(),
+            Some(DetailsAction::SkipAheadSetting) => open_seek_setting(ui),
             None => {}
         }
     } else if point.row == pickers_row {

@@ -1,9 +1,74 @@
-// Sources that can't skip ahead (their host sends the video only from the start): the question the
-// Sources panel asks before switching to one while the video is past the point it can catch up to
-// (switching would start the video over).
+// Sources that can't skip ahead (their host sends the video only from the start): the setting that
+// turns them off, the title page's notice while they are off, and the question the Sources panel
+// asks before switching to one while the video is past the point it can catch up to (switching
+// would start the video over).
 
 import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
 import { TvButton } from "controls.slint";
+import { InfoTooltip } from "info_tooltip.slint";
+
+/// Settings > Preferences > "Sources that can't skip ahead" (wired in
+/// `bridge/seek_source_preference.rs`).
+export global SkipAheadSources {
+    in property <bool> allowed: true;
+    callback changed(bool);
+    /// Raised to show the setting: Settings scrolls to the Playback card.
+    in property <int> reveal-request: 0;
+    /// The setting's row is highlighted while it is being shown; its timer clears it.
+    in-out property <bool> highlight: false;
+    /// The title page's notice was clicked: go to the setting.
+    callback open-setting();
+}
+
+/// The title page's note, while sources are found, that sources that can't skip ahead are off:
+/// hover explains, a click (or Enter on the remote) opens the setting.
+export component SkipAheadNotice inherits Rectangle {
+    in property <bool> focused: false;
+    property <bool> explained: touch.has-hover || root.focused;
+
+    height: 26px;
+    width: row.preferred-width + 20px;
+    border-radius: 13px;
+    background: touch.has-hover || root.focused ? #f5b94240 : Theme.warn-soft;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? Theme.focus-ring : #f5b94288;
+    animate background { duration: 120ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Sources that can't skip ahead are off. Open the setting.";
+    accessible-action-default => { SkipAheadSources.open-setting(); }
+
+    row := HorizontalLayout {
+        x: 10px;
+        spacing: 6px;
+        alignment: start;
+        TvIcon {
+            y: (parent.height - self.height) / 2;
+            commands: Icons.info;
+            size: 13px;
+            color: Theme.warn;
+        }
+        Text {
+            text: "Sources that can't skip ahead are off";
+            color: Theme.warn;
+            font-size: 11.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { SkipAheadSources.open-setting(); }
+    }
+
+    if root.explained: InfoTooltip {
+        x: 0px;
+        y: -self.height - 6px;
+        width: 300px;
+        text: "Some hosts send a video only from its start, so resuming or jumping ahead means downloading everything before that point. These sources are hidden while this is off. Click to change it in Settings > Preferences.";
+    }
+}
 
 /// Shown and answered from Rust (`bridge/start_over_confirm.rs`).
 export global StartOverConfirm {

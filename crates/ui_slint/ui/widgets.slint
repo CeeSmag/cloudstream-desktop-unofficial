@@ -11,11 +11,13 @@ export component SettingDivider inherits Rectangle {
 export component SettingRow inherits Rectangle {
     in property <string> label;
     in property <string> description: "";
+    /// Marks the row the app was asked to show (a deep link from elsewhere).
+    in property <bool> highlighted: false;
 
     min-height: root.description != "" ? 58px : 46px;
     vertical-stretch: 0;
     border-radius: 10px;
-    background: row-hover.has-hover ? #ffffff08 : transparent;
+    background: root.highlighted ? Theme.accent-soft : (row-hover.has-hover ? #ffffff08 : transparent);
     animate background { duration: 120ms; }
 
     row-hover := TouchArea { }
