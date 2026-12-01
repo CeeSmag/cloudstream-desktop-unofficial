@@ -1,0 +1,192 @@
+//! A real `BridgeContext` over a headless window, for tests that drive bridge code the way the
+//! UI thread does (and so meet its `RefCell` borrows: a borrow held across a call that borrows
+//! mutably is a panic that ends the app, and only running the code finds it).
+//!
+//! Services are real, over an in-memory database and a scratch folder; the plugin runtime is a
+//! gateway that answers nothing. Addresses in tests use `.test` hosts, so the artwork loader's
+//! background downloads fail at once without leaving the machine.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use app_services::{
+    CatalogService, ExtensionService, LibraryService, RepositoryService, SettingsService,
+    StreamResolver, SystemClock, TrailerService, UiServices,
+};
+use core_model::{HomePage, LoadDetails, MainPageEntry, PlayableLinks, ProviderInfo, SearchPage};
+use extension_api::{GatewayError, ProviderGateway};
+use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
+use poster_artwork::{ArtworkLoader, ArtworkLoaderConfig, UreqArtworkFetcher};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter};
+use slint::{ComponentHandle, PhysicalSize, PlatformError};
+use storage::{
+    BookmarkStore, Database, DubChoiceStore, InstalledExtensionStore, RepositoryStore, ResumeStore,
+    SettingsStore, WatchProgressStore,
+};
+use subtitle_store::{LoadOptions, SubtitleCache, SubtitleLoader, UreqSubtitleFetcher};
+use title_cache::TitleCache;
+
+use crate::background_work::EventPump;
+use crate::cloudflare_prompts::PromptQueue;
+use crate::CloudStream;
+
+use super::app_extras::AppExtras;
+use super::bridge_context::BridgeContext;
+use super::gl_video::GlVideoState;
+use super::image_store::SharedImageStore;
+use super::session::Session;
+
+/// Picture store budget for tests: far above what they show.
+const TEST_IMAGE_BYTES: usize = 1 << 20;
+
+struct HeadlessPlatform(Rc<MinimalSoftwareWindow>);
+
+impl Platform for HeadlessPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// A plugin runtime with no plugins: every call is refused.
+struct NoPlugins;
+
+fn refused<T>() -> Result<T, GatewayError> {
+    Err(GatewayError::Unavailable(
+        "no plugins in this test".to_owned(),
+    ))
+}
+
+impl ProviderGateway for NoPlugins {
+    fn load_extension(&self, _: &Path, _: bool) -> Result<Vec<ProviderInfo>, GatewayError> {
+        refused()
+    }
+    fn search(&self, _: &str, _: &str, _: u32) -> Result<SearchPage, GatewayError> {
+        refused()
+    }
+    fn main_page(
+        &self,
+        _: &str,
+        _: u32,
+        _: &MainPageEntry,
+    ) -> Result<Option<HomePage>, GatewayError> {
+        refused()
+    }
+    fn load(&self, _: &str, _: &str) -> Result<Option<LoadDetails>, GatewayError> {
+        refused()
+    }
+    fn load_links(&self, _: &str, _: &str) -> Result<PlayableLinks, GatewayError> {
+        refused()
+    }
+    fn extract(&self, _: &str, _: Option<&str>) -> Result<PlayableLinks, GatewayError> {
+        refused()
+    }
+}
+
+/// A headless window and a bridge context over it, as `app_start` builds them.
+pub(crate) struct TestBridge {
+    pub(crate) ui: CloudStream,
+    pub(crate) ctx: BridgeContext,
+    folder: PathBuf,
+}
+
+impl TestBridge {
+    /// Builds everything; `label` names the scratch folder (one per test).
+    pub(crate) fn new(label: &str) -> Self {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        window.set_size(PhysicalSize::new(1280, 800));
+        // Slint's platform is per thread, and each test runs on its own thread.
+        slint::platform::set_platform(Box::new(HeadlessPlatform(window))).expect("headless");
+        let ui = CloudStream::new().expect("app window");
+        let folder =
+            std::env::temp_dir().join(format!("cs_ui_bridge_{label}_{}", std::process::id()));
+        let ctx = BridgeContext {
+            ui: ui.as_weak(),
+            services: Rc::new(services_in(&folder)),
+            session: Rc::new(RefCell::new(Session::default())),
+            pump: Rc::new(EventPump::new()),
+            extras: Rc::new(RefCell::new(AppExtras::default())),
+            prompts: Rc::new(RefCell::new(PromptQueue::default())),
+            images: SharedImageStore::new(TEST_IMAGE_BYTES),
+            gl: Rc::new(GlVideoState::default()),
+        };
+        Self { ui, ctx, folder }
+    }
+}
+
+impl Drop for TestBridge {
+    fn drop(&mut self) {
+        // Best effort: the folder is in the system's temp folder either way.
+        drop(std::fs::remove_dir_all(&self.folder));
+    }
+}
+
+fn services_in(folder: &Path) -> UiServices {
+    let database = Arc::new(Database::open_in_memory().expect("database"));
+    let gateway: Arc<dyn ProviderGateway> = Arc::new(NoPlugins);
+    let fetcher: Arc<dyn HttpFetcher> = Arc::new(UreqFetcher::default());
+    let clock = Arc::new(SystemClock);
+    let subtitles = Arc::new(SubtitleCache::new(
+        folder.join("subtitles"),
+        Duration::from_secs(60),
+    ));
+    UiServices {
+        repositories: RepositoryService::new(
+            Arc::clone(&fetcher),
+            RepositoryStore::new(Arc::clone(&database)),
+            clock.clone(),
+        ),
+        extensions: ExtensionService::new(
+            Arc::clone(&gateway),
+            ExtensionInstaller::new(fetcher, folder.join("extensions")),
+            InstalledExtensionStore::new(Arc::clone(&database)),
+            clock.clone(),
+        ),
+        catalog: CatalogService::new(Arc::clone(&gateway)),
+        trailers: TrailerService::new(Arc::clone(&gateway)),
+        streams: Arc::new(StreamResolver::new(gateway)),
+        playback: None,
+        player_problem: None,
+        library: library_over(&database),
+        settings: SettingsService::new(SettingsStore::new(database)),
+        clock,
+        title_cache: Arc::new(TitleCache::new(
+            folder.join("sources"),
+            title_cache::CacheLimits::default(),
+        )),
+        subtitle_loader: subtitle_loader(&subtitles),
+        subtitles,
+        artwork: artwork_loader(),
+        skips: Arc::new(skip_times::SkipLookup::new(Arc::new(
+            skip_times::UreqSkipFetcher::default(),
+        ))),
+        gl_video: Arc::default(),
+    }
+}
+
+fn library_over(database: &Arc<Database>) -> LibraryService {
+    LibraryService::new(
+        BookmarkStore::new(Arc::clone(database)),
+        WatchProgressStore::new(Arc::clone(database)),
+        ResumeStore::new(Arc::clone(database)),
+        DubChoiceStore::new(Arc::clone(database)),
+    )
+}
+
+fn subtitle_loader(subtitles: &Arc<SubtitleCache>) -> Arc<SubtitleLoader> {
+    Arc::new(SubtitleLoader::new(
+        Arc::clone(subtitles),
+        Arc::new(UreqSubtitleFetcher::default()),
+        LoadOptions::default(),
+    ))
+}
+
+fn artwork_loader() -> Arc<ArtworkLoader> {
+    Arc::new(ArtworkLoader::new(
+        Arc::new(UreqArtworkFetcher::default()),
+        ArtworkLoaderConfig::default(),
+    ))
+}

@@ -54,4 +54,13 @@ A click on the video goes through `click_sorter.rs` instead of Slint's `double-c
 click waits 250 ms, a second one inside that is fullscreen (no pause), otherwise the frame tick
 pauses. Pausing on each click paused and resumed the video on a double click.
 
+**`Session` is a `RefCell` on the UI thread.** Take a borrow, copy out what you need, and let it
+go before calling anything that takes `ctx`: a borrow kept across such a call is a panic the moment
+that call borrows mutably, and a panic on the UI thread closes the app. A temporary counts too:
+`f(ctx, &ctx.session.borrow().x.clone())` keeps the borrow for the whole of `f` (that is how
+every title page with a logo or recommended titles crashed). Bind the copy with `let` first.
+
 Test: `cargo test -p ui_slint` (unit + headless render & window constraint tests in `tests/`).
+Bridge code can be driven on a real headless window with real services through
+`bridge/test_bridge.rs` (`TestBridge`), which is what catches such borrows
+(`catalog_events_window_tests.rs`, `event_dispatch_window_tests.rs`).

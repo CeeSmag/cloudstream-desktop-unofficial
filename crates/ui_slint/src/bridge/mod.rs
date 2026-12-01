@@ -70,6 +70,9 @@ mod trailer_playback;
 mod update_callbacks;
 mod webview_dialog;
 
+#[cfg(test)]
+mod test_bridge;
+
 pub use app_extras::{AppExtras, DebugLogSwitch, WipeRequest};
 pub use app_start::run_desktop_app_with;
 pub(crate) use channel_playback::ChannelToOpen;

@@ -21,8 +21,17 @@ pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
         .on_open_recommendation(move |index| open_recommendation(&c, row(index)));
 }
 
-/// Shows `extras` on the page that was just loaded.
-pub(crate) fn show_title_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &TitleExtras) {
+/// Shows the extras of the page that was just loaded (`Session::details`).
+///
+/// It reads them itself, under a borrow that ends at once: the work below borrows the session
+/// mutably (`remember_ephemeral`). A caller passing `&ctx.session.borrow()...` kept its borrow
+/// alive for the whole call, and every title with a logo or recommended titles crashed the app.
+pub(crate) fn show_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
+    let extras = ctx.session.borrow().details.extras.clone();
+    show_extras(ctx, ui, &extras);
+}
+
+fn show_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &TitleExtras) {
     let global = ui.global::<TitlePageExtras>();
     let now_secs = ctx.services.clock.now_ms() / 1_000;
     let (what, when) = extras

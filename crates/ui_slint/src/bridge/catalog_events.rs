@@ -257,7 +257,7 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     ui.set_details_resume_key(page.resume_media_key.unwrap_or_default().into());
     show_episode_list(ctx, ui);
     show_details_artwork(ctx, ui);
-    show_title_extras(ctx, ui, &ctx.session.borrow().details.extras.clone());
+    show_title_extras(ctx, ui);
     hydrate_cast_portraits(ctx, ui);
 }
 
@@ -291,3 +291,7 @@ fn store_details_session(
     session.episodes = shown;
     session.all_episodes.clone_from(&page.episodes);
 }
+
+#[cfg(test)]
+#[path = "catalog_events_window_tests.rs"]
+mod window_tests;

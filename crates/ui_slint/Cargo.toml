@@ -48,6 +48,14 @@ slint = { version = "1.19", default-features = false, features = [
 tracing.workspace = true
 webview_runtime = { path = "../webview_runtime" }
 
+[dev-dependencies]
+# For the headless bridge harness (`src/bridge/test_bridge.rs`): real services over an
+# in-memory database and a plugin runtime that answers nothing.
+extension_api = { path = "../extension_api" }
+extension_repo = { path = "../extension_repo" }
+serde_json.workspace = true
+storage = { path = "../storage" }
+
 [build-dependencies]
 slint-build = "1.19"
 
