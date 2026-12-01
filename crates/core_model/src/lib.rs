@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod bookmark;
+mod cast_member;
 mod discovered_repository;
+mod episode_info;
 mod home_page;
 mod installed_extension;
 mod link_search;
@@ -20,11 +22,13 @@ mod stream_user_agent;
 mod watch_progress;
 
 pub use bookmark::Bookmark;
+pub use cast_member::CastMember;
 pub use discovered_repository::DiscoveredRepository;
+pub use episode_info::EpisodeInfo;
 pub use home_page::{HomePage, HomePageSection};
 pub use installed_extension::InstalledExtension;
 pub use link_search::{LinkSearchCursor, LinkSearchUpdate};
-pub use load_details::{CastMember, EpisodeInfo, LoadDetails};
+pub use load_details::LoadDetails;
 pub use playable_link::{PlayableLink, PlayableLinks, SubtitleTrack};
 pub use plugin_listing::PluginListing;
 pub use plugin_setting::{PluginSetting, PluginSettingChange, PluginSettingKind};
