@@ -18,6 +18,7 @@ use crate::mpv_api::{MpvApi, MpvHandle};
 use crate::mpv_gl_output::GlOutput;
 use crate::mpv_log::log_level;
 use crate::mpv_option_format::apply_request_options;
+use crate::pending_audio::{queue_audio, PendingAudio};
 use crate::pending_subtitles::{clear_for_stop, queue_for_new_stream, PendingSubtitles};
 pub use crate::player_configuration::PlayerOptions;
 use crate::player_configuration::{apply_optional_options, configure, EMBEDDED_SW_OPTIONS};
@@ -34,6 +35,7 @@ const MAX_VOLUME_PERCENT: u8 = 130;
 pub struct MpvPlayer {
     tracker: Arc<StatusTracker>,
     pending_subtitles: Arc<Mutex<PendingSubtitles>>,
+    pending_audio: Arc<Mutex<PendingAudio>>,
     subtitle_activity: Arc<SubtitleActivity>,
     stop_flag: Arc<AtomicBool>,
     stream_generation: Arc<AtomicU64>,
@@ -94,6 +96,7 @@ impl MpvPlayer {
     fn assemble(handle: Arc<MpvHandle>, outputs: EmbeddedOutputs) -> Result<Self, PlayerError> {
         let tracker = Arc::new(StatusTracker::default());
         let pending_subtitles = Arc::new(Mutex::new(PendingSubtitles::default()));
+        let pending_audio = Arc::new(Mutex::new(PendingAudio::default()));
         let subtitle_activity = Arc::new(SubtitleActivity::default());
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stream_generation = Arc::new(AtomicU64::new(0));
@@ -103,6 +106,7 @@ impl MpvPlayer {
             handle: Arc::clone(&handle),
             tracker: Arc::clone(&tracker),
             pending_subtitles: Arc::clone(&pending_subtitles),
+            pending_audio: Arc::clone(&pending_audio),
             subtitle_activity: Arc::clone(&subtitle_activity),
             stop_flag: Arc::clone(&stop_flag),
             stream_generation: Arc::clone(&stream_generation),
@@ -113,6 +117,7 @@ impl MpvPlayer {
         Ok(Self {
             tracker,
             pending_subtitles,
+            pending_audio,
             subtitle_activity,
             stop_flag,
             stream_generation,
@@ -183,12 +188,14 @@ impl VideoPlayer for MpvPlayer {
         // Any subtitle download still running belongs to the previous stream. The generation and
         // the queued files change together under one lock, so the event thread never pairs the new
         // files with the old stream (or the old files with the new one).
-        queue_for_new_stream(
+        let generation = queue_for_new_stream(
             &self.pending_subtitles,
             &self.stream_generation,
             &self.subtitle_activity,
             request.subtitles.clone(),
         );
+        // Queued before `loadfile`: the new file cannot load before its audio files wait for it.
+        queue_audio(&self.pending_audio, generation, request.audio_files.clone());
         self.unpause_before_new_stream();
         self.tracker.begin_loading();
         log_loadfile(request);
@@ -239,11 +246,12 @@ impl VideoPlayer for MpvPlayer {
 
     #[tracing::instrument(level = "debug", skip_all, err)]
     fn stop(&self) -> Result<(), PlayerError> {
-        clear_for_stop(
+        let generation = clear_for_stop(
             &self.pending_subtitles,
             &self.stream_generation,
             &self.subtitle_activity,
         );
+        queue_audio(&self.pending_audio, generation, Vec::new());
         let outcome = self.handle.command(&["stop"]);
         // mpv keeps `pause` across files, so a stream stopped while paused would make the next one
         // start paused; the status and picture are reset here instead of waiting for mpv's event.

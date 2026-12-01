@@ -1,6 +1,7 @@
 //! libmpv implementation of the `VideoPlayer` contract (loaded at runtime).
 #![deny(unsafe_code)]
 
+mod audio_attacher;
 mod cache_limits;
 mod chapter_reader;
 mod diagnostics_timer;
@@ -17,6 +18,8 @@ mod mpv_log;
 mod mpv_option_format;
 mod mpv_player;
 mod mpv_render_api;
+mod pending_audio;
+mod pending_files;
 mod pending_subtitles;
 mod playback_diagnostics;
 mod player_configuration;

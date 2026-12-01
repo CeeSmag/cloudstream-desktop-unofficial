@@ -4,11 +4,13 @@ use std::time::{Duration, Instant};
 
 use player_api::{MediaTrack, TrackKind};
 
+use crate::audio_attacher::add_audio_in_background;
 use crate::chapter_reader::read_chapters;
 use crate::diagnostics_timer::{DiagnosticsTimer, DIAGNOSTICS_DELAY};
 use crate::load_tracker::LoadTracker;
 use crate::mpv_api::MpvHandle;
 use crate::mpv_event::MpvEvent;
+use crate::pending_audio::{take_audio_when_loaded, PendingAudio};
 use crate::pending_subtitles::{take_when_loaded, PendingSubtitles};
 use crate::playback_diagnostics::read_diagnostics;
 use crate::preferred_audio::{preferred_audio_choice, AudioChoice, AudioPreference};
@@ -27,6 +29,8 @@ pub(crate) struct EventWorker {
     pub(crate) handle: Arc<MpvHandle>,
     pub(crate) tracker: Arc<StatusTracker>,
     pub(crate) pending_subtitles: Arc<Mutex<PendingSubtitles>>,
+    /// Separate audio files of a video-only stream, added once it has loaded.
+    pub(crate) pending_audio: Arc<Mutex<PendingAudio>>,
     pub(crate) subtitle_activity: Arc<SubtitleActivity>,
     pub(crate) stop_flag: Arc<AtomicBool>,
     pub(crate) stream_generation: StreamGeneration,
@@ -55,6 +59,7 @@ impl EventWorker {
                     "stream loaded"
                 );
                 self.attach_subtitles(loads.loaded());
+                self.add_audio(loads.loaded());
                 self.refresh_tracks();
                 self.refresh_chapters();
                 self.apply_audio_preference();
@@ -131,6 +136,20 @@ impl EventWorker {
             activity: Arc::clone(&self.subtitle_activity),
         };
         attach_in_background(ctx, generation, subtitles);
+    }
+
+    /// Hands the stream's separate audio files to a background thread.
+    fn add_audio(&self, loaded: Option<u64>) {
+        if let Some((generation, files)) =
+            take_audio_when_loaded(&self.pending_audio, &self.stream_generation, loaded)
+        {
+            add_audio_in_background(
+                Arc::clone(&self.handle),
+                Arc::clone(&self.stream_generation),
+                generation,
+                files,
+            );
+        }
     }
 
     /// Plays the audio track in the viewer's preferred language when the stream has one.

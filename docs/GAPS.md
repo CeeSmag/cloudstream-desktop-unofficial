@@ -44,7 +44,9 @@ plugin API.
    `content_policy` still allows torrent plugins, so they install and then never play.
    The official app streams them through a built-in torrent server (`ui/player/Torrent.kt`).
 
-4. **Separate audio tracks are dropped.**
+4. **Separate audio tracks are dropped.** *Fixed:* `PlayableLink.audio_tracks` →
+   `PlaybackRequest.audio_files`, served with their own headers through the stream proxy
+   (`open_group`) and added by the player after the video loads (`player_mpv::audio_attacher`).
    `ExtractorLink.audioTracks: List<AudioFile>` lets a plugin send a video-only stream plus separate
    audio files. `core_model::PlayableLink` has no field for them, so such streams would play
    silent. mpv can attach extra audio (`audio-files` / `audio-add`), so this is fixable.
