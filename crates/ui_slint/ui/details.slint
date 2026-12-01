@@ -2,155 +2,9 @@ import { ScrollView, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { CastItem, DetailsMeta, EpisodeItem } from "types.slint";
-import { TvProgressBar } from "controls.slint";
 import { MutedLabel } from "widgets.slint";
 import { CastRow, EpisodeSection } from "details_episodes.slint";
-
-/// Rounded-xl action button for the Details hero (`primary`, `secondary`, `saved`).
-component DetailsActionButton inherits Rectangle {
-    in property <string> text;
-    in property <string> icon: "";
-    in property <bool> icon-filled: false;
-    /// `"primary"` | `"secondary"` | `"saved"`
-    in property <string> kind: "secondary";
-    in property <bool> focused: false;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    property <bool> is-primary: root.kind == "primary";
-    property <bool> is-saved: root.kind == "saved";
-
-    height: 44px;
-    min-width: row.preferred-width + 40px;
-    horizontal-stretch: 0;
-    vertical-stretch: 0;
-    border-radius: Theme.radius;
-    background: !root.enabled ? #ffffff12
-        : root.is-primary ? (touch.has-hover || root.focused ? Theme.accent-hi : Theme.accent)
-        : root.is-saved ? (touch.has-hover || root.focused ? #3ecf8e33 : Theme.ok-soft)
-        : (touch.has-hover || root.focused ? #ffffff24 : #ffffff16);
-    border-width: root.focused ? 2.5px : (root.is-primary ? 0px : 1px);
-    border-color: root.focused ? Theme.focus-ring
-        : root.is-saved ? #3ecf8e4d
-        : #ffffff1c;
-    drop-shadow-blur: root.focused ? 18px : (root.is-primary && root.enabled ? 18px : 0px);
-    drop-shadow-color: root.focused ? Theme.focus-glow : #5b8cff66;
-    opacity: root.enabled ? 1 : 0.45;
-    animate background, border-color { duration: 130ms; }
-    accessible-role: AccessibleRole.button;
-    accessible-label: root.text;
-    accessible-action-default => {
-        if root.enabled { root.clicked(); }
-    }
-
-    row := HorizontalLayout {
-        padding-left: 20px;
-        padding-right: 20px;
-        spacing: 9px;
-        alignment: center;
-        cross-axis-alignment: center;
-        if root.icon != "": TvIcon {
-            commands: root.icon;
-            filled: root.icon-filled;
-            size: 15px;
-            color: root.is-saved ? Theme.ok : #ffffff;
-        }
-        Text {
-            text: root.text;
-            color: root.is-saved ? Theme.ok : #ffffff;
-            font-size: 14px;
-            font-weight: root.is-primary ? 700 : 600;
-            vertical-alignment: center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-    }
-}
-
-/// Compact top-left Back pill matching the classic desktop Details header.
-component BackPill inherits Rectangle {
-    in property <string> text: "Back";
-    in property <bool> focused: false;
-    callback clicked();
-
-    height: 32px;
-    width: inner.preferred-width + 24px;
-    horizontal-stretch: 0;
-    vertical-stretch: 0;
-    border-radius: 10px;
-    background: touch.has-hover || root.focused ? #ffffff24 : #ffffff14;
-    border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? Theme.focus-ring : #ffffff1a;
-    drop-shadow-blur: root.focused ? 12px : 0px;
-    drop-shadow-color: Theme.focus-glow;
-    animate background, border-color { duration: 120ms; }
-    accessible-role: AccessibleRole.button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-
-    inner := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 6px;
-        alignment: center;
-        cross-axis-alignment: center;
-        TvIcon {
-            commands: Icons.back;
-            size: 14px;
-            color: #ffffff;
-        }
-        Text {
-            text: root.text;
-            color: #ffffff;
-            font-size: 12.5px;
-            font-weight: 500;
-            vertical-alignment: center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-/// Genre / tag chip with a leading tag icon.
-component TagChip inherits Rectangle {
-    in property <string> text;
-
-    height: 28px;
-    width: chip-row.preferred-width + 20px;
-    horizontal-stretch: 0;
-    vertical-stretch: 0;
-    border-radius: 8px;
-    background: #ffffff0a;
-    border-width: 1px;
-    border-color: #ffffff16;
-
-    chip-row := HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 5px;
-        alignment: center;
-        cross-axis-alignment: center;
-        TvIcon {
-            commands: Icons.tag;
-            size: 12px;
-            color: Theme.muted;
-        }
-        Text {
-            text: root.text;
-            color: Theme.text-secondary;
-            font-size: 12px;
-            font-weight: 500;
-            vertical-alignment: center;
-        }
-    }
-}
+import { BackPill, DetailsActionButton, DetailsMetaRow, OpenProgressCard, TagChip } from "details_widgets.slint";
 
 /// Classic desktop Details screen: full-page scroll, wide backdrop, hero, episode grid, and cast row.
 export component DetailsOverlay inherits Rectangle {
@@ -402,84 +256,7 @@ export component DetailsOverlay inherits Rectangle {
                         alignment: start;
 
                         // Metadata badges & facts ABOVE the title
-                        HorizontalLayout {
-                            spacing: 10px;
-                            alignment: start;
-                            cross-axis-alignment: center;
-                            padding-bottom: 10px;
-
-                            if root.meta-info.media-type != "": Rectangle {
-                                height: 22px;
-                                width: type-text.preferred-width + 18px;
-                                border-radius: 6px;
-                                background: Theme.accent-soft;
-                                border-width: 1px;
-                                border-color: Theme.accent-border;
-                                type-text := Text {
-                                    text: root.meta-info.media-type;
-                                    color: Theme.accent-hi;
-                                    font-size: 11px;
-                                    font-weight: 700;
-                                    letter-spacing: 0.4px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            if root.meta-info.provider != "": Rectangle {
-                                height: 22px;
-                                width: prov-text.preferred-width + 18px;
-                                border-radius: 6px;
-                                background: #ffffff14;
-                                border-width: 1px;
-                                border-color: #ffffff18;
-                                prov-text := Text {
-                                    text: root.meta-info.provider;
-                                    color: Theme.text-secondary;
-                                    font-size: 11px;
-                                    font-weight: 500;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            if root.meta-info.year != "": HorizontalLayout {
-                                spacing: 4px;
-                                cross-axis-alignment: center;
-                                TvIcon { commands: Icons.calendar; size: 13px; color: Theme.muted; }
-                                Text {
-                                    text: root.meta-info.year;
-                                    color: Theme.muted;
-                                    font-size: 12px;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            if root.meta-info.rating != "": HorizontalLayout {
-                                spacing: 4px;
-                                cross-axis-alignment: center;
-                                TvIcon { commands: Icons.star; size: 13px; color: Theme.warn; filled: true; }
-                                Text {
-                                    text: root.meta-info.rating;
-                                    color: Theme.text-secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            if root.meta-info.duration != "": HorizontalLayout {
-                                spacing: 4px;
-                                cross-axis-alignment: center;
-                                TvIcon { commands: Icons.clock; size: 13px; color: Theme.muted; }
-                                Text {
-                                    text: root.meta-info.duration;
-                                    color: Theme.muted;
-                                    font-size: 12px;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
+                        DetailsMetaRow { meta: root.meta-info; }
 
                         // Bold title
                         HorizontalLayout {
@@ -553,50 +330,13 @@ export component DetailsOverlay inherits Rectangle {
                         }
 
                         // Source-check progress card while opening a stream
-                        if root.open-busy: HorizontalLayout {
-                            padding-top: 16px;
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                max-width: 760px;
-                                background: Theme.panel-glass;
-                                border-radius: Theme.radius;
-                                border-width: 1px;
-                                border-color: Theme.accent-border;
-                                HorizontalLayout {
-                                    padding: 14px;
-                                    spacing: 14px;
-                                    cross-axis-alignment: center;
-                                    Spinner { width: 22px; height: 22px; indeterminate: true; }
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 6px;
-                                        Text {
-                                            text: root.open-title;
-                                            color: Theme.text;
-                                            font-size: 14px;
-                                            font-weight: 600;
-                                        }
-                                        TvProgressBar {
-                                            progress: root.open-fraction;
-                                            bar-height: 6px;
-                                        }
-                                        if root.open-status != "": MutedLabel { text: root.open-status; }
-                                        if root.can-skip-checks: MutedLabel {
-                                            text: "Play now starts the best working source found so far; otherwise we finish checking and pick the best.";
-                                            font-size: 11.5px;
-                                        }
-                                    }
-                                    DetailsActionButton {
-                                        text: "Play now";
-                                        icon: Icons.play;
-                                        icon-filled: true;
-                                        kind: "secondary";
-                                        enabled: root.can-skip-checks;
-                                        focused: root.action-focused(root.play-now-idx);
-                                        clicked => { root.skip-checks(); }
-                                    }
-                                }
-                            }
+                        if root.open-busy: OpenProgressCard {
+                            title: root.open-title;
+                            status: root.open-status;
+                            fraction: root.open-fraction;
+                            can-skip-checks: root.can-skip-checks;
+                            skip-focused: root.action-focused(root.play-now-idx);
+                            skip-checks => { root.skip-checks(); }
                         }
                     }
                 }
