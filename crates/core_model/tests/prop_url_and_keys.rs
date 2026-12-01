@@ -25,16 +25,15 @@ proptest! {
     ) {
         let url = format!("{scheme}://{user}:{pass}@{host}:{port}/private/{secret_seg}?token={token}#frag");
         let redacted = redact_url(&url);
-        let expected_prefix = format!("{host}#");
-        let port_needle = format!(":{port}");
-        prop_assert!(redacted.starts_with(&expected_prefix));
-        prop_assert!(!redacted.contains(&user));
-        prop_assert!(!redacted.contains(&pass));
-        prop_assert!(!redacted.contains(&secret_seg));
-        prop_assert!(!redacted.contains(&token));
-        prop_assert!(!redacted.contains(&port_needle));
-        prop_assert!(!redacted.contains('?'));
-        prop_assert!(!redacted.contains("frag"));
+        // Exactly `host#fingerprint`: nothing else of the address can be in it. (Checking for
+        // each secret as a substring failed whenever the random host or the hex fingerprint
+        // happened to contain it, e.g. host `frag.aa` and the fragment `frag`.)
+        let (kept_host, fingerprint) = redacted.split_once('#').expect("host#fingerprint");
+        prop_assert_eq!(kept_host, host.as_str());
+        prop_assert_eq!(fingerprint.len(), 8);
+        prop_assert!(fingerprint.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+        prop_assert!(!redacted.contains('?') && !redacted.contains('@') && !redacted.contains(':'));
+        let _ = (user, pass, port, secret_seg, token);
     }
 
     #[test]
