@@ -101,7 +101,11 @@ component FilterRow inherits VerticalLayout {
 /// One stream row: full name, tags, subtitle languages, size; the playing one is marked.
 component SourceRow inherits Rectangle {
     in property <SourceItem> source;
-    callback clicked();
+    /// The source to play: the one this row showed when it was pressed.
+    callback clicked(int);
+    // Check results re-sort the menu while it is open, so by the time the button is released this
+    // row may show another source; the click plays the one the viewer pressed.
+    property <int> pressed-index: -1;
 
     min-height: body.preferred-height + 18px;
     border-radius: 10px;
@@ -111,7 +115,7 @@ component SourceRow inherits Rectangle {
     animate background, border-color { duration: 110ms; }
     accessible-role: AccessibleRole.button;
     accessible-label: root.source.label;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { root.clicked(root.source.index); }
 
     if root.source.selected: Rectangle {
         x: 4px;
@@ -124,7 +128,12 @@ component SourceRow inherits Rectangle {
 
     touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.pressed-index = root.source.index;
+            }
+        }
+        clicked => { root.clicked(root.pressed-index >= 0 ? root.pressed-index : root.source.index); }
     }
 
     HorizontalLayout {
@@ -326,7 +335,7 @@ export component SourcePanel inherits Rectangle {
                 alignment: start;
                 for source in root.sources: SourceRow {
                     source: source;
-                    clicked => { root.pick(source.index); }
+                    clicked(index) => { root.pick(index); }
                 }
             }
         }

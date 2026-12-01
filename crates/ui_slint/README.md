@@ -54,6 +54,13 @@ A click on the video goes through `click_sorter.rs` instead of Slint's `double-c
 click waits 250 ms, a second one inside that is fullscreen (no pause), otherwise the frame tick
 pauses. Pausing on each click paused and resumed the video on a double click.
 
+**A list that changes while it is on screen is updated in place** (`set_row_data` / `push` /
+`remove` on the one `VecModel`, as `bridge/source_picker.rs::show_rows` does): setting a new model
+rebuilds every row, and a click pressed on the old row and released on the new one is lost. The
+Sources menu is redrawn on every check result, so most clicks were dropped. A row whose content can
+change between press and release takes what it acts on at press time (`SourceRow`'s
+`pressed-index`). Test: `source_picker_window_tests.rs`.
+
 **`Session` is a `RefCell` on the UI thread.** Take a borrow, copy out what you need, and let it
 go before calling anything that takes `ctx`: a borrow kept across such a call is a panic the moment
 that call borrows mutably, and a panic on the UI thread closes the app. A temporary counts too:

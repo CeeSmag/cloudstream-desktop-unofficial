@@ -1,6 +1,6 @@
 //! The player's Sources menu on screen: its rows, its filters and their toggles.
 
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::source_menu::{abbreviation, source_menu, SourceList, SourceMenu, Tier};
 use crate::{CloudStream, FilterChip, SourceItem, SourceMenuInfo};
@@ -54,9 +54,7 @@ pub(crate) fn show_sources(ctx: &BridgeContext) {
     let menu = source_menu(&list, &session.source_filter);
     let filter = session.source_filter.clone();
     drop(session);
-    ui.set_sources(ModelRc::new(VecModel::from(
-        menu.rows.iter().map(source_item).collect::<Vec<_>>(),
-    )));
+    show_rows(&ui, menu.rows.iter().map(source_item).collect());
     let subtitles = preferred
         .iter()
         .map(|language| FilterChip {
@@ -66,6 +64,28 @@ pub(crate) fn show_sources(ctx: &BridgeContext) {
         })
         .collect();
     ui.set_source_info(menu_info(&menu, filter.tier, subtitles));
+}
+
+/// Puts `rows` into the menu's list in place. Check results arrive every few hundred milliseconds
+/// while the menu is open: a new list would rebuild every row and drop a click the viewer is in
+/// the middle of (pressed on the old row, released on the new one).
+fn show_rows(ui: &CloudStream, rows: Vec<SourceItem>) {
+    let model = ui.get_sources();
+    let Some(shown) = model.as_any().downcast_ref::<VecModel<SourceItem>>() else {
+        ui.set_sources(ModelRc::new(VecModel::from(rows)));
+        return;
+    };
+    let kept = rows.len();
+    for (at, row) in rows.into_iter().enumerate() {
+        if at < shown.row_count() {
+            shown.set_row_data(at, row);
+        } else {
+            shown.push(row);
+        }
+    }
+    while shown.row_count() > kept {
+        shown.remove(kept);
+    }
 }
 
 fn menu_info(
@@ -124,3 +144,7 @@ fn preferred_subtitles(ctx: &BridgeContext) -> Vec<player_api::Language> {
             Vec::new()
         })
 }
+
+#[cfg(test)]
+#[path = "source_picker_window_tests.rs"]
+mod window_tests;
