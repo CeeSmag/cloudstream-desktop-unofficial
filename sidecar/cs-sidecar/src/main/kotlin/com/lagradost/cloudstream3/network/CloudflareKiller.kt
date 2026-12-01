@@ -1,3 +1,13 @@
+/*
+ * Adapted from CloudStream (https://github.com/recloudstream/cloudstream)
+ * Upstream file: app/src/main/java/com/lagradost/cloudstream3/network/CloudflareKiller.kt
+ * Licensed under GNU General Public License v3.0 (GPL-3.0-or-later).
+ *
+ * Desktop adaptations:
+ * - Cloudflare challenges are solved at the HTTP-client layer by CloudflareSolver instead of an
+ *   in-process Android WebView / CookieManager.
+ * - savedCookies uses ConcurrentHashMap for safe access across OkHttp dispatcher threads.
+ */
 package com.lagradost.cloudstream3.network
 
 import com.lagradost.nicehttp.getHeaders
@@ -8,6 +18,7 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import java.net.URI
 import java.net.URISyntaxException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Compatibility implementation of CloudStream's `CloudflareKiller`.
@@ -21,7 +32,7 @@ class CloudflareKiller : Interceptor {
      * Cookies by host, as in the official app. Populated with live [CloudflareSolver] clearances
      * when requests pass through [intercept], and still writable by plugins directly.
      */
-    val savedCookies: MutableMap<String, Map<String, String>> = mutableMapOf()
+    val savedCookies: MutableMap<String, Map<String, String>> = ConcurrentHashMap()
 
     /**
      * The official app's `getCookieHeaders`: the verified browser user agent when one is known, plus
@@ -36,7 +47,7 @@ class CloudflareKiller : Interceptor {
         val userAgentHeaders = agent?.let { mapOf("user-agent" to it) } ?: emptyMap()
         val cookies = buildMap {
             clearance?.cookies?.let(::putAll)
-            savedCookies[hostOf(url)]?.let(::putAll)
+            hostOf(url)?.let { savedCookies[it] }?.let(::putAll)
         }
         return getHeaders(userAgentHeaders, null, cookies)
     }
@@ -64,6 +75,11 @@ class CloudflareKiller : Interceptor {
     }
 
     companion object {
+        const val TAG = "CloudflareKiller"
+
+        @JvmField
+        val `$stable`: Int = 0
+
         private val CHALLENGE_CODES = setOf(403, 503)
 
         /** Splits a `Cookie` header value into a name-to-value map. */

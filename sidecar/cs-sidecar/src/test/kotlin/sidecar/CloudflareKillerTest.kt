@@ -10,6 +10,9 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -207,5 +210,43 @@ class CloudflareKillerTest {
             System.setErr(originalErr)
         }
         assertTrue(errBuf.toString("UTF-8").contains("cannot be solved without a browser"))
+    }
+
+    @Test
+    fun `exposes TAG and stable companion constants and handles concurrent savedCookies safely`() {
+        assertEquals("CloudflareKiller", CloudflareKiller.TAG)
+        assertEquals(0, CloudflareKiller.`$stable`)
+
+        val killer = CloudflareKiller()
+        val threads = 8
+        val iterations = 100
+        val start = CountDownLatch(1)
+        val done = CountDownLatch(threads)
+        val failure = AtomicReference<Throwable?>(null)
+
+        for (t in 0 until threads) {
+            thread(isDaemon = true) {
+                try {
+                    start.await(5, TimeUnit.SECONDS)
+                    for (i in 0 until iterations) {
+                        val host = "host$t.example.test"
+                        killer.savedCookies[host] = mapOf("cf_clearance" to "tok_${t}_$i")
+                        val headers = killer.getCookieHeaders("https://$host/watch/$i")
+                        val cookie = headers["cookie"].orEmpty()
+                        if (!cookie.contains("cf_clearance=tok_${t}_$i")) {
+                            throw AssertionError("missing expected cookie for $host: $cookie")
+                        }
+                    }
+                } catch (error: Throwable) {
+                    failure.compareAndSet(null, error)
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+
+        start.countDown()
+        assertTrue(done.await(15, TimeUnit.SECONDS))
+        assertNull(failure.get(), "concurrent CloudflareKiller failed: ${failure.get()}")
     }
 }
