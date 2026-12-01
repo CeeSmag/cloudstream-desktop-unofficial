@@ -1,0 +1,241 @@
+//! Owns one active hidden `WebViewResolver` session and its throwaway profile folder.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use cloudflare_bridge::{
+    read_resolve_reply, read_resolve_request, HelperStatus, ResolveOutcome, ResolveRequest,
+};
+use cloudflare_window::resolve_base64::{decode_utf8, encode};
+use cloudflare_window::resolve_blacklist::ResolveMatcher;
+use cloudflare_window::resolve_queue::{ResolveSessionState, ResolveStep};
+use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
+use tao::window::Window;
+use url::Url;
+
+use crate::helper_events::HelperEvent;
+use crate::outbox::Outbox;
+use crate::resolve_view::{
+    open_resolve_view, ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec, ResolveView,
+};
+
+pub(crate) struct PageResolve {
+    pub(crate) id: String,
+    pub(crate) profile_dir: PathBuf,
+    view: ResolveView,
+    _window: Rc<Window>,
+    browser_events: ResolveBrowserSource,
+    script: Option<String>,
+    state: ResolveSessionState,
+    finished: bool,
+}
+
+pub(crate) struct ResolveOpenParts<'a> {
+    pub(crate) target: &'a EventLoopWindowTarget<HelperEvent>,
+    pub(crate) proxy: EventLoopProxy<HelperEvent>,
+    pub(crate) outbox: &'a Outbox,
+    pub(crate) profiles_root: &'a std::path::Path,
+}
+
+impl PageResolve {
+    /// Opens one hidden resolver window for `id`, or writes a terminal outcome immediately on error.
+    pub(crate) fn open(id: &str, parts: ResolveOpenParts<'_>) -> Option<Self> {
+        let Some(request) = read_resolve_request(&parts.outbox.exchange, id) else {
+            finish_early(parts.outbox, id, false, "resolve request file unavailable");
+            return None;
+        };
+        let (spec, script, timeout) = match build_launch_spec(request, parts.profiles_root) {
+            Ok(built) => built,
+            Err(reason) => {
+                finish_early(parts.outbox, id, false, &reason);
+                return None;
+            }
+        };
+        let profile_dir = spec.profile_dir.clone();
+        if let Err(error) = std::fs::create_dir_all(&profile_dir) {
+            finish_early(
+                parts.outbox,
+                id,
+                false,
+                &format!("cannot create resolve profile: {error}"),
+            );
+            return None;
+        }
+        let source = ResolveBrowserSource::new(id.to_owned(), parts.proxy);
+        match open_resolve_view(parts.target, spec, source.clone()) {
+            Ok((view, window)) => Some(Self {
+                id: id.to_owned(),
+                profile_dir,
+                view,
+                _window: window,
+                browser_events: source,
+                script,
+                state: ResolveSessionState::new(Instant::now() + timeout),
+                finished: false,
+            }),
+            Err((gone, reason)) => {
+                let _ = std::fs::remove_dir_all(&profile_dir);
+                finish_early(parts.outbox, id, gone, &reason);
+                None
+            }
+        }
+    }
+
+    /// Drains queued platform browser events; returns `true` when this resolve has finished.
+    pub(crate) fn drain_browser(&mut self, out: &Outbox) -> bool {
+        let now = Instant::now();
+        while !self.finished {
+            let Some(event) = self.browser_events.take_event() else {
+                break;
+            };
+            self.handle_browser_event(event, now, out);
+        }
+        self.pump(out, now)
+    }
+
+    /// Polls for any pending `resolvereply` file and checks timeouts; returns `true` when finished.
+    pub(crate) fn tick(&mut self, out: &Outbox) -> bool {
+        if self.finished {
+            return true;
+        }
+        if let Some(seq) = self.state.awaiting_reply() {
+            if let Some(reply) = read_resolve_reply(&out.exchange, &self.id, seq) {
+                self.state.on_reply(seq, reply);
+            }
+        }
+        self.pump(out, Instant::now())
+    }
+
+    /// Marks this resolve cancelled (caller drops it immediately after to destroy the window).
+    pub(crate) fn cancel(&mut self, out: &Outbox) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        out.status(&HelperStatus::ResolveDone {
+            id: self.id.clone(),
+            gone: false,
+            reason: Some("cancelled".to_owned()),
+        });
+    }
+
+    fn handle_browser_event(&mut self, event: ResolveBrowserEvent, now: Instant, out: &Outbox) {
+        match event {
+            ResolveBrowserEvent::UserAgent(ua) => self.state.set_user_agent(ua),
+            ResolveBrowserEvent::Intercept(matched) => self.state.push_intercept(matched, now),
+            ResolveBrowserEvent::Additional(matched) => self.state.push_additional(matched),
+            ResolveBrowserEvent::RunScript => self.run_script(),
+            ResolveBrowserEvent::ScriptValue(raw) => {
+                self.state.push_script_base64(encode(raw.as_bytes()));
+            }
+            ResolveBrowserEvent::Unavailable { gone, reason } => {
+                self.finish_unavailable(out, gone, reason);
+            }
+        }
+    }
+
+    fn run_script(&self) {
+        let Some(script) = self.script.as_deref() else {
+            return;
+        };
+        let source = self.browser_events.clone();
+        self.view.evaluate(script, move |raw| {
+            source.send(ResolveBrowserEvent::ScriptValue(raw));
+        });
+    }
+
+    fn pump(&mut self, out: &Outbox, now: Instant) -> bool {
+        while !self.finished {
+            match self.state.advance(now) {
+                ResolveStep::Wait => break,
+                ResolveStep::EmitEvent { seq, event } => {
+                    out.resolve_event(&self.id, seq, &event);
+                }
+                ResolveStep::Finish(outcome) => {
+                    self.finished = true;
+                    out.resolve_result(&self.id, &outcome);
+                    out.status(&HelperStatus::ResolveDone {
+                        id: self.id.clone(),
+                        gone: false,
+                        reason: None,
+                    });
+                }
+            }
+        }
+        self.finished
+    }
+
+    fn finish_unavailable(&mut self, out: &Outbox, gone: bool, reason: String) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let outcome = if gone {
+            ResolveOutcome::Gone {
+                reason: reason.clone(),
+            }
+        } else {
+            ResolveOutcome::Failed {
+                reason: reason.clone(),
+                user_agent: None,
+            }
+        };
+        out.resolve_result(&self.id, &outcome);
+        out.status(&HelperStatus::ResolveDone {
+            id: self.id.clone(),
+            gone,
+            reason: Some(reason),
+        });
+    }
+}
+
+fn build_launch_spec(
+    request: ResolveRequest,
+    profiles_root: &std::path::Path,
+) -> Result<(ResolveLaunchSpec, Option<String>, Duration), String> {
+    let url = Url::parse(&request.url).map_err(|_| "invalid resolve URL".to_owned())?;
+    let matcher = Arc::new(ResolveMatcher::compile(
+        &request.intercept_url,
+        &request.additional_urls,
+    )?);
+    let script = match request.script_base64.as_deref() {
+        Some(encoded) => {
+            Some(decode_utf8(encoded).ok_or_else(|| "invalid base64 resolve script".to_owned())?)
+        }
+        None => None,
+    };
+    let timeout = Duration::from_millis(request.timeout_ms);
+    let profile_dir = profiles_root.join(&request.id);
+    let spec = ResolveLaunchSpec {
+        id: request.id,
+        url,
+        referer: request.referer,
+        headers: request.headers,
+        user_agent: request.user_agent,
+        script: script.clone(),
+        matcher,
+        profile_dir,
+    };
+    Ok((spec, script, timeout))
+}
+
+fn finish_early(out: &Outbox, id: &str, gone: bool, reason: &str) {
+    let outcome = if gone {
+        ResolveOutcome::Gone {
+            reason: reason.to_owned(),
+        }
+    } else {
+        ResolveOutcome::Failed {
+            reason: reason.to_owned(),
+            user_agent: None,
+        }
+    };
+    out.resolve_result(id, &outcome);
+    out.status(&HelperStatus::ResolveDone {
+        id: id.to_owned(),
+        gone,
+        reason: Some(reason.to_owned()),
+    });
+}

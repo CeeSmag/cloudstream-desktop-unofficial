@@ -5,6 +5,9 @@ use cloudflare_bridge::{sanitize_identity_headers, IdentityHeaders};
 use serde::Deserialize;
 
 pub mod fetch_script;
+pub mod resolve_base64;
+pub mod resolve_blacklist;
+pub mod resolve_queue;
 pub mod runtime_errors;
 
 /// Captures `navigator.userAgent`, `Accept-Language`, and (on Chromium/WebView2) `Sec-CH-UA*`.

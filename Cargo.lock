@@ -1115,6 +1115,7 @@ version = "0.5.10"
 dependencies = [
  "cloudflare_bridge",
  "gtk",
+ "regex",
  "serde",
  "serde_json",
  "soup3",

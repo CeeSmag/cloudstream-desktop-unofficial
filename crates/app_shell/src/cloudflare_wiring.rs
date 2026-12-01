@@ -29,7 +29,11 @@ pub fn start_cloudflare_watch(data_dir: &Path, settings: &SettingsService) -> Wa
     });
     let helper = find_helper().map(|program| HelperLaunch {
         program,
-        args: helper_args(&exchange, &data_dir.join("cloudflare_browser")),
+        args: helper_args(
+            &exchange,
+            &data_dir.join("cloudflare_browser"),
+            &data_dir.join("webview_resolver"),
+        ),
     });
     if helper.is_none() {
         tracing::warn!(
@@ -74,12 +78,14 @@ fn passes_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("cloudflare_passes")
 }
 
-fn helper_args(exchange: &Path, profile: &Path) -> Vec<String> {
+fn helper_args(exchange: &Path, profile: &Path, resolve_profiles: &Path) -> Vec<String> {
     vec![
         "--exchange".to_owned(),
         exchange.to_string_lossy().into_owned(),
         "--profile".to_owned(),
         profile.to_string_lossy().into_owned(),
+        "--resolve-profiles".to_owned(),
+        resolve_profiles.to_string_lossy().into_owned(),
     ]
 }
 
@@ -122,10 +128,11 @@ mod tests {
     }
 
     #[test]
-    fn helper_args_name_both_folders() {
+    fn helper_args_name_all_folders() {
         let args = helper_args(
             Path::new("/d/sidecar/cloudflare"),
             Path::new("/d/cloudflare_browser"),
+            Path::new("/d/webview_resolver"),
         );
         assert_eq!(
             args,
@@ -133,7 +140,9 @@ mod tests {
                 "--exchange",
                 "/d/sidecar/cloudflare",
                 "--profile",
-                "/d/cloudflare_browser"
+                "/d/cloudflare_browser",
+                "--resolve-profiles",
+                "/d/webview_resolver",
             ]
         );
     }

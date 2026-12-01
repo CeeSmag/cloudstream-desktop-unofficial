@@ -16,6 +16,7 @@ use crate::context_reaper::{contexts_to_release, ContextLimits, ContextState};
 use crate::helper_events::HelperEvent;
 use crate::input_threads::start_input_threads;
 use crate::outbox::Outbox;
+use crate::resolve_manager::{ResolveHost, ResolveManager};
 use crate::site_window::{SiteWindow, WindowParts};
 
 const TICK: Duration = Duration::from_millis(400);
@@ -37,6 +38,8 @@ const SLIM_AFTER: Duration = Duration::from_secs(10);
 pub(crate) struct HelperConfig {
     pub(crate) exchange: PathBuf,
     pub(crate) profile: PathBuf,
+    /// Root directory where per-resolve throwaway browser profiles are created and deleted.
+    pub(crate) resolve_profiles: PathBuf,
     /// Verified browser windows kept (each is a browser process).
     pub(crate) max_windows: usize,
 }
@@ -46,6 +49,7 @@ struct HelperState {
     windows: HashMap<WindowId, String>,
     known: HashSet<String>,
     context: BrowserContext,
+    resolves: ResolveManager,
     outbox: Outbox,
     proxy: EventLoopProxy<HelperEvent>,
     next_tick: Instant,
@@ -61,6 +65,7 @@ pub(crate) fn run(config: HelperConfig) -> ! {
         windows: HashMap::new(),
         known: HashSet::new(),
         context: BrowserContext::new(&config.profile),
+        resolves: ResolveManager::new(config.resolve_profiles, config.max_windows),
         outbox: Outbox {
             exchange: config.exchange,
         },
@@ -71,7 +76,7 @@ pub(crate) fn run(config: HelperConfig) -> ! {
     event_loop.run(move |event, target, flow| {
         state.handle(event, target, flow);
         if *flow != ControlFlow::Exit {
-            state.tick_if_due();
+            state.tick_if_due(target);
             *flow = ControlFlow::WaitUntil(state.next_tick);
         }
     })
@@ -95,6 +100,7 @@ impl HelperState {
                     site.close("the app closed", &self.outbox);
                     site.fetches.abandon(&self.outbox);
                 }
+                self.resolves.shutdown(&self.outbox);
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(event) => self.user_event(event, target),
@@ -116,6 +122,16 @@ impl HelperState {
                 for request in deferred {
                     self.open_or_join(request, target, false);
                 }
+            }
+            HelperEvent::ResolveBrowser { id } => {
+                let host = ResolveHost {
+                    site_windows: self.sites.len(),
+                    target,
+                    proxy: &self.proxy,
+                    out: &self.outbox,
+                };
+                self.resolves.on_browser_event(&id, host);
+                self.schedule_fast_tick_if_needed();
             }
             HelperEvent::Polled { window, id, raw } => {
                 if let Some(site) = self.sites.get_mut(&window) {
@@ -141,7 +157,26 @@ impl HelperState {
                     self.retain_context(&key);
                 }
             }
-            HelperCommand::Resolve { .. } | HelperCommand::CancelResolve { .. } => {}
+            HelperCommand::Resolve { id } => {
+                let host = ResolveHost {
+                    site_windows: self.sites.len(),
+                    target,
+                    proxy: &self.proxy,
+                    out: &self.outbox,
+                };
+                self.resolves.enqueue(id, host);
+                self.schedule_fast_tick_if_needed();
+            }
+            HelperCommand::CancelResolve { id } => {
+                let host = ResolveHost {
+                    site_windows: self.sites.len(),
+                    target,
+                    proxy: &self.proxy,
+                    out: &self.outbox,
+                };
+                self.resolves.cancel(&id, host);
+                self.schedule_fast_tick_if_needed();
+            }
             HelperCommand::Quit => {}
         }
     }
@@ -234,7 +269,7 @@ impl HelperState {
         }
     }
 
-    fn tick_if_due(&mut self) {
+    fn tick_if_due(&mut self, target: &EventLoopWindowTarget<HelperEvent>) {
         let now = Instant::now();
         if now < self.next_tick {
             return;
@@ -247,8 +282,24 @@ impl HelperState {
             self.retain_context(&id);
         }
         self.release_unused_windows();
-        let delay = tick_delay(self.sites.values().any(SiteWindow::fetching));
-        self.next_tick = Instant::now() + delay;
+        let host = ResolveHost {
+            site_windows: self.sites.len(),
+            target,
+            proxy: &self.proxy,
+            out: &self.outbox,
+        };
+        self.resolves.tick(host);
+        let fast = self.sites.values().any(SiteWindow::fetching) || self.resolves.needs_fast_tick();
+        self.next_tick = Instant::now() + tick_delay(fast);
+    }
+
+    fn schedule_fast_tick_if_needed(&mut self) {
+        if self.resolves.needs_fast_tick() {
+            let soon = Instant::now() + ACTIVE_FETCH_TICK;
+            if self.next_tick > soon {
+                self.next_tick = soon;
+            }
+        }
     }
 
     /// Releases the verified windows nobody needs (`context_reaper.rs`); a site that needs its

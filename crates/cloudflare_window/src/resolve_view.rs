@@ -1,0 +1,153 @@
+//! Platform-neutral hidden browser view for `WebViewResolver` jobs.
+//!
+//! Each resolve opens a fresh hidden `tao` window backed by its own throwaway profile directory so
+//! cookies and storage are never shared with the Cloudflare pass profile or other resolves.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use cloudflare_bridge::MatchedUrl;
+use cloudflare_window::resolve_blacklist::ResolveMatcher;
+use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
+use tao::window::{Window, WindowBuilder};
+use url::Url;
+
+use crate::helper_events::HelperEvent;
+
+#[cfg(target_os = "linux")]
+#[path = "webkit_resolve.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "webview2_resolve.rs"]
+mod platform;
+
+pub(crate) use platform::ResolveView;
+
+/// Parameters needed to open one isolated hidden resolver browser.
+pub(crate) struct ResolveLaunchSpec {
+    pub(crate) id: String,
+    pub(crate) url: Url,
+    pub(crate) referer: Option<String>,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) user_agent: Option<String>,
+    pub(crate) script: Option<String>,
+    pub(crate) matcher: Arc<ResolveMatcher>,
+    pub(crate) profile_dir: PathBuf,
+}
+
+/// Events produced by a platform resolver browser and drained on the helper's event loop.
+pub(crate) enum ResolveBrowserEvent {
+    /// Browser reported its default `User-Agent`.
+    UserAgent(String),
+    /// A request matched `interceptUrl`.
+    Intercept(MatchedUrl),
+    /// A request matched `additionalUrls`.
+    Additional(MatchedUrl),
+    /// A request was observed and `script` should be evaluated against the page.
+    RunScript,
+    /// JavaScript `script` evaluation returned raw text (JSON-encoded on WebView2 / plain on WebKit).
+    ScriptValue(String),
+    /// Browser could not start or failed fatally.
+    Unavailable { gone: bool, reason: String },
+}
+
+/// Event queue bridging async platform callbacks back into `HelperEvent::ResolveBrowser`.
+#[derive(Clone)]
+pub(crate) struct ResolveBrowserSource {
+    id: String,
+    proxy: EventLoopProxy<HelperEvent>,
+    events: Arc<Mutex<VecDeque<ResolveBrowserEvent>>>,
+}
+
+impl ResolveBrowserSource {
+    pub(crate) fn new(id: String, proxy: EventLoopProxy<HelperEvent>) -> Self {
+        Self {
+            id,
+            proxy,
+            events: Arc::default(),
+        }
+    }
+
+    pub(crate) fn send(&self, event: ResolveBrowserEvent) {
+        if let Ok(mut queue) = self.events.lock() {
+            queue.push_back(event);
+        }
+        if self
+            .proxy
+            .send_event(HelperEvent::ResolveBrowser {
+                id: self.id.clone(),
+            })
+            .is_err()
+        {
+            tracing::debug!(id = %self.id, "resolve event loop closed");
+        }
+    }
+
+    pub(crate) fn take_event(&self) -> Option<ResolveBrowserEvent> {
+        self.events.lock().ok()?.pop_front()
+    }
+
+    pub(crate) fn unavailable(&self, gone: bool, reason: impl Into<String>) {
+        self.send(ResolveBrowserEvent::Unavailable {
+            gone,
+            reason: reason.into(),
+        });
+    }
+}
+
+/// Creates an always-hidden `tao` window and attaches the platform resolver WebView to it.
+pub(crate) fn open_resolve_view(
+    target: &EventLoopWindowTarget<HelperEvent>,
+    spec: ResolveLaunchSpec,
+    source: ResolveBrowserSource,
+) -> Result<(ResolveView, Rc<Window>), (bool, String)> {
+    let window = Rc::new(
+        WindowBuilder::new()
+            .with_title(format!("Resolve {}", spec.id))
+            .with_inner_size(tao::dpi::LogicalSize::new(960.0, 720.0))
+            .with_focused(false)
+            .with_visible(false)
+            .build(target)
+            .map_err(|error| (false, format!("cannot open hidden resolve window: {error}")))?,
+    );
+    let view = ResolveView::open(&window, spec, source)?;
+    Ok((view, window))
+}
+
+/// Removes a throwaway profile folder if present; returns `true` when gone or already absent.
+pub(crate) fn try_remove_profile_dir(path: &Path) -> bool {
+    if !path.exists() {
+        return true;
+    }
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::debug!(path = %path.display(), %error, "deferring throwaway profile cleanup");
+            false
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+mod platform {
+    use super::*;
+
+    pub(crate) struct ResolveView;
+
+    impl ResolveView {
+        pub(crate) fn open(
+            _window: &Rc<Window>,
+            _spec: ResolveLaunchSpec,
+            _source: ResolveBrowserSource,
+        ) -> Result<Self, (bool, String)> {
+            Err((
+                true,
+                "WebViewResolver is unavailable on this platform".to_owned(),
+            ))
+        }
+
+        pub(crate) fn evaluate(&self, _script: &str, _done: impl Fn(String) + Send + 'static) {}
+    }
+}

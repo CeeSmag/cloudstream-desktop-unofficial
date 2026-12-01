@@ -13,6 +13,8 @@ pub(crate) enum HelperEvent {
     Fetch(FetchRequest),
     /// A native browser event owned by one verification request.
     Browser { id: String },
+    /// A native browser event owned by one hidden `WebViewResolver` session.
+    ResolveBrowser { id: String },
     /// A page answered whether fetch `id` is done (JSON-encoded).
     Polled {
         window: String,
