@@ -1,11 +1,14 @@
 //! Sends HLS and header-bearing progressive streams through the local stream proxy when allowed,
 //! and a video's separate audio files whenever they need headers of their own.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use app_services::RequestRouter;
+use extension_api::{ProviderGateway, VideoInterceptorId};
 use player_api::{AudioSource, PlaybackRequest, StreamKind};
-use stream_proxy::{ProxyConfig, StreamGroupSpec, StreamProxy, StreamSpec};
+use stream_proxy::{ProxyConfig, StreamGroupSpec, StreamProxy, StreamSpec, Upstream};
+
+use crate::intercepted_upstream::InterceptedUpstream;
 
 /// Whether the viewer allows the proxy; asked before every stream, so the switch applies at once.
 type Switch = Box<dyn Fn() -> bool + Send + Sync>;
@@ -14,6 +17,7 @@ type Switch = Box<dyn Fn() -> bool + Send + Sync>;
 /// whose viewer switched the proxy off, never opens a port.
 pub(crate) struct StreamProxyRouter {
     enabled: Switch,
+    gateway: Option<Arc<dyn ProviderGateway>>,
     proxy: OnceLock<Option<StreamProxy>>,
 }
 
@@ -21,8 +25,14 @@ impl StreamProxyRouter {
     pub(crate) fn new(enabled: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         Self {
             enabled: Box::new(enabled),
+            gateway: None,
             proxy: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn with_gateway(mut self, gateway: Arc<dyn ProviderGateway>) -> Self {
+        self.gateway = Some(gateway);
+        self
     }
 
     /// The proxy, started now if it was not; `None` when it cannot start (said once in the log).
@@ -77,12 +87,11 @@ pub(crate) enum ProxyNeed {
     Required,
 }
 
-/// What `request` needs, given whether the viewer allows the proxy. DASH never goes through it
-/// (its manifest is not rewritten).
+/// What `request` needs, given whether the viewer allows the proxy. Plain DASH stays direct.
 pub(crate) fn proxy_need(request: &PlaybackRequest, allowed: bool) -> ProxyNeed {
     if matches!(request.kind, StreamKind::Dash) {
         ProxyNeed::Direct
-    } else if audio_needs_own_headers(request) {
+    } else if request.interceptor_id.is_some() || audio_needs_own_headers(request) {
         ProxyNeed::Required
     } else if allowed && needs_proxy(request) {
         ProxyNeed::Allowed
@@ -124,13 +133,15 @@ pub(crate) fn played_directly(request: &PlaybackRequest) -> PlaybackRequest {
 }
 
 /// The group the proxy opens for `request`: the stream and each of its audio files.
-fn group_spec(request: &PlaybackRequest) -> StreamGroupSpec {
+/// When a video interceptor is active, both main and audio tracks share it while keeping their own
+/// headers (matching official `CS3IPlayer.getAudioSources`).
+fn group_spec(request: &PlaybackRequest, upstream: Option<Arc<dyn Upstream>>) -> StreamGroupSpec {
     StreamGroupSpec {
         main: StreamSpec {
             url: request.url.clone(),
             headers: request.headers.clone(),
             referer: request.referer.clone(),
-            ..StreamSpec::default()
+            upstream: upstream.clone(),
         },
         extras: request
             .audio_files
@@ -139,18 +150,26 @@ fn group_spec(request: &PlaybackRequest) -> StreamGroupSpec {
                 url: audio.url.clone(),
                 headers: audio.headers.clone(),
                 referer: String::new(),
-                ..StreamSpec::default()
+                upstream: upstream.clone(),
             })
             .collect(),
     }
 }
 
 impl StreamProxyRouter {
+    fn upstream_for(&self, request: &PlaybackRequest) -> Option<Arc<dyn Upstream>> {
+        let id = request.interceptor_id.as_ref()?;
+        let gateway = self.gateway.as_ref()?;
+        let adapter = InterceptedUpstream::new(Arc::clone(gateway), VideoInterceptorId(id.clone()));
+        Some(Arc::new(adapter))
+    }
+
     fn through_proxy(&self, request: &PlaybackRequest) -> PlaybackRequest {
         let Some(proxy) = self.proxy() else {
             return played_directly(request);
         };
-        match proxy.open_group(&group_spec(request)) {
+        let upstream = self.upstream_for(request);
+        match proxy.open_group(&group_spec(request, upstream)) {
             // The headers go to each host through the proxy; the player needs none.
             Ok(group) => PlaybackRequest {
                 url: group.main,
@@ -180,10 +199,17 @@ impl RequestRouter for StreamProxyRouter {
             ProxyNeed::Direct => played_directly(request),
             ProxyNeed::Allowed => self.through_proxy(request),
             ProxyNeed::Required => {
-                tracing::info!(
-                    audio_files = request.audio_files.len(),
-                    "separate audio files with their own headers go through the proxy"
-                );
+                if request.interceptor_id.is_some() {
+                    tracing::info!(
+                        audio_files = request.audio_files.len(),
+                        "stream uses a provider video interceptor; routing through the local proxy"
+                    );
+                } else {
+                    tracing::info!(
+                        audio_files = request.audio_files.len(),
+                        "separate audio files with their own headers go through the proxy"
+                    );
+                }
                 self.through_proxy(request)
             }
         }

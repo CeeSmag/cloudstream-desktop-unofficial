@@ -7,6 +7,7 @@ mod cleanup_wiring;
 mod cloudflare_wiring;
 mod data_wipe;
 mod debug_logs;
+mod intercepted_upstream;
 mod log_category;
 mod log_file;
 mod logging_setup;

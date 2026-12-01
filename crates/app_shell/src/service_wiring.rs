@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use app_services::{
-    CatalogService, Clock, DeferredPlayer, ExtensionService, LibraryService, PlaybackService,
-    PlayerFactory, RepositoryService, RoutedPlayer, SettingsService, StreamResolver, SystemClock,
-    TrailerService, UiServices,
+    CatalogService, Clock, DeferredPlayer, ExtensionService, GatewayPlaybackLinkHooks,
+    LibraryService, PlaybackService, PlayerFactory, RepositoryService, RoutedPlayer,
+    SettingsService, StreamResolver, SystemClock, TrailerService, UiServices,
 };
 use extension_api::ProviderGateway;
 use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
@@ -46,20 +46,16 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
     let fetcher: Arc<dyn HttpFetcher> = Arc::new(UreqFetcher::default());
     let gateway = build_gateway(&paths.data_dir().join("sidecar"));
     let installer = ExtensionInstaller::new(Arc::clone(&fetcher), paths.extensions_dir());
-    let system = SysinfoProbe.facts();
-    tracing::info!(
-        total_mib = system.total_mib,
-        cores = system.cpu_cores,
-        "this PC"
-    );
-    let settings =
-        SettingsService::new(SettingsStore::new(Arc::clone(&database))).with_system(system);
-    let setting = settings.video_renderer().unwrap_or(VideoRenderer::Gpu);
-    let gl_video = Arc::new(AtomicBool::new(wants_gpu_video(
-        std::env::var("CS_VIDEO_RENDERER").ok().as_deref(),
-        setting,
-    )));
-    let (playback, player_problem) = build_playback(&database, &clock, options, &gl_video);
+    let settings = build_settings(&database);
+    let gl_video = initial_gl_video(&settings);
+    let wiring = PlaybackWiring {
+        database: &database,
+        clock: &clock,
+        gateway: &gateway,
+        options,
+        gl_video: &gl_video,
+    };
+    let (playback, player_problem) = build_playback(&wiring);
     apply_worker_limit(&settings, gateway.as_ref());
     let extensions = ExtensionService::new(
         Arc::clone(&gateway),
@@ -79,6 +75,24 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         player_problem,
         gl_video,
     }))
+}
+
+fn build_settings(database: &Arc<Database>) -> SettingsService {
+    let system = SysinfoProbe.facts();
+    tracing::info!(
+        total_mib = system.total_mib,
+        cores = system.cpu_cores,
+        "this PC"
+    );
+    SettingsService::new(SettingsStore::new(Arc::clone(database))).with_system(system)
+}
+
+fn initial_gl_video(settings: &SettingsService) -> Arc<AtomicBool> {
+    let setting = settings.video_renderer().unwrap_or(VideoRenderer::Gpu);
+    Arc::new(AtomicBool::new(wants_gpu_video(
+        std::env::var("CS_VIDEO_RENDERER").ok().as_deref(),
+        setting,
+    )))
 }
 
 struct AssembleParts<'a> {
@@ -223,13 +237,15 @@ fn build_gateway(sidecar_data_dir: &Path) -> Arc<dyn ProviderGateway> {
 }
 
 /// Wraps the player so that HLS streams go through the local stream proxy while the viewer's
-/// setting allows it; the setting is read again before every stream.
+/// setting allows it, and intercepted / multi-header-audio streams always go through it.
 fn route_through_proxy(
     player: Arc<dyn VideoPlayer>,
     database: &Arc<Database>,
+    gateway: &Arc<dyn ProviderGateway>,
 ) -> Arc<dyn VideoPlayer> {
     let settings = SettingsService::new(SettingsStore::new(Arc::clone(database)));
-    let router = StreamProxyRouter::new(move || settings.stream_proxy().unwrap_or(true));
+    let router = StreamProxyRouter::new(move || settings.stream_proxy().unwrap_or(true))
+        .with_gateway(Arc::clone(gateway));
     Arc::new(RoutedPlayer::new(player, Arc::new(router)))
 }
 
@@ -252,37 +268,35 @@ fn deferred_player(
     Arc::new(DeferredPlayer::new(embedded, factory))
 }
 
-fn build_playback(
-    database: &Arc<Database>,
-    clock: &Arc<dyn Clock>,
-    options: &ServiceOptions,
-    gl_video: &Arc<AtomicBool>,
-) -> (Option<Arc<PlaybackService>>, Option<String>) {
+struct PlaybackWiring<'a> {
+    database: &'a Arc<Database>,
+    clock: &'a Arc<dyn Clock>,
+    gateway: &'a Arc<dyn ProviderGateway>,
+    options: &'a ServiceOptions,
+    gl_video: &'a Arc<AtomicBool>,
+}
+
+fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>, Option<String>) {
     let player_options = PlayerOptions {
-        headless: options.headless_player,
-        embedded: !options.headless_player && options.player_wid.is_none(),
-        wid: options.player_wid,
+        headless: wiring.options.headless_player,
+        embedded: !wiring.options.headless_player && wiring.options.player_wid.is_none(),
+        wid: wiring.options.player_wid,
         gl_output: false, // set per video from `gl_video`, below
     };
     // libmpv is loaded and initialized when the first video plays (about 40 MiB saved while the
     // viewer browses); the probe keeps a missing library a start-up message, as before.
     let player: Result<Arc<dyn VideoPlayer>, String> = player_mpv::probe_libmpv()
-        .map(|()| deferred_player(player_options, gl_video))
+        .map(|()| deferred_player(player_options, wiring.gl_video))
         .map_err(|error| error.to_string());
     match player {
         Ok(player) => {
-            let player = route_through_proxy(player, database);
-            let progress = WatchProgressStore::new(Arc::clone(database));
-            let resume = ResumeStore::new(Arc::clone(database));
-            (
-                Some(Arc::new(PlaybackService::new(
-                    player,
-                    progress,
-                    resume,
-                    Arc::clone(clock),
-                ))),
-                None,
-            )
+            let player = route_through_proxy(player, wiring.database, wiring.gateway);
+            let progress = WatchProgressStore::new(Arc::clone(wiring.database));
+            let resume = ResumeStore::new(Arc::clone(wiring.database));
+            let hooks = Arc::new(GatewayPlaybackLinkHooks::new(Arc::clone(wiring.gateway)));
+            let service = PlaybackService::new(player, progress, resume, Arc::clone(wiring.clock))
+                .with_hooks(hooks);
+            (Some(Arc::new(service)), None)
         }
         Err(problem) => {
             tracing::warn!(%problem, "playback unavailable");

@@ -95,7 +95,7 @@ export component SettingsPreferencesPage inherits VerticalLayout {
             SettingDivider { }
             SettingRow {
                 label: "Local HLS helper (stream proxy)";
-                description: "Relay HLS manifests and custom provider headers locally for smoother mpv playback";
+                description: "Relay HLS manifests and custom provider headers locally for smoother mpv playback (streams needing a provider request hook or per-track audio headers always use it)";
                 TvSwitch {
                     checked: root.stream-proxy;
                     toggled => { root.set-stream-proxy(self.checked); }
