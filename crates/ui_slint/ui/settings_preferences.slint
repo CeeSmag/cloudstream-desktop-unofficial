@@ -6,6 +6,39 @@ import { PreferredDub } from "dub_choice.slint";
 import { TrailerPreference } from "title_page_extras.slint";
 import { SkipAheadSources } from "skip_ahead.slint";
 
+/// Compact multi-select toggle pill for Settings rows (e.g. Search Sub/Dub filter).
+component PreferenceTogglePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    callback clicked();
+
+    height: 32px;
+    width: pill-label.preferred-width + 24px;
+    border-radius: 16px;
+    background: root.active ? Theme.accent-soft : (pill-touch.has-hover ? #ffffff18 : #ffffff0d);
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-border : Theme.border;
+    accessible-role: AccessibleRole.checkbox;
+    accessible-label: root.label;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+
+    pill-label := Text {
+        x: 12px;
+        height: 100%;
+        text: root.label;
+        color: root.active ? Theme.text : Theme.muted;
+        font-size: 13px;
+        font-weight: root.active ? 700 : 500;
+        vertical-alignment: center;
+    }
+
+    pill-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 /// Settings > Preferences: playback toggles, Home provider, audio & subtitle languages.
 export component SettingsPreferencesPage inherits VerticalLayout {
     in property <[string]> preferred-resolution-labels: [];
@@ -74,6 +107,29 @@ export component SettingsPreferencesPage inherits VerticalLayout {
                     model: PreferredDub.labels;
                     current-value: PreferredDub.value;
                     selected(value) => { PreferredDub.chosen(value); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
+                label: "Show in search";
+                description: "Filter anime search results by language availability; non-anime titles are always shown";
+                HorizontalLayout {
+                    spacing: 6px;
+                    PreferenceTogglePill {
+                        label: "Sub";
+                        active: PreferredDub.search-show-sub;
+                        clicked => { PreferredDub.toggle-search-dub("Sub"); }
+                    }
+                    PreferenceTogglePill {
+                        label: "Dub";
+                        active: PreferredDub.search-show-dub;
+                        clicked => { PreferredDub.toggle-search-dub("Dub"); }
+                    }
+                    PreferenceTogglePill {
+                        label: "Other";
+                        active: PreferredDub.search-show-other;
+                        clicked => { PreferredDub.toggle-search-dub("Other"); }
+                    }
                 }
             }
             SettingDivider { }

@@ -75,6 +75,7 @@ pub use clear_key::{decode_key_to_hex, normalize_clear_key, normalize_pipe_link}
 pub use clock::{Clock, SystemClock};
 pub use content_support::{InstalledStatus, Support};
 pub use deferred_player::{DeferredPlayer, PlayerFactory};
+pub use dub_setting::matches_dub_filter;
 pub use extension_load_report::{ExtensionLoadReport, LoadProgress};
 pub use extension_service::ExtensionService;
 pub use language_settings::MAX_PREFERRED_SUBTITLES;

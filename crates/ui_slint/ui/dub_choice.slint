@@ -21,10 +21,18 @@ export global PreferredDub {
     in-out property <bool> show-dub-badges: true;
     /// Show Sub badges on anime posters (official `show_sub_key`).
     in-out property <bool> show-sub-badges: true;
+    /// Whether Sub-tagged anime appear in Search results.
+    in-out property <bool> search-show-sub: true;
+    /// Whether Dub-tagged anime appear in Search results.
+    in-out property <bool> search-show-dub: true;
+    /// Whether Other (`DubStatus::None`) tagged anime appear in Search results.
+    in-out property <bool> search-show-other: true;
     /// The viewer picked another default.
     callback chosen(string);
     /// The viewer toggled Dub poster badges.
     callback set-show-dub-badges(bool);
     /// The viewer toggled Sub poster badges.
     callback set-show-sub-badges(bool);
+    /// The viewer toggled a language status in the Search filter ("Sub", "Dub", "Other").
+    callback toggle-search-dub(string);
 }

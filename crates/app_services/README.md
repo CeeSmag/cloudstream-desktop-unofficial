@@ -31,8 +31,7 @@ One `impl SettingsService` per group: providers / debug / autoplay / skip lookup
 (`settings_service.rs`); audio & subtitle languages (`language_settings.rs`, up to 4 preferred
 subs, the only ones downloaded); preferred resolution (`preferred_resolution_setting.rs`, default 1080p); stream proxy;
 video cache size & ahead share; storage cap GB; plugin worker limit; Cloudflare allowed hosts;
-home provider; preferred anime group (`dub_setting.rs`, Subbed by default: the official app prefers
-Dubbed, an owner-approved deviation).
+home provider; preferred anime group (`dub_setting.rs`, Subbed by default — owner-approved deviation; plus poster Dub/Sub badge toggles and multi-select search Sub/Dub filter `matches_dub_filter`).
 
 ### Stream check
 

@@ -80,6 +80,8 @@ pub(crate) struct Session {
     pub(crate) home_expanded: Option<ExpandedShelfState>,
     /// The TMDB titles Browse shows, in the grid's order.
     pub(crate) browse_items: Vec<app_services::BrowseItem>,
+    /// Unfiltered last search results, so toggling the Sub/Dub search filter updates immediately.
+    pub(crate) last_search: Option<super::title_search::SearchSummary>,
     /// What Browse shows, and the last page loaded with the number of pages.
     pub(crate) browse_filters: BrowseFilters,
     pub(crate) browse_page: (u32, u32),

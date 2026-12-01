@@ -34,7 +34,7 @@ use super::poster_hydrate::{hydrate_poster_images, release_poster_images, reques
 use super::repository_discovery::watch_discovered_repositories;
 use super::session::DetailsTarget;
 use super::title_extras_view::show_title_extras;
-use super::title_search::{search_message, SearchSummary};
+use super::title_search::{filtered_search_summary, search_message, SearchSummary};
 
 /// Longest the start-up screen waits for Home after the plugins loaded; then Home shows its own
 /// loading state.
@@ -170,9 +170,35 @@ fn mark_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 pub(crate) fn show_search(ctx: &BridgeContext, ui: &CloudStream, summary: &SearchSummary) {
+    ctx.session.borrow_mut().last_search = Some(summary.clone());
+    render_filtered_search(ctx, ui, summary);
+}
+
+/// Re-applies the active Sub/Dub search filter to the last completed search, if any.
+pub(crate) fn refresh_search_results(ctx: &BridgeContext, ui: &CloudStream) {
+    let last = ctx.session.borrow().last_search.clone();
+    if let Some(summary) = last {
+        render_filtered_search(ctx, ui, &summary);
+    }
+}
+
+fn render_filtered_search(ctx: &BridgeContext, ui: &CloudStream, summary: &SearchSummary) {
+    let active = ctx
+        .services
+        .settings
+        .search_dub_filter()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read search dub filter; showing all results");
+            vec![
+                core_model::DubStatus::None,
+                core_model::DubStatus::Subbed,
+                core_model::DubStatus::Dubbed,
+            ]
+        });
+    let filtered = filtered_search_summary(summary, &active);
     ui.set_search_loading(false);
-    ui.set_search_message(search_message(summary).into());
-    ui.set_search_items(posters_from_search(&summary.items));
+    ui.set_search_message(search_message(&filtered).into());
+    ui.set_search_items(posters_from_search(&filtered.items));
     hydrate_poster_images(ctx, PosterKind::Search);
 }
 

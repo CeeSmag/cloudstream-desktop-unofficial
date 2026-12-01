@@ -1,7 +1,7 @@
 //! Searches the enabled providers for a title (the Search screen and opening a Browse title).
 
-use app_services::UiServices;
-use core_model::{ProviderInfo, SearchResult};
+use app_services::{matches_dub_filter, UiServices};
+use core_model::{DubStatus, ProviderInfo, SearchResult};
 
 /// What one search across the providers found.
 #[derive(Debug, Clone, Default)]
@@ -54,6 +54,24 @@ pub(crate) fn search_providers(
         }
     }
     summary
+}
+
+/// Filters `summary`'s items by the enabled anime Sub/Dub statuses (keeping untagged titles).
+pub(crate) fn filtered_search_summary(
+    summary: &SearchSummary,
+    active: &[DubStatus],
+) -> SearchSummary {
+    SearchSummary {
+        query: summary.query.clone(),
+        items: summary
+            .items
+            .iter()
+            .filter(|item| matches_dub_filter(item, active))
+            .cloned()
+            .collect(),
+        failed: summary.failed.clone(),
+        asked: summary.asked,
+    }
 }
 
 /// The line under the search box once a search finished ("" when there is nothing to say).
@@ -121,5 +139,33 @@ mod tests {
     #[test]
     fn search_message_without_providers_points_to_extensions() {
         assert!(search_message(&summary(0, &[], 0)).contains("Add a plugin"));
+    }
+
+    #[test]
+    fn filtered_search_summary_keeps_untagged_and_matching_anime() {
+        let movie = SearchResult {
+            name: "Film".into(),
+            ..SearchResult::default()
+        };
+        let sub_only = SearchResult {
+            name: "Sub Show".into(),
+            dub_status: vec![DubStatus::Subbed],
+            ..SearchResult::default()
+        };
+        let dub_only = SearchResult {
+            name: "Dub Show".into(),
+            dub_status: vec![DubStatus::Dubbed],
+            ..SearchResult::default()
+        };
+        let raw = SearchSummary {
+            query: "show".into(),
+            items: vec![movie, sub_only, dub_only],
+            failed: vec!["Slow".into()],
+            asked: 2,
+        };
+        let filtered = filtered_search_summary(&raw, &[DubStatus::Dubbed]);
+        let names: Vec<&str> = filtered.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["Film", "Dub Show"]);
+        assert_eq!(filtered.failed, ["Slow"]);
     }
 }

@@ -150,6 +150,14 @@ fn verify_dub_badge_toggles(preferred: &PreferredDub<'_>) {
     preferred.on_set_show_sub_badges(move |on| *sub_flag_ref.borrow_mut() = on);
     preferred.invoke_set_show_sub_badges(false);
     assert!(!*sub_flag.borrow());
+    assert!(preferred.get_search_show_sub());
+    assert!(preferred.get_search_show_dub());
+    assert!(preferred.get_search_show_other());
+    let toggled = Rc::new(RefCell::new(SharedString::new()));
+    let toggled_ref = Rc::clone(&toggled);
+    preferred.on_toggle_search_dub(move |label| *toggled_ref.borrow_mut() = label);
+    preferred.invoke_toggle_search_dub("Dub".into());
+    assert_eq!(toggled.borrow().as_str(), "Dub");
 }
 
 fn verify_player_controls(ui: &CloudStream) {

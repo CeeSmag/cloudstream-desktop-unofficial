@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use core_model::{DubStatus, LoadDetails, ResumePointer, WatchProgress};
+use core_model::{DubStatus, LoadDetails, ResumePointer, SearchResult, WatchProgress};
 use player_api::{PlaybackRequest, PlaybackStatus, PlayerError, VideoPlayer};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use storage::{ResumeStore, WatchProgressStore};
 
 use super::apply_event;
@@ -14,6 +14,7 @@ use crate::bridge::details_page::details_page;
 use crate::bridge::dub_picker::{show_preferred_dub, wire_dub_picker};
 use crate::bridge::session::DetailsTarget;
 use crate::bridge::test_bridge::TestBridge;
+use crate::bridge::title_search::SearchSummary;
 use crate::request_tickets::{RequestKind, Ticket};
 use crate::ui_events::{DetailsPage, UiEvent};
 use crate::{DubChoice, PreferredDub};
@@ -356,4 +357,125 @@ fn poster_badge_toggles_persist_and_reload_on_startup() {
     preferred.set_show_dub_badges(true);
     show_preferred_dub(&bridge.ui, &bridge.ctx.services);
     assert!(!preferred.get_show_dub_badges());
+}
+
+fn anime_search_summary(query: &str) -> SearchSummary {
+    let hit = |name: &str, statuses: &[DubStatus]| SearchResult {
+        name: name.to_owned(),
+        url: format!("https://anime.test/{name}"),
+        api_name: "SampleCine".to_owned(),
+        dub_status: statuses.to_vec(),
+        ..SearchResult::default()
+    };
+    SearchSummary {
+        query: query.to_owned(),
+        items: vec![
+            hit("PlainMovie", &[]),
+            hit("SubOnly", &[DubStatus::Subbed]),
+            hit("DubOnly", &[DubStatus::Dubbed]),
+            hit("BothGroups", &[DubStatus::Subbed, DubStatus::Dubbed]),
+        ],
+        failed: Vec::new(),
+        asked: 1,
+    }
+}
+
+fn search_titles(bridge: &TestBridge) -> Vec<String> {
+    let model = bridge.ui.get_search_items();
+    (0..model.row_count())
+        .filter_map(|row| model.row_data(row))
+        .map(|item| item.title.to_string())
+        .collect()
+}
+
+#[test]
+fn search_filters_anime_by_enabled_dub_statuses_and_keeps_untagged_titles() {
+    let bridge = TestBridge::new("search_dub_filter");
+    bridge
+        .ctx
+        .services
+        .settings
+        .set_search_dub_filter(&[DubStatus::Subbed])
+        .expect("saves");
+    let ticket = bridge.ctx.issue_ticket(RequestKind::Search);
+    apply_event(
+        &bridge.ctx,
+        &bridge.ui,
+        UiEvent::SearchLoaded(ticket, anime_search_summary("saga")),
+    );
+    assert_eq!(
+        search_titles(&bridge),
+        ["PlainMovie", "SubOnly", "BothGroups"]
+    );
+}
+
+#[test]
+fn toggling_dub_filter_updates_shown_search_results_in_place() {
+    let bridge = TestBridge::new("search_dub_toggle_live");
+    wire_dub_picker(&bridge.ctx, &bridge.ui);
+    show_preferred_dub(&bridge.ui, &bridge.ctx.services);
+    let ticket = bridge.ctx.issue_ticket(RequestKind::Search);
+    apply_event(
+        &bridge.ctx,
+        &bridge.ui,
+        UiEvent::SearchLoaded(ticket, anime_search_summary("saga")),
+    );
+    assert_eq!(search_titles(&bridge).len(), 4);
+
+    let preferred = bridge.ui.global::<PreferredDub>();
+    preferred.invoke_toggle_search_dub("Dub".into());
+    assert!(!preferred.get_search_show_dub());
+    assert_eq!(
+        search_titles(&bridge),
+        ["PlainMovie", "SubOnly", "BothGroups"]
+    );
+
+    preferred.invoke_toggle_search_dub("Sub".into());
+    assert_eq!(search_titles(&bridge), ["PlainMovie"]);
+}
+
+/// Deterministic interleaving: a search is launched, a second search replaces it, and the viewer
+/// disables Dub before either answer arrives. The current answer applies the new filter and the
+/// stale answer is dropped.
+#[test]
+fn changing_dub_filter_while_search_is_in_flight_applies_new_filter_and_drops_stale_tickets() {
+    let bridge = TestBridge::new("search_dub_inflight_race");
+    wire_dub_picker(&bridge.ctx, &bridge.ui);
+    show_preferred_dub(&bridge.ui, &bridge.ctx.services);
+    let stale = bridge.ctx.issue_ticket(RequestKind::Search);
+    let current = bridge.ctx.issue_ticket(RequestKind::Search);
+
+    bridge
+        .ui
+        .global::<PreferredDub>()
+        .invoke_toggle_search_dub("Sub".into());
+
+    apply_event(
+        &bridge.ctx,
+        &bridge.ui,
+        UiEvent::SearchLoaded(current, anime_search_summary("current")),
+    );
+    assert_eq!(
+        search_titles(&bridge),
+        ["PlainMovie", "DubOnly", "BothGroups"]
+    );
+
+    let stale_summary = SearchSummary {
+        query: "stale".to_owned(),
+        items: vec![SearchResult {
+            name: "StaleHit".to_owned(),
+            ..SearchResult::default()
+        }],
+        failed: Vec::new(),
+        asked: 1,
+    };
+    apply_event(
+        &bridge.ctx,
+        &bridge.ui,
+        UiEvent::SearchLoaded(stale, stale_summary),
+    );
+    assert_eq!(
+        search_titles(&bridge),
+        ["PlainMovie", "DubOnly", "BothGroups"]
+    );
 }

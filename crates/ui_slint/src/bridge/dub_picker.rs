@@ -15,6 +15,7 @@ use crate::posters::string_model;
 use crate::{CloudStream, DubChoice, PreferredDub};
 
 use super::bridge_context::BridgeContext;
+use super::catalog_events::refresh_search_results;
 use super::details_view::show_episode_list;
 use super::home_callbacks::row;
 
@@ -29,9 +30,11 @@ pub(crate) fn wire_dub_picker(ctx: &BridgeContext, ui: &CloudStream) {
     preferred.on_set_show_dub_badges(move |enabled| set_badge_flag(&c, true, enabled));
     let c = ctx.clone();
     preferred.on_set_show_sub_badges(move |enabled| set_badge_flag(&c, false, enabled));
+    let c = ctx.clone();
+    preferred.on_toggle_search_dub(move |label| toggle_search_dub(&c, &label));
 }
 
-/// Shows the default group and poster badge toggles in Settings.
+/// Shows the default group, poster badge toggles, and search Sub/Dub filter in Settings.
 pub(crate) fn show_preferred_dub(ui: &CloudStream, services: &UiServices) {
     let preferred = ui.global::<PreferredDub>();
     preferred.set_labels(string_model(
@@ -43,6 +46,56 @@ pub(crate) fn show_preferred_dub(ui: &CloudStream, services: &UiServices) {
     }
     preferred.set_show_dub_badges(services.settings.show_dub_badges().unwrap_or(true));
     preferred.set_show_sub_badges(services.settings.show_sub_badges().unwrap_or(true));
+    let filter = services
+        .settings
+        .search_dub_filter()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read search dub filter; assuming all");
+            vec![DubStatus::None, DubStatus::Subbed, DubStatus::Dubbed]
+        });
+    apply_search_dub_flags(&preferred, &filter);
+}
+
+fn apply_search_dub_flags(preferred: &PreferredDub<'_>, active: &[DubStatus]) {
+    preferred.set_search_show_sub(active.contains(&DubStatus::Subbed));
+    preferred.set_search_show_dub(active.contains(&DubStatus::Dubbed));
+    preferred.set_search_show_other(active.contains(&DubStatus::None));
+}
+
+fn status_from_filter_label(label: &str) -> Option<DubStatus> {
+    match label {
+        "Sub" => Some(DubStatus::Subbed),
+        "Dub" => Some(DubStatus::Dubbed),
+        "Other" => Some(DubStatus::None),
+        _ => None,
+    }
+}
+
+fn toggle_search_dub(ctx: &BridgeContext, label: &str) {
+    let Some(toggled) = status_from_filter_label(label) else {
+        tracing::warn!(%label, "unknown search dub filter label ignored");
+        return;
+    };
+    let mut active = ctx
+        .services
+        .settings
+        .search_dub_filter()
+        .unwrap_or_else(|_| vec![DubStatus::None, DubStatus::Subbed, DubStatus::Dubbed]);
+    if let Some(pos) = active.iter().position(|status| *status == toggled) {
+        active.remove(pos);
+    } else {
+        active.push(toggled);
+    }
+    tracing::debug!(?toggled, ?active, "search dub filter changed");
+    match ctx.services.settings.set_search_dub_filter(&active) {
+        Ok(()) => {
+            if let Some(ui) = ctx.window() {
+                apply_search_dub_flags(&ui.global::<PreferredDub>(), &active);
+                refresh_search_results(ctx, &ui);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "could not save search dub filter"),
+    }
 }
 
 fn set_badge_flag(ctx: &BridgeContext, is_dub: bool, enabled: bool) {
