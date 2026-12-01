@@ -54,6 +54,15 @@ A click on the video goes through `click_sorter.rs` instead of Slint's `double-c
 click waits 250 ms, a second one inside that is fullscreen (no pause), otherwise the frame tick
 pauses. Pausing on each click paused and resumed the video on a double click.
 
+**Sources that can't skip ahead** (the host sends the video only from its start; `SeekSupport` from
+the stream check): `from_start_plan.rs` decides where one starts (`StartPlan`: catch up within
+`CATCH_UP_LIMIT_MS` = 5 min, else start over) and which jumps go (`seek_allowed`: only inside
+`PlaybackStatus.downloaded`). `bridge/stream_opening.rs` applies it when the open starts a stream and
+on every switch, with the words of `feedback_text::from_start_feedback`; picking one in the Sources
+menu past 5 min first asks (`bridge/start_over_confirm.rs`, `ui/skip_ahead.slint`; an answer for a
+video no longer open is dropped). Deviation from the official app (always 0, no jumps): owner's choice.
+Tests: `start_over_confirm_window_tests.rs`.
+
 **A list that changes while it is on screen is updated in place** (`set_row_data` / `push` /
 `remove` on the one `VecModel`, as `bridge/source_picker.rs::show_rows` does): setting a new model
 rebuilds every row, and a click pressed on the old row and released on the new one is lost. The

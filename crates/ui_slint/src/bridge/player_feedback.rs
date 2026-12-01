@@ -2,7 +2,8 @@
 
 use player_api::PlayerNotice;
 
-use crate::feedback_text::notice_feedback;
+use crate::feedback_text::{from_start_feedback, notice_feedback, FromStartFeedback, PickedBy};
+use crate::from_start_plan::StartPlan;
 use crate::CloudStream;
 
 /// Shows `text` with `icon` (and a level bar from 0 to 1 when given); a newer one replaces it.
@@ -11,6 +12,30 @@ pub(crate) fn show_feedback(ui: &CloudStream, icon: &str, text: String, level: O
     ui.set_player_feedback(text.into());
     ui.set_player_feedback_level(level.map_or(-1.0, |level| level.clamp(0.0, 1.0)));
     ui.set_player_feedback_count(ui.get_player_feedback_count().wrapping_add(1));
+}
+
+/// Tells the viewer that a source that can't skip ahead started with `plan` (nothing for a seekable
+/// one): the pop-up for a short note, the longer notice when the place is lost. Returns whether the
+/// pop-up was used.
+pub(crate) fn show_from_start_feedback(
+    ui: &CloudStream,
+    plan: StartPlan,
+    picked_by: PickedBy,
+) -> bool {
+    let Some(feedback) = from_start_feedback(plan, picked_by) else {
+        return false;
+    };
+    tracing::info!(?plan, ?picked_by, "a source that can't skip ahead started");
+    match feedback {
+        FromStartFeedback::Popup(text) => {
+            show_feedback(ui, "source", text, None);
+            true
+        }
+        FromStartFeedback::Notice(text) => {
+            ui.set_notice(text.into());
+            false
+        }
+    }
 }
 
 /// Shows what the viewer should know about the stream (for example audio tracks left out), each

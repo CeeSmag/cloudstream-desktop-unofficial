@@ -18,8 +18,8 @@ use super::player_feedback::show_feedback;
 use super::player_polling::clear_video_frame;
 use super::player_seeking::wire_seeking;
 use super::source_persist::persist_playing_sources;
+use super::start_over_confirm::{forget_start_over, pick_source};
 use super::stream_events::{toggle_focus_sources, toggle_focus_subtitles};
-use super::stream_opening::switch_source;
 use super::stream_refresh::refresh_playing;
 
 pub(crate) fn wire_player(ctx: &BridgeContext, ui: &CloudStream) {
@@ -82,12 +82,14 @@ fn wire_volume(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 fn wire_player_panels(ctx: &BridgeContext, ui: &CloudStream) {
-    let weak = ctx.ui.clone();
+    let c = ctx.clone();
     ui.on_toggle_sources(move || {
-        if let Some(ui) = weak.upgrade() {
+        if let Some(ui) = c.window() {
             let open = !ui.get_show_sources();
             if open {
                 ui.set_player_open_panel(0);
+            } else {
+                forget_start_over(&c);
             }
             ui.set_show_sources(open);
         }
@@ -107,7 +109,7 @@ fn wire_player_panels(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_select_source(move |index| {
         if let Ok(index) = usize::try_from(index) {
-            switch_source(&c, index);
+            pick_source(&c, index);
         }
     });
     wire_focus_toggles(ctx, ui);

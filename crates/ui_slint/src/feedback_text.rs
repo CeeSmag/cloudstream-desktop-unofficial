@@ -4,6 +4,58 @@
 
 use player_api::{PlaybackState, PlaybackStatus, PlayerNotice};
 
+use crate::from_start_plan::StartPlan;
+use crate::seek_bar::format_time;
+
+/// The pop-up when a jump is refused on a source that can't skip ahead.
+pub(crate) const CANT_SKIP_AHEAD_TEXT: &str = "Can't skip ahead — that part isn't loaded yet";
+
+/// Who chose the source that starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PickedBy {
+    /// The open, which picks one that can't skip ahead only when no seekable one works.
+    Open,
+    /// The viewer in the Sources menu, or the fallback after a failure.
+    Switch,
+}
+
+/// How the viewer is told that a source that can't skip ahead started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FromStartFeedback {
+    /// The short pop-up in the middle of the picture.
+    Popup(String),
+    /// The longer notice that stays a few seconds, for losing the place.
+    Notice(String),
+}
+
+/// What to tell the viewer when a source starts with `plan`; None for a seekable source.
+pub(crate) fn from_start_feedback(
+    plan: StartPlan,
+    picked_by: PickedBy,
+) -> Option<FromStartFeedback> {
+    let only_these = "Only sources that can't skip ahead were found";
+    let feedback = match (plan, picked_by) {
+        (StartPlan::At(_), _) => return None,
+        (StartPlan::FromStart, _) => FromStartFeedback::Popup(
+            "Can't skip ahead — jumps only within what's loaded".to_owned(),
+        ),
+        (StartPlan::CatchUp(ms), PickedBy::Open) => {
+            FromStartFeedback::Notice(format!("{only_these} — catching up to {}", format_time(ms)))
+        }
+        (StartPlan::CatchUp(ms), PickedBy::Switch) => FromStartFeedback::Popup(format!(
+            "Can't skip ahead — catching up to {}",
+            format_time(ms)
+        )),
+        (StartPlan::StartOver, PickedBy::Open) => {
+            FromStartFeedback::Notice(format!("{only_these} — starting from the beginning"))
+        }
+        (StartPlan::StartOver, PickedBy::Switch) => FromStartFeedback::Notice(
+            "This source can't skip ahead — starting from the beginning".to_owned(),
+        ),
+    };
+    Some(feedback)
+}
+
 /// Longest text a pop-up shows before it is cut with an ellipsis.
 const MAX_POPUP_CHARS: usize = 60;
 
@@ -96,6 +148,52 @@ pub(crate) fn wheel_volume_delta(delta_y: f32, carry: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_start_feedback_says_nothing_for_a_seekable_source() {
+        assert_eq!(
+            from_start_feedback(StartPlan::At(489_200), PickedBy::Open),
+            None
+        );
+    }
+
+    #[test]
+    fn from_start_feedback_tells_the_open_found_only_such_sources() {
+        assert_eq!(
+            from_start_feedback(StartPlan::StartOver, PickedBy::Open),
+            Some(FromStartFeedback::Notice(
+                "Only sources that can't skip ahead were found — starting from the beginning"
+                    .to_owned()
+            ))
+        );
+        let catch_up = from_start_feedback(StartPlan::CatchUp(200_000), PickedBy::Open);
+        assert!(
+            matches!(catch_up, Some(FromStartFeedback::Notice(text)) if text.ends_with("catching up to 3:20"))
+        );
+    }
+
+    #[test]
+    fn from_start_feedback_after_a_switch_fits_the_pop_up_or_stays_as_a_notice() {
+        let catch_up = from_start_feedback(StartPlan::CatchUp(200_000), PickedBy::Switch);
+        assert_eq!(
+            catch_up,
+            Some(FromStartFeedback::Popup(
+                "Can't skip ahead — catching up to 3:20".to_owned()
+            ))
+        );
+        for plan in [StartPlan::CatchUp(4_000_000), StartPlan::FromStart] {
+            if let Some(FromStartFeedback::Popup(text)) =
+                from_start_feedback(plan, PickedBy::Switch)
+            {
+                assert!(text.chars().count() <= MAX_POPUP_CHARS, "{text}");
+            }
+        }
+        assert!(CANT_SKIP_AHEAD_TEXT.chars().count() <= MAX_POPUP_CHARS);
+        assert!(matches!(
+            from_start_feedback(StartPlan::StartOver, PickedBy::Switch),
+            Some(FromStartFeedback::Notice(_))
+        ));
+    }
 
     #[test]
     fn notice_feedback_says_how_many_audio_tracks_are_missing() {

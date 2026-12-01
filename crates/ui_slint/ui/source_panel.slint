@@ -4,6 +4,7 @@ import { Icons, TvIcon } from "icons.slint";
 import { FilterChip, SourceItem, SourceMenuInfo } from "types.slint";
 import { TvBadge, TvButton, TvProgressBar } from "controls.slint";
 import { FocusChip, FocusTooltip } from "player_controls.slint";
+import { StartOverCard, StartOverConfirm } from "skip_ahead.slint";
 
 /// Small rounded metadata tag (stream kind, checking state, subtitle language, file size).
 component Tag inherits Rectangle {
@@ -328,6 +329,7 @@ export component SourcePanel inherits Rectangle {
             toggled(i) => { root.toggle-subtitle(i); }
         }
         Rectangle { height: 1px; background: Theme.divider; }
+        if StartOverConfirm.shown: StartOverCard { }
         if root.sources.length == 0: Text {
             text: root.info.total == 0 ? "Looking for sources…" : "No source matches these filters.";
             color: Theme.muted;

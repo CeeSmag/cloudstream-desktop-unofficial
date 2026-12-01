@@ -1,0 +1,56 @@
+// Sources that can't skip ahead (their host sends the video only from the start): the question the
+// Sources panel asks before switching to one while the video is past the point it can catch up to
+// (switching would start the video over).
+
+import { Theme } from "theme.slint";
+import { TvButton } from "controls.slint";
+
+/// Shown and answered from Rust (`bridge/start_over_confirm.rs`).
+export global StartOverConfirm {
+    in-out property <bool> shown: false;
+    callback start-over();
+    callback cancel();
+}
+
+/// The card inside the Sources panel: the reason, then Start over / Cancel.
+export component StartOverCard inherits Rectangle {
+    border-radius: 12px;
+    background: Theme.warn-soft;
+    border-width: 1px;
+    border-color: #f5b94266;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: "Start over from the beginning?";
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        Text {
+            text: "This source can't skip ahead";
+            color: Theme.warn;
+            font-size: 13px;
+            font-weight: 700;
+        }
+        Text {
+            text: "Its host sends the video only from the start, so it can't jump to where you are. Start over from the beginning?";
+            color: Theme.text;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TvButton {
+                text: "Cancel";
+                kind: "ghost";
+                compact: true;
+                clicked => { StartOverConfirm.cancel(); }
+            }
+            TvButton {
+                text: "Start over";
+                kind: "primary";
+                compact: true;
+                clicked => { StartOverConfirm.start-over(); }
+            }
+        }
+    }
+}

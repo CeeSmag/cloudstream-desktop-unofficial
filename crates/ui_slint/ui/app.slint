@@ -29,6 +29,7 @@ export { HomeExpanded, HomeScroll } from "home.slint";
 export { LiveGuide } from "live_guide.slint";
 export { DubChoice, PreferredDub } from "dub_choice.slint";
 export { TitlePageExtras, TrailerPreference } from "title_page_extras.slint";
+export { StartOverConfirm } from "skip_ahead.slint";
 export { BrowseFilter } from "browse.slint";
 export { HomeLayout, PosterItem, ShelfSection, SourceItem, SourceMenuInfo, FilterChip, SeekMark, SeekPreview, EpisodeItem, CastItem, DetailsMeta, PluginItem, PluginUpdateState, TrackChoice, RepositoryItem, AvailablePlugin, PaginationItem }
 
@@ -303,8 +304,7 @@ export component CloudStream inherits Window {
     callback toggle-focus-subtitles();
     callback toggle-fullscreen();
 
-    // Explicit origin prevents Slint 1.19 from merging child/conditional LayoutInfo into Window
-    // (which would otherwise let a fixed-width overlay cap Window max-width and unmaximize it).
+    // Explicit origin: Slint 1.19 would merge child LayoutInfo into Window (a fixed overlay unmaximized it).
     main-focus := FocusScope {
         x: 0px;
         y: 0px;

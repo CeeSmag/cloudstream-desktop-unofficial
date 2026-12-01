@@ -51,6 +51,8 @@ pub(crate) struct Session {
     /// User-selected resource focus while sources/subtitles are loading (Auto / Sources / Subtitles).
     pub(crate) load_focus: LoadFocus,
     pub(crate) selected: usize,
+    /// The source the viewer picked that would start the video over, until they answer.
+    pub(crate) start_over: Option<super::start_over_confirm::PendingStartOver>,
     pub(crate) target: Option<PlaybackItem>,
     pub(crate) episode_data: String,
     pub(crate) details: DetailsTarget,
@@ -169,6 +171,7 @@ impl Session {
 
     /// Clears per-stream UI state when a different video starts opening.
     pub(crate) fn reset_for_new_open(&mut self) {
+        self.start_over = None;
         if let Some(delivery) = self.subtitle_delivery.take() {
             delivery.stop();
         }

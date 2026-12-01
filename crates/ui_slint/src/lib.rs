@@ -20,6 +20,7 @@ mod episode_pickers;
 mod feedback_text;
 mod flag_font;
 mod focus_grid;
+mod from_start_plan;
 pub mod home_scroll;
 mod icon_address;
 mod language_country;

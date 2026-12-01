@@ -12,14 +12,15 @@ use playback_session::{
 };
 
 use crate::background_work::{spawn_work, UiSender};
-use crate::feedback_text::source_text;
+use crate::feedback_text::{source_text, PickedBy};
+use crate::from_start_plan::{start_plan, StartPlan};
 use crate::request_tickets::{RequestKind, Ticket};
 use crate::source_menu::SourceFilter;
 use crate::ui_events::UiEvent;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
-use super::player_feedback::show_feedback;
+use super::player_feedback::{show_feedback, show_from_start_feedback};
 use super::player_polling::{clear_video_frame, reset_tracks_ui, sync_subtitles_indicator};
 use super::seek_source_preference::seek_policy;
 use super::source_picker::show_sources;
@@ -278,8 +279,8 @@ fn empty_item(provider: &str) -> PlaybackItem {
     }
 }
 
-/// Plays stream `index` of the open list from `start_position_ms`.
-fn play_stream(ctx: &BridgeContext, index: usize, start_position_ms: i64) -> Result<(), String> {
+/// Plays stream `index` of the open list where `plan` says.
+fn play_stream(ctx: &BridgeContext, index: usize, plan: StartPlan) -> Result<(), String> {
     let Some(playback) = &ctx.services.playback else {
         return Err("no player".into());
     };
@@ -296,20 +297,28 @@ fn play_stream(ctx: &BridgeContext, index: usize, start_position_ms: i64) -> Res
     let stream = StreamSelection {
         link: &link,
         subtitles: &subtitles,
-        start_position_ms,
-        seeking: player_api::Seeking::Anywhere,
+        start_position_ms: plan.start_ms(),
+        seeking: plan.seeking(),
     };
     playback
         .start_at(item, &stream)
         .map_err(|error| error.to_string())
 }
 
-/// Starts the stream the opening picked.
+/// Starts the stream the opening picked, from where the title was left off (or from the start
+/// on a source that can't skip ahead that far, saying so).
 pub(crate) fn start_selected(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
-    let start_ms = resume_position(ctx);
-    if let Err(error) = play_stream(ctx, index, start_ms) {
-        tracing::warn!(%error, index, "the picked stream did not start");
-        ui.set_notice(format!("Cannot start playback: {error}").into());
+    let seek = ctx.session.borrow().seek_of(index);
+    let plan = start_plan(seek, resume_position(ctx));
+    tracing::debug!(index, ?plan, "starting the stream the opening picked");
+    match play_stream(ctx, index, plan) {
+        Ok(()) => {
+            show_from_start_feedback(ui, plan, PickedBy::Open);
+        }
+        Err(error) => {
+            tracing::warn!(%error, index, "the picked stream did not start");
+            ui.set_notice(format!("Cannot start playback: {error}").into());
+        }
     }
 }
 
@@ -334,20 +343,24 @@ fn apply_watching_cache(ctx: &BridgeContext, playback: &app_services::PlaybackSe
     }
 }
 
-/// Plays another source of the list from the current position.
+/// Plays another source of the list from the current position (catching up, or from the start
+/// past that on a source that can't skip ahead, saying so).
 pub(crate) fn switch_source(ctx: &BridgeContext, index: usize) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    let position = ui.get_position_ms() as i64;
-    match play_stream(ctx, index, position) {
+    let seek = ctx.session.borrow().seek_of(index);
+    let plan = start_plan(seek, ui.get_position_ms() as i64);
+    tracing::debug!(index, ?plan, "switching the source");
+    match play_stream(ctx, index, plan) {
         Ok(()) => {
             ctx.session.borrow_mut().selected = index;
             reset_tracks_ui(ctx, &ui);
             sync_subtitles_indicator(ctx, &ui);
             show_sources(ctx);
             let label = ctx.session.borrow().links.get(index).map(full_label);
-            if let Some(label) = label {
+            let told = show_from_start_feedback(&ui, plan, PickedBy::Switch);
+            if let (Some(label), false) = (label, told) {
                 show_feedback(&ui, "source", source_text(&label), None);
             }
         }

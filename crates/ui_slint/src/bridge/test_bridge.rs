@@ -13,12 +13,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_services::{
-    CatalogService, ExtensionService, LibraryService, RepositoryService, SettingsService,
-    StreamResolver, SystemClock, TrailerService, UiServices,
+    CatalogService, ExtensionService, LibraryService, PlaybackService, RepositoryService,
+    SettingsService, StreamResolver, SystemClock, TrailerService, UiServices,
 };
 use core_model::{HomePage, LoadDetails, MainPageEntry, PlayableLinks, ProviderInfo, SearchPage};
 use extension_api::{GatewayError, ProviderGateway};
 use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
+use player_api::VideoPlayer;
 use poster_artwork::{ArtworkLoader, ArtworkLoaderConfig, UreqArtworkFetcher};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
@@ -90,12 +91,23 @@ impl ProviderGateway for NoPlugins {
 pub(crate) struct TestBridge {
     pub(crate) ui: CloudStream,
     pub(crate) ctx: BridgeContext,
+    /// The in-memory database behind the services (to plant saved progress).
+    pub(crate) database: Arc<Database>,
     folder: PathBuf,
 }
 
 impl TestBridge {
     /// Builds everything; `label` names the scratch folder (one per test).
     pub(crate) fn new(label: &str) -> Self {
+        Self::build(label, None)
+    }
+
+    /// Like [`TestBridge::new`], with `player` behind the playback service.
+    pub(crate) fn with_player(label: &str, player: Arc<dyn VideoPlayer>) -> Self {
+        Self::build(label, Some(player))
+    }
+
+    fn build(label: &str, player: Option<Arc<dyn VideoPlayer>>) -> Self {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         window.set_size(PhysicalSize::new(1280, 800));
         // Slint's platform is per thread, and each test runs on its own thread.
@@ -103,9 +115,19 @@ impl TestBridge {
         let ui = CloudStream::new().expect("app window");
         let folder =
             std::env::temp_dir().join(format!("cs_ui_bridge_{label}_{}", std::process::id()));
+        let database = Arc::new(Database::open_in_memory().expect("database"));
+        let mut services = services_in(&folder, &database);
+        services.playback = player.map(|player| {
+            Arc::new(PlaybackService::new(
+                player,
+                WatchProgressStore::new(Arc::clone(&database)),
+                ResumeStore::new(Arc::clone(&database)),
+                Arc::new(SystemClock),
+            ))
+        });
         let ctx = BridgeContext {
             ui: ui.as_weak(),
-            services: Rc::new(services_in(&folder)),
+            services: Rc::new(services),
             session: Rc::new(RefCell::new(Session::default())),
             pump: Rc::new(EventPump::new()),
             extras: Rc::new(RefCell::new(AppExtras::default())),
@@ -113,7 +135,12 @@ impl TestBridge {
             images: SharedImageStore::new(TEST_IMAGE_BYTES),
             gl: Rc::new(GlVideoState::default()),
         };
-        Self { ui, ctx, folder }
+        Self {
+            ui,
+            ctx,
+            database,
+            folder,
+        }
     }
 }
 
@@ -124,8 +151,8 @@ impl Drop for TestBridge {
     }
 }
 
-fn services_in(folder: &Path) -> UiServices {
-    let database = Arc::new(Database::open_in_memory().expect("database"));
+fn services_in(folder: &Path, database: &Arc<Database>) -> UiServices {
+    let database = Arc::clone(database);
     let gateway: Arc<dyn ProviderGateway> = Arc::new(NoPlugins);
     let fetcher: Arc<dyn HttpFetcher> = Arc::new(UreqFetcher::default());
     let clock = Arc::new(SystemClock);

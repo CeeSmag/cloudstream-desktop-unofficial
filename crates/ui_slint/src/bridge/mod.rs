@@ -57,6 +57,7 @@ mod session;
 mod skip_lookup_start;
 mod source_persist;
 mod source_picker;
+mod start_over_confirm;
 mod storage_settings_callbacks;
 mod storage_usage_view;
 mod stream_events;

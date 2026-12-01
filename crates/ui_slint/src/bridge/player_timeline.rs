@@ -16,6 +16,7 @@ use super::bridge_context::BridgeContext;
 use super::details_callbacks::play_episode;
 use super::playback_reactions::play_next_episode;
 use super::player_callbacks::report;
+use super::player_seeking::may_jump;
 use super::skip_lookup_start::start_online_lookup;
 
 /// What the player knows about the playing stream's parts.
@@ -191,7 +192,9 @@ fn take_prompt(ctx: &BridgeContext) {
     match prompt.map(|p| p.action) {
         Some(PromptAction::Seek(to)) => {
             if let Some(playback) = &ctx.services.playback {
-                report("skip", playback.seek_to(to));
+                if may_jump(ctx, playback, to) {
+                    report("skip", playback.seek_to(to));
+                }
             }
         }
         Some(PromptAction::NextEpisode) => play_next_episode(ctx),
