@@ -17,8 +17,8 @@ use player_mpv::{MpvPlayer, PlayerOptions};
 use poster_artwork::{ArtworkLoader, ArtworkLoaderConfig, DiskCache, UreqArtworkFetcher};
 use skip_times::{SkipLookup, UreqSkipFetcher};
 use storage::{
-    BookmarkStore, Database, InstalledExtensionStore, RepositoryStore, ResumeStore, SettingsStore,
-    WatchProgressStore,
+    BookmarkStore, Database, DubChoiceStore, InstalledExtensionStore, RepositoryStore, ResumeStore,
+    SettingsStore, WatchProgressStore,
 };
 use subtitle_store::{LoadOptions, SubtitleCache, SubtitleLoader, UreqSubtitleFetcher};
 use title_cache::TitleCache;
@@ -124,6 +124,7 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
             BookmarkStore::new(Arc::clone(&parts.database)),
             WatchProgressStore::new(Arc::clone(&parts.database)),
             ResumeStore::new(Arc::clone(&parts.database)),
+            DubChoiceStore::new(Arc::clone(&parts.database)),
         ),
         settings: parts.settings,
         clock: parts.clock,

@@ -3,6 +3,7 @@
 
 mod bookmark_store;
 mod database;
+mod dub_choice_store;
 mod installed_extension_store;
 mod repository_store;
 mod resume_store;
@@ -13,6 +14,7 @@ mod watch_progress_store;
 
 pub use bookmark_store::BookmarkStore;
 pub use database::Database;
+pub use dub_choice_store::DubChoiceStore;
 pub use installed_extension_store::InstalledExtensionStore;
 pub use repository_store::RepositoryStore;
 pub use resume_store::ResumeStore;

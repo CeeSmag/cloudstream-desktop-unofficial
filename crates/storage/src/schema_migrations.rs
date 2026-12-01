@@ -47,6 +47,14 @@ const MIGRATIONS: &[&str] = &[
     // The content types each extension's listing declared, as a JSON array; NULL means unknown
     // (existing rows), filled in later from the catalog or the providers it registers.
     "ALTER TABLE installed_extensions ADD COLUMN declared_types TEXT;",
+    // The language group (dub status) the viewer last chose for each title, as the official app
+    // remembers it per title.
+    "CREATE TABLE title_dub_choice (
+         provider TEXT NOT NULL,
+         detail_url TEXT NOT NULL,
+         dub TEXT NOT NULL,
+         PRIMARY KEY (provider, detail_url)
+     );",
 ];
 
 /// SQLite stores the schema version as a signed integer; one that does not fit is reported as
@@ -225,5 +233,24 @@ mod tests {
                 2000
             )
         );
+    }
+
+    #[test]
+    fn migrate_from_version_5_adds_the_dub_choice_table() {
+        let connection = Connection::open_in_memory().expect("memory db");
+        migrate(&connection).expect("first run");
+        connection
+            .execute_batch("DROP TABLE title_dub_choice;")
+            .expect("drop");
+        connection
+            .pragma_update(None, "user_version", 5)
+            .expect("set version");
+        migrate(&connection).expect("upgrade");
+        connection
+            .execute(
+                "INSERT INTO title_dub_choice (provider, detail_url, dub) VALUES ('P', 'u', 'Dubbed')",
+                [],
+            )
+            .expect("the table exists again");
     }
 }

@@ -12,6 +12,7 @@ mod clock;
 mod cloudflare_setting;
 mod content_support;
 mod deferred_player;
+mod dub_setting;
 mod extension_content;
 mod extension_load_report;
 mod extension_resident;

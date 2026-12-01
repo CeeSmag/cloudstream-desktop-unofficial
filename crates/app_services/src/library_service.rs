@@ -1,5 +1,5 @@
-use core_model::{Bookmark, WatchProgress};
-use storage::{BookmarkStore, ResumeStore, WatchProgressStore};
+use core_model::{Bookmark, DubStatus, WatchProgress};
+use storage::{BookmarkStore, DubChoiceStore, ResumeStore, WatchProgressStore};
 
 use crate::ServiceError;
 
@@ -12,6 +12,7 @@ pub struct LibraryService {
     bookmarks: BookmarkStore,
     progress: WatchProgressStore,
     resume: ResumeStore,
+    dub_choices: DubChoiceStore,
 }
 
 impl LibraryService {
@@ -20,12 +21,35 @@ impl LibraryService {
         bookmarks: BookmarkStore,
         progress: WatchProgressStore,
         resume: ResumeStore,
+        dub_choices: DubChoiceStore,
     ) -> Self {
         Self {
             bookmarks,
             progress,
             resume,
+            dub_choices,
         }
+    }
+
+    /// The language group the viewer last chose for a title, if they ever switched it.
+    #[tracing::instrument(level = "debug", skip_all, fields(provider = ?provider), err)]
+    pub fn dub_choice(
+        &self,
+        provider: &str,
+        detail_url: &str,
+    ) -> Result<Option<DubStatus>, ServiceError> {
+        Ok(self.dub_choices.get(provider, detail_url)?)
+    }
+
+    /// Remembers the language group the viewer chose for a title.
+    #[tracing::instrument(level = "debug", skip_all, fields(provider = ?provider, dub = ?dub), err)]
+    pub fn set_dub_choice(
+        &self,
+        provider: &str,
+        detail_url: &str,
+        dub: DubStatus,
+    ) -> Result<(), ServiceError> {
+        Ok(self.dub_choices.save(provider, detail_url, dub)?)
     }
 
     /// Saves a title to the library.

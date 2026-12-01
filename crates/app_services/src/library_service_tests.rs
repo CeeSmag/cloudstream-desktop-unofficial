@@ -10,9 +10,10 @@ fn service() -> (LibraryService, WatchProgressStore, ResumeStore) {
     let progress = WatchProgressStore::new(Arc::clone(&database));
     let resume = ResumeStore::new(Arc::clone(&database));
     let library = LibraryService::new(
-        BookmarkStore::new(database),
+        BookmarkStore::new(Arc::clone(&database)),
         progress.clone(),
         resume.clone(),
+        DubChoiceStore::new(database),
     );
     (library, progress, resume)
 }
@@ -155,4 +156,30 @@ fn bookmark_round_trip() {
     assert!(service.is_bookmarked("P", "u").expect("check"));
     service.remove_bookmark("P", "u").expect("remove");
     assert!(service.bookmarks().expect("list").is_empty());
+}
+
+#[test]
+fn dub_choice_is_remembered_per_title() {
+    let (library, _, _) = service();
+    assert_eq!(
+        library
+            .dub_choice("P", "https://site.test/a")
+            .expect("reads"),
+        None
+    );
+    library
+        .set_dub_choice("P", "https://site.test/a", DubStatus::Dubbed)
+        .expect("saves");
+    assert_eq!(
+        library
+            .dub_choice("P", "https://site.test/a")
+            .expect("reads"),
+        Some(DubStatus::Dubbed)
+    );
+    assert_eq!(
+        library
+            .dub_choice("P", "https://site.test/b")
+            .expect("reads"),
+        None
+    );
 }

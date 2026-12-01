@@ -16,7 +16,7 @@ tested with fakes and wired to real implementations only in `app_shell`. The UI-
 | `StreamChecker` / `LinkHealth` | HTTP Range probes (run serially by `playback_session`; `check_worker_count` is exported but unused) |
 | `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (none for `PlaybackItem::is_live`) |
 | `RoutedPlayer` / `RequestRouter` | Wrap any `VideoPlayer` so a router (e.g. stream proxy) can rewrite each `play` |
-| `LibraryService` | Bookmarks, continue-watching (max 20), resume pointers |
+| `LibraryService` | Bookmarks, continue-watching (max 20), resume pointers, the language group (dub/sub) last chosen per title |
 | `SettingsService` | Typed settings (see below) |
 | `clear_key` / `stream_label` | ClearKey DRM key normalization, pipe-URL header extraction, stream labels & kinds |
 | `Clock` / `SystemClock` / `ServiceError` | Injectable wall clock and unified service error envelope |
@@ -29,7 +29,8 @@ One `impl SettingsService` per group: providers / debug / autoplay / skip lookup
 (`settings_service.rs`); audio & subtitle languages (`language_settings.rs`, up to 4 preferred
 subs, the only ones downloaded); preferred resolution (`preferred_resolution_setting.rs`, default 1080p); stream proxy;
 video cache size & ahead share; storage cap GB; plugin worker limit; Cloudflare allowed hosts;
-home provider.
+home provider; preferred anime group (`dub_setting.rs`, Subbed by default: the official app prefers
+Dubbed, an owner-approved deviation).
 
 ### Stream check
 
