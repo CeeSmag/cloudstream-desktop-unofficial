@@ -120,9 +120,8 @@ mod tests {
             url: url.to_owned(),
             api_name: "P".to_owned(),
             media_type: kind.map(str::to_owned),
-            poster_url: None,
             year,
-            poster_headers: None,
+            ..SearchResult::default()
         }
     }
 

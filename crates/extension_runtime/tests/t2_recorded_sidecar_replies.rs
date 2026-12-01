@@ -78,6 +78,10 @@ const LIVE_CHANNEL: &str = include_str!("fixtures/sidecar_replies/load_live.json
 /// sidecar's output changes; this file decodes the same bytes.
 const ANIME_CONTRACT: &str =
     include_str!("../../../sidecar/cs-sidecar/src/test/resources/contract/load_anime_dub_sub.json");
+/// Written by `LoadReplyContractTest` (Kotlin) for `AnimeSearchResponse` sub/dub badges and counts.
+const ANIME_SEARCH_CONTRACT: &str = include_str!(
+    "../../../sidecar/cs-sidecar/src/test/resources/contract/search_anime_dub_sub.json"
+);
 /// Written by `LinkReplyContractTest` (Kotlin), like [`ANIME_CONTRACT`].
 const AUDIO_TRACKS_CONTRACT: &str = include_str!(
     "../../../sidecar/cs-sidecar/src/test/resources/contract/link_with_audio_tracks.json"
@@ -113,6 +117,21 @@ fn a_search_page_is_decoded_with_its_titles_and_kinds() {
     assert_eq!(page.items[0].name, "Spider-Man: Brand New Day");
     assert_eq!(page.items[0].api_name, "SampleCine");
     assert!(!page.has_next);
+}
+
+#[test]
+fn anime_search_contract_decodes_dub_status_and_episode_counts() {
+    let gateway = gateway(RecordedTransport::replying_once(ANIME_SEARCH_CONTRACT));
+    let page = gateway
+        .search("SampleCine", "Sample Show", 1)
+        .expect("the anime search contract decodes");
+    assert!(page.has_next);
+    assert_eq!(page.items.len(), 1);
+    let item = &page.items[0];
+    assert_eq!(item.name, "Sample Show");
+    assert_eq!(item.dub_status, vec![DubStatus::Subbed, DubStatus::Dubbed]);
+    assert_eq!(item.episodes.get(&DubStatus::Subbed), Some(&12));
+    assert_eq!(item.episodes.get(&DubStatus::Dubbed), Some(&8));
 }
 
 #[test]

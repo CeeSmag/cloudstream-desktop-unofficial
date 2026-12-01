@@ -10,9 +10,12 @@ import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SeasonData
 import com.lagradost.cloudstream3.ShowStatus
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.addDub
 import com.lagradost.cloudstream3.addEpisodes
 import com.lagradost.cloudstream3.addSeasonNames
+import com.lagradost.cloudstream3.addSub
 import com.lagradost.cloudstream3.newAnimeLoadResponse
+import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import kotlinx.coroutines.runBlocking
@@ -64,6 +67,20 @@ class LoadReplyContractTest {
             )
         }
         assertMatchesContract("load_anime_dub_sub.json", response)
+    }
+
+    @Test
+    fun `an anime search page with dub and sub episode counts matches the contract file`() {
+        val item = provider.newAnimeSearchResponse(
+            "Sample Show",
+            "https://samplecine.example/show",
+            TvType.Anime,
+            fix = false,
+        ) {
+            addSub(12)
+            addDub(8)
+        }
+        assertMatchesContract("search_anime_dub_sub.json", SearchPage(listOf(item), hasNext = true))
     }
 }
 

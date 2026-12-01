@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "name": "Sample Show",
+      "url": "https://samplecine.example/show",
+      "apiName": "SampleCine",
+      "type": "Anime",
+      "posterUrl": null,
+      "year": null,
+      "dubStatus": [
+        "Subbed",
+        "Dubbed"
+      ],
+      "otherName": null,
+      "episodes": {
+        "Subbed": 12,
+        "Dubbed": 8
+      },
+      "id": null,
+      "quality": null,
+      "posterHeaders": null,
+      "score": null
+    }
+  ],
+  "hasNext": true
+}

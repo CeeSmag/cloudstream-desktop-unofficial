@@ -30,10 +30,17 @@ impl DubStatus {
     /// assert_eq!(DubStatus::from_group_key("Narrated"), DubStatus::None);
     /// ```
     pub fn from_group_key(key: &str) -> Self {
+        Self::parse_known(key).unwrap_or(Self::None)
+    }
+
+    /// Parses an exact CloudStream `DubStatus` name (`"None"`, `"Subbed"`, `"Dubbed"`), returning
+    /// `None` for any unknown string.
+    pub fn parse_known(key: &str) -> Option<Self> {
         match key {
-            "Dubbed" => Self::Dubbed,
-            "Subbed" => Self::Subbed,
-            _ => Self::None,
+            "None" => Some(Self::None),
+            "Subbed" => Some(Self::Subbed),
+            "Dubbed" => Some(Self::Dubbed),
+            _ => None,
         }
     }
 

@@ -86,10 +86,7 @@ mod tests {
             name: "x".into(),
             url: "u".into(),
             api_name: "P".into(),
-            media_type: None,
-            poster_url: None,
-            year: None,
-            poster_headers: None,
+            ..SearchResult::default()
         };
         SearchSummary {
             query: "dune".into(),

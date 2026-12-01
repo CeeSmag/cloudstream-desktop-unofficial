@@ -265,11 +265,10 @@ async fn given_catalog_title(
     let item = SearchResult {
         name: title.clone(),
         url: url.clone(),
-        poster_url: None,
-        poster_headers: None,
         api_name: provider.clone(),
         media_type: Some("TvSeries".into()),
         year: Some(2025),
+        ..SearchResult::default()
     };
     *world.gateway.home_reply.lock().expect("home") = Some(HomePage {
         items: vec![HomePageSection {
