@@ -47,6 +47,7 @@ webview_runtime = { path = "../webview_runtime" }
 winresource = "0.1"
 
 [dev-dependencies]
+log_capture = { path = "../log_capture" }
 serde_json.workspace = true
 
 [lints]

@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use app_shell::{
-    build_services, build_webview, request_wipe, spawn_wipe_helper, start_cloudflare_watch,
-    start_logging, start_storage_cleanup, validate_wipe_target, wipe_if_requested, AppPaths,
-    RetryPlan, ServiceOptions,
+    build_services, build_webview, install_panic_hook, request_wipe, spawn_wipe_helper,
+    start_cloudflare_watch, start_logging, start_storage_cleanup, validate_wipe_target,
+    wipe_if_requested, AppPaths, RetryPlan, ServiceOptions,
 };
 use ui_slint::{run_desktop_app_with, AppExtras, WipeRequest};
 
@@ -18,6 +18,8 @@ fn main() -> anyhow::Result<()> {
     // First of all: a fallback start-up wipe runs before anything is opened.
     let wipe = wipe_if_requested(paths.data_dir(), RetryPlan::default());
     let debug_logs = start_logging(&paths.log_file());
+    // From here a panic anywhere is written to the log (the app has no console to print it).
+    install_panic_hook();
     wipe.log();
     tracing::info!(data_dir = %paths.data_dir().display(), "cloudstream starting");
     let services = build_services(&paths, &ServiceOptions::default())?;
