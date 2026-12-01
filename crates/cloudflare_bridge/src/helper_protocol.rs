@@ -32,6 +32,16 @@ pub enum HelperCommand {
         /// The pending request to retire.
         id: String,
     },
+    /// Run a silent, isolated-profile `WebViewResolver` request described in `resolve-<id>.txt`.
+    Resolve {
+        /// The resolve request id.
+        id: String,
+    },
+    /// Stop an active or queued `WebViewResolver` request.
+    CancelResolve {
+        /// The resolve request id.
+        id: String,
+    },
     /// Close every window and exit.
     Quit,
 }
@@ -80,6 +90,15 @@ pub enum HelperStatus {
         /// The fetch request.
         id: String,
     },
+    /// A `WebViewResolver` request completed (or failed because the browser runtime is missing).
+    ResolveDone {
+        /// The completed resolve id.
+        id: String,
+        /// True when the browser runtime was unavailable (`gone=true`).
+        gone: bool,
+        /// Optional failure reason.
+        reason: Option<String>,
+    },
 }
 
 fn field(text: &str) -> String {
@@ -107,6 +126,8 @@ pub fn format_command(command: &HelperCommand) -> String {
             format!("activate\t{}\t{}\n", field(host), field(id))
         }
         HelperCommand::Cancel { id } => format!("cancel\t{}\n", field(id)),
+        HelperCommand::Resolve { id } => format!("resolve\t{}\n", field(id)),
+        HelperCommand::CancelResolve { id } => format!("cancel-resolve\t{}\n", field(id)),
         HelperCommand::Quit => "quit\n".to_owned(),
     }
 }
@@ -122,6 +143,12 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
         "quit" => Some(HelperCommand::Quit),
         "cancel" => Some(HelperCommand::Cancel {
             id: parts.next()?.to_owned(),
+        }),
+        "resolve" => Some(HelperCommand::Resolve {
+            id: parts.next().filter(|id| !id.is_empty())?.to_owned(),
+        }),
+        "cancel-resolve" => Some(HelperCommand::CancelResolve {
+            id: parts.next().filter(|id| !id.is_empty())?.to_owned(),
         }),
         "show" => Some(HelperCommand::Show {
             host: parts.next()?.to_owned(),
@@ -172,6 +199,15 @@ pub fn format_status(status: &HelperStatus) -> String {
             )
         }
         HelperStatus::Fetched { host, id } => format!("fetched\t{}\t{}\n", field(host), field(id)),
+        HelperStatus::ResolveDone { id, gone, reason } => match reason {
+            Some(reason) if !reason.is_empty() => format!(
+                "resolved\t{}\t{}\t{}\n",
+                field(id),
+                u8::from(*gone),
+                field(reason)
+            ),
+            _ => format!("resolved\t{}\t{}\n", field(id), u8::from(*gone)),
+        },
     }
 }
 
@@ -198,7 +234,14 @@ pub enum StatusLine {
 }
 
 /// The status words; a line starting with one of them is a status, valid or not.
-const STATUS_VERBS: [&str; 5] = ["open", "needs-input", "passed", "fetched", "failed"];
+const STATUS_VERBS: [&str; 6] = [
+    "open",
+    "needs-input",
+    "passed",
+    "fetched",
+    "failed",
+    "resolved",
+];
 
 /// Sorts one stdout line of the helper.
 pub fn classify_status_line(line: &str) -> StatusLine {
@@ -209,6 +252,9 @@ pub fn classify_status_line(line: &str) -> StatusLine {
     else {
         return StatusLine::Log;
     };
+    if verb == "resolved" {
+        return parse_resolved_line(parts);
+    }
     let host = parts.next().filter(|host| !host.is_empty());
     let id = parts.next().filter(|id| !id.is_empty());
     let (Some(host), Some(id)) = (host, id) else {
@@ -226,6 +272,26 @@ pub fn classify_status_line(line: &str) -> StatusLine {
         }),
         _ => passed_line(host, id, parts.next()),
     }
+}
+
+fn parse_resolved_line<'a>(mut parts: impl Iterator<Item = &'a str>) -> StatusLine {
+    let Some(id) = parts.next().filter(|id| !id.is_empty()) else {
+        return StatusLine::Malformed { verb: "resolved" };
+    };
+    let gone = match parts.next() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => return StatusLine::Malformed { verb: "resolved" },
+    };
+    let reason = parts
+        .next()
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    StatusLine::Status(HelperStatus::ResolveDone {
+        id: id.to_owned(),
+        gone,
+        reason,
+    })
 }
 
 fn passed_line(host: String, id: String, payload: Option<&str>) -> StatusLine {
@@ -292,6 +358,8 @@ mod tests {
                 host: "test.example".into(),
                 id: "r1".into(),
             },
+            HelperCommand::Resolve { id: "res-1".into() },
+            HelperCommand::CancelResolve { id: "res-1".into() },
             HelperCommand::Quit,
         ] {
             assert_eq!(parse_command(&format_command(&command)), Some(command));
@@ -348,6 +416,24 @@ mod tests {
                 reason: "closed by viewer".into()
             })
         );
+    }
+
+    #[test]
+    fn resolve_done_status_round_trips() {
+        for status in [
+            HelperStatus::ResolveDone {
+                id: "res-1".into(),
+                gone: false,
+                reason: None,
+            },
+            HelperStatus::ResolveDone {
+                id: "res-2".into(),
+                gone: true,
+                reason: Some("WebView2 missing".into()),
+            },
+        ] {
+            assert_eq!(parse_status(&format_status(&status)), Some(status));
+        }
     }
 
     fn issued() -> IssuedPass {

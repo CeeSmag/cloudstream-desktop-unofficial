@@ -54,6 +54,13 @@ pub enum CloudflareEvent {
         /// The retired request.
         id: String,
     },
+    /// A silent `WebViewResolver` request failed because the browser runtime is missing.
+    ResolveRuntimeMissing {
+        /// The failed resolve request id.
+        id: String,
+        /// Why the runtime could not start.
+        reason: String,
+    },
 }
 
 impl CloudflareEvent {
@@ -65,7 +72,8 @@ impl CloudflareEvent {
             | Self::NeedsInput { id, .. }
             | Self::Passed { id, .. }
             | Self::Failed { id, .. }
-            | Self::Dismissed { id } => Some(id),
+            | Self::Dismissed { id }
+            | Self::ResolveRuntimeMissing { id, .. } => Some(id),
             Self::PermissionGranted { .. } => None,
         }
     }
@@ -84,7 +92,15 @@ impl CloudflareEvent {
                 reason,
                 retry: true,
             }),
-            HelperStatus::Fetched { .. } => None,
+            HelperStatus::ResolveDone {
+                id,
+                gone: true,
+                reason,
+            } => Some(Self::ResolveRuntimeMissing {
+                id,
+                reason: reason.unwrap_or_else(|| "browser runtime unavailable".to_owned()),
+            }),
+            HelperStatus::Fetched { .. } | HelperStatus::ResolveDone { gone: false, .. } => None,
         }
     }
 }

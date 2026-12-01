@@ -28,6 +28,7 @@ mod pass_policy;
 mod pass_scope;
 mod prompt_owners;
 mod reask_guard;
+mod resolve_exchange;
 mod saved_pass;
 mod verify_helper;
 mod wall_clock;
@@ -36,6 +37,7 @@ mod watch_event;
 mod watch_expiry;
 mod watch_passes;
 mod watch_requests;
+mod watch_resolves;
 
 pub use allowed_hosts::AllowedHosts;
 pub use ask_reason::{AskReason, RejectedPass, RequestNeed};
@@ -61,6 +63,11 @@ pub use pass_cookie::{
 };
 pub use pass_ids::{PassId, PassIds, RunId};
 pub use pass_scope::SaveOutcome;
+pub use resolve_exchange::{
+    format_resolve_event, format_resolve_result, parse_resolve_request, pending_resolves,
+    read_resolve_reply, read_resolve_request, write_resolve_event, write_resolve_result,
+    MatchedUrl, ResolveEvent, ResolveOutcome, ResolveReply, ResolveRequest, MAX_RESOLVE_TIMEOUT_MS,
+};
 pub use saved_pass::{
     PassParts, PassRefusal, SavedPass, ServedPass, MAX_PASS_LIFETIME, SERVE_MARGIN,
 };

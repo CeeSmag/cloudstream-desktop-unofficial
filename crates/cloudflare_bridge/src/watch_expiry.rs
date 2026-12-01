@@ -12,6 +12,9 @@ impl Watcher<'_> {
         }
         match status {
             HelperStatus::WindowOpen { .. } | HelperStatus::Fetched { .. } => {}
+            HelperStatus::ResolveDone { id, gone, reason } => {
+                self.finish_resolve(id, gone, reason);
+            }
             HelperStatus::NeedsInput { host, id } => {
                 if self.is_active_helper_request(&host, &id) {
                     self.emit(CloudflareEvent::NeedsInput { host, id });
@@ -30,7 +33,8 @@ impl Watcher<'_> {
             }
             HelperStatus::WindowOpen { .. }
             | HelperStatus::NeedsInput { .. }
-            | HelperStatus::Fetched { .. } => return,
+            | HelperStatus::Fetched { .. }
+            | HelperStatus::ResolveDone { .. } => return,
         };
         let Some(entry) = self.take_helper_request(&host, &id) else {
             return;

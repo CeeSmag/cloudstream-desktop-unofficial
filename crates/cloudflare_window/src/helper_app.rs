@@ -141,6 +141,7 @@ impl HelperState {
                     self.retain_context(&key);
                 }
             }
+            HelperCommand::Resolve { .. } | HelperCommand::CancelResolve { .. } => {}
             HelperCommand::Quit => {}
         }
     }

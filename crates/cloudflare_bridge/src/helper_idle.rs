@@ -37,7 +37,11 @@ pub(crate) fn newest_fetch_file_age(dir: &Path) -> Option<Duration> {
     std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("fetch"))
+        .filter(|entry| {
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            text.starts_with("fetch") || text.starts_with("resolve")
+        })
         .filter_map(|entry| entry.metadata().ok()?.modified().ok())
         .filter_map(|modified| now.duration_since(modified).ok())
         .min()

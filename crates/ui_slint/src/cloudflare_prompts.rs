@@ -205,6 +205,8 @@ impl PromptQueue {
                 self.settle_passed(host, id, now);
             }
             CloudflareEvent::Dismissed { id } => self.remove_id(&id),
+            // Silent WebViewResolver runtime failure is handled by webview_dialog, not the banner.
+            CloudflareEvent::ResolveRuntimeMissing { .. } => {}
         }
         self.reconcile();
         ApplyOutcome {

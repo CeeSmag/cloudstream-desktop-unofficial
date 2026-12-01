@@ -98,9 +98,13 @@ fn take_pending_events(ctx: &BridgeContext) -> Vec<cloudflare_bridge::Cloudflare
         .as_ref()
         .map(|watch| watch.events.try_iter().collect())
         .unwrap_or_default();
-    let failed = events
-        .iter()
-        .any(|event| matches!(event, cloudflare_bridge::CloudflareEvent::Failed { .. }));
+    let failed = events.iter().any(|event| {
+        matches!(
+            event,
+            cloudflare_bridge::CloudflareEvent::Failed { .. }
+                | cloudflare_bridge::CloudflareEvent::ResolveRuntimeMissing { .. }
+        )
+    });
     if let (true, Some(ui)) = (failed, ctx.window()) {
         super::webview_dialog::on_cloudflare_failed(ctx, &ui);
     }

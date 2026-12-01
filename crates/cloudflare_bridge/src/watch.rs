@@ -20,9 +20,11 @@ use crate::fetch_exchange::{pending_fetches, write_fetch_result, FetchOutcome};
 use crate::helper_idle::{newest_fetch_file_age, should_stop, IdleInputs};
 use crate::helper_protocol::HelperStatus;
 use crate::prompt_owners::PromptOwners;
+use crate::resolve_exchange::pending_resolves;
 use crate::verify_helper::{HelperLaunch, VerifyHelper};
 use crate::watch_passes::{PassDesk, SavedPasses};
 use crate::watch_requests::PendingRequest;
+use crate::watch_resolves::ActiveResolve;
 use crate::{AllowedHosts, CloudflareEvent};
 
 /// How often the folder is looked at.
@@ -178,7 +180,9 @@ pub(super) struct Watcher<'a> {
     events: &'a Sender<CloudflareEvent>,
     seen_requests: HashSet<String>,
     seen_fetches: HashSet<String>,
+    seen_resolves: HashSet<String>,
     pub(super) requests: HashMap<String, PendingRequest>,
+    pub(super) resolves: HashMap<String, ActiveResolve>,
     pub(super) owners: PromptOwners,
     pub(super) promotions: Vec<String>,
     pub(super) passes: Option<PassDesk>,
@@ -206,7 +210,9 @@ fn run_loop(
         events,
         seen_requests: HashSet::new(),
         seen_fetches: HashSet::new(),
+        seen_resolves: HashSet::new(),
         requests: HashMap::new(),
+        resolves: HashMap::new(),
         owners: PromptOwners::default(),
         promotions: Vec::new(),
         passes: config.passes.map(PassDesk::new),
@@ -234,7 +240,9 @@ impl<'a> Watcher<'a> {
             events,
             seen_requests: HashSet::new(),
             seen_fetches: HashSet::new(),
+            seen_resolves: HashSet::new(),
             requests: HashMap::new(),
+            resolves: HashMap::new(),
             owners: PromptOwners::default(),
             promotions: Vec::new(),
             passes: passes.map(PassDesk::new),
@@ -249,8 +257,12 @@ impl Watcher<'_> {
             self.browser_status(status);
         }
         self.expire_requests();
+        self.expire_resolves();
         for request in pending_requests(&self.dir, &mut self.seen_requests) {
             self.route(request);
+        }
+        for resolve in pending_resolves(&self.dir, &mut self.seen_resolves) {
+            self.route_resolve(resolve);
         }
         for action in commands.try_iter() {
             self.viewer_action(action);
@@ -267,7 +279,7 @@ impl Watcher<'_> {
     /// helper again.
     fn close_helper_if_idle(&mut self) {
         let secs = self.helper_idle_secs.load(Ordering::SeqCst);
-        let pending_requests = self.requests.len();
+        let pending_requests = self.requests.len() + self.resolves.len();
         let Some(helper) = self.helper.as_mut() else {
             return;
         };

@@ -117,6 +117,23 @@ fn handle_watch_verify(dir: &Path, host: &str, id: &str) -> Option<ExitCode> {
     None
 }
 
+fn handle_watch_resolve(dir: &Path, id: &str) {
+    let _ = fs::write(dir.join(format!("resolve-{id}.received")), "\n");
+    if id.starts_with("gone-") {
+        let body = "ok=false\ngone=true\nreason=MISSING_RUNTIME\n";
+        let _ = atomic_write(dir, &format!("resolveresult-{id}.txt"), body);
+        send_line(&format!("resolved\t{id}\t1\tMISSING_RUNTIME\n"));
+        return;
+    }
+    if id.starts_with("hold-") {
+        return;
+    }
+    let body =
+        "ok=true\ngone=false\nuserAgent=Fake/1\nmethod=GET\nurl=https://cdn.example/master.m3u8\n";
+    let _ = atomic_write(dir, &format!("resolveresult-{id}.txt"), body);
+    send_line(&format!("resolved\t{id}\t0\n"));
+}
+
 fn run_watch(dir: &Path) -> ExitCode {
     let stdin = io::stdin();
     for line in stdin.lock().lines().map_while(Result::ok) {
@@ -131,6 +148,11 @@ fn run_watch(dir: &Path) -> ExitCode {
             "cancel" => {
                 let _ = fs::write(dir.join(format!("cancel-{id}.received")), "\n");
                 send_line(&format!("failed\tsite.test\t{id}\tcancelled\n"));
+            }
+            "resolve" => handle_watch_resolve(dir, id),
+            "cancel-resolve" => {
+                let _ = fs::write(dir.join(format!("cancel-resolve-{id}.received")), "\n");
+                send_line(&format!("resolved\t{id}\t0\tcancelled\n"));
             }
             "verify" | "present" => {
                 let _ = fs::write(

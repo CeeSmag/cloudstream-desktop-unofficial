@@ -175,6 +175,13 @@ impl VerifyHelper {
         Ok(())
     }
 
+    pub(crate) fn cancel_resolve_if_running(&mut self, id: String) -> std::io::Result<()> {
+        if let Some(child) = self.running.as_mut() {
+            write_command(child, &HelperCommand::CancelResolve { id })?;
+        }
+        Ok(())
+    }
+
     fn start(&mut self) -> std::io::Result<()> {
         let mut command = Command::new(&self.launch.program);
         #[cfg(windows)]
