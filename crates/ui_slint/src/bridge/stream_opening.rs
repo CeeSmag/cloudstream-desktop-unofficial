@@ -38,21 +38,12 @@ pub(crate) struct OpenJob {
 /// Starts finding streams for `item` (`data` is the provider's episode or movie payload);
 /// `shown_title` is what the player shows (the item keeps the show's own title for the history).
 pub(crate) fn begin_open(ctx: &BridgeContext, item: PlaybackItem, data: String, shown_title: &str) {
-    let Some(playback) = &ctx.services.playback else {
-        let problem = ctx.services.player_problem.clone();
-        ctx.sender()
-            .notice(problem.unwrap_or_else(|| "no player".into()));
+    if !ready_player(ctx) {
         return;
-    };
-    apply_watching_cache(ctx, playback);
+    }
     claim_title_caches(ctx, &item);
     let preferred_resolution = read_preferred_resolution(ctx);
-    let (control, live, ticket) = prepare_open_session(ctx, &item, &data, preferred_resolution);
-    if let Some(ui) = ctx.window() {
-        clear_video_frame(ctx, &ui);
-        show_opening_started(&ui, shown_title);
-        sync_subtitles_indicator(ctx, &ui);
-    }
+    let (control, live, ticket) = open_session_ui(ctx, &item, &data, shown_title);
     let job = OpenJob {
         ticket,
         services: ctx.owned_services(),
@@ -64,6 +55,36 @@ pub(crate) fn begin_open(ctx: &BridgeContext, item: PlaybackItem, data: String, 
     };
     let sender = ctx.sender();
     spawn_work("open-streams", move || run_open_job(&job, &sender));
+}
+
+/// Whether there is a player to open a video in (says why not when there is none), with the
+/// cache limits for watching applied.
+pub(crate) fn ready_player(ctx: &BridgeContext) -> bool {
+    let Some(playback) = &ctx.services.playback else {
+        let problem = ctx.services.player_problem.clone();
+        ctx.sender()
+            .notice(problem.unwrap_or_else(|| "no player".into()));
+        return false;
+    };
+    apply_watching_cache(ctx, playback);
+    true
+}
+
+/// Makes `item` the video being opened and shows the opening panel; returns its open handles.
+pub(crate) fn open_session_ui(
+    ctx: &BridgeContext,
+    item: &PlaybackItem,
+    data: &str,
+    shown_title: &str,
+) -> (OpenControl, LiveSources, Ticket) {
+    let preferred_resolution = read_preferred_resolution(ctx);
+    let opened = prepare_open_session(ctx, item, data, preferred_resolution);
+    if let Some(ui) = ctx.window() {
+        clear_video_frame(ctx, &ui);
+        show_opening_started(&ui, shown_title);
+        sync_subtitles_indicator(ctx, &ui);
+    }
+    opened
 }
 
 fn prepare_open_session(

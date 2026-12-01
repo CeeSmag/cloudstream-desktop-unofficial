@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use app_services::PlaybackKind;
 use skip_times::SkipQuery;
 
 use crate::background_work::spawn_work;
@@ -46,6 +47,10 @@ fn query_for(ctx: &BridgeContext, duration_ms: i64) -> Option<SkipQuery> {
         return None;
     }
     let item = session.target.as_ref()?;
+    if item.kind != PlaybackKind::Title {
+        // The databases describe the title; a trailer or a channel has no intro or credits there.
+        return None;
+    }
     let number = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok());
     Some(SkipQuery {
         ids,

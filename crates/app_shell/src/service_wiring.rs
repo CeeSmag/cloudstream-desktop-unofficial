@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use app_services::{
     CatalogService, Clock, DeferredPlayer, ExtensionService, LibraryService, PlaybackService,
     PlayerFactory, RepositoryService, RoutedPlayer, SettingsService, StreamResolver, SystemClock,
-    UiServices,
+    TrailerService, UiServices,
 };
 use extension_api::ProviderGateway;
 use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
@@ -94,6 +94,16 @@ struct AssembleParts<'a> {
     gl_video: Arc<AtomicBool>,
 }
 
+/// The library over its stores in the shared database.
+fn build_library(database: &Arc<Database>) -> LibraryService {
+    LibraryService::new(
+        BookmarkStore::new(Arc::clone(database)),
+        WatchProgressStore::new(Arc::clone(database)),
+        ResumeStore::new(Arc::clone(database)),
+        DubChoiceStore::new(Arc::clone(database)),
+    )
+}
+
 fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
     let data = parts.paths.data_dir();
     let subtitles = Arc::new(SubtitleCache::new(
@@ -117,15 +127,11 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
         ),
         extensions: parts.extensions,
         catalog: CatalogService::new(Arc::clone(&parts.gateway)),
+        trailers: TrailerService::new(Arc::clone(&parts.gateway)),
         streams: Arc::new(StreamResolver::new(parts.gateway)),
         playback: parts.playback,
         player_problem: parts.player_problem,
-        library: LibraryService::new(
-            BookmarkStore::new(Arc::clone(&parts.database)),
-            WatchProgressStore::new(Arc::clone(&parts.database)),
-            ResumeStore::new(Arc::clone(&parts.database)),
-            DubChoiceStore::new(Arc::clone(&parts.database)),
-        ),
+        library: build_library(&parts.database),
         settings: parts.settings,
         clock: parts.clock,
         title_cache: Arc::new(title_cache),

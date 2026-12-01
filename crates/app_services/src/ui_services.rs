@@ -8,7 +8,7 @@ use title_cache::TitleCache;
 
 use crate::{
     CatalogService, Clock, ExtensionService, LibraryService, PlaybackService, RepositoryService,
-    SettingsService, StreamResolver,
+    SettingsService, StreamResolver, TrailerService,
 };
 
 /// Everything the UI may ask for. Built once in `app_shell`.
@@ -22,6 +22,8 @@ pub struct UiServices {
     pub catalog: CatalogService,
     /// Title/episode to stream resolution.
     pub streams: Arc<StreamResolver>,
+    /// A title's trailer to streams.
+    pub trailers: TrailerService,
     /// Playback, or `None` when the player could not be started.
     pub playback: Option<Arc<PlaybackService>>,
     /// Why playback is unavailable, shown in Settings.

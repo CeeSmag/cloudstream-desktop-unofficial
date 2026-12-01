@@ -66,6 +66,7 @@ mod subtitle_language_change;
 mod subtitle_languages;
 mod title_extras_view;
 mod title_search;
+mod trailer_playback;
 mod update_callbacks;
 mod webview_dialog;
 

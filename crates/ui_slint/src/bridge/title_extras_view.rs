@@ -13,6 +13,7 @@ use super::details_artwork::remember_ephemeral;
 use super::details_loading::load_details;
 use super::home_callbacks::row;
 use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_with_headers};
+use super::trailer_playback::show_trailer_button;
 
 pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -33,6 +34,7 @@ pub(crate) fn show_title_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &
     global.set_coming_soon(extras.coming_soon);
     global.set_logo(slint::Image::default());
     global.set_recommendations(posters_from_search(&extras.recommendations));
+    show_trailer_button(ui, &extras.trailers);
     hydrate_logo(ctx, extras, ui.get_details_title().as_str());
     hydrate_recommendations(ctx, ui);
 }
@@ -45,6 +47,7 @@ pub(crate) fn clear_title_extras(ui: &CloudStream) {
     global.set_coming_soon(false);
     global.set_logo(slint::Image::default());
     global.set_recommendations(empty_posters());
+    show_trailer_button(ui, &[]);
 }
 
 fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras, title: &str) {

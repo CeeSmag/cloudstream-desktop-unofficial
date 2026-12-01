@@ -153,6 +153,8 @@ pub(crate) struct TitleExtras {
     pub poster_headers: Vec<(String, String)>,
     /// Titles of the same provider recommended with this one.
     pub recommendations: Vec<core_model::SearchResult>,
+    /// The title's trailers, in the provider's order.
+    pub trailers: Vec<core_model::Trailer>,
 }
 
 /// One episode line of a title page.

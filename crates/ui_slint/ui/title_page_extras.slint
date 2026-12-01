@@ -14,8 +14,6 @@ export global TitlePageExtras {
     in property <[PosterItem]> recommendations: [];
     /// The title has a trailer.
     in property <bool> has-trailer: false;
-    /// The trailer is being looked up.
-    in property <bool> trailer-busy: false;
     callback open-recommendation(int);
     callback play-trailer();
 }

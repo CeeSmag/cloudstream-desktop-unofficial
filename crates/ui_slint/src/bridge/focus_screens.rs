@@ -168,6 +168,7 @@ pub(crate) enum DetailsAction {
     Play,
     Resume,
     Bookmark,
+    Trailer,
     Back,
     PlayNow,
 }
@@ -181,6 +182,7 @@ pub(crate) struct DetailsButtons {
     pub(crate) opening: bool,
     /// Announced, not playable yet: no Resume or Play.
     pub(crate) coming_soon: bool,
+    pub(crate) has_trailer: bool,
 }
 
 impl DetailsButtons {
@@ -191,6 +193,7 @@ impl DetailsButtons {
             show_secondary_play: ui.get_show_secondary_play(),
             opening: ui.get_open_busy(),
             coming_soon: ui.global::<TitlePageExtras>().get_coming_soon(),
+            has_trailer: ui.global::<TitlePageExtras>().get_has_trailer(),
         }
     }
 
@@ -207,7 +210,11 @@ impl DetailsButtons {
         if !self.coming_soon && (!has_resume || self.show_secondary_play) {
             order.push(DetailsAction::Play);
         }
-        order.extend([DetailsAction::Bookmark, DetailsAction::Back]);
+        order.push(DetailsAction::Bookmark);
+        if self.has_trailer {
+            order.push(DetailsAction::Trailer);
+        }
+        order.push(DetailsAction::Back);
         if self.opening {
             order.push(DetailsAction::PlayNow);
         }
@@ -231,6 +238,7 @@ mod tests {
             show_secondary_play,
             opening,
             coming_soon: false,
+            has_trailer: false,
         };
         assert_eq!(
             buttons(false, false, false, false).order(),
@@ -272,10 +280,16 @@ mod tests {
             show_secondary_play: true,
             opening: false,
             coming_soon: true,
+            has_trailer: true,
         };
         assert_eq!(
             announced.order(),
-            [DetailsAction::Bookmark, DetailsAction::Back]
+            [
+                DetailsAction::Bookmark,
+                DetailsAction::Trailer,
+                DetailsAction::Back
+            ],
+            "an announced title can still show its trailer"
         );
     }
 

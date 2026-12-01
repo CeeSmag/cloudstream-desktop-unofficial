@@ -425,6 +425,7 @@ fn populate_details(ui: &CloudStream) {
     extras.set_next_airing_what("Season 3 Episode 2 will be released in".into());
     extras.set_next_airing_when("2d 4h 10m".into());
     extras.set_recommendations(sample_posters());
+    extras.set_has_trailer(true);
 }
 
 fn verify_settings_and_browse(ui: &CloudStream, window: &MinimalSoftwareWindow) {

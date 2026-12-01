@@ -11,10 +11,11 @@ tested with fakes and wired to real implementations only in `app_shell`. The UI-
 | `PluginIndex` | In-memory searchable index of plugins across repositories |
 | `CatalogService` | Multi-provider search, home page shelves, title details (`is_live_provider` / `is_live_media`: live TV, docs/LIVE_TV.md) |
 | `BrowseService` (`BrowseClient`) | TMDB Discover browse (genre/year/rating filters) |
+| `TrailerService` | A title's trailers to streams (port of `getTrailers`: at most three, extractors first, a `raw` trailer's own address when they find nothing) |
 | `StreamResolver` | Title/episode → playable links (retry empty/timeout, extractor fallback, best-first sort) |
 | `LinkSearch` | Streaming link-search poll protocol over the gateway |
 | `StreamChecker` / `LinkHealth` | HTTP Range probes (run serially by `playback_session`; `check_worker_count` is exported but unused) |
-| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (none for `PlaybackItem::is_live`) |
+| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (only for `PlaybackKind::Title`; none for a live channel or a trailer) |
 | `RoutedPlayer` / `RequestRouter` | Wrap any `VideoPlayer` so a router (e.g. stream proxy) can rewrite each `play` |
 | `LibraryService` | Bookmarks, continue-watching (max 20), resume pointers, the language group (dub/sub) last chosen per title |
 | `SettingsService` | Typed settings (see below) |

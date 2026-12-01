@@ -176,6 +176,7 @@ fn activate_details(ctx: &BridgeContext, ui: &CloudStream, point: FocusPoint) {
             Some(DetailsAction::Play) => ui.invoke_play_details(),
             Some(DetailsAction::Resume) => ui.invoke_resume_details(),
             Some(DetailsAction::Bookmark) => ui.invoke_toggle_bookmark(),
+            Some(DetailsAction::Trailer) => ui.global::<TitlePageExtras>().invoke_play_trailer(),
             Some(DetailsAction::Back) => close_details(ctx, ui),
             Some(DetailsAction::PlayNow) => ui.invoke_skip_checks(),
             None => {}

@@ -17,6 +17,10 @@ pub(crate) type ScriptedProvider = (String, Vec<String>);
 pub(crate) struct FakeGateway {
     pub(crate) link_replies: Mutex<VecDeque<Result<PlayableLinks, GatewayError>>>,
     pub(crate) extract_reply: Mutex<Option<PlayableLinks>>,
+    /// Answers to `extract` for one address; wins over `extract_reply`.
+    pub(crate) extract_by_url: Mutex<HashMap<String, Result<PlayableLinks, GatewayError>>>,
+    /// Every `extract` call, as (address, referer).
+    pub(crate) extracted: Mutex<Vec<(String, Option<String>)>>,
     pub(crate) search_replies: Mutex<Vec<(String, Result<SearchPage, GatewayError>)>>,
     pub(crate) loaded_paths: Mutex<Vec<(String, bool)>>,
     pub(crate) unloaded_paths: Mutex<Vec<String>>,
@@ -292,7 +296,20 @@ impl ProviderGateway for FakeGateway {
         Ok(())
     }
 
-    fn extract(&self, _url: &str, _referer: Option<&str>) -> Result<PlayableLinks, GatewayError> {
+    fn extract(&self, url: &str, referer: Option<&str>) -> Result<PlayableLinks, GatewayError> {
+        self.extracted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((url.to_owned(), referer.map(str::to_owned)));
+        let scripted = self
+            .extract_by_url
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(url)
+            .cloned();
+        if let Some(answer) = scripted {
+            return answer;
+        }
         self.extract_reply
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

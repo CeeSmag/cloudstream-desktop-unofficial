@@ -361,10 +361,10 @@ export component DetailsOverlay inherits Rectangle {
                             }
 
                             if TitlePageExtras.has-trailer: DetailsActionButton {
-                                text: TitlePageExtras.trailer-busy ? "Finding trailer…" : "Trailer";
+                                text: "Trailer";
                                 icon: Icons.film;
                                 kind: "secondary";
-                                enabled: !TitlePageExtras.trailer-busy && !root.open-busy;
+                                enabled: !root.open-busy;
                                 focused: root.action-focused(root.trailer-idx);
                                 clicked => { TitlePageExtras.play-trailer(); }
                             }

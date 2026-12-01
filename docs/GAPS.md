@@ -74,7 +74,11 @@ plugin API.
      rows one at a time with a delay). Not checked: whether our Home loads rows in parallel; if it
      does, sites that rely on this setting may answer "too many requests".
 
-8. **Title-page fields are lost.** `LoadDetails` does not read:
+8. **Title-page fields are lost.** *Fixed:* all are read (`core_model`) and shown: season names,
+   status and age rating, next airing, "Coming soon…", logo (with `posterHeaders`), episode
+   date / runtime / rating, a "Recommended" row, and a Trailer button
+   (`app_services::TrailerService`, played as `PlaybackKind::Trailer`). Was: `LoadDetails` did not
+   read:
    - `trailers` and `recommendations`;
    - `showStatus` (ongoing / completed) and `nextAiring`;
    - `comingSoon` (the official app shows "coming soon" instead of trying to play);

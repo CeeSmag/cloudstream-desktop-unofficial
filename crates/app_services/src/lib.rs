@@ -51,6 +51,7 @@ mod stream_resolver;
 mod subtitle_scan;
 #[cfg(test)]
 mod test_support;
+mod trailer_service;
 mod ui_services;
 mod video_cache_setting;
 mod video_renderer_setting;
@@ -108,5 +109,6 @@ pub use stream_label::{describe_link, full_label, source_label, stream_kind};
 pub use stream_resolver::{
     is_audio_only_url, link_rank, playable_links_best_first, StreamResolver,
 };
+pub use trailer_service::TrailerService;
 pub use ui_services::UiServices;
 pub use video_cache_setting::{VideoCache, VIDEO_CACHE_AHEAD_PERCENTS, VIDEO_CACHE_SIZES_MB};

@@ -90,6 +90,7 @@ fn title_extras(details: &LoadDetails, provider: &str) -> TitleExtras {
             .filter(|item| item.api_name == provider)
             .cloned()
             .collect(),
+        trailers: details.trailers.clone(),
     }
 }
 

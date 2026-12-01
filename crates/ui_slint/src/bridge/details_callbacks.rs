@@ -19,6 +19,7 @@ use super::home_callbacks::row;
 use super::session::DetailsTarget;
 use super::stream_opening::begin_open;
 use super::title_extras_view::{clear_title_extras, wire_title_extras};
+use super::trailer_playback::wire_trailer;
 
 pub(crate) fn wire_details(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -36,6 +37,7 @@ pub(crate) fn wire_details(ctx: &BridgeContext, ui: &CloudStream) {
     wire_episode_controls(ctx, ui);
     wire_dub_picker(ctx, ui);
     wire_title_extras(ctx, ui);
+    wire_trailer(ctx, ui);
 }
 
 fn wire_episode_controls(ctx: &BridgeContext, ui: &CloudStream) {
