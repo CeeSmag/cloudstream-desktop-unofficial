@@ -8,6 +8,7 @@ fn answer(status: u16, content_type: &str, body: &[u8]) -> ProbeResponse {
         content_type: content_type.to_owned(),
         head: body.to_vec(),
         total_bytes: None,
+        ..ProbeResponse::default()
     }
 }
 
@@ -25,7 +26,8 @@ fn a_video_file_reports_its_size_but_a_playlist_does_not() {
         classify("VIDEO", &video),
         LinkHealth::Working {
             size_bytes: Some(1_400_000_000),
-            subtitles: Vec::new()
+            subtitles: Vec::new(),
+            seek: SeekSupport::Seekable,
         }
     );
     let mut playlist = answer(200, "application/x-mpegurl", b"#EXTM3U\n");
@@ -34,7 +36,8 @@ fn a_video_file_reports_its_size_but_a_playlist_does_not() {
         classify("M3U8", &playlist),
         LinkHealth::Working {
             size_bytes: None,
-            subtitles: Vec::new()
+            subtitles: Vec::new(),
+            seek: SeekSupport::Seekable,
         }
     );
 }
@@ -124,4 +127,35 @@ fn check_worker_count_stays_between_two_and_twelve() {
     assert_eq!(check_worker_count(4), 4);
     assert_eq!(check_worker_count(12), 12);
     assert_eq!(check_worker_count(64), 12);
+}
+
+/// A host that sends the whole file for the player's range: the film plays, but only from its start.
+#[test]
+fn a_video_sent_whole_for_a_range_can_only_be_read_from_the_start() {
+    let matroska = [0x1A, 0x45, 0xDF, 0xA3, 0x42];
+    let mut whole = answer(200, "video/x-matroska", &matroska);
+    whole.range = extension_repo::RangeAnswer::Whole;
+    let health = classify("VIDEO", &whole);
+    assert!(health.is_working());
+    assert_eq!(health.seek(), Some(SeekSupport::FromStartOnly));
+    whole.accepts_ranges = true;
+    assert_eq!(
+        classify("VIDEO", &whole).seek(),
+        Some(SeekSupport::Seekable)
+    );
+}
+
+#[test]
+fn a_playlist_is_seekable_whatever_the_range_answer() {
+    let mut playlist = answer(200, "application/x-mpegurl", b"#EXTM3U\n");
+    playlist.range = extension_repo::RangeAnswer::Whole;
+    assert_eq!(
+        classify("M3U8", &playlist).seek(),
+        Some(SeekSupport::Seekable)
+    );
+}
+
+#[test]
+fn a_broken_stream_has_no_seek_support() {
+    assert_eq!(classify("VIDEO", &answer(404, "", b"")).seek(), None);
 }

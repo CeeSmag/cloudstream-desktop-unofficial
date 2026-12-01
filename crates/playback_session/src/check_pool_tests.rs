@@ -208,6 +208,7 @@ fn ok_video() -> ProbeResponse {
         content_type: "video/mp4".into(),
         head: vec![0, 1, 2, 3, 4, 5, 6, 7],
         total_bytes: Some(1_000),
+        ..ProbeResponse::default()
     }
 }
 
@@ -615,6 +616,7 @@ impl HttpProbe for SizedProbe {
             content_type: "video/mp4".into(),
             head: vec![0; 8],
             total_bytes: size,
+            ..ProbeResponse::default()
         })
     }
 }
@@ -754,6 +756,7 @@ fn timed_out_pool_stops_claiming_when_working_exists_and_fails_empty_search() {
             Some(LinkHealth::Working {
                 size_bytes: None,
                 subtitles: vec![],
+                seek: app_services::SeekSupport::Seekable,
             }),
         ),
         (link(720, "https://t/unchecked.mp4"), None),

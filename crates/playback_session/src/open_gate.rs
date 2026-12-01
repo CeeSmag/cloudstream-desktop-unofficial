@@ -122,6 +122,7 @@ mod tests {
         Some(LinkHealth::Working {
             size_bytes,
             subtitles: Vec::new(),
+            seek: app_services::SeekSupport::Seekable,
         })
     }
 

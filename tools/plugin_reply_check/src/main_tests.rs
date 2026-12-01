@@ -23,6 +23,7 @@ impl HttpProbe for FakeProbe {
                 content_type: "text/html".to_owned(),
                 head: b"<html>".to_vec(),
                 total_bytes: None,
+                ..ProbeResponse::default()
             });
         }
         Ok(ProbeResponse {
@@ -30,6 +31,7 @@ impl HttpProbe for FakeProbe {
             content_type: "application/vnd.apple.mpegurl".to_owned(),
             head: b"#EXTM3U\n".to_vec(),
             total_bytes: None,
+            ..ProbeResponse::default()
         })
     }
 }

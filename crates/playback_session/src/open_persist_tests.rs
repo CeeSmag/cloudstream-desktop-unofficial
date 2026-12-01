@@ -30,6 +30,7 @@ fn opened(urls: &[&str], play: usize) -> CheckedOpen {
                 Some(LinkHealth::Working {
                     size_bytes: Some(100),
                     subtitles: Vec::new(),
+                    seek: app_services::SeekSupport::Seekable,
                 }),
             )
         })

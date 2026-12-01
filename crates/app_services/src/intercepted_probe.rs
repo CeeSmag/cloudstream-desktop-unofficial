@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use core_model::{redact_url, PlayableLink};
 use extension_api::{GatewayError, InterceptedRequest, ProviderGateway, VideoInterceptorId};
-use extension_repo::{ProbeResponse, RepoError};
+use extension_repo::{names_byte_ranges, ProbeResponse, RangeAnswer, RepoError};
 
 use crate::video_interception::InterceptedFetcher;
 
@@ -78,7 +78,11 @@ fn probe_with_range_fallback(
             status = first.status,
             "intercepted probe host refused Range; retrying without Range"
         );
-        return probe_following_redirects(fetcher, url, headers, None);
+        let second = probe_following_redirects(fetcher, url, headers, None)?;
+        return Ok(ProbeResponse {
+            range: RangeAnswer::Refused,
+            ..second
+        });
     }
     Ok(first)
 }
@@ -169,6 +173,8 @@ fn read_probe_response(
         content_type,
         head,
         total_bytes,
+        range: RangeAnswer::of_status(resp.status),
+        accepts_ranges: header_value(&resp.headers, "accept-ranges").is_some_and(names_byte_ranges),
     })
 }
 

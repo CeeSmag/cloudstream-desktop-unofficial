@@ -36,6 +36,7 @@ impl HttpProbe for MapProbe {
             },
             head: if works { vec![0; 8] } else { Vec::new() },
             total_bytes: works.then_some(1_000),
+            ..ProbeResponse::default()
         })
     }
 }

@@ -23,6 +23,7 @@ impl HttpProbe for MapProbe {
                 content_type: "video/mp4".into(),
                 head: vec![0, 1, 2, 3, 4, 5, 6, 7],
                 total_bytes: Some(1_000),
+                ..ProbeResponse::default()
             })
         } else {
             Ok(ProbeResponse {

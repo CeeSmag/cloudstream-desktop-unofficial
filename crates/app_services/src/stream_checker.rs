@@ -10,6 +10,7 @@ use extension_api::ProviderGateway;
 use extension_repo::{HttpProbe, ProbeResponse};
 
 use crate::intercepted_probe::probe_via_interceptor;
+use crate::seek_support::{seek_support, SeekSupport};
 use crate::subtitle_scan::subtitle_languages;
 
 /// Upper bound on parallel stream checks.
@@ -32,6 +33,8 @@ pub enum LinkHealth {
         /// Languages of the subtitles the stream itself carries, as it names them (`eng`, `ar`,
         /// `Arabic`); empty when it has none or says nothing at its start.
         subtitles: Vec<String>,
+        /// Whether the player can jump into it, or only read it from its start.
+        seek: SeekSupport,
     },
     /// The host did not answer properly; the reason is fit for a log line.
     Broken(String),
@@ -41,6 +44,14 @@ impl LinkHealth {
     /// True for [`LinkHealth::Working`].
     pub fn is_working(&self) -> bool {
         matches!(self, Self::Working { .. })
+    }
+
+    /// How a working stream can be sought; `None` for a broken one.
+    pub fn seek(&self) -> Option<SeekSupport> {
+        match self {
+            Self::Working { seek, .. } => Some(*seek),
+            Self::Broken(_) => None,
+        }
     }
 }
 
@@ -115,13 +126,13 @@ pub(crate) fn classify(link_type: &str, response: &ProbeResponse) -> LinkHealth 
     let head = String::from_utf8_lossy(&response.head);
     let head = head.trim_start();
     if head.starts_with("#EXTM3U") {
-        return working(None, response);
+        return working_playlist(response);
     }
     if link_type == "M3U8" {
         return LinkHealth::Broken("not an HLS playlist".to_owned());
     }
     if link_type == "DASH" && looks_like_dash(head) {
-        return working(None, response);
+        return working_playlist(response);
     }
     if response.head.is_empty() {
         return LinkHealth::Broken("empty answer".to_owned());
@@ -166,10 +177,21 @@ fn looks_like_container(head: &[u8]) -> bool {
     head.get(4..8) == Some(&b"ftyp"[..])
 }
 
+/// A file: its size, the subtitles at its start, and whether the host lets the player jump in it.
 fn working(size_bytes: Option<u64>, response: &ProbeResponse) -> LinkHealth {
     LinkHealth::Working {
         size_bytes,
         subtitles: subtitle_languages(&response.head),
+        seek: seek_support(false, response),
+    }
+}
+
+/// A playlist (HLS, DASH): played piece by piece, so always seekable, and no single size.
+fn working_playlist(response: &ProbeResponse) -> LinkHealth {
+    LinkHealth::Working {
+        size_bytes: None,
+        subtitles: subtitle_languages(&response.head),
+        seek: seek_support(true, response),
     }
 }
 

@@ -17,6 +17,7 @@ pub(crate) fn plant_playing(state: &mut OpenState, playing: &PlayableLink, hooks
         Some(LinkHealth::Working {
             size_bytes: None,
             subtitles: Vec::new(),
+            seek: app_services::SeekSupport::Seekable,
         }),
     ));
     state.checked = 1;

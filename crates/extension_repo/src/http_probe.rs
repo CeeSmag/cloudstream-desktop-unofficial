@@ -29,6 +29,41 @@ pub struct ProbeResponse {
     pub head: Vec<u8>,
     /// Size of the whole file in bytes, when the host said.
     pub total_bytes: Option<u64>,
+    /// How the host answered the player's `Range: bytes=0-`.
+    pub range: RangeAnswer,
+    /// The host said `Accept-Ranges: bytes`.
+    pub accepts_ranges: bool,
+}
+
+/// How a host answered a request for `Range: bytes=0-`: whether the player can jump into the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeAnswer {
+    /// `206`: the host serves parts of the file, so the player can jump anywhere in it.
+    /// The default, so a probe that says nothing about ranges keeps a source seekable.
+    #[default]
+    Partial,
+    /// The whole file from its start (`200`): the host ignored the range.
+    Whole,
+    /// The host refused the range (400/403/405/416); the answer is to a request without one.
+    Refused,
+}
+
+impl RangeAnswer {
+    /// The answer to a request that asked for a range: `206` is a part, anything else the file.
+    pub fn of_status(status: u16) -> Self {
+        if status == 206 {
+            Self::Partial
+        } else {
+            Self::Whole
+        }
+    }
+}
+
+/// True when an `Accept-Ranges` value names byte ranges.
+pub fn names_byte_ranges(accept_ranges: &str) -> bool {
+    accept_ranges
+        .split(',')
+        .any(|unit| unit.trim().eq_ignore_ascii_case("bytes"))
 }
 
 /// Asks a server for the start of a file without downloading it.
@@ -63,7 +98,11 @@ impl HttpProbe for UreqProbe {
                 status = first.status,
                 "the host refused the range; probing without Range"
             );
-            return self.probe_once(url, headers, false);
+            let second = self.probe_once(url, headers, false)?;
+            return Ok(ProbeResponse {
+                range: RangeAnswer::Refused,
+                ..second
+            });
         }
         Ok(first)
     }
@@ -90,34 +129,41 @@ impl UreqProbe {
             request = request.header(name.as_str(), value.as_str());
         }
         let response = request.call().map_err(|error| fail(error.to_string()))?;
-        let status = response.status().as_u16();
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-        };
-        let content_type = header("content-type").unwrap_or_default();
-        let total_bytes = total_size(
-            status,
-            header("content-range").as_deref(),
-            header("content-length").as_deref(),
-        );
-        let mut head = Vec::new();
-        response
-            .into_body()
-            .into_reader()
-            .take(PROBE_BYTES)
-            .read_to_end(&mut head)
-            .map_err(|error| fail(error.to_string()))?;
-        Ok(ProbeResponse {
-            status,
-            content_type,
-            head,
-            total_bytes,
-        })
+        read_answer(response).map_err(|error| fail(error.to_string()))
     }
+}
+
+/// The status, the headers that matter and the first bytes of an answer; the rest is never read.
+fn read_answer(response: ureq::http::Response<ureq::Body>) -> std::io::Result<ProbeResponse> {
+    let status = response.status().as_u16();
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let content_type = header("content-type").unwrap_or_default();
+    let accepts_ranges = header("accept-ranges").is_some_and(|value| names_byte_ranges(&value));
+    let total_bytes = total_size(
+        status,
+        header("content-range").as_deref(),
+        header("content-length").as_deref(),
+    );
+    let mut head = Vec::new();
+    response
+        .into_body()
+        .into_reader()
+        .take(PROBE_BYTES)
+        .read_to_end(&mut head)?;
+    Ok(ProbeResponse {
+        status,
+        content_type,
+        head,
+        total_bytes,
+        range: RangeAnswer::of_status(status),
+        accepts_ranges,
+    })
 }
 
 /// The size of the whole file: from `Content-Range: bytes 0-1023/1234` for a partial answer, from
@@ -349,6 +395,76 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("127.0.0.1"), "the host stays: {error}");
+    }
+
+    /// Whether the player can jump into the file follows from how the host answered the range.
+    #[test]
+    fn a_partial_answer_is_recorded_as_partial() {
+        let url = serve_once(
+            "HTTP/1.1 206 Partial Content
+Content-Range: bytes 0-3/100
+Content-Length: 4
+Connection: close
+
+abcd",
+        );
+        let response = UreqProbe::default().probe(&url, &[]).expect("answers");
+        assert_eq!(response.range, RangeAnswer::Partial);
+    }
+
+    #[test]
+    fn a_whole_file_sent_for_a_range_is_recorded_as_whole() {
+        let url = serve_once(
+            "HTTP/1.1 200 OK
+Content-Length: 4
+Connection: close
+
+abcd",
+        );
+        let response = UreqProbe::default().probe(&url, &[]).expect("answers");
+        assert_eq!(response.range, RangeAnswer::Whole);
+        assert!(!response.accepts_ranges);
+    }
+
+    #[test]
+    fn a_host_that_says_it_accepts_ranges_is_recorded() {
+        let url = serve_once(
+            "HTTP/1.1 200 OK
+Accept-Ranges: Bytes
+Content-Length: 4
+Connection: close
+
+abcd",
+        );
+        let response = UreqProbe::default().probe(&url, &[]).expect("answers");
+        assert!(response.accepts_ranges);
+    }
+
+    #[test]
+    fn a_refused_range_is_recorded_as_refused_with_the_second_answer() {
+        let url = serve_scripted(vec![
+            "HTTP/1.1 416 Range Not Satisfiable
+Content-Length: 0
+Connection: close
+
+",
+            "HTTP/1.1 200 OK
+Content-Length: 4
+Connection: close
+
+abcd",
+        ]);
+        let response = UreqProbe::default().probe(&url, &[]).expect("answers");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.range, RangeAnswer::Refused);
+    }
+
+    #[test]
+    fn names_byte_ranges_reads_the_header_value() {
+        assert!(names_byte_ranges("bytes"));
+        assert!(names_byte_ranges(" Bytes , other"));
+        assert!(!names_byte_ranges("none"));
+        assert!(!names_byte_ranges(""));
     }
 
     #[test]

@@ -13,7 +13,7 @@ mod safe_file_name;
 
 pub use extension_installer::ExtensionInstaller;
 pub use http_fetcher::{HttpFetcher, UreqFetcher};
-pub use http_probe::{HttpProbe, ProbeResponse, UreqProbe};
+pub use http_probe::{names_byte_ranges, HttpProbe, ProbeResponse, RangeAnswer, UreqProbe};
 pub use plugin_replacement::{PluginBackup, StagedPlugin, BACKUP_EXTENSION};
 pub use repo_error::RepoError;
 pub use repository_client::RepositoryClient;

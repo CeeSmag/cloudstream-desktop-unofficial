@@ -289,6 +289,7 @@ fn run_open_uses_fresh_and_stale_title_cache_seeds() {
                 Some(app_services::LinkHealth::Working {
                     size_bytes: Some(16),
                     subtitles: Vec::new(),
+                    seek: app_services::SeekSupport::Seekable,
                 }),
             )],
             play_index: Some(0),
@@ -591,6 +592,7 @@ fn fresh_and_stale_seeds_play_without_live_links_and_skip_broken_seeds() {
                 Some(app_services::LinkHealth::Working {
                     size_bytes: Some(16),
                     subtitles: Vec::new(),
+                    seek: app_services::SeekSupport::Seekable,
                 }),
             ),
         ],

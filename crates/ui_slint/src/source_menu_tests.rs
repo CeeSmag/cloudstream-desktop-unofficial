@@ -17,6 +17,7 @@ fn working(size: Option<u64>, subtitles: &[&str]) -> Option<LinkHealth> {
     Some(LinkHealth::Working {
         size_bytes: size,
         subtitles: subtitles.iter().map(|code| (*code).to_owned()).collect(),
+        seek: app_services::SeekSupport::Seekable,
     })
 }
 

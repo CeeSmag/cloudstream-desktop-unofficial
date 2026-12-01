@@ -33,6 +33,7 @@ fn working(size: u64) -> Option<LinkHealth> {
     Some(LinkHealth::Working {
         size_bytes: Some(size),
         subtitles: Vec::new(),
+        seek: app_services::SeekSupport::Seekable,
     })
 }
 
