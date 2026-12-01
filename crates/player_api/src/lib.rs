@@ -17,7 +17,9 @@ pub use chapter::Chapter;
 pub use gl_video_target::{GlLoader, GlPicture, GlVideoTarget};
 pub use language::{all_languages, find_language, Language, ENGLISH};
 pub use media_track::{MediaTrack, TrackKind};
-pub use playback_request::{describe_languages, PlaybackRequest, StreamKind, SubtitleSource};
+pub use playback_request::{
+    describe_languages, AudioSource, PlaybackRequest, StreamKind, SubtitleSource,
+};
 pub use playback_status::{PlaybackState, PlaybackStatus};
 pub use player_error::PlayerError;
 pub use video_frame::VideoFrame;

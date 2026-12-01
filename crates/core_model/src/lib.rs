@@ -35,7 +35,7 @@ pub use home_page::{HomePage, HomePageSection};
 pub use installed_extension::InstalledExtension;
 pub use link_search::{LinkSearchCursor, LinkSearchUpdate};
 pub use load_details::LoadDetails;
-pub use playable_link::{PlayableLink, PlayableLinks, SubtitleTrack};
+pub use playable_link::{AudioTrackFile, PlayableLink, PlayableLinks, SubtitleTrack};
 pub use plugin_listing::PluginListing;
 pub use plugin_setting::{PluginSetting, PluginSettingChange, PluginSettingKind};
 pub use provider_info::{MainPageEntry, ProviderInfo};

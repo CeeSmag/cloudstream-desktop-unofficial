@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::lenient::lenient_list;
+
 /// A resolved stream the player can open.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +34,25 @@ pub struct PlayableLink {
     /// ClearKey DRM decryption key (`DrmExtractorLink.key`), in Base64, Base64URL or hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Separate audio files to play with a video-only stream (`ExtractorLink.audioTracks`).
+    #[serde(
+        default,
+        rename = "audioTracks",
+        deserialize_with = "lenient_list",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub audio_tracks: Vec<AudioTrackFile>,
+}
+
+/// A separate audio file of a stream, as the library's `AudioFile`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AudioTrackFile {
+    /// Audio file URL.
+    pub url: String,
+    /// HTTP headers to open it. Only these are sent: the official player does not add the
+    /// stream's own headers or referer to its audio files.
+    #[serde(default)]
+    pub headers: Option<HashMap<String, String>>,
 }
 
 /// An external subtitle file offered with a stream.
@@ -78,6 +99,35 @@ mod tests {
         assert_eq!(links.links[0].quality, 400);
         assert_eq!(links.links[0].kid, None);
         assert_eq!(links.links[0].key, None);
+    }
+
+    #[test]
+    fn audio_tracks_are_read_and_odd_ones_left_out() {
+        let json = r#"{"url":"https://v","audioTracks":[{"url":"https://a","headers":{"X":"y"}},
+            {"url":"https://b","headers":null},{"headers":{}}]}"#;
+        let link: PlayableLink = serde_json::from_str(json).expect("valid link JSON");
+        assert_eq!(
+            link.audio_tracks.len(),
+            2,
+            "the entry without a url is dropped"
+        );
+        assert_eq!(link.audio_tracks[1].headers, None);
+        let none: PlayableLink =
+            serde_json::from_str(r#"{"url":"https://v","audioTracks":null}"#).expect("ok");
+        assert!(none.audio_tracks.is_empty());
+    }
+
+    #[test]
+    fn a_link_without_audio_tracks_writes_no_audio_field() {
+        let link = PlayableLink {
+            url: "https://v".to_owned(),
+            ..PlayableLink::default()
+        };
+        let text = serde_json::to_string(&link).expect("writes");
+        assert!(
+            !text.contains("audioTracks"),
+            "saved caches stay as they were: {text}"
+        );
     }
 
     #[test]

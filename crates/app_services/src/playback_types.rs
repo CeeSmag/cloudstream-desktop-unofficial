@@ -1,5 +1,7 @@
-use core_model::{PlayableLink, SubtitleTrack};
-use player_api::{PlaybackRequest, StreamKind, SubtitleSource};
+use std::collections::HashMap;
+
+use core_model::{AudioTrackFile, PlayableLink, SubtitleTrack};
+use player_api::{AudioSource, PlaybackRequest, StreamKind, SubtitleSource};
 
 use crate::clear_key::{normalize_clear_key, normalize_pipe_link};
 
@@ -60,12 +62,7 @@ pub(crate) fn build_request(
     } else {
         link.clone()
     };
-    let mut headers: Vec<(String, String)> = link
-        .headers
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    headers.sort();
+    let headers = sorted_pairs(&link.headers);
     let clear_key = normalize_clear_key(link.kid.as_deref(), link.key.as_deref());
     PlaybackRequest {
         kind: stream_kind_of(&link.link_type),
@@ -76,7 +73,29 @@ pub(crate) fn build_request(
         subtitles: subtitle_sources(subtitles),
         start_position_ms: start_ms,
         clear_key,
+        audio_files: audio_sources(&link.audio_tracks),
     }
+}
+
+/// Headers as (name, value) pairs in name order, so a request reads the same every time.
+fn sorted_pairs(headers: &HashMap<String, String>) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = headers
+        .iter()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+/// The link's separate audio files, each with only its own headers (as the official player).
+fn audio_sources(tracks: &[AudioTrackFile]) -> Vec<AudioSource> {
+    tracks
+        .iter()
+        .map(|track| AudioSource {
+            url: track.url.clone(),
+            headers: track.headers.as_ref().map(sorted_pairs).unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// What a provider's link type (`VIDEO`, `M3U8`, `DASH`) says about the stream.
@@ -124,5 +143,39 @@ mod tests {
     fn build_request_does_not_guess_the_kind_of_an_unlabelled_link() {
         assert_eq!(kind_of(""), StreamKind::Unknown);
         assert_eq!(kind_of("TORRENT"), StreamKind::Unknown);
+    }
+
+    #[test]
+    fn build_request_carries_each_audio_file_with_only_its_own_headers() {
+        let link = PlayableLink {
+            url: "https://h.test/video.mp4".to_owned(),
+            headers: HashMap::from([("X-Video".to_owned(), "v".to_owned())]),
+            audio_tracks: vec![
+                AudioTrackFile {
+                    url: "https://h.test/en.m4a".to_owned(),
+                    headers: Some(HashMap::from([("X-Audio".to_owned(), "a".to_owned())])),
+                },
+                AudioTrackFile {
+                    url: "https://h.test/ja.m4a".to_owned(),
+                    headers: None,
+                },
+            ],
+            ..PlayableLink::default()
+        };
+        let request = build_request("title", &link, &[], 0);
+        assert_eq!(
+            request.audio_files,
+            [
+                AudioSource {
+                    url: "https://h.test/en.m4a".to_owned(),
+                    headers: vec![("X-Audio".to_owned(), "a".to_owned())],
+                },
+                AudioSource {
+                    url: "https://h.test/ja.m4a".to_owned(),
+                    headers: Vec::new(),
+                },
+            ]
+        );
+        assert_eq!(request.headers, [("X-Video".to_owned(), "v".to_owned())]);
     }
 }

@@ -1,0 +1,30 @@
+{
+  "success": true,
+  "links": [
+    {
+      "source": "SampleCine",
+      "name": "SampleCine 1080p",
+      "url": "https://cdn.samplecine.example/video-only.mp4",
+      "referer": "https://samplecine.example/",
+      "quality": 1080,
+      "headers": {
+        "X-Video": "v"
+      },
+      "extractorData": null,
+      "type": "VIDEO",
+      "audioTracks": [
+        {
+          "url": "https://cdn.samplecine.example/audio-en.m4a",
+          "headers": {
+            "X-Audio": "a"
+          }
+        },
+        {
+          "url": "https://cdn.samplecine.example/audio-ja.m4a",
+          "headers": null
+        }
+      ]
+    }
+  ],
+  "subtitles": []
+}

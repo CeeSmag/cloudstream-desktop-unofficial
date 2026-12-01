@@ -7,6 +7,15 @@ pub struct SubtitleSource {
     pub language: String,
 }
 
+/// A separate audio file to play with a video-only stream.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AudioSource {
+    /// Audio file URL.
+    pub url: String,
+    /// HTTP headers to open it, as (name, value) pairs; the stream's own headers are not added.
+    pub headers: Vec<(String, String)>,
+}
+
 /// The languages of `subtitles` with how many files each has, for log lines: `Arabic=4, English=12`.
 pub fn describe_languages(subtitles: &[SubtitleSource]) -> String {
     let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
@@ -58,4 +67,6 @@ pub struct PlaybackRequest {
     pub start_position_ms: i64,
     /// Normalized 32-character lowercase hex ClearKey CENC decryption key, if the stream is encrypted.
     pub clear_key: Option<String>,
+    /// Separate audio files to add once the stream has loaded (the first one is selected).
+    pub audio_files: Vec<AudioSource>,
 }

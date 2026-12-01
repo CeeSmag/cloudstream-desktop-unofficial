@@ -75,6 +75,10 @@ const LIVE_CHANNEL: &str = include_str!("fixtures/sidecar_replies/load_live.json
 /// sidecar's output changes; this file decodes the same bytes.
 const ANIME_CONTRACT: &str =
     include_str!("../../../sidecar/cs-sidecar/src/test/resources/contract/load_anime_dub_sub.json");
+/// Written by `LinkReplyContractTest` (Kotlin), like [`ANIME_CONTRACT`].
+const AUDIO_TRACKS_CONTRACT: &str = include_str!(
+    "../../../sidecar/cs-sidecar/src/test/resources/contract/link_with_audio_tracks.json"
+);
 
 fn gateway(transport: RecordedTransport) -> RpcProviderGateway<RecordedTransport> {
     RpcProviderGateway::new(transport)
@@ -268,6 +272,27 @@ fn an_anime_reply_carries_its_page_artwork_trailers_and_recommendations() {
     assert!(!anime.trailers[0].is_raw);
     assert_eq!(anime.recommendations[0].name, "Other Film");
     assert_eq!(anime.rating, Some(7500));
+}
+
+#[test]
+fn a_video_only_stream_keeps_its_audio_files_and_their_own_headers() {
+    let links = gateway(RecordedTransport::replying_once(AUDIO_TRACKS_CONTRACT))
+        .extract("https://cdn.samplecine.example/video-only.mp4", None)
+        .expect("the contract reply decodes");
+    let link = &links.links[0];
+    assert_eq!(link.headers.get("X-Video").map(String::as_str), Some("v"));
+    assert_eq!(link.audio_tracks.len(), 2);
+    let english = &link.audio_tracks[0];
+    assert!(english.url.ends_with("audio-en.m4a"));
+    assert_eq!(
+        english
+            .headers
+            .as_ref()
+            .and_then(|headers| headers.get("X-Audio"))
+            .map(String::as_str),
+        Some("a")
+    );
+    assert_eq!(link.audio_tracks[1].headers, None);
 }
 
 fn load_anime_contract() -> core_model::LoadDetails {
