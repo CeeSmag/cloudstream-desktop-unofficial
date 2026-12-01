@@ -69,6 +69,15 @@ impl StreamResolver {
         Self { gateway }
     }
 
+    /// Builds a [`crate::StreamChecker`] that probes intercepted links through this resolver's
+    /// gateway and plain links through `probe`.
+    pub fn stream_checker(
+        &self,
+        probe: Arc<dyn extension_repo::HttpProbe>,
+    ) -> crate::StreamChecker {
+        crate::StreamChecker::with_gateway(probe, Arc::clone(&self.gateway))
+    }
+
     /// Starts a search for the streams of `data` that reports them while it still runs.
     pub fn open_search(&self, provider: &str, data: &str) -> Result<LinkSearch, ServiceError> {
         LinkSearch::start(Arc::clone(&self.gateway), provider, data)

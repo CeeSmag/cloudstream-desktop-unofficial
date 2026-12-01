@@ -69,4 +69,7 @@ pub struct PlaybackRequest {
     pub clear_key: Option<String>,
     /// Separate audio files to add once the stream has loaded (the first one is selected).
     pub audio_files: Vec<AudioSource>,
+    /// Opaque handle id of a provider video interceptor (`MainAPI.getVideoInterceptor`) that must
+    /// relay this stream's HTTP requests through the local stream proxy.
+    pub interceptor_id: Option<String>,
 }

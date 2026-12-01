@@ -4,8 +4,10 @@ use core_model::{PlayableLink, SubtitleTrack, WatchProgress};
 use player_api::{PlaybackState, PlaybackStatus, VideoPlayer};
 use storage::{ResumeStore, WatchProgressStore};
 
+use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
 use crate::playback_resume::{is_over_watch_threshold, resume_change, ResumeChange};
 use crate::playback_types::{build_request, subtitle_sources, PlaybackItem, StreamSelection};
+use crate::video_interception::{NoOpPlaybackLinkHooks, PlaybackLinkHooks};
 use crate::{Clock, ServiceError};
 
 /// Progress is saved when the position moved at least this far since the last save.
@@ -22,11 +24,13 @@ pub struct PlaybackService {
     progress: WatchProgressStore,
     resume: ResumeStore,
     clock: Arc<dyn Clock>,
+    hooks: Arc<dyn PlaybackLinkHooks>,
+    hook_state: ActiveHooksState,
     pub(crate) active: Mutex<Option<ActivePlayback>>,
 }
 
 impl PlaybackService {
-    /// Creates the service.
+    /// Creates the service with no-op provider link hooks.
     pub fn new(
         player: Arc<dyn VideoPlayer>,
         progress: WatchProgressStore,
@@ -38,8 +42,16 @@ impl PlaybackService {
             progress,
             resume,
             clock,
+            hooks: Arc::new(NoOpPlaybackLinkHooks),
+            hook_state: ActiveHooksState::default(),
             active: Mutex::new(None),
         }
+    }
+
+    /// Installs provider link hooks (`getVideoInterceptor` / `extractorVerifierJob`).
+    pub fn with_hooks(mut self, hooks: Arc<dyn PlaybackLinkHooks>) -> Self {
+        self.hooks = hooks;
+        self
     }
 
     /// Where playback of `item` should resume, in milliseconds (0 when there is nothing to resume).
@@ -85,14 +97,26 @@ impl PlaybackService {
         item: PlaybackItem,
         stream: &StreamSelection<'_>,
     ) -> Result<(), ServiceError> {
+        let PreparedHooks::Active {
+            generation,
+            interceptor_id,
+        } = self.hook_state.prepare(&*self.hooks, stream.link)
+        else {
+            return Ok(());
+        };
         let start_position_ms = stream.start_position_ms;
-        let request = build_request(
+        let mut request = build_request(
             &item.title,
             stream.link,
             stream.subtitles,
             start_position_ms,
         );
-        self.player.play(&request)?;
+        request.interceptor_id = interceptor_id;
+        if let Err(error) = self.player.play(&request) {
+            self.hook_state
+                .release_if_generation(&*self.hooks, generation);
+            return Err(error.into());
+        }
         *self.active.lock().unwrap_or_else(PoisonError::into_inner) = Some(ActivePlayback {
             item,
             last_saved_ms: start_position_ms,
@@ -151,14 +175,18 @@ impl PlaybackService {
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn stop(&self) -> Result<(), ServiceError> {
         let status = self.player.status();
-        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(current) = active.as_mut() {
-            if let Err(error) = self.save_progress(current, &status) {
-                tracing::warn!(%error, "could not save watch progress on stop");
+        {
+            let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(current) = active.as_mut() {
+                if let Err(error) = self.save_progress(current, &status) {
+                    tracing::warn!(%error, "could not save watch progress on stop");
+                }
             }
+            *active = None;
         }
-        *active = None;
-        Ok(self.player.stop()?)
+        let stopped = self.player.stop();
+        self.hook_state.release_all(&*self.hooks);
+        Ok(stopped?)
     }
 
     /// The audio and subtitle tracks of the current stream.

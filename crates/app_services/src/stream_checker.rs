@@ -6,8 +6,10 @@
 use std::sync::Arc;
 
 use core_model::{PlayableLink, DEFAULT_STREAM_USER_AGENT};
+use extension_api::ProviderGateway;
 use extension_repo::{HttpProbe, ProbeResponse};
 
+use crate::intercepted_probe::probe_via_interceptor;
 use crate::subtitle_scan::subtitle_languages;
 
 /// Upper bound on parallel stream checks.
@@ -42,23 +44,40 @@ impl LinkHealth {
     }
 }
 
-/// Probes streams over HTTP.
+/// Probes streams over HTTP (and through the provider's video interceptor when one applies).
 #[derive(Clone)]
 pub struct StreamChecker {
     probe: Arc<dyn HttpProbe>,
+    gateway: Option<Arc<dyn ProviderGateway>>,
 }
 
 impl StreamChecker {
     /// Creates a checker that asks through `probe`.
     pub fn new(probe: Arc<dyn HttpProbe>) -> Self {
-        Self { probe }
+        Self {
+            probe,
+            gateway: None,
+        }
+    }
+
+    /// Creates a checker that probes intercepted links via `gateway` and plain links via `probe`.
+    pub fn with_gateway(probe: Arc<dyn HttpProbe>, gateway: Arc<dyn ProviderGateway>) -> Self {
+        Self {
+            probe,
+            gateway: Some(gateway),
+        }
     }
 
     /// Asks the host of one stream for its first bytes.
     #[tracing::instrument(level = "debug", skip_all, fields(host = link.url.split('/').nth(2).unwrap_or_default()))]
     pub fn check(&self, link: &PlayableLink) -> LinkHealth {
         let headers = request_headers(link);
-        match self.probe.probe(&link.url, &headers) {
+        let outcome = self
+            .gateway
+            .as_ref()
+            .and_then(|gateway| probe_via_interceptor(gateway, link, &headers))
+            .unwrap_or_else(|| self.probe.probe(&link.url, &headers));
+        match outcome {
             Ok(response) => classify(&link.link_type, &response),
             Err(error) => LinkHealth::Broken(error.to_string()),
         }

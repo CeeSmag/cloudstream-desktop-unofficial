@@ -19,11 +19,13 @@ mod extension_resident;
 mod extension_service;
 mod extension_update;
 mod home_provider_setting;
+mod intercepted_probe;
 mod language_settings;
 mod library_service;
 mod link_search;
 mod live_content;
 mod performance_settings;
+mod playback_hooks_state;
 mod playback_resume;
 mod playback_service;
 mod playback_types;
@@ -54,6 +56,7 @@ mod test_support;
 mod trailer_service;
 mod ui_services;
 mod video_cache_setting;
+mod video_interception;
 mod video_renderer_setting;
 
 pub use browse_fetcher::{BrowseFetcher, UreqBrowseFetcher};
@@ -112,3 +115,7 @@ pub use stream_resolver::{
 pub use trailer_service::TrailerService;
 pub use ui_services::UiServices;
 pub use video_cache_setting::{VideoCache, VIDEO_CACHE_AHEAD_PERCENTS, VIDEO_CACHE_SIZES_MB};
+pub use video_interception::{
+    GatewayPlaybackLinkHooks, InterceptedFetcher, InterceptedStreamResponse, NoOpPlaybackLinkHooks,
+    PlaybackLinkHooks, MAX_INTERCEPTED_CHUNK_BYTES,
+};

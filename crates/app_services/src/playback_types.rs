@@ -99,6 +99,7 @@ pub(crate) fn build_request(
         start_position_ms: start_ms,
         clear_key,
         audio_files: audio_sources(&link.audio_tracks),
+        interceptor_id: None,
     }
 }
 

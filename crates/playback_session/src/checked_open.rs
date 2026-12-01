@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use app_services::{PreferredResolution, StreamChecker, StreamResolver};
+use app_services::{PreferredResolution, StreamResolver};
 use core_model::PlayableLink;
 use extension_repo::UreqProbe;
 
@@ -80,7 +80,9 @@ pub(crate) fn open_with_seed(
     hooks: &OpenHooks<'_>,
     gate: &CheckGate,
 ) -> Result<CheckedOpen, OpenError> {
-    let checker = StreamChecker::new(Arc::new(UreqProbe::default()));
+    let checker = target
+        .streams
+        .stream_checker(Arc::new(UreqProbe::default()));
     let mut state = OpenState::with_preferred(target.preferred_resolution);
     match seed {
         OpenSeed::Playing(link) => plant_playing(&mut state, link, hooks),
