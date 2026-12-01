@@ -1,10 +1,11 @@
-//! Sends HLS and header-bearing progressive streams through the local stream proxy when allowed.
+//! Sends HLS and header-bearing progressive streams through the local stream proxy when allowed,
+//! and a video's separate audio files whenever they need headers of their own.
 
 use std::sync::OnceLock;
 
 use app_services::RequestRouter;
-use player_api::{PlaybackRequest, StreamKind};
-use stream_proxy::{ProxyConfig, StreamProxy, StreamSpec};
+use player_api::{AudioSource, PlaybackRequest, StreamKind};
+use stream_proxy::{ProxyConfig, StreamGroupSpec, StreamProxy, StreamSpec};
 
 /// Whether the viewer allows the proxy; asked before every stream, so the switch applies at once.
 type Switch = Box<dyn Fn() -> bool + Send + Sync>;
@@ -63,30 +64,125 @@ pub(crate) fn needs_proxy(request: &PlaybackRequest) -> bool {
     !request.headers.is_empty() || !request.referer.is_empty()
 }
 
-impl RequestRouter for StreamProxyRouter {
-    fn route(&self, request: &PlaybackRequest) -> PlaybackRequest {
-        if !(self.enabled)() || !needs_proxy(request) {
-            return request.clone();
-        }
-        let Some(proxy) = self.proxy() else {
-            return request.clone();
-        };
-        let spec = StreamSpec {
+/// Whether a request goes through the proxy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProxyNeed {
+    /// The player opens it directly.
+    Direct,
+    /// The proxy serves it because the viewer allows it and it helps (HLS, headers).
+    Allowed,
+    /// Only the proxy can play it as the provider meant: separate audio files where some file
+    /// sends headers. mpv sends one header set for a file and everything it adds to it, while each
+    /// audio file must get only its own (as the official player); used even with the switch off.
+    Required,
+}
+
+/// What `request` needs, given whether the viewer allows the proxy. DASH never goes through it
+/// (its manifest is not rewritten).
+pub(crate) fn proxy_need(request: &PlaybackRequest, allowed: bool) -> ProxyNeed {
+    if matches!(request.kind, StreamKind::Dash) {
+        ProxyNeed::Direct
+    } else if audio_needs_own_headers(request) {
+        ProxyNeed::Required
+    } else if allowed && needs_proxy(request) {
+        ProxyNeed::Allowed
+    } else {
+        ProxyNeed::Direct
+    }
+}
+
+/// Separate audio files where any file of the group sends headers.
+fn audio_needs_own_headers(request: &PlaybackRequest) -> bool {
+    !request.audio_files.is_empty()
+        && (!request.headers.is_empty()
+            || !request.referer.is_empty()
+            || request
+                .audio_files
+                .iter()
+                .any(|audio| !audio.headers.is_empty()))
+}
+
+/// The request as it plays without the proxy: audio files that need headers of their own cannot
+/// be given them, so they are left out (logged); the rest play as they are.
+pub(crate) fn played_directly(request: &PlaybackRequest) -> PlaybackRequest {
+    let (kept, dropped): (Vec<AudioSource>, Vec<AudioSource>) = request
+        .audio_files
+        .iter()
+        .cloned()
+        .partition(|audio| audio.headers.is_empty());
+    if !dropped.is_empty() {
+        tracing::warn!(
+            dropped = dropped.len(),
+            kept = kept.len(),
+            "separate audio files that need their own headers cannot play without the proxy"
+        );
+    }
+    PlaybackRequest {
+        audio_files: kept,
+        ..request.clone()
+    }
+}
+
+/// The group the proxy opens for `request`: the stream and each of its audio files.
+fn group_spec(request: &PlaybackRequest) -> StreamGroupSpec {
+    StreamGroupSpec {
+        main: StreamSpec {
             url: request.url.clone(),
             headers: request.headers.clone(),
             referer: request.referer.clone(),
+        },
+        extras: request
+            .audio_files
+            .iter()
+            .map(|audio| StreamSpec {
+                url: audio.url.clone(),
+                headers: audio.headers.clone(),
+                referer: String::new(),
+            })
+            .collect(),
+    }
+}
+
+impl StreamProxyRouter {
+    fn through_proxy(&self, request: &PlaybackRequest) -> PlaybackRequest {
+        let Some(proxy) = self.proxy() else {
+            return played_directly(request);
         };
-        match proxy.open(&spec) {
-            // The headers go to the stream's host through the proxy; the player needs none.
-            Ok(url) => PlaybackRequest {
-                url,
+        match proxy.open_group(&group_spec(request)) {
+            // The headers go to each host through the proxy; the player needs none.
+            Ok(group) => PlaybackRequest {
+                url: group.main,
                 headers: Vec::new(),
                 referer: String::new(),
+                audio_files: group
+                    .extras
+                    .into_iter()
+                    .map(|url| AudioSource {
+                        url,
+                        headers: Vec::new(),
+                    })
+                    .collect(),
                 ..request.clone()
             },
             Err(error) => {
                 tracing::warn!(%error, "the stream cannot go through the proxy; playing it directly");
-                request.clone()
+                played_directly(request)
+            }
+        }
+    }
+}
+
+impl RequestRouter for StreamProxyRouter {
+    fn route(&self, request: &PlaybackRequest) -> PlaybackRequest {
+        match proxy_need(request, (self.enabled)()) {
+            ProxyNeed::Direct => played_directly(request),
+            ProxyNeed::Allowed => self.through_proxy(request),
+            ProxyNeed::Required => {
+                tracing::info!(
+                    audio_files = request.audio_files.len(),
+                    "separate audio files with their own headers go through the proxy"
+                );
+                self.through_proxy(request)
             }
         }
     }
@@ -242,6 +338,103 @@ mod tests {
         let router = StreamProxyRouter::new(|| true);
         let local = request("file:///C:/video.m3u8", StreamKind::Hls);
         assert_eq!(router.route(&local), local);
+    }
+
+    fn audio(url: &str, headers: &[(&str, &str)]) -> AudioSource {
+        AudioSource {
+            url: url.to_owned(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+        }
+    }
+
+    fn with_audio(mut base: PlaybackRequest, files: Vec<AudioSource>) -> PlaybackRequest {
+        base.audio_files = files;
+        base
+    }
+
+    #[test]
+    fn proxy_need_audio_with_headers_is_required_even_when_switched_off() {
+        let video = plain("https://h.test/v.mp4", StreamKind::Video);
+        let needs = with_audio(
+            video.clone(),
+            vec![audio("https://h.test/a.m4a", &[("X", "y")])],
+        );
+        assert_eq!(proxy_need(&needs, false), ProxyNeed::Required);
+        let main_headers = with_audio(
+            request("https://h.test/v.mp4", StreamKind::Video),
+            vec![audio("https://h.test/a.m4a", &[])],
+        );
+        assert_eq!(proxy_need(&main_headers, false), ProxyNeed::Required);
+        let bare = with_audio(video, vec![audio("https://h.test/a.m4a", &[])]);
+        assert_eq!(proxy_need(&bare, false), ProxyNeed::Direct);
+    }
+
+    #[test]
+    fn proxy_need_dash_stays_direct_and_without_audio_follows_the_switch() {
+        let dash = with_audio(
+            request("https://h.test/m.mpd", StreamKind::Dash),
+            vec![audio("https://h.test/a.m4a", &[("X", "y")])],
+        );
+        assert_eq!(proxy_need(&dash, true), ProxyNeed::Direct);
+        let hls = request("https://h.test/m.m3u8", StreamKind::Hls);
+        assert_eq!(proxy_need(&hls, true), ProxyNeed::Allowed);
+        assert_eq!(proxy_need(&hls, false), ProxyNeed::Direct);
+    }
+
+    #[test]
+    fn played_directly_leaves_out_only_audio_that_needs_headers() {
+        let original = with_audio(
+            plain("https://h.test/v.mp4", StreamKind::Video),
+            vec![
+                audio("https://h.test/en.m4a", &[("X", "y")]),
+                audio("https://h.test/ja.m4a", &[]),
+            ],
+        );
+        let direct = played_directly(&original);
+        assert_eq!(direct.audio_files, [audio("https://h.test/ja.m4a", &[])]);
+        assert_eq!(direct.url, original.url);
+    }
+
+    #[test]
+    fn route_a_video_with_audio_files_goes_to_the_proxy_as_one_group() {
+        let router = StreamProxyRouter::new(|| false);
+        let original = with_audio(
+            plain("https://h.test/v.mp4", StreamKind::Video),
+            vec![
+                audio("https://h.test/en.m4a", &[("X", "y")]),
+                audio("https://h.test/ja.m4a", &[]),
+            ],
+        );
+        let routed = router.route(&original);
+        assert!(
+            routed.url.starts_with("http://127.0.0.1:"),
+            "{}",
+            routed.url
+        );
+        assert_eq!(routed.audio_files.len(), 2);
+        assert!(routed
+            .audio_files
+            .iter()
+            .all(|file| file.url.starts_with("http://127.0.0.1:") && file.headers.is_empty()));
+        router.release();
+    }
+
+    #[test]
+    fn route_a_group_the_proxy_refuses_plays_directly_without_header_audio() {
+        let router = StreamProxyRouter::new(|| true);
+        let original = with_audio(
+            plain("https://h.test/v.mp4", StreamKind::Video),
+            vec![
+                audio("file:///C:/en.m4a", &[("X", "y")]),
+                audio("https://h.test/ja.m4a", &[]),
+            ],
+        );
+        let routed = router.route(&original);
+        assert_eq!(routed.url, original.url);
+        assert_eq!(routed.audio_files, [audio("https://h.test/ja.m4a", &[])]);
     }
 
     #[test]
