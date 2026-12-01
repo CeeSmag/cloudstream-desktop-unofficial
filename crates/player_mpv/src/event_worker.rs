@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use player_api::{MediaTrack, TrackKind};
 
-use crate::audio_attacher::add_audio_in_background;
+use crate::audio_attacher::{add_audio_in_background, has_audio_track, AudioBatch};
 use crate::chapter_reader::read_chapters;
 use crate::diagnostics_timer::{DiagnosticsTimer, DIAGNOSTICS_DELAY};
 use crate::load_tracker::LoadTracker;
@@ -59,8 +59,10 @@ impl EventWorker {
                     "stream loaded"
                 );
                 self.attach_subtitles(loads.loaded());
-                self.add_audio(loads.loaded());
+                // The track list first: whether the stream has audio of its own decides
+                // whether a separate audio file is selected.
                 self.refresh_tracks();
+                self.add_audio(loads.loaded());
                 self.refresh_chapters();
                 self.apply_audio_preference();
             } else if loads.loaded().is_some() {
@@ -143,11 +145,16 @@ impl EventWorker {
         if let Some((generation, files)) =
             take_audio_when_loaded(&self.pending_audio, &self.stream_generation, loaded)
         {
+            let stream_has_audio = has_audio_track(&self.tracker.tracks());
+            let batch = AudioBatch {
+                generation,
+                files,
+                stream_has_audio,
+            };
             add_audio_in_background(
                 Arc::clone(&self.handle),
                 Arc::clone(&self.stream_generation),
-                generation,
-                files,
+                batch,
             );
         }
     }

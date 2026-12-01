@@ -1,5 +1,6 @@
 //! T4: the real libmpv plays a video-only stream with its separate audio files: the first file is
 //! added and selected, the others are offered, and a switch to another stream does not carry them.
+//! A stream with audio of its own keeps playing it and only offers the files.
 //! Run with `CS_LIBMPV_PATH=...\\libmpv-2.dll cargo test -p player_mpv --test t4_separate_audio -- --ignored`.
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)] // test code: failing fast is the point
 
@@ -10,6 +11,10 @@ use player_mpv::{locate_libmpv, MpvPlayer, PlayerOptions};
 
 /// A video with no audio of its own.
 const VIDEO_ONLY: &str = "av://lavfi:testsrc=duration=30:size=160x90:rate=10";
+
+/// A video with an audio track of its own (lavfi's labelled outputs).
+const VIDEO_WITH_AUDIO: &str =
+    "av://lavfi:testsrc=duration=30:size=160x90:rate=10[out0];sine=frequency=220:duration=30[out1]";
 
 fn headless_player() -> MpvPlayer {
     let library = locate_libmpv().expect("libmpv located");
@@ -62,6 +67,36 @@ fn a_video_only_stream_plays_its_first_audio_file_and_offers_the_rest() {
     assert!(tracks[0].selected, "the first file plays: {tracks:?}");
     assert!(!tracks[1].selected);
     assert!(tracks[0].title.contains("Audio 1"), "{tracks:?}");
+}
+
+#[test]
+#[ignore = "needs libmpv (set CS_LIBMPV_PATH)"]
+fn a_stream_with_its_own_audio_keeps_it_and_offers_the_files() {
+    let player = headless_player();
+    player
+        .play(&PlaybackRequest {
+            url: VIDEO_WITH_AUDIO.to_owned(),
+            audio_files: vec![tone(440)],
+            ..PlaybackRequest::default()
+        })
+        .expect("plays");
+    wait_until("the stream's audio and the file", || {
+        audio_tracks(&player).len() == 2
+    });
+    let tracks = audio_tracks(&player);
+    let own = tracks
+        .iter()
+        .find(|track| !track.external)
+        .expect("own track");
+    let added = tracks
+        .iter()
+        .find(|track| track.external)
+        .expect("added file");
+    assert!(
+        own.selected,
+        "the stream's own audio keeps playing: {tracks:?}"
+    );
+    assert!(!added.selected, "the file waits in the menu: {tracks:?}");
 }
 
 #[test]
