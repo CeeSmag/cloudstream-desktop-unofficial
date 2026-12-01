@@ -1,0 +1,115 @@
+{
+  "engName": null,
+  "japName": null,
+  "name": "Sample Show",
+  "url": "https://samplecine.example/show",
+  "apiName": "SampleCine",
+  "type": "Anime",
+  "posterUrl": null,
+  "year": null,
+  "episodes": {
+    "Subbed": [
+      {
+        "data": "sub-1",
+        "name": "Episode 1",
+        "season": 1,
+        "episode": 1,
+        "posterUrl": null,
+        "score": {
+          "data": 800000000
+        },
+        "description": null,
+        "date": 1687150800000,
+        "runTime": 24,
+        "rating": 80
+      },
+      {
+        "data": "sub-2",
+        "name": "Episode 2",
+        "season": 1,
+        "episode": 2,
+        "posterUrl": null,
+        "score": {
+          "data": 800000000
+        },
+        "description": null,
+        "date": null,
+        "runTime": 24,
+        "rating": 80
+      }
+    ],
+    "Dubbed": [
+      {
+        "data": "dub-1",
+        "name": "Episode 1",
+        "season": 1,
+        "episode": 1,
+        "posterUrl": null,
+        "score": {
+          "data": 800000000
+        },
+        "description": null,
+        "date": 1687150800000,
+        "runTime": 24,
+        "rating": 80
+      }
+    ]
+  },
+  "showStatus": "Ongoing",
+  "plot": null,
+  "tags": null,
+  "synonyms": null,
+  "score": {
+    "data": 750000000
+  },
+  "duration": null,
+  "trailers": [
+    {
+      "extractorUrl": "https://video.samplecine.example/trailer",
+      "referer": "https://samplecine.example/",
+      "raw": false,
+      "headers": {}
+    }
+  ],
+  "recommendations": [
+    {
+      "name": "Other Film",
+      "url": "https://samplecine.example/other",
+      "apiName": "SampleCine",
+      "type": "Movie",
+      "posterUrl": null,
+      "year": null,
+      "id": null,
+      "quality": null,
+      "posterHeaders": null,
+      "score": null
+    }
+  ],
+  "actors": null,
+  "comingSoon": false,
+  "syncData": {},
+  "posterHeaders": {
+    "Referer": "https://samplecine.example/"
+  },
+  "nextAiring": {
+    "episode": 3,
+    "unixTime": 1767225600,
+    "season": 1
+  },
+  "seasonNames": [
+    {
+      "season": 1,
+      "name": "Arc One",
+      "displaySeason": null
+    }
+  ],
+  "backgroundPosterUrl": null,
+  "logoUrl": "https://img.samplecine.example/logo.png",
+  "contentRating": "TV-14",
+  "uniqueUrl": "https://samplecine.example/show",
+  "latestEpisodes": {
+    "Subbed": 2,
+    "Dubbed": 1
+  },
+  "rating": 7500
+}

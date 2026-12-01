@@ -290,8 +290,7 @@ async fn given_catalog_title(
             name: Some("Episode 1".into()),
             season: Some(1),
             episode: Some(1),
-            poster_url: None,
-            description: None,
+            ..EpisodeInfo::default()
         }],
         ..LoadDetails::default()
     });

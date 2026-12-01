@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use core_model::{LinkSearchCursor, MainPageEntry};
+use core_model::{DubStatus, LinkSearchCursor, MainPageEntry, ShowStatus};
 use extension_api::{GatewayError, ProviderGateway};
 use extension_runtime::{RpcProviderGateway, RpcTransport};
 use serde_json::Value;
@@ -71,6 +71,10 @@ const POLLS: &str = include_str!("fixtures/sidecar_replies/poll_link_search.json
 /// Recorded from a live-channel plugin (renamed `SampleLive`): one Home row per country.
 const LIVE_MAIN_PAGE: &str = include_str!("fixtures/sidecar_replies/main_page_live.json");
 const LIVE_CHANNEL: &str = include_str!("fixtures/sidecar_replies/load_live.json");
+/// Written by the sidecar's own mapper in `LoadReplyContractTest` (Kotlin), which fails when the
+/// sidecar's output changes; this file decodes the same bytes.
+const ANIME_CONTRACT: &str =
+    include_str!("../../../sidecar/cs-sidecar/src/test/resources/contract/load_anime_dub_sub.json");
 
 fn gateway(transport: RecordedTransport) -> RpcProviderGateway<RecordedTransport> {
     RpcProviderGateway::new(transport)
@@ -209,6 +213,68 @@ fn a_series_with_episodes_grouped_by_language_is_decoded_into_one_list() {
         Some(vec!["Action".into(), "Adventure".into(), "Drama".into()])
     );
     assert_eq!(series.actors.len(), 2);
+}
+
+#[test]
+fn an_anime_keeps_both_language_groups_in_provider_order() {
+    let gateway = gateway(RecordedTransport::replying_once(ANIME_CONTRACT));
+    let anime = gateway
+        .load("SampleCine", "https://samplecine.example/show")
+        .expect("the contract reply decodes")
+        .expect("details");
+    let groups: Vec<(&str, DubStatus)> = anime
+        .episodes
+        .iter()
+        .map(|episode| (episode.data.as_str(), episode.dub))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("sub-1", DubStatus::Subbed),
+            ("sub-2", DubStatus::Subbed),
+            ("dub-1", DubStatus::Dubbed)
+        ]
+    );
+    let first = &anime.episodes[0];
+    assert_eq!(first.date_ms, Some(1_687_150_800_000));
+    assert_eq!(first.run_time_minutes, Some(24));
+    assert!(first
+        .score
+        .is_some_and(|s| (s.out_of_ten() - 8.0).abs() < 1e-6));
+    assert_eq!(anime.episodes[1].date_ms, None);
+}
+
+#[test]
+fn an_anime_reply_carries_its_airing_schedule_and_season_names() {
+    let anime = load_anime_contract();
+    assert_eq!(anime.show_status, Some(ShowStatus::Ongoing));
+    let airing = anime.next_airing.expect("next airing");
+    assert_eq!(
+        (airing.episode, airing.unix_time_secs, airing.season),
+        (3, 1_767_225_600, Some(1))
+    );
+    assert_eq!(anime.season_names[0].name.as_deref(), Some("Arc One"));
+}
+
+#[test]
+fn an_anime_reply_carries_its_page_artwork_trailers_and_recommendations() {
+    let anime = load_anime_contract();
+    assert_eq!(anime.content_rating.as_deref(), Some("TV-14"));
+    assert!(anime.logo_url.is_some() && !anime.coming_soon);
+    assert!(anime
+        .poster_headers
+        .is_some_and(|headers| headers.contains_key("Referer")));
+    assert_eq!(anime.trailers.len(), 1);
+    assert!(!anime.trailers[0].is_raw);
+    assert_eq!(anime.recommendations[0].name, "Other Film");
+    assert_eq!(anime.rating, Some(7500));
+}
+
+fn load_anime_contract() -> core_model::LoadDetails {
+    gateway(RecordedTransport::replying_once(ANIME_CONTRACT))
+        .load("SampleCine", "https://samplecine.example/show")
+        .expect("the contract reply decodes")
+        .expect("details")
 }
 
 #[test]

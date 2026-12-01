@@ -193,9 +193,13 @@ pub(crate) fn resume_label(pointer: &WatchProgress) -> String {
 }
 
 fn episode_rows(details: &LoadDetails, progress: &[WatchProgress]) -> Vec<EpisodeRow> {
+    // One language group per page until the viewer can choose: the provider's first, as before
+    // both groups were read.
+    let first_group = details.episodes.first().map(|episode| episode.dub);
     details
         .episodes
         .iter()
+        .filter(|episode| Some(episode.dub) == first_group)
         .map(|episode| episode_row(episode, progress))
         .collect()
 }

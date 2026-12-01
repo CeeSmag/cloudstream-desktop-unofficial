@@ -11,7 +11,8 @@ import com.lagradost.runtime.security.RequiresPermissionException
 import java.io.PrintStream
 import kotlin.system.exitProcess
 
-private val mapper: ObjectMapper = jacksonObjectMapper()
+/** Reads requests and writes every reply; tests use it to pin the reply shapes the app reads. */
+internal val replyMapper: ObjectMapper = jacksonObjectMapper()
 
 /** Longest part of a request's parameters written to the log. */
 private const val MAX_LOGGED_PARAMS = 300
@@ -30,7 +31,7 @@ fun main() {
     SidecarLog.info("ready")
     generateSequence(::readLine).forEach { line ->
         val reply = handleLine(service, settings, line)
-        protocolOut.println(mapper.writeValueAsString(reply))
+        protocolOut.println(replyMapper.writeValueAsString(reply))
     }
     // The app closed our input: it is gone. Plugin threads would keep this process alive for ever,
     // holding the plugin files open, so end it here.
@@ -54,10 +55,10 @@ private fun handleLine(service: ProviderService, settings: PluginSettingsHost, l
     var method = "?"
     val startedAt = System.nanoTime()
     return try {
-        val request = mapper.readTree(line)
+        val request = replyMapper.readTree(line)
         id = request["id"]
         method = request["method"].asText()
-        val params = request["params"] ?: mapper.createObjectNode()
+        val params = request["params"] ?: replyMapper.createObjectNode()
         SidecarLog.debug { "request id=$id method=$method params=${loggedParams(method, params)}" }
         val result = when (method) {
             "plugin_settings" -> settings.list(params["path"].asText())

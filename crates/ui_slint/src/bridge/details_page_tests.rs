@@ -84,3 +84,25 @@ fn clean_details_text_normalizes_math_bold_plot_and_episodes() {
     assert_eq!(rows[0].name, "Pilot");
     assert_eq!(rows[0].description, "Episode 1 synopsis");
 }
+
+#[test]
+fn episode_rows_show_only_the_providers_first_language_group() {
+    let episode = |data: &str, dub| core_model::EpisodeInfo {
+        data: data.into(),
+        dub,
+        ..core_model::EpisodeInfo::default()
+    };
+    let details = LoadDetails {
+        episodes: vec![
+            episode("sub-1", core_model::DubStatus::Subbed),
+            episode("dub-1", core_model::DubStatus::Dubbed),
+            episode("sub-2", core_model::DubStatus::Subbed),
+        ],
+        ..LoadDetails::default()
+    };
+    let rows: Vec<String> = episode_rows(&details, &[])
+        .into_iter()
+        .map(|row| row.data)
+        .collect();
+    assert_eq!(rows, ["sub-1", "sub-2"]);
+}
