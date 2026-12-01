@@ -4,7 +4,10 @@ use app_services::{is_live_media, NextEpisode, PlaybackItem, PlaybackKind};
 use core_model::Bookmark;
 
 use crate::dub_groups::resume_group;
-use crate::episode_groups::{first_episode_in_season, season_for_label, MACRO_CHUNK_COUNT};
+use crate::episode_facts::{is_episode_upcoming, upcoming_notice};
+use crate::episode_groups::{
+    first_playable_episode_in_season, season_for_label, MACRO_CHUNK_COUNT,
+};
 use crate::posters::{empty_cast, empty_episodes};
 use crate::request_tickets::RequestKind;
 use crate::ui_events::EpisodeRow;
@@ -170,13 +173,36 @@ fn toggle_bookmark(ctx: &BridgeContext) {
     show_library(ctx, &ui);
 }
 
-/// Plays the first episode of the shown season, or the movie when the title lists no episodes.
+/// Plays the first aired episode of the shown season, or the movie when the title lists no
+/// episodes. When a series season has only upcoming episodes, explains why instead of opening a
+/// stream.
 fn play_details(ctx: &BridgeContext) {
     let season = ctx.window().map_or(1, |ui| ui.get_season_filter());
-    let first = first_episode_in_season(&ctx.session.borrow().episodes, season);
+    let now_ms = ctx.services.clock.now_ms();
+    let (has_episodes, first) = {
+        let session = ctx.session.borrow();
+        (
+            !session.episodes.is_empty(),
+            first_playable_episode_in_season(&session.episodes, season, now_ms),
+        )
+    };
     if let Some(index) = first {
         return play_episode(ctx, index);
     }
+    if has_episodes {
+        tracing::debug!(
+            season,
+            "blocked play_details: season has only upcoming episodes"
+        );
+        if let Some(ui) = ctx.window() {
+            ui.set_notice("No aired episodes in this season yet.".into());
+        }
+        return;
+    }
+    play_movie_details(ctx);
+}
+
+fn play_movie_details(ctx: &BridgeContext) {
     let title = ctx
         .window()
         .map(|ui| ui.get_details_title().to_string())
@@ -235,7 +261,15 @@ fn find_resume_index(ctx: &BridgeContext, key: &str) -> Option<usize> {
         .position(|row| row.data == key)
 }
 
-/// Plays episode `index` of the title page (provider order).
+/// Context needed to turn a title page episode into a [`PlaybackItem`].
+pub(crate) struct EpisodePlaybackContext<'a> {
+    pub(crate) details: &'a DetailsTarget,
+    pub(crate) show_title: &'a str,
+    pub(crate) now_ms: i64,
+}
+
+/// Plays episode `index` of the title page (provider order), refusing episodes that have not aired
+/// yet with a clear notice.
 pub(crate) fn play_episode(ctx: &BridgeContext, index: usize) {
     let show_title = ctx
         .window()
@@ -245,37 +279,65 @@ pub(crate) fn play_episode(ctx: &BridgeContext, index: usize) {
         let session = ctx.session.borrow();
         (session.details.clone(), session.episodes.clone())
     };
-    let Some(item) = episode_item(&details, &episodes, index, &show_title) else {
+    let Some(episode) = episodes.get(index) else {
         return;
     };
-    let shown = episodes
-        .get(index)
-        .map(|episode| format!("{show_title} — {} {}", episode.code, episode.name))
-        .unwrap_or_else(|| show_title.clone());
+    let now_ms = ctx.services.clock.now_ms();
+    if is_episode_upcoming(episode.date_ms, &episode.name, now_ms) {
+        report_upcoming_episode(ctx, &details.provider, episode, now_ms);
+        return;
+    }
+    let context = EpisodePlaybackContext {
+        details: &details,
+        show_title: &show_title,
+        now_ms,
+    };
+    let Some(item) = episode_item(&context, &episodes, index) else {
+        return;
+    };
+    let shown = format!("{show_title} — {} {}", episode.code, episode.name);
     let data = item.media_key.clone();
     begin_open(ctx, item, data, shown.trim());
 }
 
+fn report_upcoming_episode(ctx: &BridgeContext, provider: &str, episode: &EpisodeRow, now_ms: i64) {
+    tracing::debug!(
+        %provider,
+        season = episode.season,
+        episode = ?episode.episode,
+        "blocked playback of upcoming episode"
+    );
+    if let Some(ui) = ctx.window() {
+        let zone = *chrono::Local::now().offset();
+        ui.set_notice(upcoming_notice(episode, now_ms, zone).into());
+    }
+}
+
 /// The item for episode `index`: saved under the show's title with its season and episode, and the
-/// following episode for auto-advance.
+/// following episode for auto-advance (omitted when the following episode is upcoming).
 pub(crate) fn episode_item(
-    details: &DetailsTarget,
+    context: &EpisodePlaybackContext<'_>,
     episodes: &[EpisodeRow],
     index: usize,
-    show_title: &str,
 ) -> Option<PlaybackItem> {
     let episode = episodes.get(index)?;
-    let next_episode = episodes.get(index + 1).map(|next| NextEpisode {
-        media_key: next.data.clone(),
-        season: (next.season >= 0).then_some(next.season),
-        episode: next.episode,
-    });
+    if is_episode_upcoming(episode.date_ms, &episode.name, context.now_ms) {
+        return None;
+    }
+    let next_episode = episodes
+        .get(index + 1)
+        .filter(|next| !is_episode_upcoming(next.date_ms, &next.name, context.now_ms))
+        .map(|next| NextEpisode {
+            media_key: next.data.clone(),
+            season: (next.season >= 0).then_some(next.season),
+            episode: next.episode,
+        });
     Some(PlaybackItem {
-        provider: details.provider.clone(),
+        provider: context.details.provider.clone(),
         media_key: episode.data.clone(),
-        title: show_title.to_owned(),
-        detail_url: details.url.clone(),
-        poster_url: details.poster_url.clone(),
+        title: context.show_title.to_owned(),
+        detail_url: context.details.url.clone(),
+        poster_url: context.details.poster_url.clone(),
         season: (episode.season >= 0).then_some(episode.season),
         episode: episode.episode,
         next_episode,
@@ -307,8 +369,13 @@ mod tests {
             poster_url: Some("https://p/poster.jpg".into()),
             ..DetailsTarget::default()
         };
+        let context = EpisodePlaybackContext {
+            details: &details,
+            show_title: "Show",
+            now_ms: 1_000,
+        };
         let episodes = [row("e1", 1, Some(1)), row("e2", 1, Some(2))];
-        let first = episode_item(&details, &episodes, 0, "Show").expect("first");
+        let first = episode_item(&context, &episodes, 0).expect("first");
         assert_eq!((first.season, first.episode), (Some(1), Some(1)));
         assert_eq!(first.title, "Show");
         assert_eq!(first.poster_url.as_deref(), Some("https://p/poster.jpg"));
@@ -316,15 +383,44 @@ mod tests {
             first.next_episode.map(|next| next.media_key),
             Some("e2".to_owned())
         );
-        let last = episode_item(&details, &episodes, 1, "Show").expect("last");
+        let last = episode_item(&context, &episodes, 1).expect("last");
         assert!(last.next_episode.is_none());
-        assert!(episode_item(&details, &episodes, 2, "Show").is_none());
+        assert!(episode_item(&context, &episodes, 2).is_none());
+    }
+
+    #[test]
+    fn episode_item_omits_upcoming_next_episode_and_blocks_upcoming_target() {
+        let details = DetailsTarget::default();
+        let context = EpisodePlaybackContext {
+            details: &details,
+            show_title: "Show",
+            now_ms: 10_000,
+        };
+        let mut dated_upcoming = row("e2", 1, Some(2));
+        dated_upcoming.date_ms = Some(20_000);
+        let mut tagged_upcoming = row("e3", 1, Some(3));
+        tagged_upcoming.name = "TBA [UPCOMING]".to_owned();
+
+        let by_date = [row("e1", 1, Some(1)), dated_upcoming];
+        let aired = episode_item(&context, &by_date, 0).expect("aired episode");
+        assert!(aired.next_episode.is_none(), "future air date blocks next");
+        assert!(episode_item(&context, &by_date, 1).is_none());
+
+        let by_tag = [row("e1", 1, Some(1)), tagged_upcoming];
+        let aired = episode_item(&context, &by_tag, 0).expect("aired episode");
+        assert!(aired.next_episode.is_none(), "[UPCOMING] tag blocks next");
+        assert!(episode_item(&context, &by_tag, 1).is_none());
     }
 
     #[test]
     fn episode_item_unknown_season_is_none() {
         let details = DetailsTarget::default();
-        let item = episode_item(&details, &[row("e", -1, None)], 0, "Show").expect("item");
+        let context = EpisodePlaybackContext {
+            details: &details,
+            show_title: "Show",
+            now_ms: 1_000,
+        };
+        let item = episode_item(&context, &[row("e", -1, None)], 0).expect("item");
         assert_eq!((item.season, item.episode), (None, None));
     }
 

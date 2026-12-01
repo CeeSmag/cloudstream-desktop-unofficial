@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use core_model::SeasonName;
 
+use crate::episode_facts::is_episode_upcoming;
 use crate::title_facts::season_title;
 use crate::ui_events::EpisodeRow;
 
@@ -89,11 +90,17 @@ pub(crate) fn season_episodes(
     rows
 }
 
-/// The lowest-numbered episode of `season` (what the Play button starts regardless of sort order).
-pub(crate) fn first_episode_in_season(episodes: &[EpisodeRow], season: i32) -> Option<usize> {
+/// The lowest-numbered aired episode of `season` (what the Play button starts regardless of sort
+/// order). Skips episodes that have not aired yet at `now_ms`.
+pub(crate) fn first_playable_episode_in_season(
+    episodes: &[EpisodeRow],
+    season: i32,
+    now_ms: i64,
+) -> Option<usize> {
     season_episodes(episodes, season, true)
-        .first()
-        .map(|(index, _)| *index)
+        .into_iter()
+        .find(|(_, row)| !is_episode_upcoming(row.date_ms, &row.name, now_ms))
+        .map(|(index, _)| index)
 }
 
 /// Number of [`CHUNK_SIZE`]-episode ranges needed for `total` episodes.
@@ -331,7 +338,22 @@ mod tests {
             .collect();
         assert_eq!(asc, [1, 2, 0]);
         assert_eq!(desc, [0, 2, 1]);
-        assert_eq!(first_episode_in_season(&episodes, 1), Some(1));
+        assert_eq!(first_playable_episode_in_season(&episodes, 1, 0), Some(1));
+    }
+
+    #[test]
+    fn first_playable_episode_skips_upcoming_and_returns_none_when_all_upcoming() {
+        let mut e1 = ep(2, Some(1), "s2e1");
+        e1.date_ms = Some(5_000);
+        let mut e2 = ep(2, Some(2), "s2e2");
+        e2.name = "TBA [UPCOMING]".to_owned();
+        let e3 = ep(2, Some(3), "s2e3");
+
+        assert_eq!(
+            first_playable_episode_in_season(&[e1.clone(), e2.clone(), e3], 2, 1_000),
+            Some(2)
+        );
+        assert_eq!(first_playable_episode_in_season(&[e1, e2], 2, 1_000), None);
     }
 
     #[test]

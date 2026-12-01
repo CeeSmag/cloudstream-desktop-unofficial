@@ -4,8 +4,53 @@
 use chrono::{DateTime, FixedOffset};
 use core_model::Score;
 
+use crate::ui_events::EpisodeRow;
+
 /// The lowest score the official app shows; lower ones mean "not rated".
 const LOWEST_SHOWN_SCORE: f32 = 0.1;
+
+/// Explicit bracketed marker some providers prepend or append to un-aired episode titles.
+const UPCOMING_TAG: &str = "[upcoming]";
+
+/// True when `name` starts or ends with an explicit bracketed `[UPCOMING]` tag (case-insensitive),
+/// without matching ordinary episode titles that merely contain the word "upcoming".
+pub(crate) fn has_upcoming_tag(name: &str) -> bool {
+    let trimmed = name.trim();
+    let len = UPCOMING_TAG.len();
+    let starts = trimmed
+        .get(..len)
+        .is_some_and(|head| head.eq_ignore_ascii_case(UPCOMING_TAG));
+    let ends = trimmed
+        .len()
+        .checked_sub(len)
+        .and_then(|start| trimmed.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(UPCOMING_TAG));
+    starts || ends
+}
+
+/// Canonical rule for whether an episode has not aired yet at `now_ms`: either its air date is
+/// still in the future or the provider explicitly tagged its title with `[UPCOMING]`.
+pub(crate) fn is_episode_upcoming(date_ms: Option<i64>, name: &str, now_ms: i64) -> bool {
+    date_ms.is_some_and(|air| now_ms < air) || has_upcoming_tag(name)
+}
+
+/// Human-readable notice shown when a viewer tries to play an episode that has not aired yet.
+pub(crate) fn upcoming_notice(episode: &EpisodeRow, now_ms: i64, zone: FixedOffset) -> String {
+    let label = if !episode.episode_label.is_empty() {
+        episode.episode_label.clone()
+    } else if let Some(number) = episode.episode {
+        format!("Episode {number}")
+    } else {
+        "This episode".to_owned()
+    };
+    match episode
+        .date_ms
+        .and_then(|date_ms| episode_air_date(date_ms, now_ms, zone))
+    {
+        Some(AirDate::Upcoming(countdown)) => format!("{label} hasn't aired yet — {countdown}"),
+        _ => format!("{label} hasn't aired yet."),
+    }
+}
 
 /// When an episode airs, relative to now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,10 +107,12 @@ pub(crate) fn episode_facts_line(
     let air_date = facts
         .date_ms
         .and_then(|date_ms| episode_air_date(date_ms, now_ms, zone));
-    let upcoming = matches!(air_date, Some(AirDate::Upcoming(_)));
-    let date_text = air_date.map(|date| match date {
-        AirDate::Upcoming(text) | AirDate::Aired(text) => text,
-    });
+    let upcoming = matches!(air_date, Some(AirDate::Upcoming(_))) || facts.upcoming_tagged;
+    let date_text = match air_date {
+        Some(AirDate::Upcoming(text) | AirDate::Aired(text)) => Some(text),
+        None if facts.upcoming_tagged => Some("Upcoming".to_owned()),
+        None => None,
+    };
     let parts: Vec<String> = [
         date_text,
         episode_runtime_text(facts.run_time_minutes),
@@ -83,6 +130,7 @@ pub(crate) struct EpisodeFacts {
     pub(crate) date_ms: Option<i64>,
     pub(crate) run_time_minutes: Option<i32>,
     pub(crate) score: Option<Score>,
+    pub(crate) upcoming_tagged: bool,
 }
 
 /// How long the episode runs ("45m", "1h 2m"); the provider gives minutes.
@@ -156,6 +204,7 @@ mod tests {
             date_ms: Some(aired),
             run_time_minutes: Some(24),
             score: Score::from_library_data(800_000_000),
+            upcoming_tagged: false,
         };
         assert_eq!(
             episode_facts_line(facts, aired + 1, utc()),
@@ -166,6 +215,62 @@ mod tests {
         assert_eq!(
             episode_facts_line(EpisodeFacts::default(), aired, utc()),
             (String::new(), false)
+        );
+    }
+
+    #[test]
+    fn has_upcoming_tag_matches_bracketed_markers_without_false_positives() {
+        assert!(has_upcoming_tag("Game On [UPCOMING]"));
+        assert!(has_upcoming_tag("[UPCOMING] Game On"));
+        assert!(has_upcoming_tag("  [upcoming]  "));
+        assert!(has_upcoming_tag("日本語 [Upcoming]"));
+        assert!(!has_upcoming_tag("The Upcoming Storm"));
+        assert!(!has_upcoming_tag("Upcoming"));
+        assert!(!has_upcoming_tag("日本語"));
+    }
+
+    #[test]
+    fn is_episode_upcoming_checks_future_dates_and_explicit_tags() {
+        let now = 10_000;
+        assert!(is_episode_upcoming(Some(20_000), "Pilot", now));
+        assert!(!is_episode_upcoming(Some(5_000), "Pilot", now));
+        assert!(is_episode_upcoming(None, "Mystery [UPCOMING]", now));
+        assert!(!is_episode_upcoming(None, "The Upcoming Storm", now));
+    }
+
+    #[test]
+    fn episode_facts_line_marks_tagged_tba_episode_upcoming() {
+        let facts = EpisodeFacts {
+            date_ms: None,
+            run_time_minutes: Some(45),
+            score: None,
+            upcoming_tagged: true,
+        };
+        assert_eq!(
+            episode_facts_line(facts, 10_000, utc()),
+            ("Upcoming · 45m".to_owned(), true)
+        );
+    }
+
+    #[test]
+    fn upcoming_notice_includes_countdown_when_air_date_is_known() {
+        let now = 1_687_150_800_000;
+        let dated = EpisodeRow {
+            episode_label: "Episode 7".to_owned(),
+            date_ms: Some(now + 2 * 3_600_000),
+            ..EpisodeRow::default()
+        };
+        assert_eq!(
+            upcoming_notice(&dated, now, utc()),
+            "Episode 7 hasn't aired yet — Upcoming in 2h 0m"
+        );
+        let tba = EpisodeRow {
+            episode_label: "Episode 8".to_owned(),
+            ..EpisodeRow::default()
+        };
+        assert_eq!(
+            upcoming_notice(&tba, now, utc()),
+            "Episode 8 hasn't aired yet."
         );
     }
 

@@ -5,6 +5,7 @@ use core_model::{CastMember, DubStatus, LoadDetails, SearchResult, WatchProgress
 use slint::{ModelRc, VecModel};
 
 use crate::dub_groups::{dub_options, initial_dub, season_of_key, DubHints};
+use crate::episode_facts::is_episode_upcoming;
 use crate::text_sanitize::clean_display_text;
 use crate::title_facts::show_status_text;
 use crate::ui_events::{DetailsPage, EpisodeRow, TitleExtras};
@@ -22,7 +23,6 @@ pub(crate) fn details_page(
     details: LoadDetails,
     fallback_title: String,
 ) -> DetailsPage {
-    let pointer = load_resume_pointer(services, &target);
     let progress = services
         .library
         .show_progress(&target.provider, &target.url)
@@ -33,6 +33,7 @@ pub(crate) fn details_page(
     };
     let (title, plot, tags) = clean_details_text(&details, &fallback_title);
     let episodes = episode_rows(&details, &progress);
+    let pointer = load_playable_resume(services, &target, &episodes);
     let resume_media_key = pointer.as_ref().map(|pointer| pointer.media_key.clone());
     let dub = opening_dub(services, &target, &episodes, resume_media_key.as_deref());
     let extras = title_extras(&details);
@@ -155,6 +156,29 @@ fn opening_dub(
         near_season: season_of_key(episodes, resume_key),
     };
     initial_dub(episodes, hints)
+}
+
+/// Loads the saved resume pointer, dropping it if it points to an episode that has not aired yet.
+fn load_playable_resume(
+    services: &UiServices,
+    target: &DetailsTarget,
+    episodes: &[EpisodeRow],
+) -> Option<WatchProgress> {
+    let pointer = load_resume_pointer(services, target)?;
+    let now_ms = services.clock.now_ms();
+    let points_to_upcoming = episodes
+        .iter()
+        .find(|row| row.data == pointer.media_key)
+        .is_some_and(|row| is_episode_upcoming(row.date_ms, &row.name, now_ms));
+    if points_to_upcoming {
+        tracing::debug!(
+            provider = %pointer.provider,
+            media_key = %pointer.media_key,
+            "ignored resume pointer pointing to an upcoming episode"
+        );
+        return None;
+    }
+    Some(pointer)
 }
 
 fn load_resume_pointer(services: &UiServices, target: &DetailsTarget) -> Option<WatchProgress> {

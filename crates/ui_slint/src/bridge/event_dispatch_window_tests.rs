@@ -479,3 +479,143 @@ fn changing_dub_filter_while_search_is_in_flight_applies_new_filter_and_drops_st
         ["PlainMovie", "DubOnly", "BothGroups"]
     );
 }
+
+fn series_with_upcoming(past_ms: i64, future_ms: i64) -> LoadDetails {
+    LoadDetails {
+        name: "Example Series".to_owned(),
+        url: "https://series.test/example".to_owned(),
+        api_name: "SampleCine".to_owned(),
+        media_type: Some("TvSeries".to_owned()),
+        data_url: Some("https://series.test/fallback".to_owned()),
+        episodes: vec![
+            core_model::EpisodeInfo {
+                data: "ep-1".to_owned(),
+                name: Some("Pilot".to_owned()),
+                season: Some(2),
+                episode: Some(1),
+                date_ms: Some(past_ms),
+                ..core_model::EpisodeInfo::default()
+            },
+            core_model::EpisodeInfo {
+                data: "ep-2".to_owned(),
+                name: Some("Tomorrow".to_owned()),
+                season: Some(2),
+                episode: Some(2),
+                date_ms: Some(future_ms),
+                ..core_model::EpisodeInfo::default()
+            },
+            core_model::EpisodeInfo {
+                data: "ep-3".to_owned(),
+                name: Some("Mystery [UPCOMING]".to_owned()),
+                season: Some(2),
+                episode: Some(3),
+                date_ms: None,
+                ..core_model::EpisodeInfo::default()
+            },
+        ],
+        ..LoadDetails::default()
+    }
+}
+
+fn deliver_series(bridge: &TestBridge, details: LoadDetails) {
+    let target = DetailsTarget {
+        provider: "SampleCine".to_owned(),
+        url: details.url.clone(),
+        media_type: "TvSeries".to_owned(),
+        ..DetailsTarget::default()
+    };
+    let page = details_page(&bridge.ctx.services, target, details, String::new());
+    let ticket = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(bridge, ticket, page);
+}
+
+#[test]
+fn clicking_upcoming_episode_blocks_playback_and_shows_notice() {
+    let bridge = TestBridge::with_player("upcoming_click_guard", Arc::new(QuietPlayer));
+    wire_details(&bridge.ctx, &bridge.ui);
+    let now = bridge.ctx.services.clock.now_ms();
+    deliver_series(
+        &bridge,
+        series_with_upcoming(now - 86_400_000, now + 3 * 86_400_000),
+    );
+
+    bridge.ui.invoke_play_episode(1);
+    assert!(bridge.ctx.session.borrow().target.is_none());
+    let dated_notice = bridge.ui.get_notice().to_string();
+    assert!(
+        dated_notice.contains("Episode 2 hasn't aired yet") && dated_notice.contains("Upcoming in"),
+        "unexpected notice: {dated_notice}"
+    );
+
+    bridge.ui.invoke_play_episode(2);
+    assert!(bridge.ctx.session.borrow().target.is_none());
+    assert_eq!(
+        bridge.ui.get_notice().as_str(),
+        "Episode 3 hasn't aired yet."
+    );
+    let saved = WatchProgressStore::new(Arc::clone(&bridge.database))
+        .recent(10)
+        .expect("reads progress");
+    assert!(saved.is_empty());
+}
+
+#[test]
+fn playing_season_with_only_upcoming_episodes_does_not_open_stream() {
+    let bridge = TestBridge::with_player("upcoming_only_season", Arc::new(QuietPlayer));
+    wire_details(&bridge.ctx, &bridge.ui);
+    let now = bridge.ctx.services.clock.now_ms();
+    let mut details = series_with_upcoming(now - 86_400_000, now + 3 * 86_400_000);
+    details.episodes.remove(0);
+    deliver_series(&bridge, details);
+
+    assert_eq!(bridge.ui.get_play_label().as_str(), "Upcoming");
+    bridge.ui.invoke_play_details();
+    assert!(bridge.ctx.session.borrow().target.is_none());
+    assert_eq!(
+        bridge.ui.get_notice().as_str(),
+        "No aired episodes in this season yet."
+    );
+}
+
+#[test]
+fn resume_pointer_on_upcoming_episode_is_hidden_on_details_page() {
+    let bridge = TestBridge::new("upcoming_resume_hidden");
+    let now = bridge.ctx.services.clock.now_ms();
+    let details = series_with_upcoming(now - 86_400_000, now + 3 * 86_400_000);
+    ResumeStore::new(Arc::clone(&bridge.database))
+        .save(&ResumePointer {
+            provider: "SampleCine".to_owned(),
+            detail_url: details.url.clone(),
+            media_key: "ep-2".to_owned(),
+            title: details.name.clone(),
+            poster_url: None,
+            season: Some(2),
+            episode: Some(2),
+            updated_at_ms: now - 1_000,
+        })
+        .expect("saves stale pointer");
+    WatchProgressStore::new(Arc::clone(&bridge.database))
+        .save(&WatchProgress {
+            provider: "SampleCine".to_owned(),
+            media_key: "ep-2".to_owned(),
+            title: details.name.clone(),
+            detail_url: details.url.clone(),
+            position_ms: 120_000,
+            duration_ms: 2_400_000,
+            updated_at_ms: now - 1_000,
+            season: Some(2),
+            episode: Some(2),
+            ..WatchProgress::default()
+        })
+        .expect("saves stale progress");
+
+    deliver_series(&bridge, details);
+    assert!(bridge.ui.get_resume_label().is_empty());
+    assert!(bridge
+        .ctx
+        .session
+        .borrow()
+        .details
+        .resume_media_key
+        .is_none());
+}
