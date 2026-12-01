@@ -42,3 +42,37 @@ fn an_address_without_a_host_is_named_unknown_and_never_panics() {
 fn an_ipv6_host_keeps_its_address_but_not_the_port() {
     assert!(redact_url("http://[::1]:9000/x").starts_with("::1#"));
 }
+
+#[test]
+fn every_address_in_a_line_is_redacted_and_the_words_stay() {
+    let line = "Opening https://bucket.test/hub/d138?X-Amz-Signature=deadbeef42 then 'http://h.test/a?t=SECRET'";
+    let redacted = redact_urls_in_text(line);
+    assert!(redacted.starts_with("Opening bucket.test#"), "{redacted}");
+    assert!(redacted.contains(" then 'h.test#"), "{redacted}");
+    assert!(
+        redacted.ends_with('\''),
+        "the closing quote stays: {redacted}"
+    );
+    for secret in ["X-Amz-Signature", "deadbeef42", "/hub/d138", "SECRET"] {
+        assert!(!redacted.contains(secret), "{redacted} leaks {secret}");
+    }
+}
+
+#[test]
+fn an_address_at_the_end_of_a_line_and_in_capitals_is_redacted() {
+    let redacted = redact_urls_in_text("Opening done: HTTPS://h.test/x?token=abc");
+    assert!(redacted.starts_with("Opening done: "), "{redacted}");
+    assert!(!redacted.contains("token=abc"), "{redacted}");
+}
+
+#[test]
+fn a_line_without_addresses_is_unchanged() {
+    for line in [
+        "",
+        "Stream is not seekable.",
+        "ftp is not http",
+        "see http:/broken",
+    ] {
+        assert_eq!(redact_urls_in_text(line), line);
+    }
+}

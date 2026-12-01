@@ -39,7 +39,7 @@ pub use playable_link::{AudioTrackFile, PlayableLink, PlayableLinks, SubtitleTra
 pub use plugin_listing::PluginListing;
 pub use plugin_setting::{PluginSetting, PluginSettingChange, PluginSettingKind};
 pub use provider_info::{MainPageEntry, ProviderInfo};
-pub use redact_url::redact_url;
+pub use redact_url::{redact_url, redact_urls_in_text};
 pub use repository_entry::RepositoryEntry;
 pub use resume_pointer::ResumePointer;
 pub use score::Score;

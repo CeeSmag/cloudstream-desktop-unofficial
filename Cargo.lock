@@ -5036,6 +5036,7 @@ dependencies = [
  "core_model",
  "glow",
  "libloading",
+ "log_capture",
  "player_api",
  "tracing",
  "tracing-subscriber",

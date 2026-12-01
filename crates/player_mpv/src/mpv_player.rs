@@ -71,7 +71,8 @@ impl MpvPlayer {
         let handle = Arc::new(MpvHandle::create(api)?);
         configure(&handle, options, embedded)?;
         handle.initialize()?;
-        // Verbose mpv event logs only with CS_MPV_LOG; the app debug switch does not flip this.
+        // Verbose from the start only with CS_MPV_LOG; the app's debug switch raises it later
+        // through `set_verbose_log` (ui_slint::bridge::debug_logging).
         handle.set_log_level(log_level(std::env::var_os("CS_MPV_LOG").is_some()));
         let use_gl = embedded && options.gl_output;
         let outputs = if use_gl {

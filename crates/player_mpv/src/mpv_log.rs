@@ -4,6 +4,7 @@
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
+use core_model::redact_urls_in_text;
 use libloading::Library;
 use player_api::PlayerError;
 
@@ -77,10 +78,12 @@ pub(crate) unsafe fn forward(data: *mut c_void) -> Option<HwdecProblem> {
         text_of(message.level),
         text_of(message.text),
     );
+    // mpv names the stream it opens in full; stream addresses carry signatures and tokens.
+    let shown = redact_urls_in_text(&text);
     match level.as_str() {
-        "fatal" | "error" => tracing::error!(source = %prefix, "mpv: {text}"),
-        "warn" => tracing::warn!(source = %prefix, "mpv: {text}"),
-        _ => tracing::debug!(source = %prefix, %level, "mpv: {text}"),
+        "fatal" | "error" => tracing::error!(source = %prefix, "mpv: {shown}"),
+        "warn" => tracing::warn!(source = %prefix, "mpv: {shown}"),
+        _ => tracing::debug!(source = %prefix, %level, "mpv: {shown}"),
     }
     classify_log(&text)
 }
@@ -118,6 +121,22 @@ mod tests {
             forwarded("error", "Direct3D device lost! Resetting.\n"),
             Some(HwdecProblem::DeviceLost)
         );
+    }
+
+    /// mpv names the stream it opens in full, and stream addresses carry signatures and tokens.
+    #[test]
+    fn forward_signed_stream_address_logs_only_host_and_fingerprint() {
+        let line = "Opening https://bucket.test/hub/d138?X-Amz-Signature=deadbeef42";
+        let ((), logged) = log_capture::captured(|| {
+            forwarded("v", line);
+        });
+        assert!(logged.text.contains("Opening bucket.test#"), "{logged:?}");
+        for secret in ["X-Amz-Signature", "deadbeef42", "/hub/d138"] {
+            assert!(
+                !logged.text.contains(secret),
+                "the log leaks {secret}: {logged:?}"
+            );
+        }
     }
 
     #[test]

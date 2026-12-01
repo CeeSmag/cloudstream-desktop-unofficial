@@ -14,6 +14,7 @@ player_api = { path = "../player_api" }
 tracing.workspace = true
 
 [dev-dependencies]
+log_capture = { path = "../log_capture" }
 tracing-subscriber.workspace = true
 
 [lints]
