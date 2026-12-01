@@ -40,14 +40,18 @@ fun main() {
     exitProcess(0)
 }
 
-/** A request's parameters for the debug log; saved settings may hold a password, so only their keys. */
-internal fun loggedParams(method: String, params: JsonNode): String =
-    if (method == "save_plugin_settings") {
+/** A request's parameters for the debug log; secrets and stream addresses are left out. */
+internal fun loggedParams(method: String, params: JsonNode): String = when (method) {
+    "save_plugin_settings" -> {
         val keys = params["changes"]?.mapNotNull { it["key"]?.asText() }.orEmpty()
         "{path=${params["path"]?.asText()?.substringAfterLast('/')?.substringAfterLast('\\')}, keys=$keys}"
-    } else {
-        params.toString().take(MAX_LOGGED_PARAMS)
     }
+    "open_video_interceptor", "start_verifier_job" ->
+        "{source=${params["link"]?.get("source")?.asText()}}"
+    "intercepted_fetch" ->
+        "{id=${params["id"]?.asText()}, range=${params["range"]?.asText()}}"
+    else -> params.toString().take(MAX_LOGGED_PARAMS)
+}
 
 /** The sidecar's methods; each runs on a call thread of [CallRunner]. */
 private class SidecarRequests(
@@ -105,6 +109,30 @@ private fun dispatch(service: ProviderService, method: String, params: JsonNode)
         params["waitMs"]?.asLong() ?: 0L,
     )
     "cancel_link_search" -> service.cancelLinkSearch(params["id"].asText())
+    "open_video_interceptor" -> service.openVideoInterceptor(params["link"])
+    "intercepted_fetch" -> service.interceptedFetch(
+        params["id"].asText(),
+        params["url"].asText(),
+        parseHeaderPairs(params["headers"]),
+        params["range"]?.takeUnless { it.isNull }?.asText(),
+    )
+    "read_body" -> service.readInterceptedBody(
+        params["bodyId"].asText(),
+        params["max"]?.asInt() ?: MAX_BODY_CHUNK_BYTES,
+    )
+    "close_body" -> {
+        service.closeInterceptedBody(params["bodyId"].asText())
+        null
+    }
+    "close_video_interceptor" -> {
+        service.closeVideoInterceptor(params["id"].asText())
+        null
+    }
+    "start_verifier_job" -> service.startVerifierJob(params["link"])
+    "cancel_verifier_job" -> {
+        service.cancelVerifierJob(params["id"].asText())
+        null
+    }
     "extract" -> service.extract(params["url"].asText(), params["referer"]?.asText())
     "take_added_repositories" -> AddedRepositories.take().map {
         mapOf("name" to it.name, "url" to it.url, "iconUrl" to it.iconUrl)

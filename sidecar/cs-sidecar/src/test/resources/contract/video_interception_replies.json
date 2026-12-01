@@ -1,0 +1,30 @@
+{
+  "opened": {
+    "id": "vi-contract-1"
+  },
+  "head": {
+    "status": 206,
+    "headers": [
+      {
+        "name": "Content-Type",
+        "value": "application/vnd.apple.mpegurl"
+      },
+      {
+        "name": "Content-Range",
+        "value": "bytes 0-15/16"
+      }
+    ],
+    "bodyId": "vb-contract-1"
+  },
+  "chunk": {
+    "data": "I0VYVE0zVQo=",
+    "eof": false
+  },
+  "eofChunk": {
+    "data": "",
+    "eof": true
+  },
+  "verifier": {
+    "id": "vj-contract-1"
+  }
+}

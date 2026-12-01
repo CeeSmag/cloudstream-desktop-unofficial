@@ -1,5 +1,6 @@
 package sidecar
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.HomePageResponse
@@ -44,6 +45,9 @@ private const val MAX_LOGGED_DATA = 200
 /** Thin, protocol-agnostic facade over the loaded CloudStream providers. */
 class ProviderService {
     private val linkSearches = LinkSearches(findSource = { name -> findProvider(name).asLinkSource() })
+    private val videoInterception = VideoInterception(
+        findProvider = { name -> APIHolder.allProviders.firstOrNull { it.name == name } },
+    )
 
     fun loadExtension(path: String, trusted: Boolean): List<ProviderInfo> {
         SidecarLog.debug { "loadExtension path=$path trusted=$trusted" }
@@ -72,6 +76,8 @@ class ProviderService {
     fun unloadExtension(path: String) {
         SidecarLog.info("unloadExtension path=$path")
         val file = ExtensionPathJail.requireInsideExtensions(path)
+        val ownedNames = providersOwnedBy(file).map { it.name }.toSet()
+        videoInterception.cleanupForProviders(ownedNames)
         ExtensionLoader.unloadPlugin(file.absolutePath)
     }
 
@@ -165,6 +171,28 @@ class ProviderService {
 
     /** Stops search [id]. */
     fun cancelLinkSearch(id: String) = linkSearches.cancel(id)
+
+    fun openVideoInterceptor(linkNode: JsonNode): OpenedInterceptor? =
+        videoInterception.openVideoInterceptor(linkNode)
+
+    fun interceptedFetch(
+        id: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        range: String?,
+    ): InterceptedResponseHead = videoInterception.interceptedFetch(id, url, headers, range)
+
+    fun readInterceptedBody(bodyId: String, max: Int): InterceptedBodyChunk =
+        videoInterception.readBody(bodyId, max)
+
+    fun closeInterceptedBody(bodyId: String) = videoInterception.closeBody(bodyId)
+
+    fun closeVideoInterceptor(id: String) = videoInterception.closeVideoInterceptor(id)
+
+    fun startVerifierJob(linkNode: JsonNode): StartedVerifierJob? =
+        videoInterception.startVerifierJob(linkNode)
+
+    fun cancelVerifierJob(id: String) = videoInterception.cancelVerifierJob(id)
 
     /** Resolves a hoster URL through the library's extractor registry. */
     fun extract(url: String, referer: String?): PlayableLinks = runBlocking {
