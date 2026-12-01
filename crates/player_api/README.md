@@ -8,6 +8,7 @@ Player-neutral contract: what the app asks of a video player and what it reports
   logging, chapters, and (when embedded) surface size + `latest_frame`. A wrapper that forwards to
   another player (`RoutedPlayer` in `app_services`) must implement every method, including those
   with default bodies — a forgotten one silently keeps the default.
-- **Public API:** see `src/lib.rs` (`VideoPlayer`, `PlaybackRequest`, `PlaybackStatus`,
-  `PlayerError`, tracks, languages, frames, chapters, cache limits).
+- **Public API:** see `src/lib.rs` (`VideoPlayer`, `PlaybackRequest` with `Seeking`,
+  `PlaybackStatus` with its `downloaded` `TimeRange`s, `PlayerError`, tracks, languages, frames,
+  chapters, cache limits).
 - **Test:** `cargo test -p player_api`

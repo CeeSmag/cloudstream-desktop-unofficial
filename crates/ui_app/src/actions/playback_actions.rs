@@ -245,6 +245,7 @@ pub(super) fn switch_source(dispatcher: &Dispatcher, model: &mut AppModel, index
         link: &link,
         subtitles: &model.sources.subtitles,
         start_position_ms: position,
+        seeking: player_api::Seeking::Anywhere,
     };
     match playback.start_at(target.item, &stream) {
         Ok(()) => {

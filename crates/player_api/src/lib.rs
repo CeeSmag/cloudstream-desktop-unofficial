@@ -19,9 +19,9 @@ pub use gl_video_target::{GlLoader, GlPicture, GlVideoTarget};
 pub use language::{all_languages, find_language, Language, ENGLISH};
 pub use media_track::{MediaTrack, TrackKind};
 pub use playback_request::{
-    describe_languages, AudioSource, PlaybackRequest, StreamKind, SubtitleSource,
+    describe_languages, AudioSource, PlaybackRequest, Seeking, StreamKind, SubtitleSource,
 };
-pub use playback_status::{PlaybackState, PlaybackStatus};
+pub use playback_status::{PlaybackState, PlaybackStatus, TimeRange};
 pub use player_error::PlayerError;
 pub use player_notice::PlayerNotice;
 pub use video_frame::VideoFrame;

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use player_api::{MediaTrack, TrackKind};
 
 use crate::audio_attacher::{add_audio_in_background, has_audio_track, AudioBatch};
+use crate::cached_ranges::downloaded_ranges;
 use crate::chapter_reader::read_chapters;
 use crate::diagnostics_timer::{DiagnosticsTimer, DIAGNOSTICS_DELAY};
 use crate::load_tracker::LoadTracker;
@@ -303,7 +304,16 @@ impl EventWorker {
             buffered_ms,
             is_buffering,
             buffer_percent,
+            downloaded: self.downloaded(),
             pause_commands,
         });
+    }
+
+    /// The stretches mpv already holds (where a jump lands at once).
+    fn downloaded(&self) -> Vec<player_api::TimeRange> {
+        self.handle
+            .get_string("demuxer-cache-state")
+            .map(|state| downloaded_ranges(&state))
+            .unwrap_or_default()
     }
 }

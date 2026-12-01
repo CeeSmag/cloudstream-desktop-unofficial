@@ -168,11 +168,28 @@ fn start_at_uses_the_given_position_instead_of_the_saved_one() {
         link: &link(),
         subtitles: &[],
         start_position_ms: 77_000,
+        seeking: player_api::Seeking::Anywhere,
     };
     service.start_at(item(), &stream).expect("starts");
     assert_eq!(
         player.requests.lock().expect("lock")[0].start_position_ms,
         77_000
+    );
+}
+
+#[test]
+fn start_at_hands_the_player_how_far_it_may_jump() {
+    let (service, player, _, _, _) = setup();
+    let stream = StreamSelection {
+        link: &link(),
+        subtitles: &[],
+        start_position_ms: 0,
+        seeking: player_api::Seeking::WithinDownloaded,
+    };
+    service.start_at(item(), &stream).expect("starts");
+    assert_eq!(
+        player.requests.lock().expect("lock")[0].seeking,
+        player_api::Seeking::WithinDownloaded
     );
 }
 
@@ -384,6 +401,7 @@ fn resuming_partway_saves_again_only_once_it_moved_enough_from_there() {
         link: &link(),
         subtitles: &[],
         start_position_ms: 30_000,
+        seeking: player_api::Seeking::Anywhere,
     };
     service.start_at(item(), &stream).expect("starts");
     clock.set(2_000);

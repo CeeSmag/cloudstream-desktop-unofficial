@@ -3,6 +3,7 @@
 
 mod audio_attacher;
 mod cache_limits;
+mod cached_ranges;
 mod chapter_reader;
 mod diagnostics_timer;
 mod event_worker;

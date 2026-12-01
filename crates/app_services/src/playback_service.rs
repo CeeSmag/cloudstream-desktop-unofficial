@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use core_model::{PlayableLink, SubtitleTrack, WatchProgress};
-use player_api::{PlaybackState, PlaybackStatus, PlayerNotice, VideoPlayer};
+use player_api::{PlaybackState, PlaybackStatus, PlayerNotice, Seeking, VideoPlayer};
 use storage::{ResumeStore, WatchProgressStore};
 
 use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
@@ -86,6 +86,7 @@ impl PlaybackService {
                 link,
                 subtitles,
                 start_position_ms,
+                seeking: Seeking::Anywhere,
             },
         )
     }
@@ -112,6 +113,7 @@ impl PlaybackService {
             start_position_ms,
         );
         request.interceptor_id = interceptor_id;
+        request.seeking = stream.seeking;
         if let Err(error) = self.player.play(&request) {
             self.hook_state
                 .release_if_generation(&*self.hooks, generation);

@@ -5038,6 +5038,7 @@ dependencies = [
  "libloading",
  "log_capture",
  "player_api",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
 ]

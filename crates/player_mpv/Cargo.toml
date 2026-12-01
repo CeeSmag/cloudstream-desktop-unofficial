@@ -11,6 +11,8 @@ core_model = { path = "../core_model" }
 glow = { version = "0.18", default-features = false }
 libloading = "0.8"
 player_api = { path = "../player_api" }
+# Reads mpv's `demuxer-cache-state`, a node it hands over as JSON text.
+serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

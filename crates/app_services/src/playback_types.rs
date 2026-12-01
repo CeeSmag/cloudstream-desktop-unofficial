@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use core_model::{AudioTrackFile, PlayableLink, SubtitleTrack};
-use player_api::{AudioSource, PlaybackRequest, StreamKind, SubtitleSource};
+use player_api::{AudioSource, PlaybackRequest, Seeking, StreamKind, SubtitleSource};
 
 use crate::clear_key::{normalize_clear_key, normalize_pipe_link};
 
@@ -25,6 +25,9 @@ pub struct StreamSelection<'a> {
     pub subtitles: &'a [SubtitleTrack],
     /// Where to begin, in milliseconds.
     pub start_position_ms: i64,
+    /// How far the player may jump in it (only within what is downloaded for a stream whose host
+    /// sends it only from its start).
+    pub seeking: Seeking,
 }
 
 /// What is being watched; carried into saved progress.
@@ -100,6 +103,7 @@ pub(crate) fn build_request(
         clear_key,
         audio_files: audio_sources(&link.audio_tracks),
         interceptor_id: None,
+        seeking: Seeking::Anywhere,
     }
 }
 

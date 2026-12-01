@@ -48,6 +48,18 @@ pub enum StreamKind {
     Dash,
 }
 
+/// How far the player may jump in a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Seeking {
+    /// Anywhere: the player asks the host for the part it needs. A host that ignores ranges is
+    /// then read from its start up to that point (used to catch up a few minutes).
+    #[default]
+    Anywhere,
+    /// Only within what is already downloaded: the host sends the stream only from its start, so
+    /// a jump further would read everything before it.
+    WithinDownloaded,
+}
+
 /// Everything a player needs to start one stream.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PlaybackRequest {
@@ -72,4 +84,6 @@ pub struct PlaybackRequest {
     /// Opaque handle id of a provider video interceptor (`MainAPI.getVideoInterceptor`) that must
     /// relay this stream's HTTP requests through the local stream proxy.
     pub interceptor_id: Option<String>,
+    /// How far the player may jump in this stream.
+    pub seeking: Seeking,
 }

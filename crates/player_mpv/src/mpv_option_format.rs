@@ -1,5 +1,5 @@
 use core_model::DEFAULT_STREAM_USER_AGENT;
-use player_api::{PlaybackRequest, PlayerError, SubtitleSource};
+use player_api::{PlaybackRequest, PlayerError, Seeking, SubtitleSource};
 
 use crate::mpv_api::MpvHandle;
 
@@ -45,8 +45,18 @@ pub(crate) fn start_option(request: &PlaybackRequest) -> String {
     format!("{:.1}", request.start_position_ms as f64 / 1000.0)
 }
 
+/// The value of `force-seekable` for a stream. `yes` lets mpv jump anywhere even when the host sends
+/// no size (it then asks for the part it needs, or reads up to it from a host that ignores ranges);
+/// `no` keeps jumps inside what is downloaded on a host that sends the stream only from its start.
+pub(crate) fn force_seekable_option(request: &PlaybackRequest) -> &'static str {
+    match request.seeking {
+        Seeking::Anywhere => "yes",
+        Seeking::WithinDownloaded => "no",
+    }
+}
+
 /// Applies per-stream request properties (`http-header-fields`, `user-agent`, `referrer`,
-/// `demuxer-lavf-o`, `force-media-title`, `start`) before `loadfile`.
+/// `demuxer-lavf-o`, `force-media-title`, `force-seekable`, `start`) before `loadfile`.
 pub(crate) fn apply_request_options(
     handle: &MpvHandle,
     request: &PlaybackRequest,
@@ -56,6 +66,7 @@ pub(crate) fn apply_request_options(
     handle.set_property("referrer", &request.referer)?;
     handle.set_property("demuxer-lavf-o", &lavf_options(request))?;
     handle.set_property("force-media-title", &request.title)?;
+    handle.set_property("force-seekable", force_seekable_option(request))?;
     crate::cache_limits::apply_read_ahead(handle, request)?;
     handle.set_property("start", &start_option(request))
 }
@@ -88,6 +99,21 @@ mod tests {
     #[test]
     fn header_fields_empty_for_no_headers() {
         assert_eq!(header_fields(&[]), "");
+    }
+
+    #[test]
+    fn force_seekable_is_on_unless_the_stream_can_only_be_read_from_its_start() {
+        let anywhere = PlaybackRequest::default();
+        assert_eq!(
+            force_seekable_option(&anywhere),
+            "yes",
+            "today's behaviour by default"
+        );
+        let within = PlaybackRequest {
+            seeking: Seeking::WithinDownloaded,
+            ..PlaybackRequest::default()
+        };
+        assert_eq!(force_seekable_option(&within), "no");
     }
 
     #[test]

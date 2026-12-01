@@ -297,6 +297,7 @@ fn play_stream(ctx: &BridgeContext, index: usize, start_position_ms: i64) -> Res
         link: &link,
         subtitles: &subtitles,
         start_position_ms,
+        seeking: player_api::Seeking::Anywhere,
     };
     playback
         .start_at(item, &stream)

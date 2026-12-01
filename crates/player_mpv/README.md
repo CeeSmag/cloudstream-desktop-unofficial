@@ -18,6 +18,11 @@ if it is missing.
   Seen with the real libmpv: a lowered behind limit trims at once, a lowered ahead limit keeps what was
   read, a raised one is read up to once playback goes on (`cache_limit_live_tests.rs`, needs
   `CS_CACHE_VIDEO`).
+- **Seeking per stream:** `PlaybackRequest.seeking` sets `force-seekable` before each `loadfile`:
+  `Anywhere` (`yes`, the default) or `WithinDownloaded` (`no`) for a host that sends the stream only
+  from its start, so mpv plays it at once from 0 instead of reading up to a start point.
+  `PlaybackStatus.downloaded` comes from `demuxer-cache-state` (`cached_ranges`). Real libmpv with a
+  local host that ignores ranges: `t4_from_start_stream.rs` (needs `CS_FROM_START_VIDEO`, a WebM/MKV).
 - **Test:** `cargo test -p player_mpv`; the tests that need libmpv are ignored:
   `CS_LIBMPV_PATH=...\libmpv-2.dll cargo test -p player_mpv -- --ignored`
   (`t4_playback_diagnostics` takes about 35 s).
