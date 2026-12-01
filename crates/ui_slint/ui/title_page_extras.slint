@@ -12,8 +12,17 @@ export global TitlePageExtras {
     in property <image> logo;
     /// Titles of the same provider recommended with this one.
     in property <[PosterItem]> recommendations: [];
-    /// The title has a trailer.
+    /// Trailer streams were found for the title (looked for in the background when the page
+    /// opens, as the official TV page does), so the Trailer button shows.
     in property <bool> has-trailer: false;
     callback open-recommendation(int);
     callback play-trailer();
+}
+
+/// Settings > Preferences > "Trailers" (the official `show_trailers_key`, on by default), set
+/// from Rust (`src/bridge/trailer_playback.rs`).
+export global TrailerPreference {
+    in property <bool> enabled: true;
+    /// The viewer switched trailers on or off.
+    callback changed(bool);
 }

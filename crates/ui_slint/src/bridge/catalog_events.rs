@@ -288,6 +288,7 @@ fn store_details_session(
         episodes_descending: false,
         episode_chunk,
         ephemeral_urls: Vec::new(),
+        trailer_streams: Vec::new(),
         dub: page.dub,
         extras: page.extras.clone(),
     };

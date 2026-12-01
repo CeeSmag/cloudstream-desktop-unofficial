@@ -3,6 +3,7 @@ import { Icons, TvIcon } from "icons.slint";
 import { TvSelect, TvSwitch } from "controls.slint";
 import { Card, MutedLabel, SectionTitle, SettingDivider, SettingRow } from "widgets.slint";
 import { PreferredDub } from "dub_choice.slint";
+import { TrailerPreference } from "title_page_extras.slint";
 
 /// Settings > Preferences: playback toggles, Home provider, audio & subtitle languages.
 export component SettingsPreferencesPage inherits VerticalLayout {
@@ -72,6 +73,15 @@ export component SettingsPreferencesPage inherits VerticalLayout {
                     model: PreferredDub.labels;
                     current-value: PreferredDub.value;
                     selected(value) => { PreferredDub.chosen(value); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
+                label: "Trailers";
+                description: "Look for a title's trailers when its page opens and offer a Trailer button";
+                TvSwitch {
+                    checked: TrailerPreference.enabled;
+                    toggled => { TrailerPreference.changed(self.checked); }
                 }
             }
             SettingDivider { }

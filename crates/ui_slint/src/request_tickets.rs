@@ -23,6 +23,8 @@ pub(crate) enum RequestKind {
     ChannelInfo,
     /// Finding the stream data of a channel to watch (guide, or zapping in the player).
     ChannelOpen,
+    /// Finding the streams of the open title page's trailers.
+    Trailers,
 }
 
 /// Names one request; answers carry it back.
@@ -52,6 +54,7 @@ pub(crate) struct RequestTickets {
     plugin_settings: u64,
     channel_info: u64,
     channel_open: u64,
+    trailers: u64,
 }
 
 impl RequestTickets {
@@ -67,6 +70,7 @@ impl RequestTickets {
             RequestKind::PluginSettings => &mut self.plugin_settings,
             RequestKind::ChannelInfo => &mut self.channel_info,
             RequestKind::ChannelOpen => &mut self.channel_open,
+            RequestKind::Trailers => &mut self.trailers,
         }
     }
 
@@ -82,6 +86,7 @@ impl RequestTickets {
             RequestKind::PluginSettings => self.plugin_settings,
             RequestKind::ChannelInfo => self.channel_info,
             RequestKind::ChannelOpen => self.channel_open,
+            RequestKind::Trailers => self.trailers,
         }
     }
 

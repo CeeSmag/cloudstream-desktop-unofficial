@@ -21,6 +21,7 @@ use super::storage_usage_view::show_storage_usage;
 use super::stream_events::{
     on_open_finished, on_subtitle_ready, show_open_progress, show_open_update, start_ready_stream,
 };
+use super::trailer_playback::show_found_trailers;
 use super::webview_dialog::show_webview_event;
 
 /// Shows everything the workers finished since the last tick.
@@ -96,6 +97,7 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::ReloadExtensionsCatalog => load_extensions_catalog(ctx),
         UiEvent::PluginSettingsListed(_, listed) => show_listed(ctx, ui, listed),
         UiEvent::PluginSettingsSaved(_, outcome) => show_saved(ctx, ui, outcome),
+        UiEvent::TrailersFound(_, streams) => show_found_trailers(ctx, ui, streams),
         _ => {}
     }
 }
@@ -117,6 +119,12 @@ fn apply_update_state(ui: &CloudStream, state: UpdateViewState) {
     ui.set_update_busy(state.busy);
     ui.set_update_downloading(state.downloading);
     ui.set_update_progress(f32::from(state.progress_percent) / 100.0);
+}
+
+/// [`apply_event`] for the window tests of other bridge modules.
+#[cfg(test)]
+pub(crate) fn apply_event_for_tests(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
+    apply_event(ctx, ui, event);
 }
 
 #[cfg(test)]

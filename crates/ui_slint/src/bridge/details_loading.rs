@@ -66,7 +66,7 @@ pub(crate) fn show_details_pending(ctx: &BridgeContext, title: &str, status: &st
     ui.set_episode_range_labels(empty_strings());
     ui.set_episode_total_count(0);
     ui.set_episodes(empty_episodes());
-    clear_title_extras(&ui);
+    clear_title_extras(ctx, &ui);
     show_dub_picker(&ui, &[], None);
     ui.set_details_loading(true);
     focus_details_start(ctx, &ui);

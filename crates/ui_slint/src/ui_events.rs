@@ -65,6 +65,8 @@ pub(crate) enum UiEvent {
     PluginSettingsListed(Ticket, Result<crate::bridge::ListedSettings, String>),
     /// A save from the settings dialog finished; the message says how.
     PluginSettingsSaved(Ticket, Result<String, String>),
+    /// The streams of the open title page's trailers (empty when none plays).
+    TrailersFound(Ticket, Vec<core_model::PlayableLink>),
 }
 
 impl UiEvent {
@@ -87,6 +89,7 @@ impl UiEvent {
             | Self::SkipTimesFound(ticket, _)
             | Self::PluginSettingsListed(ticket, _)
             | Self::PluginSettingsSaved(ticket, _)
+            | Self::TrailersFound(ticket, _)
             | Self::Live(ticket, _) => Some(*ticket),
             _ => None,
         }

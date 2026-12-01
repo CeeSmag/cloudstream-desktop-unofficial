@@ -136,7 +136,7 @@ pub(crate) fn close_details(ctx: &BridgeContext) {
     ui.set_episode_total_count(0);
     ui.set_episodes(empty_episodes());
     show_dub_picker(&ui, &[], None);
-    clear_title_extras(&ui);
+    clear_title_extras(ctx, &ui);
     restore_focus(ctx, &ui);
 }
 

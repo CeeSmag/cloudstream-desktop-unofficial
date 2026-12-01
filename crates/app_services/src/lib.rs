@@ -54,6 +54,7 @@ mod subtitle_scan;
 #[cfg(test)]
 mod test_support;
 mod trailer_service;
+mod trailer_setting;
 mod ui_services;
 mod video_cache_setting;
 mod video_interception;

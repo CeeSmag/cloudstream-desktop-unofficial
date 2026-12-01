@@ -144,6 +144,8 @@ pub(crate) struct DetailsTarget {
     pub(crate) dub: Option<core_model::DubStatus>,
     /// The provider's extras of the page (season names, logo, trailers…).
     pub(crate) extras: crate::ui_events::TitleExtras,
+    /// The streams of the page's trailers, once found (`trailer_playback`).
+    pub(crate) trailer_streams: Vec<core_model::PlayableLink>,
 }
 
 impl Session {

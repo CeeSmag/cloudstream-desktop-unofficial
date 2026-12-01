@@ -1,19 +1,20 @@
-//! Finds the streams of a title's trailer (port of the official `ResultViewModel2.getTrailers`).
+//! Finds the streams of a title's trailers (port of the official `ResultViewModel2.getTrailers`).
 //!
-//! A trailer is a hoster page for the extractors (a YouTube address, usually). When the
-//! extractors find nothing and the provider marked the trailer `raw`, its address is played as
-//! it is. The official app looks at no more than three trailers; so does this.
+//! A trailer is a hoster page for the extractors (a YouTube address, usually). The official app
+//! extracts the first three trailers at once and keeps them all; the player gets the streams of
+//! every one, so a broken stream falls through to the next trailer. When no extractor knows a
+//! trailer's address and the provider marked it `raw`, the address is played as it is. Trailers
+//! play without subtitles, as in the official app.
 
 use std::sync::Arc;
 
-use core_model::{redact_url, PlayableLink, PlayableLinks, Trailer};
+use core_model::{redact_url, PlayableLink, Trailer};
 use extension_api::ProviderGateway;
 
 use crate::stream_resolver::playable_links_best_first;
-use crate::ServiceError;
 
-/// The most trailers looked at (the official app does not fetch more).
-const MAX_TRAILERS: usize = 3;
+/// The trailers extracted at once, and the most kept (official `getTrailers(loadResponse, 3)`).
+const TRAILER_BATCH: usize = 3;
 
 /// Turns a title's trailers into streams the player can open.
 #[derive(Clone)]
@@ -27,44 +28,62 @@ impl TrailerService {
         Self { gateway }
     }
 
-    /// The streams of the first trailer that has any, best first, with its subtitles.
-    #[tracing::instrument(level = "debug", skip_all, fields(trailers = trailers.len()), err)]
-    pub fn first_playable(&self, trailers: &[Trailer]) -> Result<PlayableLinks, ServiceError> {
-        for trailer in trailers.iter().take(MAX_TRAILERS) {
-            let found = self.streams_of(trailer);
-            if !found.links.is_empty() {
-                return Ok(PlayableLinks {
-                    success: true,
-                    links: playable_links_best_first(found.links),
-                    subtitles: found.subtitles,
-                });
+    /// The streams of the title's trailers, in trailer order, each trailer's best first.
+    ///
+    /// Trailers are extracted three at a time, in parallel. A trailer whose extraction failed
+    /// does not count, so the next three are tried until three trailers answered or none is left
+    /// (the official `windowed(3, 3).takeWhile { size < 3 }`). Empty when nothing plays.
+    #[tracing::instrument(level = "debug", skip_all, fields(trailers = trailers.len()))]
+    pub fn streams(&self, trailers: &[Trailer]) -> Vec<PlayableLink> {
+        let mut answered: Vec<Vec<PlayableLink>> = Vec::new();
+        for batch in trailers.chunks(TRAILER_BATCH) {
+            answered.extend(self.extract_batch(batch).into_iter().flatten());
+            if answered.len() >= TRAILER_BATCH {
+                break;
             }
         }
-        Err(ServiceError::NotFound(
-            "none of the title's trailers could be opened".to_owned(),
-        ))
+        let streams: Vec<PlayableLink> = answered
+            .into_iter()
+            .flat_map(playable_links_best_first)
+            .collect();
+        tracing::debug!(streams = streams.len(), "trailer streams found");
+        streams
     }
 
-    /// What the extractors find for one trailer, or the trailer itself when it is `raw`.
-    fn streams_of(&self, trailer: &Trailer) -> PlayableLinks {
+    /// Extracts every trailer of `batch` on its own thread; `None` for one that failed.
+    fn extract_batch(&self, batch: &[Trailer]) -> Vec<Option<Vec<PlayableLink>>> {
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = batch
+                .iter()
+                .map(|trailer| scope.spawn(move || self.streams_of(trailer)))
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap_or(None))
+                .collect()
+        })
+    }
+
+    /// One trailer: what the extractors find, its own address when no extractor knows it and it
+    /// is `raw`, or `None` when the extraction failed (the official app skips it then).
+    fn streams_of(&self, trailer: &Trailer) -> Option<Vec<PlayableLink>> {
         let address = redact_url(&trailer.extractor_url);
-        let extracted = self
+        let extracted = match self
             .gateway
             .extract(&trailer.extractor_url, trailer.referer.as_deref())
-            .unwrap_or_else(|error| {
-                // As the official app: an extractor failure only skips this trailer's links.
-                tracing::warn!(%address, %error, "the trailer's extractor failed");
-                PlayableLinks::default()
-            });
-        if extracted.links.is_empty() && trailer.is_raw {
-            tracing::debug!(%address, "playing the raw trailer address");
-            return PlayableLinks {
-                success: true,
-                links: vec![raw_trailer_link(trailer)],
-                subtitles: Vec::new(),
-            };
+        {
+            Ok(extracted) => extracted,
+            Err(error) => {
+                tracing::warn!(%address, %error, "the trailer's extractor failed; skipping it");
+                return None;
+            }
+        };
+        // `success` is the library's `loadExtractor` answer: whether an extractor knew the address.
+        if !extracted.success && trailer.is_raw {
+            tracing::debug!(%address, "no extractor knows the raw trailer; playing its address");
+            return Some(vec![raw_trailer_link(trailer)]);
         }
-        extracted
+        Some(extracted.links)
     }
 }
 

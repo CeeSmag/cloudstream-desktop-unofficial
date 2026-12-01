@@ -13,7 +13,7 @@ use super::details_artwork::remember_ephemeral;
 use super::details_loading::load_details;
 use super::home_callbacks::row;
 use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_with_headers};
-use super::trailer_playback::show_trailer_button;
+use super::trailer_playback::{forget_trailers, look_for_trailers};
 
 pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -43,20 +43,20 @@ fn show_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &TitleExtras) {
     global.set_coming_soon(extras.coming_soon);
     global.set_logo(slint::Image::default());
     global.set_recommendations(posters_from_search(&extras.recommendations));
-    show_trailer_button(ui, &extras.trailers);
+    look_for_trailers(ctx, ui, &extras.trailers);
     hydrate_logo(ctx, extras, ui.get_details_title().as_str());
     hydrate_recommendations(ctx, ui);
 }
 
 /// Empties every extra (the page closed, or another title is loading).
-pub(crate) fn clear_title_extras(ui: &CloudStream) {
+pub(crate) fn clear_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
     let global = ui.global::<TitlePageExtras>();
     global.set_next_airing_what("".into());
     global.set_next_airing_when("".into());
     global.set_coming_soon(false);
     global.set_logo(slint::Image::default());
     global.set_recommendations(empty_posters());
-    show_trailer_button(ui, &[]);
+    forget_trailers(ctx, ui);
 }
 
 fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras, title: &str) {
