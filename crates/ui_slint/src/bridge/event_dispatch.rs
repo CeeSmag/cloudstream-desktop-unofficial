@@ -118,3 +118,7 @@ fn apply_update_state(ui: &CloudStream, state: UpdateViewState) {
     ui.set_update_downloading(state.downloading);
     ui.set_update_progress(f32::from(state.progress_percent) / 100.0);
 }
+
+#[cfg(test)]
+#[path = "event_dispatch_window_tests.rs"]
+mod window_tests;
