@@ -144,7 +144,7 @@ fn install_search_resolve_and_play_an_official_extension() {
             season: None,
             episode: None,
             next_episode: None,
-            is_live: false,
+            kind: app_services::PlaybackKind::Title,
         };
         playback
             .start(playback_item, &link, &[])

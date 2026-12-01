@@ -1,6 +1,6 @@
 //! The title page: play, resume, episodes, seasons, close.
 
-use app_services::{is_live_media, NextEpisode, PlaybackItem};
+use app_services::{is_live_media, NextEpisode, PlaybackItem, PlaybackKind};
 use core_model::Bookmark;
 
 use crate::episode_groups::{first_episode_in_season, season_for_label, MACRO_CHUNK_COUNT};
@@ -188,7 +188,11 @@ fn play_details(ctx: &BridgeContext) {
         season: None,
         episode: None,
         next_episode: None,
-        is_live: is_live_media(Some(details.media_type.as_str())),
+        kind: if is_live_media(Some(details.media_type.as_str())) {
+            PlaybackKind::LiveChannel
+        } else {
+            PlaybackKind::Title
+        },
     };
     begin_open(ctx, item, details.data, &title);
 }
@@ -250,7 +254,7 @@ pub(crate) fn episode_item(
         season: (episode.season >= 0).then_some(episode.season),
         episode: episode.episode,
         next_episode,
-        is_live: false,
+        kind: PlaybackKind::Title,
     })
 }
 

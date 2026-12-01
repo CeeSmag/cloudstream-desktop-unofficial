@@ -49,7 +49,10 @@ fn seek_by(ctx: &BridgeContext, delta_ms: i64) {
     let status = playback.tick();
     let (base, is_live) = {
         let session = ctx.session.borrow();
-        let is_live = session.target.as_ref().is_some_and(|item| item.is_live);
+        let is_live = session
+            .target
+            .as_ref()
+            .is_some_and(|item| item.kind.is_live());
         (session.seeks.seek_base(status.position_ms, now), is_live)
     };
     let Some(target) = relative_seek_target(base, delta_ms, status.duration_ms, is_live) else {

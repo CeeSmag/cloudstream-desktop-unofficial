@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use app_services::{full_label, PlaybackItem, PreferredResolution, StreamSelection, UiServices};
+use app_services::{
+    full_label, PlaybackItem, PlaybackKind, PreferredResolution, StreamSelection, UiServices,
+};
 use playback_session::{
     run_open, title_key, CheckedOpen, LiveSources, OpenControl, OpenProgress, OpenRequest,
 };
@@ -76,7 +78,7 @@ fn prepare_open_session(
     let ticket = session.tickets.issue(RequestKind::Open);
     session.open_ticket = Some(ticket);
     session.control = OpenControl::default();
-    if item.is_live {
+    if item.kind.is_live() {
         // A channel starts on its first working source; the rest are still checked and listed.
         session.control.skip.store(true, Ordering::SeqCst);
     }
@@ -235,7 +237,7 @@ fn empty_item(provider: &str) -> PlaybackItem {
         season: None,
         episode: None,
         next_episode: None,
-        is_live: false,
+        kind: PlaybackKind::Title,
     }
 }
 

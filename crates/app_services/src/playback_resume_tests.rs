@@ -1,7 +1,7 @@
 use player_api::{PlaybackState, PlaybackStatus};
 
 use super::*;
-use crate::playback_types::NextEpisode;
+use crate::playback_types::{NextEpisode, PlaybackKind};
 
 fn episode_one() -> PlaybackItem {
     PlaybackItem {
@@ -17,7 +17,7 @@ fn episode_one() -> PlaybackItem {
             season: Some(1),
             episode: Some(2),
         }),
-        is_live: false,
+        kind: PlaybackKind::Title,
     }
 }
 

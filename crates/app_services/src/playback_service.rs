@@ -45,7 +45,7 @@ impl PlaybackService {
     /// Where playback of `item` should resume, in milliseconds (0 when there is nothing to resume).
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn resume_position_ms(&self, item: &PlaybackItem) -> Result<i64, ServiceError> {
-        if item.is_live {
+        if !item.kind.keeps_progress() {
             return Ok(0);
         }
         let saved = self.progress.get(&item.provider, &item.media_key)?;
@@ -246,8 +246,8 @@ impl PlaybackService {
         current: &mut ActivePlayback,
         status: &PlaybackStatus,
     ) -> Result<(), ServiceError> {
-        if current.item.is_live {
-            // A live channel has no place to come back to.
+        if !current.item.kind.keeps_progress() {
+            // A live channel has no place to come back to, and a trailer is never remembered.
             return Ok(());
         }
         let position_ms = if status.state == PlaybackState::Ended {

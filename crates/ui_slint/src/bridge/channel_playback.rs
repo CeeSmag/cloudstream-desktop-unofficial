@@ -2,7 +2,7 @@
 //! plugin's answer for the channel gives its stream data, then the usual open starts with the
 //! item marked live (first working source, no saved progress).
 
-use app_services::PlaybackItem;
+use app_services::{PlaybackItem, PlaybackKind};
 use core_model::{redact_url, SearchResult};
 
 use crate::background_work::spawn_work;
@@ -74,7 +74,7 @@ fn live_item(channel: &SearchResult) -> PlaybackItem {
         season: None,
         episode: None,
         next_episode: None,
-        is_live: true,
+        kind: PlaybackKind::LiveChannel,
     }
 }
 
@@ -91,7 +91,7 @@ mod tests {
             ..SearchResult::default()
         };
         let item = live_item(&channel);
-        assert!(item.is_live);
+        assert!(item.kind.is_live());
         assert_eq!(item.provider, "SampleLive");
         assert_eq!(item.media_key, "https://live.example/#seven");
         assert_eq!(item.next_episode, None);

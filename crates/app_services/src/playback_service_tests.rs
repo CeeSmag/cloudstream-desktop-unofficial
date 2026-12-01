@@ -1,7 +1,7 @@
 use storage::Database;
 
 use super::*;
-use crate::playback_types::NextEpisode;
+use crate::playback_types::{NextEpisode, PlaybackKind};
 use crate::test_support::{FakePlayer, FixedClock};
 
 fn setup() -> (
@@ -39,7 +39,7 @@ fn item() -> PlaybackItem {
             season: Some(1),
             episode: Some(2),
         }),
-        is_live: false,
+        kind: PlaybackKind::Title,
     }
 }
 
@@ -412,7 +412,7 @@ fn live_channel() -> PlaybackItem {
         season: None,
         episode: None,
         next_episode: None,
-        is_live: true,
+        kind: PlaybackKind::LiveChannel,
         ..item()
     }
 }
@@ -458,4 +458,39 @@ fn live_channel_always_starts_at_the_live_edge() {
         player.requests.lock().expect("lock")[0].start_position_ms,
         0
     );
+}
+
+#[test]
+fn trailer_progress_and_resume_point_are_never_saved() {
+    let (service, player, progress, resume, clock) = setup();
+    let trailer = PlaybackItem {
+        media_key: "trailer:https://video.test/t".into(),
+        kind: PlaybackKind::Trailer,
+        next_episode: None,
+        ..item()
+    };
+    assert_eq!(service.resume_position_ms(&trailer).expect("reads"), 0);
+    service
+        .start(trailer.clone(), &link(), &[])
+        .expect("starts");
+    clock.set(60_000);
+    player.report(status(PlaybackState::Playing, 50_000));
+    service.tick();
+    service.stop().expect("stops");
+    assert!(progress
+        .get(&trailer.provider, &trailer.media_key)
+        .expect("get")
+        .is_none());
+    assert!(resume
+        .get(&trailer.provider, &trailer.detail_url)
+        .expect("get")
+        .is_none());
+}
+
+#[test]
+fn playback_kind_only_a_title_keeps_progress() {
+    assert!(PlaybackKind::Title.keeps_progress());
+    assert!(!PlaybackKind::LiveChannel.keeps_progress());
+    assert!(!PlaybackKind::Trailer.keeps_progress());
+    assert!(PlaybackKind::LiveChannel.is_live() && !PlaybackKind::Trailer.is_live());
 }

@@ -38,7 +38,7 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
         .borrow()
         .target
         .as_ref()
-        .is_some_and(|item| item.is_live);
+        .is_some_and(|item| item.kind.is_live());
     ui.set_player_live(is_live);
     ui.set_paused(status.state == PlaybackState::Paused);
     ui.set_player_waiting(waiting_text(&status).into());

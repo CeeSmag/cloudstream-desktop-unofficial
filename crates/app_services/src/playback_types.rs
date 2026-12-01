@@ -46,8 +46,33 @@ pub struct PlaybackItem {
     pub episode: Option<i32>,
     /// Next episode, if this show has one.
     pub next_episode: Option<NextEpisode>,
-    /// A live channel: no saved progress, no resume, never in Continue watching.
-    pub is_live: bool,
+    /// What is played, which decides what is remembered about it.
+    pub kind: PlaybackKind,
+}
+
+/// What is played. Only a title (a movie or an episode) leaves progress, a resume point and a
+/// Continue watching card behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaybackKind {
+    /// A movie or an episode.
+    #[default]
+    Title,
+    /// A live channel: no place to come back to; the player shows live controls.
+    LiveChannel,
+    /// A title's trailer: watched for a moment, never remembered.
+    Trailer,
+}
+
+impl PlaybackKind {
+    /// Whether its progress is saved and resumed.
+    pub fn keeps_progress(self) -> bool {
+        matches!(self, Self::Title)
+    }
+
+    /// Whether it is a live channel.
+    pub fn is_live(self) -> bool {
+        matches!(self, Self::LiveChannel)
+    }
 }
 
 /// Converts playable link and subtitle data into an mpv playback request.
