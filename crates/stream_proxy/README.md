@@ -6,8 +6,9 @@ and referer, resolves relative addresses like the player would, and rewrites pla
 
 - **Safe by construction:** loopback only, a random per-stream token, GET/HEAD only, `http`/`https` upstream only,
   cookies and credentials only to the host the stream started on, no real URL in the addresses the player logs.
-- **Public API:** `StreamSpec` (url, headers, referer), `ProxyConfig` (limits and timeouts), `StreamProxy` (`start`, `open`,
-  `close`, `shutdown`, `port`).
+- **Public API:** `StreamSpec` (url, headers, referer), `StreamGroupSpec` / `ProxiedGroup` (a video and its separate
+  audio files, each with only its own headers), `ProxyConfig` (limits and timeouts), `StreamProxy` (`start`, `open`,
+  `open_group`, `close`, `shutdown`, `port`).
 - **Why (checked with the real libmpv):** libmpv asks for `Range: bytes=0-` on every request, so a host that refuses
   ranges cannot be played directly; through the proxy it plays. Headers on every piece and segments named `.jpg` are
   *not* a problem for libmpv, so they are no reason to proxy. A playlist is always read whole and the player's range

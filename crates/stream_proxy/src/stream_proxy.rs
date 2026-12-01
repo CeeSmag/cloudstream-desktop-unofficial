@@ -7,8 +7,9 @@ use crate::proxy_server::ProxyServer;
 use crate::proxy_url::proxied_url;
 use crate::request_handler::Handler;
 use crate::session_registry::SessionRegistry;
+use crate::stream_session::StreamSession;
 use crate::stream_session::FIRST_PLAYLIST_ID;
-use crate::stream_spec::StreamSpec;
+use crate::stream_spec::{ProxiedGroup, StreamGroupSpec, StreamSpec};
 use crate::upstream::Upstream;
 use crate::ureq_upstream::UreqUpstream;
 use crate::url_parts::host_of;
@@ -45,20 +46,44 @@ impl StreamProxy {
     /// Opens a stream and returns the address the player should open instead of `spec.url`.
     /// Only `http` and `https` streams are opened.
     pub fn open(&self, spec: &StreamSpec) -> Result<String, ProxyError> {
+        let group = StreamGroupSpec {
+            main: spec.clone(),
+            extras: Vec::new(),
+        };
+        self.open_group(&group).map(|opened| opened.main)
+    }
+
+    /// Opens a stream with the separate files the player opens with it (audio tracks), each
+    /// fetched with only its own headers. They replace the previous group together.
+    pub fn open_group(&self, spec: &StreamGroupSpec) -> Result<ProxiedGroup, ProxyError> {
         if self.server.is_stopped() {
             return Err(ProxyError::ShutDown);
         }
-        let session = self.registry.open(spec)?;
+        let opened = self.registry.open_group(spec)?;
         tracing::info!(
-            host = %host_of(&spec.url).unwrap_or_default(),
+            host = %host_of(&spec.main.url).unwrap_or_default(),
+            extras = spec.extras.len(),
             "a stream is served through the proxy"
         );
-        Ok(proxied_url(
+        let extras = opened
+            .extras
+            .iter()
+            .zip(&spec.extras)
+            .map(|(session, extra)| self.address_of(session, &extra.url))
+            .collect();
+        Ok(ProxiedGroup {
+            main: self.address_of(&opened.main, &spec.main.url),
+            extras,
+        })
+    }
+
+    fn address_of(&self, session: &StreamSession, original_url: &str) -> String {
+        proxied_url(
             self.server.port(),
             session.token(),
             FIRST_PLAYLIST_ID,
-            EntryKind::Playlist.extension(&spec.url),
-        ))
+            EntryKind::Playlist.extension(original_url),
+        )
     }
 
     /// Closes every stream: what is being sent stops and later requests are refused.

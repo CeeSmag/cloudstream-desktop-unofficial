@@ -1,4 +1,4 @@
-//! A small local HTTP proxy for HLS streams.
+//! A small local HTTP proxy for HLS streams (and the separate audio files a video plays with).
 //!
 //! The player is given `http://127.0.0.1:<port>/...` instead of the stream's own address. The
 //! proxy fetches every playlist, segment and key with the provider's headers and referer, resolves
@@ -31,6 +31,8 @@ mod request_handler;
 mod resolve_reference;
 mod session_registry;
 mod session_token;
+#[cfg(test)]
+mod stream_group_tests;
 mod stream_proxy;
 mod stream_session;
 mod stream_spec;
@@ -42,4 +44,4 @@ mod url_table;
 pub use proxy_config::ProxyConfig;
 pub use proxy_error::ProxyError;
 pub use stream_proxy::StreamProxy;
-pub use stream_spec::StreamSpec;
+pub use stream_spec::{ProxiedGroup, StreamGroupSpec, StreamSpec};

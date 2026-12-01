@@ -1,5 +1,6 @@
-//! Which streams the proxy currently serves: the newest and, until the next one opens, the one it
-//! replaced.
+//! Which streams the proxy currently serves: the newest group and, until the next one opens, the
+//! group it replaced. A group is a video and the separate files the player opens with it (audio
+//! tracks); they are opened, replaced and revoked together.
 //!
 //! The replaced stream stays valid on purpose. When the viewer switches source the player is still
 //! reading the old one until it has accepted the new address; cutting the old stream first would
@@ -11,13 +12,40 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::proxy_error::ProxyError;
 use crate::session_token::new_token;
 use crate::stream_session::StreamSession;
-use crate::stream_spec::StreamSpec;
+use crate::stream_spec::{StreamGroupSpec, StreamSpec};
 use crate::url_parts::is_http;
+
+/// Streams opened together: the main one first, then its extras.
+#[derive(Debug)]
+struct StreamGroup {
+    sessions: Vec<Arc<StreamSession>>,
+}
+
+impl StreamGroup {
+    fn revoke(&self) {
+        for session in &self.sessions {
+            session.revoke();
+        }
+    }
+
+    fn find(&self, token: &str) -> Option<&Arc<StreamSession>> {
+        self.sessions
+            .iter()
+            .find(|session| session.token() == token)
+    }
+}
 
 #[derive(Debug, Default)]
 struct Slots {
-    current: Option<Arc<StreamSession>>,
-    previous: Option<Arc<StreamSession>>,
+    current: Option<Arc<StreamGroup>>,
+    previous: Option<Arc<StreamGroup>>,
+}
+
+/// The sessions of a group just opened: the main stream and its extras, in order.
+#[derive(Debug)]
+pub(crate) struct OpenedGroup {
+    pub(crate) main: Arc<StreamSession>,
+    pub(crate) extras: Vec<Arc<StreamSession>>,
 }
 
 /// The open streams. Opening, closing and looking up are each one step under one lock.
@@ -32,20 +60,49 @@ impl SessionRegistry {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens a stream: it becomes the newest, the newest becomes the replaced one, and the one
-    /// replaced before is revoked.
+    /// Opens a single stream (a group without extras).
+    #[cfg(test)]
     pub(crate) fn open(&self, spec: &StreamSpec) -> Result<Arc<StreamSession>, ProxyError> {
-        if !is_http(&spec.url) {
+        let group = StreamGroupSpec {
+            main: spec.clone(),
+            extras: Vec::new(),
+        };
+        self.open_group(&group).map(|opened| opened.main)
+    }
+
+    /// Opens a group: it becomes the newest, the newest becomes the replaced one, and the one
+    /// replaced before is revoked. Every address must be `http` or `https`, or nothing opens.
+    pub(crate) fn open_group(&self, spec: &StreamGroupSpec) -> Result<OpenedGroup, ProxyError> {
+        let every_http = std::iter::once(&spec.main)
+            .chain(&spec.extras)
+            .all(|stream| is_http(&stream.url));
+        if !every_http {
             return Err(ProxyError::UnsupportedAddress);
         }
-        let counter = self.opened.fetch_add(1, Ordering::Relaxed);
-        let session = Arc::new(StreamSession::new(new_token(counter), spec));
+        let opened = OpenedGroup {
+            main: self.new_session(&spec.main),
+            extras: spec
+                .extras
+                .iter()
+                .map(|extra| self.new_session(extra))
+                .collect(),
+        };
+        let sessions = std::iter::once(&opened.main)
+            .chain(&opened.extras)
+            .cloned()
+            .collect();
+        let group = Arc::new(StreamGroup { sessions });
         let mut slots = self.lock();
         if let Some(oldest) = slots.previous.take() {
             oldest.revoke();
         }
-        slots.previous = slots.current.replace(Arc::clone(&session));
-        Ok(session)
+        slots.previous = slots.current.replace(group);
+        Ok(opened)
+    }
+
+    fn new_session(&self, spec: &StreamSpec) -> Arc<StreamSession> {
+        let counter = self.opened.fetch_add(1, Ordering::Relaxed);
+        Arc::new(StreamSession::new(new_token(counter), spec))
     }
 
     /// The live stream with this token, if there is one.
@@ -54,7 +111,7 @@ impl SessionRegistry {
         let found = [&slots.current, &slots.previous]
             .into_iter()
             .flatten()
-            .find(|session| session.token() == token)
+            .find_map(|group| group.find(token))
             .cloned();
         found
     }
@@ -62,11 +119,11 @@ impl SessionRegistry {
     /// Revokes every stream; what they are still sending stops at the next chunk.
     pub(crate) fn close(&self) {
         let mut slots = self.lock();
-        for session in [slots.current.take(), slots.previous.take()]
+        for group in [slots.current.take(), slots.previous.take()]
             .into_iter()
             .flatten()
         {
-            session.revoke();
+            group.revoke();
         }
     }
 }
