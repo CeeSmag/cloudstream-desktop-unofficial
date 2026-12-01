@@ -24,7 +24,7 @@ use super::details_artwork::{
 };
 use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
-use super::dub_picker::show_dub_picker;
+use super::dub_picker::{remember_shown_group, show_dub_picker};
 use super::extension_catalog::refresh_plugins;
 use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
@@ -245,6 +245,9 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
         &page.extras.season_names,
     )));
     store_details_session(ctx, &page, shown, resume_chunk.unwrap_or(0));
+    if let Some(dub) = page.dub {
+        remember_shown_group(ctx, &page.provider, &page.url, dub);
+    }
     ui.set_details_loading(false);
     ui.set_details_bookmarked(bookmarked.unwrap_or(false));
     ui.set_details_title(page.title.into());

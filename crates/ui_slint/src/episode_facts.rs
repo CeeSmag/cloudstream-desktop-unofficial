@@ -87,8 +87,10 @@ pub(crate) struct EpisodeFacts {
 
 /// How long the episode runs ("45m", "1h 2m"); the provider gives minutes.
 pub(crate) fn episode_runtime_text(minutes: Option<i32>) -> Option<String> {
+    // As the official `EpisodeAdapter`: any runtime shows, 0 as "0m"; `secondsToReadable` gives
+    // nothing for a negative one.
     minutes
-        .filter(|minutes| *minutes > 0)
+        .filter(|minutes| *minutes >= 0)
         .map(|minutes| readable_seconds(i64::from(minutes) * 60))
 }
 
@@ -171,7 +173,8 @@ mod tests {
     fn episode_runtime_text_reads_minutes() {
         assert_eq!(episode_runtime_text(Some(24)).as_deref(), Some("24m"));
         assert_eq!(episode_runtime_text(Some(62)).as_deref(), Some("1h 2m"));
-        assert_eq!(episode_runtime_text(Some(0)), None);
+        assert_eq!(episode_runtime_text(Some(0)).as_deref(), Some("0m"));
+        assert_eq!(episode_runtime_text(Some(-5)), None);
         assert_eq!(episode_runtime_text(None), None);
     }
 }

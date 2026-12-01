@@ -116,6 +116,32 @@ pub(crate) fn chunk_slice<'a>(
     sorted.get(start..end).unwrap_or(&[])
 }
 
+/// The episode number range `chunk` starts at, as its pill shows it (the official range's
+/// `startEpisode`: the episode's number, else its place).
+pub(crate) fn chunk_start(sorted: &[(usize, &EpisodeRow)], chunk: usize) -> i64 {
+    chunk_slice(sorted, chunk)
+        .first()
+        .and_then(|(_, row)| row.episode)
+        .map_or_else(
+            || i64::try_from(chunk.saturating_mul(CHUNK_SIZE) + 1).unwrap_or(i64::MAX),
+            i64::from,
+        )
+}
+
+/// The range of `sorted` that starts nearest episode `start`, the first on a tie. The official
+/// app keeps the viewer's range when the group changes, moving to the closest start when the new
+/// group has fewer episodes (`postEpisodeRange`).
+pub(crate) fn nearest_chunk(sorted: &[(usize, &EpisodeRow)], start: i64) -> usize {
+    let mut best: Option<(i64, usize)> = None;
+    for chunk in 0..chunk_count(sorted.len()) {
+        let distance = (chunk_start(sorted, chunk) - start).abs();
+        if best.is_none_or(|(lowest, _)| distance < lowest) {
+            best = Some((distance, chunk));
+        }
+    }
+    best.map_or(0, |(_, chunk)| chunk)
+}
+
 /// Range pill label such as `"1–20"`, using episode numbers when available.
 pub(crate) fn chunk_label(slice: &[(usize, &EpisodeRow)], chunk_index: usize) -> String {
     let first = slice
@@ -190,6 +216,50 @@ pub(crate) fn episode_columns_for_width(logical_width: f32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn numbered(count: i32) -> Vec<EpisodeRow> {
+        (1..=count)
+            .map(|episode| EpisodeRow {
+                data: format!("e{episode}"),
+                season: 1,
+                episode: Some(episode),
+                ..EpisodeRow::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn nearest_chunk_keeps_the_range_or_moves_to_the_closest_start() {
+        let long = numbered(60);
+        let long_sorted = season_episodes(&long, 1, true);
+        assert_eq!(chunk_start(&long_sorted, 2), 41);
+        assert_eq!(
+            nearest_chunk(&long_sorted, 41),
+            2,
+            "same range in the other group"
+        );
+        let short = numbered(30);
+        let short_sorted = season_episodes(&short, 1, true);
+        assert_eq!(
+            nearest_chunk(&short_sorted, 41),
+            1,
+            "fewer episodes: the closest start"
+        );
+        assert_eq!(nearest_chunk(&[], 41), 0);
+    }
+
+    #[test]
+    fn chunk_start_uses_the_place_when_episodes_have_no_number() {
+        let unnumbered: Vec<EpisodeRow> = (0..25)
+            .map(|n| EpisodeRow {
+                data: format!("u{n}"),
+                season: 1,
+                ..EpisodeRow::default()
+            })
+            .collect();
+        let sorted = season_episodes(&unnumbered, 1, true);
+        assert_eq!(chunk_start(&sorted, 1), 21);
+    }
 
     fn ep(season: i32, number: Option<i32>, key: &str) -> EpisodeRow {
         EpisodeRow {

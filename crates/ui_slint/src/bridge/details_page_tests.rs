@@ -115,3 +115,30 @@ fn episode_rows_keep_every_language_group_tagged() {
         ]
     );
 }
+
+fn recommended(name: &str, api_name: &str) -> core_model::SearchResult {
+    core_model::SearchResult {
+        name: name.to_owned(),
+        api_name: api_name.to_owned(),
+        ..core_model::SearchResult::default()
+    }
+}
+
+#[test]
+fn recommendations_keep_the_provider_the_first_one_names() {
+    let all = [
+        recommended("A", "SampleCine-Anime"),
+        recommended("B", "OtherSite"),
+        recommended("C", "SampleCine-Anime"),
+    ];
+    let shown: Vec<String> = same_source_recommendations(&all)
+        .into_iter()
+        .map(|item| item.name)
+        .collect();
+    assert_eq!(
+        shown,
+        ["A", "C"],
+        "named by another provider of the plugin, still shown"
+    );
+    assert!(same_source_recommendations(&[]).is_empty());
+}

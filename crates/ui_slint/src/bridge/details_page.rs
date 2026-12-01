@@ -1,10 +1,10 @@
 //! Builds a title page from the provider's answer and the viewer's history.
 
 use app_services::UiServices;
-use core_model::{CastMember, DubStatus, LoadDetails, WatchProgress};
+use core_model::{CastMember, DubStatus, LoadDetails, SearchResult, WatchProgress};
 use slint::{ModelRc, VecModel};
 
-use crate::dub_groups::{dub_of_key, dub_options, initial_dub, DubHints};
+use crate::dub_groups::{dub_options, initial_dub, season_of_key, DubHints};
 use crate::text_sanitize::clean_display_text;
 use crate::title_facts::show_status_text;
 use crate::ui_events::{DetailsPage, EpisodeRow, TitleExtras};
@@ -35,7 +35,7 @@ pub(crate) fn details_page(
     let episodes = episode_rows(&details, &progress);
     let resume_media_key = pointer.as_ref().map(|pointer| pointer.media_key.clone());
     let dub = opening_dub(services, &target, &episodes, resume_media_key.as_deref());
-    let extras = title_extras(&details, &target.provider);
+    let extras = title_extras(&details);
     DetailsPage {
         title,
         plot,
@@ -65,7 +65,20 @@ pub(crate) fn details_page(
 
 /// The provider's extras of the page. Recommendations keep only the same provider's titles, as
 /// the official app (they open on this provider).
-fn title_extras(details: &LoadDetails, provider: &str) -> TitleExtras {
+/// The recommended titles the page shows: those of the provider the first one names (official
+/// `ResultFragmentPhone.setRecommendations`: `matchAgainst = rec.firstOrNull()?.apiName`). A
+/// plugin may name another of its providers there; each item opens with its own provider.
+pub(crate) fn same_source_recommendations(all: &[SearchResult]) -> Vec<SearchResult> {
+    let Some(first) = all.first() else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter(|item| item.api_name == first.api_name)
+        .cloned()
+        .collect()
+}
+
+fn title_extras(details: &LoadDetails) -> TitleExtras {
     let mut poster_headers: Vec<(String, String)> = details
         .poster_headers
         .iter()
@@ -84,12 +97,7 @@ fn title_extras(details: &LoadDetails, provider: &str) -> TitleExtras {
         season_names: details.season_names.clone(),
         logo_url: details.logo_url.clone().filter(|url| !url.is_empty()),
         poster_headers,
-        recommendations: details
-            .recommendations
-            .iter()
-            .filter(|item| item.api_name == provider)
-            .cloned()
-            .collect(),
+        recommendations: same_source_recommendations(&details.recommendations),
         trailers: details.trailers.clone(),
     }
 }
@@ -142,11 +150,11 @@ fn opening_dub(
         DubStatus::Subbed
     });
     let hints = DubHints {
-        resumed: dub_of_key(episodes, resume_key),
         remembered,
         preferred,
+        near_season: season_of_key(episodes, resume_key),
     };
-    initial_dub(&options, hints)
+    initial_dub(episodes, hints)
 }
 
 fn load_resume_pointer(services: &UiServices, target: &DetailsTarget) -> Option<WatchProgress> {

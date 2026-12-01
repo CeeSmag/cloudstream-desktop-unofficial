@@ -123,3 +123,87 @@ fn reopening_the_title_opens_the_group_picked_last_time() {
     assert_eq!(shown_episodes(&bridge), ["dub-1", "dub-2"]);
     assert_eq!(bridge.ui.global::<DubChoice>().get_active(), 1);
 }
+
+/// An anime with `subbed` sub episodes and `dubbed` dub episodes, all in season 1.
+fn long_anime(subbed: u32, dubbed: u32) -> String {
+    let group = |prefix: &str, count: u32| -> String {
+        (1..=count)
+            .map(|n| format!(r#"{{"data": "{prefix}-{n}", "season": 1, "episode": {n}}}"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    format!(
+        r#"{{"name": "Example Saga", "url": "https://anime.test/saga", "apiName": "SampleCine",
+            "type": "Anime", "episodes": {{"Subbed": [{}], "Dubbed": [{}]}}}}"#,
+        group("sub", subbed),
+        group("dub", dubbed)
+    )
+}
+
+fn page_of(bridge: &TestBridge, reply: &str) -> DetailsPage {
+    let details: LoadDetails = serde_json::from_str(reply).expect("load reply");
+    let target = DetailsTarget {
+        provider: "SampleCine".to_owned(),
+        url: details.url.clone(),
+        media_type: "Anime".to_owned(),
+        ..DetailsTarget::default()
+    };
+    details_page(&bridge.ctx.services, target, details, String::new())
+}
+
+/// The range shown after switching from the sub's episodes 41-60 to a dub of `dubbed` episodes.
+fn chunk_after_switch(label: &str, dubbed: u32) -> usize {
+    let bridge = TestBridge::new(label);
+    wire_dub_picker(&bridge.ctx, &bridge.ui);
+    let ticket = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(&bridge, ticket, page_of(&bridge, &long_anime(60, dubbed)));
+    bridge.ctx.session.borrow_mut().details.episode_chunk = 2;
+    bridge.ui.global::<DubChoice>().invoke_chosen(1);
+    let chunk = bridge.ctx.session.borrow().details.episode_chunk;
+    chunk
+}
+
+/// D3: the viewer looks at episodes 41-60 of the sub and switches to the dub: the official app
+/// keeps that range.
+#[test]
+fn switching_group_keeps_the_episode_range() {
+    assert_eq!(chunk_after_switch("keep_range", 60), 2);
+}
+
+/// D3: when the dub has fewer episodes, the range with the closest start is shown instead.
+#[test]
+fn switching_to_a_shorter_group_shows_the_closest_range() {
+    assert_eq!(chunk_after_switch("closest_range", 30), 1);
+}
+
+/// D2: the group a title opens on is stored for it, so changing the default afterwards does not
+/// change the title (the official `postEpisodeRange` stores it on every showing).
+#[test]
+fn a_title_keeps_the_group_it_opened_on_when_the_default_changes() {
+    let bridge = TestBridge::new("sticky_group");
+    let first = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(&bridge, first, anime_page(&bridge));
+    assert_eq!(shown_episodes(&bridge), ["sub-1", "sub-2"]);
+
+    bridge
+        .ctx
+        .services
+        .settings
+        .set_preferred_dub(DubStatus::Dubbed)
+        .expect("saves");
+    let again = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(&bridge, again, anime_page(&bridge));
+    assert_eq!(
+        shown_episodes(&bridge),
+        ["sub-1", "sub-2"],
+        "the title kept its group"
+    );
+
+    let other = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(&bridge, other, page_of(&bridge, &long_anime(2, 2)));
+    assert_eq!(
+        shown_episodes(&bridge),
+        ["dub-1", "dub-2"],
+        "a title never opened before follows the new default"
+    );
+}

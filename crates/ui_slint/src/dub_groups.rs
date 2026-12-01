@@ -2,11 +2,12 @@
 //!
 //! An anime lists its episodes once per language group; the groups point to different streams,
 //! so the page shows one group at a time and the viewer switches with Dub / Sub pills. Next and
-//! previous episode stay inside the shown group (the official `RepoLinkGenerator` only walks the
-//! selected group).
+//! previous episode stay inside the shown group, season by season (the official
+//! `RepoLinkGenerator` only walks the selected group).
 
 use core_model::DubStatus;
 
+use crate::episode_groups::normalized_season;
 use crate::ui_events::EpisodeRow;
 
 /// The groups a title has, in the order the provider listed them.
@@ -20,38 +21,56 @@ pub(crate) fn dub_options(episodes: &[EpisodeRow]) -> Vec<DubStatus> {
     options
 }
 
-/// What decides the group a title page opens on, strongest first.
+/// Cost added to a group other than the wanted one, so any season of the wanted group wins
+/// (the official `100000`).
+const OTHER_GROUP_PENALTY: i64 = 100_000;
+
+/// What decides the group a title page opens on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DubHints {
-    /// The group of the episode the viewer left off at.
-    pub(crate) resumed: Option<DubStatus>,
-    /// The group the viewer last chose for this title.
+    /// The group stored for this title: the one it last opened on or the viewer picked.
     pub(crate) remembered: Option<DubStatus>,
     /// The viewer's default (Settings).
     pub(crate) preferred: DubStatus,
+    /// The season the viewer was last at (the resumed episode's), else 1.
+    pub(crate) near_season: i32,
 }
 
-/// The group the page opens on: the resumed episode's, else the one chosen for this title, else
-/// the viewer's default, else the provider's first. `None` for a title without episodes.
-///
-/// The official app picks the same way (ResultViewModel2: the resumed episode wins, otherwise the
-/// stored per-title choice or the default, falling back to another group only when the preferred
-/// one is missing).
-pub(crate) fn initial_dub(options: &[DubStatus], hints: DubHints) -> Option<DubStatus> {
-    [hints.resumed, hints.remembered, Some(hints.preferred)]
-        .into_iter()
-        .flatten()
-        .find(|wanted| options.contains(wanted))
-        .or_else(|| options.first().copied())
+/// The group the page opens on, as `ResultViewModel2` picks it: the wanted group is the one
+/// stored for the title, else the default (`getDub(id) ?: default`). The (group, season) with the
+/// smallest `|season - near_season|`, plus [`OTHER_GROUP_PENALTY`] for another group, wins; the
+/// first such in the provider's order on a tie. So the wanted group opens whenever the title has
+/// it, else the group with the season nearest the viewer's. `None` without episodes.
+pub(crate) fn initial_dub(episodes: &[EpisodeRow], hints: DubHints) -> Option<DubStatus> {
+    let wanted = hints.remembered.unwrap_or(hints.preferred);
+    let mut best: Option<(i64, DubStatus)> = None;
+    for row in episodes {
+        let distance =
+            (i64::from(normalized_season(row.season)) - i64::from(hints.near_season)).abs();
+        let cost = distance
+            + if row.dub == wanted {
+                0
+            } else {
+                OTHER_GROUP_PENALTY
+            };
+        if best.is_none_or(|(lowest, _)| cost < lowest) {
+            best = Some((cost, row.dub));
+        }
+    }
+    best.map(|(_, dub)| dub)
 }
 
-/// The episodes of one group, in the provider's order.
+/// The episodes of one group by season, each season in the provider's order: the order next and
+/// previous walk (official `postEpisodeRange`: the group's episodes `sortedBy { season }`).
 pub(crate) fn rows_of_group(episodes: &[EpisodeRow], dub: DubStatus) -> Vec<EpisodeRow> {
-    episodes
+    let mut rows: Vec<EpisodeRow> = episodes
         .iter()
         .filter(|row| row.dub == dub)
         .cloned()
-        .collect()
+        .collect();
+    // A stable sort: the provider's order inside each season is kept.
+    rows.sort_by_key(|row| normalized_season(row.season));
+    rows
 }
 
 /// Pill text of a group, as the official app labels them.
@@ -73,13 +92,11 @@ pub(crate) fn dub_from_label(label: &str) -> Option<DubStatus> {
         .find(|dub| dub_label(*dub) == label)
 }
 
-/// The group the resumed episode belongs to, found by its provider payload.
-pub(crate) fn dub_of_key(episodes: &[EpisodeRow], key: Option<&str>) -> Option<DubStatus> {
-    let key = key?;
-    episodes
-        .iter()
-        .find(|row| row.data == key)
-        .map(|row| row.dub)
+/// The season of the episode `key` (the one the viewer left off at), normalized; else 1, the
+/// official `getResultSeason(id) ?: 1`.
+pub(crate) fn season_of_key(episodes: &[EpisodeRow], key: Option<&str>) -> i32 {
+    key.and_then(|key| episodes.iter().find(|row| row.data == key))
+        .map_or(1, |row| normalized_season(row.season))
 }
 
 #[cfg(test)]
@@ -103,10 +120,17 @@ mod tests {
         ]
     }
 
+    fn seasoned(data: &str, dub: DubStatus, season: i32) -> EpisodeRow {
+        EpisodeRow {
+            season,
+            ..row(data, dub)
+        }
+    }
+
     const NO_HINTS: DubHints = DubHints {
-        resumed: None,
         remembered: None,
         preferred: DubStatus::Subbed,
+        near_season: 1,
     };
 
     #[test]
@@ -119,58 +143,76 @@ mod tests {
     }
 
     #[test]
-    fn initial_dub_resumed_episode_wins_over_everything() {
-        let hints = DubHints {
-            resumed: Some(DubStatus::Dubbed),
-            remembered: Some(DubStatus::Subbed),
-            ..NO_HINTS
-        };
-        let options = [DubStatus::Subbed, DubStatus::Dubbed];
-        assert_eq!(initial_dub(&options, hints), Some(DubStatus::Dubbed));
-    }
-
-    #[test]
-    fn initial_dub_remembered_choice_beats_the_default() {
+    fn initial_dub_remembered_group_beats_the_default() {
         let hints = DubHints {
             remembered: Some(DubStatus::Dubbed),
             ..NO_HINTS
         };
-        let options = [DubStatus::Subbed, DubStatus::Dubbed];
-        assert_eq!(initial_dub(&options, hints), Some(DubStatus::Dubbed));
+        assert_eq!(initial_dub(&anime(), hints), Some(DubStatus::Dubbed));
     }
 
     #[test]
-    fn initial_dub_missing_preference_falls_back_to_the_providers_first() {
-        let options = [DubStatus::Dubbed];
-        assert_eq!(initial_dub(&options, NO_HINTS), Some(DubStatus::Dubbed));
+    fn initial_dub_default_applies_without_a_remembered_group() {
+        assert_eq!(initial_dub(&anime(), NO_HINTS), Some(DubStatus::Subbed));
+    }
+
+    /// The resumed episode no longer picks the group: the viewer watched the dub, then switched
+    /// the page to the sub, and the official app reopens on the sub.
+    #[test]
+    fn initial_dub_ignores_the_resumed_episodes_group() {
         let hints = DubHints {
             remembered: Some(DubStatus::Subbed),
             ..NO_HINTS
         };
-        assert_eq!(initial_dub(&options, hints), Some(DubStatus::Dubbed));
+        assert_eq!(initial_dub(&anime(), hints), Some(DubStatus::Subbed));
+    }
+
+    #[test]
+    fn initial_dub_without_the_wanted_group_takes_the_season_nearest_the_viewers() {
+        let episodes = [
+            seasoned("n1", DubStatus::None, 1),
+            seasoned("d3", DubStatus::Dubbed, 3),
+        ];
+        let near_three = DubHints {
+            near_season: 3,
+            ..NO_HINTS
+        };
+        assert_eq!(initial_dub(&episodes, near_three), Some(DubStatus::Dubbed));
+        assert_eq!(initial_dub(&episodes, NO_HINTS), Some(DubStatus::None));
+        let remembered_missing = DubHints {
+            remembered: Some(DubStatus::Subbed),
+            ..NO_HINTS
+        };
+        assert_eq!(
+            initial_dub(&episodes, remembered_missing),
+            Some(DubStatus::None),
+            "a stored group the title no longer has is not replaced by the default"
+        );
         assert_eq!(initial_dub(&[], NO_HINTS), None);
     }
 
     #[test]
-    fn initial_dub_default_applies_when_both_exist() {
-        let options = [DubStatus::Dubbed, DubStatus::Subbed];
-        assert_eq!(initial_dub(&options, NO_HINTS), Some(DubStatus::Subbed));
-    }
-
-    #[test]
-    fn rows_of_group_keeps_provider_order_and_drops_other_groups() {
-        let subbed: Vec<String> = rows_of_group(&anime(), DubStatus::Subbed)
+    fn rows_of_group_orders_by_season_and_keeps_provider_order_inside_one() {
+        let episodes = [
+            seasoned("s2a", DubStatus::Subbed, 2),
+            seasoned("d1", DubStatus::Dubbed, 1),
+            seasoned("s1b", DubStatus::Subbed, 1),
+            seasoned("s2b", DubStatus::Subbed, 2),
+            seasoned("s1a", DubStatus::Subbed, 1),
+        ];
+        let subbed: Vec<String> = rows_of_group(&episodes, DubStatus::Subbed)
             .into_iter()
             .map(|row| row.data)
             .collect();
-        assert_eq!(subbed, ["s1", "s2"]);
+        assert_eq!(subbed, ["s1b", "s1a", "s2a", "s2b"]);
     }
 
     #[test]
-    fn dub_of_key_finds_the_group_of_a_resumed_episode() {
-        assert_eq!(dub_of_key(&anime(), Some("s2")), Some(DubStatus::Subbed));
-        assert_eq!(dub_of_key(&anime(), Some("missing")), None);
-        assert_eq!(dub_of_key(&anime(), None), None);
+    fn season_of_key_is_the_resumed_episodes_season_else_one() {
+        let episodes = [seasoned("s3", DubStatus::Subbed, 3)];
+        assert_eq!(season_of_key(&episodes, Some("s3")), 3);
+        assert_eq!(season_of_key(&episodes, Some("missing")), 1);
+        assert_eq!(season_of_key(&episodes, None), 1);
     }
 
     #[test]

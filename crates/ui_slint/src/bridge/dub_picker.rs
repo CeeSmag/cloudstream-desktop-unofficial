@@ -8,7 +8,9 @@ use app_services::UiServices;
 use crate::dub_groups::{
     dub_from_label, dub_label, dub_options, rows_of_group, PREFERRED_DUB_CHOICES,
 };
-use crate::episode_groups::{initial_season, normalized_season, season_labels};
+use crate::episode_groups::{
+    chunk_start, initial_season, nearest_chunk, normalized_season, season_episodes, season_labels,
+};
 use crate::posters::string_model;
 use crate::{CloudStream, DubChoice, PreferredDub};
 
@@ -65,23 +67,18 @@ pub(crate) fn show_dub_picker(ui: &CloudStream, options: &[DubStatus], shown: Op
     picker.set_active(i32::try_from(active).unwrap_or(0));
 }
 
-/// The viewer picked the group at `index`: list its episodes, keep the season when it has it,
-/// and remember the choice for this title (as the official app does).
+/// The viewer picked the group at `index`: list its episodes, keep the season when it has it and
+/// the range nearest the one shown, and remember the choice for this title (as the official app's
+/// `changeDubStatus`).
 fn choose_dub(ctx: &BridgeContext, index: usize) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    let Some(change) = switch_group(ctx, index) else {
+    let Some(change) = switch_group(ctx, index, ui.get_season_filter()) else {
         return;
     };
     tracing::debug!(provider = %change.provider, dub = ?change.dub, "language group chosen");
-    if let Err(error) =
-        ctx.services
-            .library
-            .set_dub_choice(&change.provider, &change.url, change.dub)
-    {
-        tracing::warn!(%error, "could not remember the language group chosen for the title");
-    }
+    remember_shown_group(ctx, &change.provider, &change.url, change.dub);
     let season = {
         let session = ctx.session.borrow();
         keep_season(
@@ -91,6 +88,7 @@ fn choose_dub(ctx: &BridgeContext, index: usize) {
         )
     };
     ui.set_season_filter(season);
+    keep_range(ctx, season, change.range_start);
     let labels = {
         let session = ctx.session.borrow();
         season_labels(&session.episodes, &session.details.extras.season_names)
@@ -101,29 +99,55 @@ fn choose_dub(ctx: &BridgeContext, index: usize) {
     show_episode_list(ctx, &ui);
 }
 
+/// Stores `dub` as the group of the title. The official app does it whenever a group is shown
+/// (`postEpisodeRange`: `setDub`), so a title keeps its group when the default changes later.
+pub(crate) fn remember_shown_group(ctx: &BridgeContext, provider: &str, url: &str, dub: DubStatus) {
+    if let Err(error) = ctx.services.library.set_dub_choice(provider, url, dub) {
+        tracing::warn!(%error, "could not remember the language group of the title");
+    }
+}
+
+/// Shows the range of `season` in the new group that starts nearest the one shown before.
+fn keep_range(ctx: &BridgeContext, season: i32, range_start: i64) {
+    let mut session = ctx.session.borrow_mut();
+    let ascending = !session.details.episodes_descending;
+    let chunk = nearest_chunk(
+        &season_episodes(&session.episodes, season, ascending),
+        range_start,
+    );
+    session.details.episode_chunk = chunk;
+}
+
 /// What changed when the shown group switched.
 struct GroupChange {
     provider: String,
     url: String,
     dub: DubStatus,
     resume_key: Option<String>,
+    /// The episode the range shown before started at.
+    range_start: i64,
 }
 
 /// Puts the group at `index` on the page's session; `None` when it is already shown or unknown.
-fn switch_group(ctx: &BridgeContext, index: usize) -> Option<GroupChange> {
+fn switch_group(ctx: &BridgeContext, index: usize, shown_season: i32) -> Option<GroupChange> {
     let mut session = ctx.session.borrow_mut();
     let dub = dub_options(&session.all_episodes).get(index).copied()?;
     if session.details.dub == Some(dub) {
         return None;
     }
+    let ascending = !session.details.episodes_descending;
+    let range_start = chunk_start(
+        &season_episodes(&session.episodes, shown_season, ascending),
+        session.details.episode_chunk,
+    );
     session.episodes = rows_of_group(&session.all_episodes, dub);
     session.details.dub = Some(dub);
-    session.details.episode_chunk = 0;
     Some(GroupChange {
         provider: session.details.provider.clone(),
         url: session.details.url.clone(),
         dub,
         resume_key: session.details.resume_media_key.clone(),
+        range_start,
     })
 }
 
