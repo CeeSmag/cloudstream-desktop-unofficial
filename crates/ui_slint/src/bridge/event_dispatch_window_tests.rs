@@ -1,10 +1,15 @@
 //! Answers reaching the UI thread through `apply_event`, against a real (headless) window and
 //! real services: a late title answer meeting the viewer's choice of language group.
 
-use core_model::{DubStatus, LoadDetails};
+use std::sync::Arc;
+
+use core_model::{DubStatus, LoadDetails, ResumePointer, WatchProgress};
+use player_api::{PlaybackRequest, PlaybackStatus, PlayerError, VideoPlayer};
 use slint::ComponentHandle;
+use storage::{ResumeStore, WatchProgressStore};
 
 use super::apply_event;
+use crate::bridge::details_callbacks::wire_details;
 use crate::bridge::details_page::details_page;
 use crate::bridge::dub_picker::wire_dub_picker;
 use crate::bridge::session::DetailsTarget;
@@ -12,6 +17,26 @@ use crate::bridge::test_bridge::TestBridge;
 use crate::request_tickets::{RequestKind, Ticket};
 use crate::ui_events::{DetailsPage, UiEvent};
 use crate::DubChoice;
+
+struct QuietPlayer;
+
+impl VideoPlayer for QuietPlayer {
+    fn play(&self, _: &PlaybackRequest) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn set_paused(&self, _: bool) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn seek_to(&self, _: i64) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn stop(&self) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn status(&self) -> PlaybackStatus {
+        PlaybackStatus::default()
+    }
+}
 
 /// An anime listed twice, subbed first and dubbed second, as one provider sent it.
 const ANIME: &str = r#"{
@@ -206,4 +231,98 @@ fn a_title_keeps_the_group_it_opened_on_when_the_default_changes() {
         ["dub-1", "dub-2"],
         "a title never opened before follows the new default"
     );
+}
+
+fn plant_resume_episode(bridge: &TestBridge, media_key: &str, episode: i32) {
+    WatchProgressStore::new(Arc::clone(&bridge.database))
+        .save(&WatchProgress {
+            provider: "SampleCine".to_owned(),
+            media_key: media_key.to_owned(),
+            title: "Example Academy".to_owned(),
+            detail_url: "https://anime.test/academy".to_owned(),
+            position_ms: 300_000,
+            duration_ms: 1_440_000,
+            updated_at_ms: 1_000,
+            season: Some(1),
+            episode: Some(episode),
+            ..WatchProgress::default()
+        })
+        .expect("saves progress");
+    ResumeStore::new(Arc::clone(&bridge.database))
+        .save(&ResumePointer {
+            provider: "SampleCine".to_owned(),
+            detail_url: "https://anime.test/academy".to_owned(),
+            media_key: media_key.to_owned(),
+            title: "Example Academy".to_owned(),
+            poster_url: None,
+            season: Some(1),
+            episode: Some(episode),
+            updated_at_ms: 1_000,
+        })
+        .expect("saves pointer");
+}
+
+#[test]
+fn resume_after_switching_dub_group_plays_resumed_episode_in_its_group() {
+    let bridge = TestBridge::with_player("resume_cross_dub", Arc::new(QuietPlayer));
+    wire_details(&bridge.ctx, &bridge.ui);
+    plant_resume_episode(&bridge, "dub-2", 2);
+
+    let ticket = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(&bridge, ticket, anime_page(&bridge));
+    assert_eq!(shown_episodes(&bridge), ["sub-1", "sub-2"]);
+
+    bridge.ui.invoke_resume_details();
+    let (target_key, shown_dub) = {
+        let session = bridge.ctx.session.borrow();
+        (
+            session.target.as_ref().map(|item| item.media_key.clone()),
+            session.details.dub,
+        )
+    };
+    bridge.ctx.session.borrow_mut().abandon_open();
+
+    assert_eq!(target_key.as_deref(), Some("dub-2"));
+    assert_eq!(shown_dub, Some(DubStatus::Dubbed));
+    assert_eq!(shown_episodes(&bridge), ["dub-1", "dub-2"]);
+    assert_eq!(bridge.ui.global::<DubChoice>().get_active(), 1);
+}
+
+#[test]
+fn single_group_title_does_not_lock_dub_choice_before_other_group_arrives() {
+    let bridge = TestBridge::new("single_group_no_lock");
+    bridge
+        .ctx
+        .services
+        .settings
+        .set_preferred_dub(DubStatus::Dubbed)
+        .expect("saves");
+    let sub_only = r#"{
+      "name": "Example Academy",
+      "url": "https://anime.test/academy",
+      "apiName": "SampleCine",
+      "type": "Anime",
+      "episodes": {
+        "Subbed": [
+          {"data": "sub-1", "name": "Arrival", "season": 1, "episode": 1}
+        ]
+      }
+    }"#;
+    let first = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(&bridge, first, page_of(&bridge, sub_only));
+    assert_eq!(shown_episodes(&bridge), ["sub-1"]);
+    assert_eq!(
+        bridge
+            .ctx
+            .services
+            .library
+            .dub_choice("SampleCine", "https://anime.test/academy")
+            .expect("reads"),
+        None,
+        "a single-group title must not lock a choice before the other group exists"
+    );
+
+    let second = bridge.ctx.issue_ticket(RequestKind::Details);
+    deliver(&bridge, second, anime_page(&bridge));
+    assert_eq!(shown_episodes(&bridge), ["dub-1", "dub-2"]);
 }

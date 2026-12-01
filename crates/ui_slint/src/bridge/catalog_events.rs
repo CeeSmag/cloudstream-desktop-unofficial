@@ -239,13 +239,14 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     });
     let meta_info = format_details_meta(&page);
     let cast_model = cast_items_model(&page.cast_members);
-    show_dub_picker(ui, &dub_options(&page.episodes), page.dub);
+    let options = dub_options(&page.episodes);
+    show_dub_picker(ui, &options, page.dub);
     ui.set_season_labels(string_model(season_labels(
         &shown,
         &page.extras.season_names,
     )));
     store_details_session(ctx, &page, shown, resume_chunk.unwrap_or(0));
-    if let Some(dub) = page.dub {
+    if let Some(dub) = page.dub.filter(|_| options.len() > 1) {
         remember_shown_group(ctx, &page.provider, &page.url, dub);
     }
     ui.set_details_loading(false);

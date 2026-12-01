@@ -3,6 +3,7 @@
 use app_services::{is_live_media, NextEpisode, PlaybackItem, PlaybackKind};
 use core_model::Bookmark;
 
+use crate::dub_groups::resume_group;
 use crate::episode_groups::{first_episode_in_season, season_for_label, MACRO_CHUNK_COUNT};
 use crate::posters::{empty_cast, empty_episodes};
 use crate::request_tickets::RequestKind;
@@ -13,7 +14,7 @@ use super::bridge_context::BridgeContext;
 use super::catalog_events::show_library;
 use super::details_artwork::forget_details_artwork;
 use super::details_view::show_episode_list;
-use super::dub_picker::{show_dub_picker, wire_dub_picker};
+use super::dub_picker::{show_dub_picker, switch_to_dub, wire_dub_picker};
 use super::focus_navigation::restore_focus;
 use super::home_callbacks::row;
 use super::session::DetailsTarget;
@@ -199,17 +200,39 @@ fn play_details(ctx: &BridgeContext) {
     begin_open(ctx, item, details.data, &title);
 }
 
-/// Plays where the viewer left off: the remembered episode, else the title itself.
+/// Plays where the viewer left off: the remembered episode (switching back to its language group
+/// if needed), else the title itself.
 fn resume_details(ctx: &BridgeContext) {
-    let resume_index = {
-        let session = ctx.session.borrow();
-        let wanted = session.details.resume_media_key.clone();
-        wanted.and_then(|key| session.episodes.iter().position(|row| row.data == key))
+    let wanted = ctx.session.borrow().details.resume_media_key.clone();
+    let Some(key) = wanted else {
+        return play_details(ctx);
     };
-    match resume_index {
+    match find_resume_index(ctx, &key) {
         Some(index) => play_episode(ctx, index),
         None => play_details(ctx),
     }
+}
+
+fn find_resume_index(ctx: &BridgeContext, key: &str) -> Option<usize> {
+    if let Some(index) = ctx
+        .session
+        .borrow()
+        .episodes
+        .iter()
+        .position(|row| row.data == key)
+    {
+        return Some(index);
+    }
+    let other_group = resume_group(&ctx.session.borrow().all_episodes, key)?;
+    tracing::debug!(dub = ?other_group, "switched language group to resume episode");
+    if !switch_to_dub(ctx, other_group) {
+        return None;
+    }
+    ctx.session
+        .borrow()
+        .episodes
+        .iter()
+        .position(|row| row.data == key)
 }
 
 /// Plays episode `index` of the title page (provider order).

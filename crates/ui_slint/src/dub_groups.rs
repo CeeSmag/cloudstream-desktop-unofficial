@@ -99,6 +99,14 @@ pub(crate) fn season_of_key(episodes: &[EpisodeRow], key: Option<&str>) -> i32 {
         .map_or(1, |row| normalized_season(row.season))
 }
 
+/// The language group containing episode `key`, across all groups of a title.
+pub(crate) fn resume_group(episodes: &[EpisodeRow], key: &str) -> Option<DubStatus> {
+    episodes
+        .iter()
+        .find(|row| row.data == key)
+        .map(|row| row.dub)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +235,13 @@ mod tests {
     fn dub_label_matches_the_official_texts() {
         assert_eq!(dub_label(DubStatus::Subbed), "Sub");
         assert_eq!(dub_label(DubStatus::Dubbed), "Dub");
+    }
+
+    #[test]
+    fn resume_group_finds_the_language_group_of_a_resumed_episode() {
+        let episodes = anime();
+        assert_eq!(resume_group(&episodes, "d2"), Some(DubStatus::Dubbed));
+        assert_eq!(resume_group(&episodes, "s1"), Some(DubStatus::Subbed));
+        assert_eq!(resume_group(&episodes, "missing"), None);
     }
 }

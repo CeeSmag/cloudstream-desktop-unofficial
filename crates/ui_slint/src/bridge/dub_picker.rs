@@ -9,7 +9,7 @@ use crate::dub_groups::{
     dub_from_label, dub_label, dub_options, rows_of_group, PREFERRED_DUB_CHOICES,
 };
 use crate::episode_groups::{
-    chunk_start, initial_season, nearest_chunk, normalized_season, season_episodes, season_labels,
+    chunk_start, nearest_chunk, season_episodes, season_labels, season_numbers,
 };
 use crate::posters::string_model;
 use crate::{CloudStream, DubChoice, PreferredDub};
@@ -67,7 +67,22 @@ pub(crate) fn show_dub_picker(ui: &CloudStream, options: &[DubStatus], shown: Op
     picker.set_active(i32::try_from(active).unwrap_or(0));
 }
 
-/// The viewer picked the group at `index`: list its episodes, keep the season when it has it and
+/// Switches the open title page to `dub` when that group exists; returns whether it switched.
+pub(crate) fn switch_to_dub(ctx: &BridgeContext, dub: DubStatus) -> bool {
+    let index = {
+        let session = ctx.session.borrow();
+        dub_options(&session.all_episodes)
+            .iter()
+            .position(|option| *option == dub)
+    };
+    let Some(index) = index else {
+        return false;
+    };
+    choose_dub(ctx, index);
+    true
+}
+
+/// The viewer picked the group at `index`: list its episodes, keep the season (or nearest) and
 /// the range nearest the one shown, and remember the choice for this title (as the official app's
 /// `changeDubStatus`).
 fn choose_dub(ctx: &BridgeContext, index: usize) {
@@ -79,14 +94,7 @@ fn choose_dub(ctx: &BridgeContext, index: usize) {
     };
     tracing::debug!(provider = %change.provider, dub = ?change.dub, "language group chosen");
     remember_shown_group(ctx, &change.provider, &change.url, change.dub);
-    let season = {
-        let session = ctx.session.borrow();
-        keep_season(
-            &session.episodes,
-            ui.get_season_filter(),
-            change.resume_key.as_deref(),
-        )
-    };
+    let season = keep_season(&ctx.session.borrow().episodes, ui.get_season_filter());
     ui.set_season_filter(season);
     keep_range(ctx, season, change.range_start);
     let labels = {
@@ -123,7 +131,6 @@ struct GroupChange {
     provider: String,
     url: String,
     dub: DubStatus,
-    resume_key: Option<String>,
     /// The episode the range shown before started at.
     range_start: i64,
 }
@@ -146,26 +153,17 @@ fn switch_group(ctx: &BridgeContext, index: usize, shown_season: i32) -> Option<
         provider: session.details.provider.clone(),
         url: session.details.url.clone(),
         dub,
-        resume_key: session.details.resume_media_key.clone(),
         range_start,
     })
 }
 
-/// The season to show in the new group: the one shown before when the group has it, else the
-/// resumed episode's or the first (the official app keeps the nearest season).
-fn keep_season(
-    episodes: &[crate::ui_events::EpisodeRow],
-    current: i32,
-    resume_key: Option<&str>,
-) -> i32 {
-    let has_current = episodes
-        .iter()
-        .any(|row| normalized_season(row.season) == current);
-    if has_current {
-        current
-    } else {
-        initial_season(episodes, resume_key)
-    }
+/// The season to show in the new group: `current` when the group has it, else the nearest season
+/// (regular seasons come before specials in [`season_numbers`], so regular wins a tie).
+fn keep_season(episodes: &[crate::ui_events::EpisodeRow], current: i32) -> i32 {
+    season_numbers(episodes)
+        .into_iter()
+        .min_by_key(|season| (i64::from(*season) - i64::from(current)).abs())
+        .unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -184,12 +182,20 @@ mod tests {
     #[test]
     fn keep_season_keeps_the_shown_season_when_the_group_has_it() {
         let episodes = [row("a", 1), row("b", 2)];
-        assert_eq!(keep_season(&episodes, 2, None), 2);
+        assert_eq!(keep_season(&episodes, 2), 2);
     }
 
     #[test]
-    fn keep_season_falls_back_to_the_groups_first_season() {
-        let episodes = [row("a", 1)];
-        assert_eq!(keep_season(&episodes, 3, None), 1);
+    fn keep_season_falls_back_to_the_nearest_season() {
+        let episodes = [row("a", 1), row("b", 4), row("c", 7)];
+        assert_eq!(keep_season(&episodes, 5), 4);
+        assert_eq!(keep_season(&episodes, 6), 7);
+        assert_eq!(keep_season(&[row("a", 1)], 3), 1);
+    }
+
+    #[test]
+    fn keep_season_prefers_regular_season_over_special_on_a_tie() {
+        let episodes = [row("sp", 0), row("s2", 2)];
+        assert_eq!(keep_season(&episodes, 1), 2);
     }
 }
