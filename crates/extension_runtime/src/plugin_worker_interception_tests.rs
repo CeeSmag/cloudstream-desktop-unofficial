@@ -14,10 +14,11 @@ use extension_api::{
 
 use crate::plugin_worker_pool::PluginWorkerPool;
 
+static NEXT_HOOK_ID: AtomicUsize = AtomicUsize::new(1);
+
 struct HookWorker {
     provider: String,
     shut_down: AtomicBool,
-    next_id: AtomicUsize,
     open_interceptors: Mutex<Vec<String>>,
     open_verifiers: Mutex<Vec<String>>,
 }
@@ -27,7 +28,6 @@ impl HookWorker {
         Self {
             provider: provider.to_owned(),
             shut_down: AtomicBool::new(false),
-            next_id: AtomicUsize::new(1),
             open_interceptors: Mutex::new(Vec::new()),
             open_verifiers: Mutex::new(Vec::new()),
         }
@@ -89,7 +89,7 @@ impl ProviderGateway for HookWorker {
         let id = format!(
             "vi-{}-{}",
             self.provider,
-            self.next_id.fetch_add(1, Ordering::SeqCst)
+            NEXT_HOOK_ID.fetch_add(1, Ordering::SeqCst)
         );
         self.open_interceptors
             .lock()
@@ -109,7 +109,7 @@ impl ProviderGateway for HookWorker {
         let body = format!(
             "vb-{}-{}",
             id.as_str(),
-            self.next_id.fetch_add(1, Ordering::SeqCst)
+            NEXT_HOOK_ID.fetch_add(1, Ordering::SeqCst)
         );
         Ok(InterceptedResponseHead {
             status: 200,
@@ -156,7 +156,7 @@ impl ProviderGateway for HookWorker {
         let id = format!(
             "vj-{}-{}",
             self.provider,
-            self.next_id.fetch_add(1, Ordering::SeqCst)
+            NEXT_HOOK_ID.fetch_add(1, Ordering::SeqCst)
         );
         self.open_verifiers.lock().expect("lock").push(id.clone());
         Ok(Some(VerifierJobId(id)))
