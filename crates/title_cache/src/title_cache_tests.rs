@@ -210,8 +210,22 @@ fn a_field_this_version_does_not_know_is_ignored() {
     fs::write(cache.path_of(KEY), json).expect("written");
     let found = hit(cache.load(KEY));
     assert_eq!(found.title.links[0].link.url, "u");
+    assert_eq!(found.title.links[0].link.extractor_data, None);
     assert_eq!(found.title.last_good.as_deref(), Some("u"));
     drop(scratch);
+}
+
+#[test]
+fn extractor_data_survives_save_and_load() {
+    let (_scratch, _time, cache) = rig();
+    let mut entry = cached("https://cdn.example/video.m3u8", 1080, LinkHealth::Working);
+    entry.link.extractor_data = Some("verify-token-7".to_owned());
+    cache.save(KEY, &title(vec![entry])).expect("saved");
+    let found = hit(cache.load(KEY));
+    assert_eq!(
+        found.title.links[0].link.extractor_data.as_deref(),
+        Some("verify-token-7")
+    );
 }
 
 #[test]

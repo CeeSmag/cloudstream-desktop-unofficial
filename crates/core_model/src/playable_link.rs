@@ -34,6 +34,9 @@ pub struct PlayableLink {
     /// ClearKey DRM decryption key (`DrmExtractorLink.key`), in Base64, Base64URL or hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Opaque payload passed to `MainAPI.extractorVerifierJob` while this link plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extractor_data: Option<String>,
     /// Separate audio files to play with a video-only stream (`ExtractorLink.audioTracks`).
     #[serde(
         default,
@@ -99,6 +102,29 @@ mod tests {
         assert_eq!(links.links[0].quality, 400);
         assert_eq!(links.links[0].kid, None);
         assert_eq!(links.links[0].key, None);
+        assert_eq!(links.links[0].extractor_data, None);
+    }
+
+    #[test]
+    fn extractor_data_round_trips_and_omits_when_absent() {
+        let json = r#"{"url":"https://v","extractorData":"keep-alive-42"}"#;
+        let link: PlayableLink = serde_json::from_str(json).expect("valid link JSON");
+        assert_eq!(link.extractor_data.as_deref(), Some("keep-alive-42"));
+        let serialized = serde_json::to_string(&link).expect("writes");
+        assert!(
+            serialized.contains(r#""extractorData":"keep-alive-42""#),
+            "expected camelCase field: {serialized}"
+        );
+
+        let bare = PlayableLink {
+            url: "https://v".to_owned(),
+            ..PlayableLink::default()
+        };
+        let bare_json = serde_json::to_string(&bare).expect("writes");
+        assert!(
+            !bare_json.contains("extractorData"),
+            "saved caches omit absent extractorData: {bare_json}"
+        );
     }
 
     #[test]
