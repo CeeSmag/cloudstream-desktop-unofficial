@@ -9,6 +9,10 @@
 
 mod byte_range;
 mod connection_gate;
+#[cfg(test)]
+mod dash_proxy_tests;
+mod dash_rewrite;
+mod dash_template;
 mod entry_kind;
 #[cfg(test)]
 mod fake_origin;
@@ -44,5 +48,5 @@ mod url_table;
 pub use proxy_config::ProxyConfig;
 pub use proxy_error::ProxyError;
 pub use stream_proxy::StreamProxy;
-pub use stream_spec::{ProxiedGroup, StreamGroupSpec, StreamSpec};
+pub use stream_spec::{ManifestHint, ProxiedGroup, StreamGroupSpec, StreamSpec};
 pub use upstream::{Hop, HopResponse, Upstream, UpstreamError};

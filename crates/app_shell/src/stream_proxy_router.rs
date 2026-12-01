@@ -142,6 +142,7 @@ fn group_spec(request: &PlaybackRequest, upstream: Option<Arc<dyn Upstream>>) ->
             headers: request.headers.clone(),
             referer: request.referer.clone(),
             upstream: upstream.clone(),
+            ..StreamSpec::default()
         },
         extras: request
             .audio_files
@@ -151,6 +152,7 @@ fn group_spec(request: &PlaybackRequest, upstream: Option<Arc<dyn Upstream>>) ->
                 headers: audio.headers.clone(),
                 referer: String::new(),
                 upstream: upstream.clone(),
+                ..StreamSpec::default()
             })
             .collect(),
     }

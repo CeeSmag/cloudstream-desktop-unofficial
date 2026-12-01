@@ -7,8 +7,10 @@ use crate::entry_kind::EntryKind;
 use crate::http_request::HttpRequest;
 use crate::http_response::write_message;
 use crate::origin_fetch::{fetch, OriginResponse};
-use crate::playlist_response::{answer_playlist, looks_like_playlist, sniff, PlaylistJob};
-use crate::proxy_url::parse_path;
+use crate::playlist_response::{
+    answer_dash, answer_playlist, looks_like_dash, looks_like_playlist, sniff, PlaylistJob,
+};
+use crate::proxy_url::{parse_path, ProxiedRoute};
 use crate::relay_body::{relay, RelayJob};
 use crate::session_registry::SessionRegistry;
 use crate::stream_session::StreamSession;
@@ -55,7 +57,7 @@ impl Handler {
         tracing::debug!(
             method = %request.method,
             // The number only: the path also holds the stream's access token.
-            id = ?parse_path(&request.target).map(|path| path.id),
+            id = ?parse_path(&request.target).map(|path| path.id()),
             range = ?request.header("range"),
             "a request to the stream proxy"
         );
@@ -90,9 +92,11 @@ impl Handler {
             .registry
             .lookup(&path.token)
             .ok_or(refuse(410, "This stream is no longer open."))?;
-        let entry = session
-            .entry(path.id)
-            .ok_or(refuse(404, "No such address."))?;
+        let entry = match path.route {
+            ProxiedRoute::Static { id } => session.entry(id),
+            ProxiedRoute::Template { id, ref args } => session.expand_template(id, args),
+        }
+        .ok_or(refuse(404, "No such address."))?;
         Ok(Target {
             session,
             entry,
@@ -123,11 +127,13 @@ impl Handler {
     }
 
     fn answer(&self, target: &Target, out: &mut impl Write) -> std::io::Result<()> {
-        let playlist = target.entry.kind == EntryKind::Playlist;
-        // A playlist is always read whole, whatever the player asks: the player asks for
-        // `bytes=0-` on every request, playlists included, and what it needs is that range of the
-        // *rewritten* text, not of the host's.
-        let range = if playlist {
+        let manifest = matches!(
+            target.entry.kind,
+            EntryKind::Playlist | EntryKind::DashManifest
+        );
+        // A playlist or manifest is always read whole, whatever the player asks: the player asks
+        // for `bytes=0-` on every request, and what it needs is that range of the *rewritten* text.
+        let range = if manifest {
             None
         } else {
             target.range.as_deref()
@@ -138,14 +144,14 @@ impl Handler {
         if target.session.is_revoked() {
             return write_message(out, 410, "This stream is no longer open.");
         }
-        if playlist && (200..300).contains(&response.status) {
+        if manifest && (200..300).contains(&response.status) {
             return self.answer_playlist_entry(target, response, out);
         }
         relay(out, &relay_job(target), response, &[])
     }
 
-    /// An address that should be a playlist. One that turns out to be something else (a link
-    /// labelled HLS that is a plain file) is passed on as it is, ranges included.
+    /// An address that should be an HLS playlist or DASH manifest. One that turns out to be
+    /// something else (a plain file) is passed on as it is, ranges included.
     fn answer_playlist_entry(
         &self,
         target: &Target,
@@ -155,16 +161,19 @@ impl Handler {
         let Ok(first) = sniff(&mut response) else {
             return write_message(out, 502, "The stream's host stopped answering.");
         };
+        let job = PlaylistJob {
+            session: &target.session,
+            port: self.port,
+            head_only: target.head_only,
+            range: target.range.as_deref(),
+        };
         if looks_like_playlist(&first) {
-            let job = PlaylistJob {
-                session: &target.session,
-                port: self.port,
-                head_only: target.head_only,
-                range: target.range.as_deref(),
-            };
             return answer_playlist(out, &job, response, first);
         }
-        tracing::debug!("the address is not an HLS playlist; passing it on as it is");
+        if looks_like_dash(&first) {
+            return answer_dash(out, &job, response, first);
+        }
+        tracing::debug!("the address is neither HLS nor DASH; passing it on as it is");
         let Some(range) = target.range.as_deref() else {
             return relay(out, &relay_job(target), response, &first);
         };

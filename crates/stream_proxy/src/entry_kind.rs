@@ -7,11 +7,13 @@ use crate::url_parts::split_url;
 pub(crate) enum EntryKind {
     /// A master or media playlist: fetched whole and rewritten.
     Playlist,
+    /// A DASH MPD manifest: fetched whole and rewritten.
+    DashManifest,
     /// A piece of the video, audio or subtitles: passed through as it comes.
     Segment,
-    /// An encryption key (`#EXT-X-KEY`): passed through.
+    /// An encryption key (`#EXT-X-KEY` or DASH license URL): passed through.
     Key,
-    /// The initialisation section of fragmented MP4 (`#EXT-X-MAP`): passed through.
+    /// The initialisation section of fragmented MP4 (`#EXT-X-MAP` or DASH init): passed through.
     Init,
 }
 
@@ -46,6 +48,7 @@ impl EntryKind {
     pub(crate) fn extension(self, original: &str) -> &'static str {
         match self {
             Self::Playlist => "m3u8",
+            Self::DashManifest => "mpd",
             Self::Key => "key",
             Self::Init => "mp4",
             Self::Segment => path_extension(original)
@@ -63,6 +66,7 @@ impl EntryKind {
     pub(crate) fn content_type(self) -> &'static str {
         match self {
             Self::Playlist => "application/vnd.apple.mpegurl",
+            Self::DashManifest => "application/dash+xml",
             Self::Segment | Self::Key | Self::Init => "application/octet-stream",
         }
     }

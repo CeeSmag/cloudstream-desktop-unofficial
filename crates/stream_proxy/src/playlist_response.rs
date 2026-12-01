@@ -4,6 +4,8 @@
 use std::io::{Read, Write};
 
 use crate::byte_range::{answer_range, RangeAnswer};
+use crate::dash_rewrite::{rewrite_mpd, DashRegistrar};
+use crate::dash_template::DashTemplate;
 use crate::entry_kind::EntryKind;
 use crate::hls_rewrite::rewrite_playlist;
 use crate::http_response::{write_head, write_message};
@@ -29,11 +31,23 @@ pub(crate) struct PlaylistJob<'a> {
 
 /// True when the bytes start like an HLS playlist (after a byte order mark and spaces).
 pub(crate) fn looks_like_playlist(prefix: &[u8]) -> bool {
+    trimmed_after_bom(prefix).is_some_and(|rest| rest.starts_with(b"#EXTM3U"))
+}
+
+/// True when the bytes start like a DASH MPD XML document (`<?xml` or `<MPD`).
+pub(crate) fn looks_like_dash(prefix: &[u8]) -> bool {
+    let Some(rest) = trimmed_after_bom(prefix) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(rest.get(..rest.len().min(64)).unwrap_or_default())
+        .to_ascii_lowercase();
+    head.starts_with("<?xml") || head.starts_with("<mpd")
+}
+
+fn trimmed_after_bom(prefix: &[u8]) -> Option<&[u8]> {
     let text = prefix.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(prefix);
-    let start = text.iter().position(|byte| !byte.is_ascii_whitespace());
-    start
-        .and_then(|start| text.get(start..))
-        .is_some_and(|rest| rest.starts_with(b"#EXTM3U"))
+    let start = text.iter().position(|byte| !byte.is_ascii_whitespace())?;
+    text.get(start..)
 }
 
 fn read_up_to(body: &mut dyn Read, limit: u64) -> std::io::Result<Vec<u8>> {
@@ -71,7 +85,7 @@ pub(crate) fn answer_playlist(
         ))
     };
     match rewrite_playlist(&text, &response.final_url, &mut register) {
-        Ok(rewritten) => send_range_of(out, job, rewritten.as_bytes()),
+        Ok(rewritten) => send_range_of(out, job, rewritten.as_bytes(), EntryKind::Playlist),
         Err(error) => {
             tracing::warn!(%error, "a playlist of the stream could not be used");
             write_message(out, 502, "The stream's playlist could not be used.")
@@ -79,14 +93,64 @@ pub(crate) fn answer_playlist(
     }
 }
 
-/// Writes the rewritten playlist, or the part of it the player asked for.
+struct SessionDashRegistrar<'a> {
+    session: &'a StreamSession,
+    port: u16,
+}
+
+impl DashRegistrar for SessionDashRegistrar<'_> {
+    fn register_static(&mut self, url: &str, kind: EntryKind) -> Option<String> {
+        let id = self.session.register(url, kind)?;
+        Some(proxied_url(
+            self.port,
+            self.session.token(),
+            id,
+            kind.extension(url),
+        ))
+    }
+
+    fn register_template(&mut self, template: DashTemplate) -> Option<String> {
+        let id = self.session.register_template(template.clone())?;
+        Some(template.proxy_url(self.port, self.session.token(), id))
+    }
+}
+
+/// Answers with a DASH MPD manifest rewritten to point at the proxy. Live/dynamic MPDs are
+/// re-fetched and re-rewritten on every refresh (`Cache-Control: no-store`).
+pub(crate) fn answer_dash(
+    out: &mut impl Write,
+    job: &PlaylistJob<'_>,
+    mut response: OriginResponse,
+    first: Vec<u8>,
+) -> std::io::Result<()> {
+    let mut bytes = first;
+    match read_up_to(&mut *response.body, MAX_PLAYLIST_BYTES) {
+        Ok(rest) if (rest.len() as u64) < MAX_PLAYLIST_BYTES => bytes.extend(rest),
+        _ => return write_message(out, 502, "The stream's manifest could not be read."),
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut registrar = SessionDashRegistrar {
+        session: job.session,
+        port: job.port,
+    };
+    match rewrite_mpd(&text, &response.final_url, &mut registrar) {
+        Ok(rewritten) => send_range_of(out, job, rewritten.as_bytes(), EntryKind::DashManifest),
+        Err(error) => {
+            tracing::warn!(%error, "a DASH manifest of the stream could not be used");
+            write_message(out, 502, "The stream's manifest could not be used.")
+        }
+    }
+}
+
+/// Writes the rewritten playlist or manifest, or the part of it the player asked for.
 fn send_range_of(
     out: &mut impl Write,
     job: &PlaylistJob<'_>,
     playlist: &[u8],
+    kind: EntryKind,
 ) -> std::io::Result<()> {
     let total = playlist.len();
-    let content_type = EntryKind::Playlist.content_type().to_owned();
+    let content_type = kind.content_type().to_owned();
     let mut headers = vec![
         ("Content-Type", content_type),
         ("Cache-Control", "no-store".to_owned()),

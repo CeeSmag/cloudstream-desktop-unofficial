@@ -6307,6 +6307,7 @@ version = "0.5.10"
 dependencies = [
  "criterion",
  "proptest",
+ "quick-xml",
  "thiserror 2.0.21",
  "tracing",
  "ureq",

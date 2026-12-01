@@ -3,10 +3,23 @@ use std::sync::Arc;
 
 use crate::upstream::Upstream;
 
+/// Hint about the root manifest format so the proxy exposes the matching file extension (`.mpd`
+/// for DASH, `.m3u8` for HLS). Content sniffing still confirms the actual bytes served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ManifestHint {
+    /// Infer from the URL extension (`.mpd` -> Dash, otherwise HLS/auto).
+    #[default]
+    Auto,
+    /// HLS playlist (`.m3u8`).
+    Hls,
+    /// MPEG-DASH manifest (`.mpd`).
+    Dash,
+}
+
 /// What the proxy needs to open one stream on the player's behalf.
 #[derive(Clone, Default)]
 pub struct StreamSpec {
-    /// Address of the stream's master or media playlist.
+    /// Address of the stream's master or media playlist / manifest.
     pub url: String,
     /// Headers the provider says the host needs, as (name, value) pairs.
     pub headers: Vec<(String, String)>,
@@ -15,6 +28,8 @@ pub struct StreamSpec {
     /// Optional per-session upstream fetcher (e.g. a plugin's video interceptor); `None` uses the
     /// proxy's default HTTP client.
     pub upstream: Option<Arc<dyn Upstream>>,
+    /// Expected manifest format for the entry URL extension.
+    pub manifest_hint: ManifestHint,
 }
 
 impl fmt::Debug for StreamSpec {

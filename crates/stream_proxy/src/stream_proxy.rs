@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
-use crate::entry_kind::EntryKind;
 use crate::proxy_config::ProxyConfig;
 use crate::proxy_error::ProxyError;
 use crate::proxy_server::ProxyServer;
 use crate::proxy_url::proxied_url;
 use crate::request_handler::Handler;
 use crate::session_registry::SessionRegistry;
-use crate::stream_session::StreamSession;
-use crate::stream_session::FIRST_PLAYLIST_ID;
+use crate::stream_session::{root_entry_kind, StreamSession, FIRST_PLAYLIST_ID};
 use crate::stream_spec::{ProxiedGroup, StreamGroupSpec, StreamSpec};
 use crate::upstream::Upstream;
 use crate::ureq_upstream::UreqUpstream;
@@ -69,20 +67,21 @@ impl StreamProxy {
             .extras
             .iter()
             .zip(&spec.extras)
-            .map(|(session, extra)| self.address_of(session, &extra.url))
+            .map(|(session, extra)| self.address_of(session, extra))
             .collect();
         Ok(ProxiedGroup {
-            main: self.address_of(&opened.main, &spec.main.url),
+            main: self.address_of(&opened.main, &spec.main),
             extras,
         })
     }
 
-    fn address_of(&self, session: &StreamSession, original_url: &str) -> String {
+    fn address_of(&self, session: &StreamSession, spec: &StreamSpec) -> String {
+        let kind = root_entry_kind(spec);
         proxied_url(
             self.server.port(),
             session.token(),
             FIRST_PLAYLIST_ID,
-            EntryKind::Playlist.extension(original_url),
+            kind.extension(&spec.url),
         )
     }
 

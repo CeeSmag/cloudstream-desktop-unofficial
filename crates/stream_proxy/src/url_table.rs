@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::dash_template::DashTemplate;
 use crate::entry_kind::EntryKind;
 
 /// Most addresses one stream may register. A two-hour film in two-second pieces, with a few
@@ -21,15 +22,21 @@ pub(crate) struct Entry {
 pub(crate) struct UrlTable {
     entries: Vec<Entry>,
     ids: HashMap<(String, EntryKind), usize>,
+    templates: Vec<DashTemplate>,
+    template_ids: HashMap<DashTemplate, usize>,
 }
 
 impl UrlTable {
+    fn total_len(&self) -> usize {
+        self.entries.len() + self.templates.len()
+    }
+
     /// The number of `url`; `None` when the table is full.
     pub(crate) fn register(&mut self, url: &str, kind: EntryKind) -> Option<usize> {
         if let Some(id) = self.ids.get(&(url.to_owned(), kind)) {
             return Some(*id);
         }
-        if self.entries.len() >= MAX_ENTRIES {
+        if self.total_len() >= MAX_ENTRIES {
             return None;
         }
         let id = self.entries.len();
@@ -41,9 +48,28 @@ impl UrlTable {
         Some(id)
     }
 
+    /// Registers a DASH `SegmentTemplate` pattern; deduplicates across dynamic MPD refreshes.
+    pub(crate) fn register_template(&mut self, template: DashTemplate) -> Option<usize> {
+        if let Some(id) = self.template_ids.get(&template) {
+            return Some(*id);
+        }
+        if self.total_len() >= MAX_ENTRIES {
+            return None;
+        }
+        let id = self.templates.len();
+        self.templates.push(template.clone());
+        self.template_ids.insert(template, id);
+        Some(id)
+    }
+
     /// The address with number `id`.
     pub(crate) fn get(&self, id: usize) -> Option<&Entry> {
         self.entries.get(id)
+    }
+
+    /// The DASH template with number `id`.
+    pub(crate) fn get_template(&self, id: usize) -> Option<&DashTemplate> {
+        self.templates.get(id)
     }
 
     /// How many addresses are registered.

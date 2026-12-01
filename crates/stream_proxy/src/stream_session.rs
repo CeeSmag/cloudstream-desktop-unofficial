@@ -4,9 +4,10 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::dash_template::DashTemplate;
 use crate::entry_kind::EntryKind;
 use crate::header_policy::HeaderPolicy;
-use crate::stream_spec::StreamSpec;
+use crate::stream_spec::{ManifestHint, StreamSpec};
 use crate::upstream::Upstream;
 use crate::url_table::{Entry, UrlTable};
 
@@ -34,10 +35,10 @@ impl fmt::Debug for StreamSession {
 }
 
 impl StreamSession {
-    /// Starts a session whose first address (number 0) is the stream's own playlist.
+    /// Starts a session whose first address (number 0) is the stream's own manifest or playlist.
     pub(crate) fn new(token: String, spec: &StreamSpec) -> Self {
         let mut table = UrlTable::default();
-        table.register(&spec.url, EntryKind::Playlist);
+        table.register(&spec.url, root_entry_kind(spec));
         Self {
             token,
             revoked: AtomicBool::new(false),
@@ -84,5 +85,39 @@ impl StreamSession {
             .unwrap_or_else(PoisonError::into_inner)
             .get(id)
             .cloned()
+    }
+
+    /// Numbers a DASH `SegmentTemplate` pattern; `None` when the table is full.
+    pub(crate) fn register_template(&self, template: DashTemplate) -> Option<usize> {
+        self.table
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .register_template(template)
+    }
+
+    /// Expands DASH template `id` with player-supplied arguments into a concrete upstream entry.
+    pub(crate) fn expand_template(&self, id: usize, args: &[String]) -> Option<Entry> {
+        let table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        let template = table.get_template(id)?;
+        let url = template.expand(args)?;
+        Some(Entry {
+            url,
+            kind: template.kind(),
+        })
+    }
+}
+
+pub(crate) fn root_entry_kind(spec: &StreamSpec) -> EntryKind {
+    match spec.manifest_hint {
+        ManifestHint::Dash => EntryKind::DashManifest,
+        ManifestHint::Hls => EntryKind::Playlist,
+        ManifestHint::Auto => {
+            let path = spec.url.split(['?', '#']).next().unwrap_or_default();
+            if path.to_ascii_lowercase().ends_with(".mpd") {
+                EntryKind::DashManifest
+            } else {
+                EntryKind::Playlist
+            }
+        }
     }
 }
