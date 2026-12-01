@@ -36,8 +36,8 @@ Dubbed, an owner-approved deviation).
 
 ### Stream check
 
-`StreamChecker::check` asks the host for the first bytes via `HttpProbe`.
-`LinkHealth::Working` carries optional size and embedded subtitle language names from the head;
-`Broken` is a log-ready reason. `check_worker_count` clamps `available_parallelism` to 2…12 (not called yet).
+`StreamChecker::check` asks the host for the first bytes via `HttpProbe`. `LinkHealth::Working` carries
+the size, embedded subtitle languages and `SeekSupport` (`FromStartOnly` when the host ignored the
+range, so it can only be read from its start; `seek_support.rs`); `Broken` is a log-ready reason.
 
 Test: `cargo test -p app_services`.
