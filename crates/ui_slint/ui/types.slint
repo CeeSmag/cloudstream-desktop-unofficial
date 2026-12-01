@@ -33,6 +33,8 @@ export struct SourceItem {
     checking: bool,
     working: bool,
     selected: bool,
+    /// The host sends it only from its start: the player can't skip ahead in it.
+    from-start-only: bool,
 }
 
 /// A coloured stretch on the seek bar (intro, recap, credits, preview), as shares of its length.

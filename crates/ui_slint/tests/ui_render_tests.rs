@@ -477,6 +477,7 @@ fn sample_sources() -> ModelRc<SourceItem> {
             checking: false,
             working: true,
             selected: true,
+            from_start_only: false,
         },
         SourceItem {
             index: 1,
@@ -487,6 +488,7 @@ fn sample_sources() -> ModelRc<SourceItem> {
             checking: false,
             working: true,
             selected: false,
+            from_start_only: false,
         },
         SourceItem {
             index: 2,
@@ -497,6 +499,7 @@ fn sample_sources() -> ModelRc<SourceItem> {
             checking: true,
             working: false,
             selected: false,
+            from_start_only: false,
         },
     ]))
 }

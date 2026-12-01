@@ -3,7 +3,8 @@
 //! The Slint shell had neither: a failed source just stopped (the egui shell tried the next one),
 //! and auto-advance was an empty stub. This is the rule, kept free of the player and the window so
 //! every case can be tested: on failure try the next source that is not known to be broken, at most
-//! [`MAX_FALLBACKS`] times per opened video; when an episode ends, play the next one once (when
+//! [`MAX_FALLBACKS`] times per opened video, preferring sources that can skip ahead and never one
+//! that can't when the viewer turned those off; when an episode ends, play the next one once (when
 //! "Autoplay next episode" is on), else close the player.
 
 use player_api::PlaybackState;
@@ -15,6 +16,8 @@ pub(crate) const MAX_FALLBACKS: u32 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceCheck {
     Working,
+    /// Works, but its host sends it only from its start: the player can't skip ahead in it.
+    FromStartOnly,
     Broken,
     Unchecked,
 }
@@ -28,6 +31,8 @@ pub(crate) struct WatchInput<'a> {
     pub(crate) sources: &'a [SourceCheck],
     pub(crate) autoplay: bool,
     pub(crate) has_next_episode: bool,
+    /// Whether sources that can't skip ahead may be played (Settings > Preferences).
+    pub(crate) allow_from_start: bool,
 }
 
 /// The step to take.
@@ -80,7 +85,7 @@ impl PlaybackWatch {
         if self.fallbacks >= MAX_FALLBACKS {
             return WatchAction::GiveUp(format!("Playback failed: {reason}"));
         }
-        match next_usable_source(input.sources, input.selected) {
+        match next_usable_source(input.sources, input.selected, input.allow_from_start) {
             Some(index) => {
                 self.fallbacks += 1;
                 WatchAction::TrySource(index)
@@ -111,23 +116,31 @@ pub(crate) fn mark_selected_broken(sources: &mut [SourceCheck], selected: usize)
     }
 }
 
-/// The first source after `selected` (wrapping) that is not known to be broken.
-pub(crate) fn next_usable_source(sources: &[SourceCheck], selected: usize) -> Option<usize> {
+/// The first source after `selected` (wrapping) that works or is unchecked; when there is none,
+/// the first that can't skip ahead, if `allow_from_start`.
+pub(crate) fn next_usable_source(
+    sources: &[SourceCheck],
+    selected: usize,
+    allow_from_start: bool,
+) -> Option<usize> {
     let count = sources.len();
-    (1..count)
-        .map(|step| (selected + step) % count)
-        .find(|index| {
-            sources
-                .get(*index)
-                .is_some_and(|check| *check != SourceCheck::Broken)
-        })
+    let first = |wanted: &dyn Fn(SourceCheck) -> bool| {
+        (1..count)
+            .map(|step| (selected + step) % count)
+            .find(|index| sources.get(*index).is_some_and(|check| wanted(*check)))
+    };
+    first(&|check| matches!(check, SourceCheck::Working | SourceCheck::Unchecked)).or_else(|| {
+        allow_from_start
+            .then(|| first(&|check| check == SourceCheck::FromStartOnly))
+            .flatten()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use SourceCheck::{Broken, Unchecked, Working};
+    use SourceCheck::{Broken, FromStartOnly, Unchecked, Working};
 
     fn input<'a>(state: &'a PlaybackState, sources: &'a [SourceCheck]) -> WatchInput<'a> {
         WatchInput {
@@ -136,7 +149,39 @@ mod tests {
             sources,
             autoplay: true,
             has_next_episode: true,
+            allow_from_start: true,
         }
+    }
+
+    #[test]
+    fn on_status_failure_prefers_a_later_source_that_can_skip_ahead() {
+        let mut watch = PlaybackWatch::default();
+        let failed = PlaybackState::Failed("403".into());
+        let sources = [Working, FromStartOnly, Broken, Working];
+        assert_eq!(
+            watch.on_status(&input(&failed, &sources)),
+            WatchAction::TrySource(3)
+        );
+    }
+
+    #[test]
+    fn on_status_failure_falls_back_to_a_source_that_cant_skip_ahead_only_when_allowed() {
+        let failed = PlaybackState::Failed("403".into());
+        let sources = [Working, Broken, FromStartOnly];
+        let mut watch = PlaybackWatch::default();
+        assert_eq!(
+            watch.on_status(&input(&failed, &sources)),
+            WatchAction::TrySource(2)
+        );
+        let mut watch = PlaybackWatch::default();
+        let turned_off = WatchInput {
+            allow_from_start: false,
+            ..input(&failed, &sources)
+        };
+        assert!(matches!(
+            watch.on_status(&turned_off),
+            WatchAction::GiveUp(_)
+        ));
     }
 
     #[test]
@@ -242,7 +287,7 @@ mod tests {
             matches!(watch.on_status(&second), WatchAction::GiveUp(_)),
             "the only other source already failed"
         );
-        assert_eq!(next_usable_source(&sources, 1), None);
+        assert_eq!(next_usable_source(&sources, 1, true), None);
     }
 
     #[test]

@@ -41,6 +41,7 @@ mod repository_service;
 mod request_router;
 mod routed_player;
 mod security_block;
+mod seek_source_setting;
 mod seek_support;
 mod service_error;
 mod settings_service;

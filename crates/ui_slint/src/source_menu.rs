@@ -1,13 +1,15 @@
 //! The player's Sources menu: which streams it lists, in what order, and what each row says.
 //!
-//! Broken streams are hidden except the one playing. Shown streams are always sorted by file size
-//! (largest first, unknown sizes last, video above audio-only, ties broken by quality then order).
+//! Broken streams are hidden except the one playing, and so are streams that can't skip ahead when
+//! the viewer turned them off. Shown streams are sorted video above audio-only, streams that can
+//! skip ahead above those that can't, then by file size (largest first, unknown sizes last), ties
+//! broken by quality then order.
 //! The viewer can filter to a single resolution group (`1080p` or `2160p`, or none) and to streams
 //! with subtitles in chosen preferred languages.
 
 use app_services::{
     full_label, is_audio_only_url, link_rank, stream_kind, LinkHealth, PreferredResolution,
-    HD_MAX_QUALITY,
+    SeekSupport, HD_MAX_QUALITY,
 };
 use core_model::{PlayableLink, SubtitleTrack};
 use player_api::Language;
@@ -108,6 +110,8 @@ pub(crate) struct SourceList<'a> {
     pub(crate) selected: usize,
     /// The viewer's preferred subtitle languages, in their order.
     pub(crate) preferred: &'a [Language],
+    /// Whether streams that can't skip ahead are offered (Settings > Preferences).
+    pub(crate) allow_from_start: bool,
 }
 
 /// One row of the menu.
@@ -121,6 +125,8 @@ pub(crate) struct SourceRow {
     pub(crate) checking: bool,
     pub(crate) working: bool,
     pub(crate) selected: bool,
+    /// The host sends it only from its start: the player can't skip ahead in it.
+    pub(crate) from_start_only: bool,
     /// `1.3 GB`; empty when unknown.
     pub(crate) size: String,
     /// The preferred subtitle languages it offers, as two capital letters (`EN`).
@@ -147,6 +153,7 @@ struct Candidate<'a> {
     link: &'a PlayableLink,
     health: Option<&'a LinkHealth>,
     languages: Vec<&'a str>,
+    from_start_only: bool,
 }
 
 /// Builds the menu for `list` with `filter` applied.
@@ -175,11 +182,13 @@ pub(crate) fn source_menu(list: &SourceList<'_>, filter: &SourceFilter) -> Sourc
         .iter()
         .filter(|c| keeps_subtitles(c) && keeps_tier(c))
         .collect();
-    // Always sort largest file first (unknown sizes last), keeping video above audio-only;
-    // stable sort preserves offered()'s best-first (link_rank, index) tie-breaker.
+    // Video above audio-only, then streams that can skip ahead (what the open picks first), then
+    // largest file first (unknown sizes last); the stable sort keeps offered()'s best-first
+    // (link_rank, index) tie-breaker.
     kept.sort_by_key(|c| {
         (
             is_audio_only_url(&c.link.url),
+            c.from_start_only,
             std::cmp::Reverse(size_of(c.health)),
         )
     });
@@ -193,20 +202,24 @@ pub(crate) fn source_menu(list: &SourceList<'_>, filter: &SourceFilter) -> Sourc
     }
 }
 
-/// The streams worth offering (not known to be broken, plus the playing one), best first.
+/// The streams worth offering (not known to be broken, and not turned off for being unable to
+/// skip ahead, plus the playing one), best first.
 fn offered<'a>(list: &SourceList<'a>) -> Vec<Candidate<'a>> {
     let mut shown: Vec<Candidate<'a>> = list
         .links
         .iter()
         .enumerate()
-        .filter(|(index, (_, health))| {
-            *index == list.selected || health.as_ref().is_none_or(LinkHealth::is_working)
-        })
         .map(|(index, (link, health))| Candidate {
             index,
             link,
             health: health.as_ref(),
             languages: languages_of(health.as_ref(), list.subtitles),
+            from_start_only: is_from_start_only(health.as_ref()),
+        })
+        .filter(|c| {
+            let usable = c.health.is_none_or(LinkHealth::is_working)
+                && (list.allow_from_start || !c.from_start_only);
+            c.index == list.selected || usable
         })
         .collect();
     shown.sort_by_key(|c| (std::cmp::Reverse(link_rank(c.link)), c.index));
@@ -226,6 +239,10 @@ fn languages_of<'a>(health: Option<&'a LinkHealth>, shared: &'a [SubtitleTrack])
         .collect()
 }
 
+fn is_from_start_only(health: Option<&LinkHealth>) -> bool {
+    health.and_then(LinkHealth::seek) == Some(SeekSupport::FromStartOnly)
+}
+
 fn size_of(health: Option<&LinkHealth>) -> Option<u64> {
     match health {
         Some(LinkHealth::Working { size_bytes, .. }) => *size_bytes,
@@ -241,6 +258,7 @@ fn row(candidate: &Candidate<'_>, list: &SourceList<'_>) -> SourceRow {
         checking: candidate.health.is_none(),
         working: candidate.health.is_some_and(LinkHealth::is_working),
         selected: candidate.index == list.selected,
+        from_start_only: candidate.from_start_only,
         size: size_of(candidate.health)
             .map(file_size_text)
             .unwrap_or_default(),

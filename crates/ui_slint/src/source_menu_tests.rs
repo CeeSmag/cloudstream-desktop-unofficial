@@ -45,6 +45,7 @@ fn source_menu_hides_broken_streams_but_keeps_the_playing_one() {
         subtitles: &[],
         selected: 3,
         preferred: &[],
+        allow_from_start: true,
     };
     let menu = source_menu(&list, &SourceFilter::default());
     assert_eq!(indexes(&menu), [0, 2, 3]);
@@ -69,6 +70,7 @@ fn source_menu_sorts_by_file_size_by_default_without_resolution_filter() {
         subtitles: &[],
         selected: 0,
         preferred: &[],
+        allow_from_start: true,
     };
     let menu = source_menu(&list, &SourceFilter::default());
     assert_eq!(
@@ -99,6 +101,7 @@ fn source_menu_keeps_video_above_larger_audio_only_stream() {
         subtitles: &[],
         selected: 2,
         preferred: &[],
+        allow_from_start: true,
     };
     let menu = source_menu(&list, &SourceFilter::default());
     assert_eq!(
@@ -122,6 +125,7 @@ fn source_menu_resolution_filter_counts_groups_and_keeps_biggest_first() {
         subtitles: &[],
         selected: 3,
         preferred: &[],
+        allow_from_start: true,
     };
     let mut filter = SourceFilter::default();
     filter.toggle_tier(Tier::Hd);
@@ -152,6 +156,7 @@ fn source_filter_toggle_tier_allows_at_most_one_resolution() {
         subtitles: &[],
         selected: 0,
         preferred: &[],
+        allow_from_start: true,
     };
     let mut filter = SourceFilter::default();
     filter.toggle_tier(Tier::Hd);
@@ -208,6 +213,7 @@ fn source_menu_subtitle_filter_needs_every_wanted_language() {
         subtitles: &[],
         selected: 2,
         preferred: &preferred,
+        allow_from_start: true,
     };
     let mut filter = SourceFilter::default();
     filter.toggle_subtitle("English");
@@ -233,6 +239,7 @@ fn source_menu_flags_preferred_languages_from_stream_and_title_files() {
         subtitles: &shared,
         selected: 0,
         preferred: &preferred,
+        allow_from_start: true,
     };
     let menu = source_menu(&list, &SourceFilter::default());
     let flags: Vec<Vec<String>> = menu.rows.iter().map(|row| row.flags.clone()).collect();
@@ -260,4 +267,63 @@ fn language_matches_codes_regions_and_names() {
     assert!(language_matches("english sdh", &english));
     assert!(!language_matches("Englishman", &english));
     assert!(!language_matches("ara", &english));
+}
+
+fn from_start_only(size: Option<u64>) -> Option<LinkHealth> {
+    Some(LinkHealth::Working {
+        size_bytes: size,
+        subtitles: Vec::new(),
+        seek: app_services::SeekSupport::FromStartOnly,
+    })
+}
+
+fn list_of(
+    links: &[(PlayableLink, Option<LinkHealth>)],
+    selected: usize,
+    allow_from_start: bool,
+) -> SourceList<'_> {
+    SourceList {
+        links,
+        subtitles: &[],
+        selected,
+        preferred: &[],
+        allow_from_start,
+    }
+}
+
+#[test]
+fn source_menu_tags_and_ranks_streams_that_cant_skip_ahead_below_seekable_ones() {
+    let links = vec![
+        (
+            link("whole-remux", 2160),
+            from_start_only(Some(88_000_000_000)),
+        ),
+        (link("seekable", 1080), working(Some(4_000_000_000), &[])),
+    ];
+    let menu = source_menu(&list_of(&links, 1, true), &SourceFilter::default());
+    assert_eq!(
+        indexes(&menu),
+        [1, 0],
+        "seekable first despite the smaller file"
+    );
+    assert!(menu.rows.get(1).is_some_and(|row| row.from_start_only));
+    assert!(menu.rows.first().is_some_and(|row| !row.from_start_only));
+}
+
+#[test]
+fn source_menu_hides_streams_that_cant_skip_ahead_when_turned_off_except_the_playing_one() {
+    let links = vec![
+        (link("whole-a", 1080), from_start_only(None)),
+        (link("seekable", 1080), working(None, &[])),
+        (link("whole-b", 1080), from_start_only(None)),
+    ];
+    let menu = source_menu(&list_of(&links, 1, false), &SourceFilter::default());
+    assert_eq!(indexes(&menu), [1]);
+    assert_eq!(menu.total, 1);
+    let playing_whole = source_menu(&list_of(&links, 2, false), &SourceFilter::default());
+    assert_eq!(
+        indexes(&playing_whole),
+        [1, 2],
+        "the playing one stays listed"
+    );
 }

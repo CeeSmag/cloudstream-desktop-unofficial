@@ -67,11 +67,16 @@ pub(crate) fn show_open_update(ctx: &BridgeContext, ui: &CloudStream, open: Chec
         session.source_checks = open
             .links
             .iter()
-            .map(|(_, health)| match health {
-                Some(health) if health.is_working() => SourceCheck::Working,
-                Some(_) => SourceCheck::Broken,
-                None => SourceCheck::Unchecked,
-            })
+            .map(
+                |(_, health)| match health.as_ref().map(app_services::LinkHealth::seek) {
+                    Some(Some(app_services::SeekSupport::Seekable)) => SourceCheck::Working,
+                    Some(Some(app_services::SeekSupport::FromStartOnly)) => {
+                        SourceCheck::FromStartOnly
+                    }
+                    Some(None) => SourceCheck::Broken,
+                    None => SourceCheck::Unchecked,
+                },
+            )
             .collect();
         let mut published = open;
         published.subtitles.clone_from(&session.provider_subtitles);

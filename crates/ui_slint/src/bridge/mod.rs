@@ -52,6 +52,7 @@ mod preference_callbacks;
 mod repo_list;
 mod repository_discovery;
 mod security_dialog;
+mod seek_source_preference;
 mod session;
 mod skip_lookup_start;
 mod source_persist;

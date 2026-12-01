@@ -21,6 +21,7 @@ use crate::CloudStream;
 use super::bridge_context::BridgeContext;
 use super::player_feedback::show_feedback;
 use super::player_polling::{clear_video_frame, reset_tracks_ui, sync_subtitles_indicator};
+use super::seek_source_preference::seek_policy;
 use super::source_picker::show_sources;
 use super::subtitle_delivery::{DeliveryRequest, SubtitleDeliveryHandle};
 
@@ -59,7 +60,7 @@ pub(crate) fn begin_open(ctx: &BridgeContext, item: PlaybackItem, data: String, 
         control,
         live,
         preferred_resolution,
-        seek_policy: playback_session::SeekPolicy::AllowFromStartOnly,
+        seek_policy: seek_policy(ctx),
     };
     let sender = ctx.sender();
     spawn_work("open-streams", move || run_open_job(&job, &sender));
@@ -248,7 +249,7 @@ pub(crate) fn build_refresh_job(ctx: &BridgeContext) -> (OpenJob, Option<Playing
         control,
         live: session.live.clone(),
         preferred_resolution: read_preferred_resolution(ctx),
-        seek_policy: playback_session::SeekPolicy::AllowFromStartOnly,
+        seek_policy: seek_policy(ctx),
     };
     (job, playing_link)
 }

@@ -6,6 +6,7 @@ use crate::source_menu::{abbreviation, source_menu, SourceList, SourceMenu, Tier
 use crate::{CloudStream, FilterChip, SourceItem, SourceMenuInfo};
 
 use super::bridge_context::BridgeContext;
+use super::seek_source_preference::allows_from_start;
 
 /// The resolution toggles, in the order the panel shows them.
 const TIERS: [(Tier, &str); 2] = [(Tier::Hd, "1080p"), (Tier::Uhd, "2160p")];
@@ -43,6 +44,7 @@ pub(crate) fn show_sources(ctx: &BridgeContext) {
         return;
     };
     let preferred = preferred_subtitles(ctx);
+    let allow_from_start = allows_from_start(ctx);
     let session = ctx.session.borrow();
     let open = session.live.snapshot();
     let list = SourceList {
@@ -50,6 +52,7 @@ pub(crate) fn show_sources(ctx: &BridgeContext) {
         subtitles: &open.subtitles,
         selected: session.selected,
         preferred: &preferred,
+        allow_from_start,
     };
     let menu = source_menu(&list, &session.source_filter);
     let filter = session.source_filter.clone();
@@ -127,6 +130,7 @@ fn source_item(row: &crate::source_menu::SourceRow) -> SourceItem {
         checking: row.checking,
         working: row.working,
         selected: row.selected,
+        from_start_only: row.from_start_only,
     }
 }
 

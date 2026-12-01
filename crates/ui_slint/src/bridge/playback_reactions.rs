@@ -10,6 +10,7 @@ use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
 use super::details_callbacks::play_episode;
 use super::player_callbacks::report;
+use super::seek_source_preference::allows_from_start;
 use super::stream_events::sync_focus_ui;
 use super::stream_opening::{begin_open, switch_source};
 
@@ -28,6 +29,7 @@ pub(crate) fn react_to_status(ctx: &BridgeContext, ui: &CloudStream, state: &Pla
             sources: &sources,
             autoplay: ctx.services.settings.autoplay_next().unwrap_or(true),
             has_next_episode,
+            allow_from_start: allows_from_start(ctx),
         };
         session.watch.on_status(&input)
     };

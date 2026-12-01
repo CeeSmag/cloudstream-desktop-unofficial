@@ -154,6 +154,7 @@ fn verify_player_controls(ui: &CloudStream) {
         checking: false,
         working: true,
         selected: true,
+        from_start_only: false,
     }])));
     let chosen_source = Rc::new(RefCell::new(-1i32));
     let src_ref = Rc::clone(&chosen_source);

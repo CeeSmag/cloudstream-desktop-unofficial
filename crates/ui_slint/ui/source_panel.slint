@@ -160,6 +160,11 @@ component SourceRow inherits Rectangle {
                     fill: Theme.ok-soft;
                 }
                 if root.source.checking: Tag { text: "checking…"; ink: Theme.muted; }
+                if root.source.from-start-only: Tag {
+                    text: "can't skip ahead";
+                    ink: Theme.warn;
+                    fill: Theme.warn-soft;
+                }
                 for flag in root.source.flags: Tag { text: flag; ink: Theme.text; fill: #ffffff24; }
             }
         }
