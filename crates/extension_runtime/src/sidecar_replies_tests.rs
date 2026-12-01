@@ -64,6 +64,18 @@ fn check_reply_load_names_what_the_app_would_play() {
             .contains("\"episode\":1"),
         "the first episode of the first group: {series}"
     );
+    let dubbed_first = check_reply(
+        "load",
+        json!({ "name": "A", "url": "https://site.test/a", "apiName": "P", "episodes": {
+            "Dubbed": [{ "data": "dub-1" }], "Subbed": [{ "data": "sub-1" }]
+        }}),
+    )
+    .expect("anime");
+    assert_eq!(
+        dubbed_first["playData"],
+        json!("sub-1"),
+        "the page opens on the Sub group by default, wherever the provider lists it"
+    );
     let film = check_reply(
         "load",
         json!({ "name": "F", "url": "https://site.test/f", "apiName": "P", "dataUrl": "payload" }),

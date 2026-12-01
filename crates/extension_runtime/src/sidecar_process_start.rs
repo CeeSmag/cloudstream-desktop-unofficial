@@ -293,12 +293,28 @@ fn spawn_reply_reader(
     stdout: impl Read + Send + 'static,
 ) -> Result<Arc<ReplyRouter>, GatewayError> {
     let router = Arc::new(ReplyRouter::default());
-    let reader = Arc::clone(&router);
+    let reader = CloseOnDrop(Arc::clone(&router));
     spawn_reader("sidecar-stdout", move || {
-        forward_stdout(stdout, reader.as_ref());
-        reader.close();
+        forward_stdout(stdout, reader.0.as_ref());
+        drop(reader);
     })?;
     Ok(router)
+}
+
+/// Closes the router when the reader thread ends, on every path: even if the reader panicked,
+/// the waiting calls hear at once that no reply will come instead of each waiting its timeout.
+struct CloseOnDrop(Arc<ReplyRouter>);
+
+/// The guard the reader thread holds, for the router's tests.
+#[cfg(test)]
+pub(crate) fn close_on_drop_for_tests(router: Arc<ReplyRouter>) -> impl Drop + Send {
+    CloseOnDrop(router)
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 fn spawn_reader(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), GatewayError> {

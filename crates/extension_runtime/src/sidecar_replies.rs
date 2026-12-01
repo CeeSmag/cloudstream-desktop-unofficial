@@ -6,8 +6,8 @@
 //! `app_services`' `plugin-reply-check` command).
 
 use core_model::{
-    DiscoveredRepository, HomePage, LinkSearchUpdate, LoadDetails, PlayableLinks, ProviderInfo,
-    SearchPage,
+    DiscoveredRepository, DubStatus, HomePage, LinkSearchUpdate, LoadDetails, PlayableLinks,
+    ProviderInfo, SearchPage,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -68,8 +68,14 @@ pub fn check_reply(method: &str, reply: Value) -> Result<Value, String> {
 
 /// What the app hands to the link search when the viewer plays this title: the first episode of
 /// a series, else the film's `dataUrl`, else the title's own address (as the details page does).
+/// What the title page opens on: the first episode of the group the app prefers by default
+/// (Sub, `app_services::dub_setting`), else the first episode, else the film's own data.
 fn play_data(details: &LoadDetails) -> String {
-    match details.episodes.first() {
+    let preferred = details
+        .episodes
+        .iter()
+        .find(|episode| episode.dub == DubStatus::Subbed);
+    match preferred.or_else(|| details.episodes.first()) {
         Some(episode) => episode.data.clone(),
         None => details
             .data_url

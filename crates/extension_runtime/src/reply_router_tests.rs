@@ -126,3 +126,22 @@ fn lines_without_an_id_or_unreadable_lines_reach_no_call() {
     assert!(router.deliver(reply(4)));
     assert!(receiver.recv_timeout(WAIT).is_ok());
 }
+
+/// The reader thread panics mid-way: the waiting call still hears the end at once.
+#[test]
+fn a_panicking_reader_still_releases_the_waiting_calls() {
+    use crate::sidecar_process_start::close_on_drop_for_tests;
+
+    let router = Arc::new(ReplyRouter::default());
+    let receiver = router.expect(1).expect("open");
+    let guard = close_on_drop_for_tests(Arc::clone(&router));
+    let reader = thread::spawn(move || {
+        let _guard = guard;
+        panic!("the reader broke");
+    });
+    assert!(reader.join().is_err(), "the reader panicked");
+    assert_eq!(
+        receiver.recv_timeout(WAIT),
+        Err(RecvTimeoutError::Disconnected)
+    );
+}
