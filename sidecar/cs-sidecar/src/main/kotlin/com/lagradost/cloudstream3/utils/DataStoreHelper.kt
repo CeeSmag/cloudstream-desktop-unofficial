@@ -15,6 +15,7 @@ package com.lagradost.cloudstream3.utils
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKeyClass
+import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKeys
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKeyClass
@@ -23,6 +24,8 @@ import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchQuality
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.syncproviders.SyncAPI
+import com.lagradost.cloudstream3.ui.WatchType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Calendar
@@ -164,6 +167,26 @@ object DataStoreHelper {
                 }
             }
 
+        fun toLibraryItem(id: String? = null): SyncAPI.LibraryItem = SyncAPI.LibraryItem(
+            name = name,
+            url = url,
+            syncId = id ?: this.id?.toString() ?: url,
+            episodesCompleted = null,
+            episodesTotal = null,
+            personalRating = null,
+            lastUpdatedUnixTime = latestUpdatedTime,
+            apiName = apiName,
+            type = type,
+            posterUrl = posterUrl,
+            posterHeaders = posterHeaders,
+            quality = quality,
+            releaseDate = year?.toYear(),
+            id = this.id,
+            plot = plot,
+            score = score,
+            tags = tags,
+        )
+
         companion object {
             @JvmField
             val `$stable`: Int = 0
@@ -269,5 +292,29 @@ object DataStoreHelper {
             @JvmField
             val `$stable`: Int = 0
         }
+    }
+
+    fun getAllWatchStateIds(): List<Int>? {
+        val folder = "$currentAccount/$RESULT_WATCH_STATE"
+        return getKeys(folder)?.mapNotNull { it.removePrefix("$folder/").toIntOrNull() }
+    }
+
+    fun getResultWatchState(id: Int): WatchType {
+        return WatchType.fromInternalId(getKey<Int>("$currentAccount/$RESULT_WATCH_STATE", id.toString()))
+    }
+
+    fun getBookmarkedData(id: Int?): BookmarkedData? {
+        if (id == null) return null
+        return getKey<BookmarkedData>("$currentAccount/$RESULT_WATCH_STATE_DATA", id.toString())
+    }
+
+    fun getAllFavorites(): List<FavoritesData> {
+        val folder = "$currentAccount/$RESULT_FAVORITES_STATE_DATA"
+        return getKeys(folder)?.mapNotNull { getKey<FavoritesData>(it) }.orEmpty()
+    }
+
+    fun getAllSubscriptions(): List<SubscribedData> {
+        val folder = "$currentAccount/$RESULT_SUBSCRIBED_STATE_DATA"
+        return getKeys(folder)?.mapNotNull { getKey<SubscribedData>(it) }.orEmpty()
     }
 }
