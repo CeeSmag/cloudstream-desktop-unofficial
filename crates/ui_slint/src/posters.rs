@@ -4,6 +4,7 @@ use core_model::{Bookmark, SearchResult, WatchProgress};
 use slint::{Image, ModelRc, VecModel};
 
 use crate::bridge::HomeShelf;
+use crate::poster_badges::poster_dub_sub_badges;
 use crate::shelf_pager::collapsed_items;
 use crate::text_sanitize::clean_display_text;
 use crate::{CastItem, EpisodeItem, PosterItem, ShelfSection};
@@ -13,6 +14,7 @@ fn empty_image() -> Image {
 }
 
 pub(crate) fn poster_from_search(item: &SearchResult) -> PosterItem {
+    let (dub_badge, sub_badge) = poster_dub_sub_badges(item);
     PosterItem {
         title: clean_display_text(&item.name).into(),
         subtitle: item.api_name.clone().into(),
@@ -23,6 +25,8 @@ pub(crate) fn poster_from_search(item: &SearchResult) -> PosterItem {
         media_key: item.url.clone().into(),
         image: empty_image(),
         progress: 0.0,
+        dub_badge: dub_badge.into(),
+        sub_badge: sub_badge.into(),
     }
 }
 
@@ -91,6 +95,8 @@ pub(crate) fn posters_from_browse(items: &[app_services::BrowseItem]) -> ModelRc
             media_key: item.id.clone().into(),
             image: empty_image(),
             progress: 0.0,
+            dub_badge: "".into(),
+            sub_badge: "".into(),
         })
         .collect();
     ModelRc::new(VecModel::from(rows))
@@ -109,6 +115,8 @@ pub(crate) fn posters_from_bookmarks(items: &[Bookmark]) -> ModelRc<PosterItem> 
             media_key: item.url.clone().into(),
             image: empty_image(),
             progress: 0.0,
+            dub_badge: "".into(),
+            sub_badge: "".into(),
         })
         .collect();
     ModelRc::new(VecModel::from(rows))
@@ -133,6 +141,8 @@ pub(crate) fn posters_from_continue(items: &[WatchProgress]) -> ModelRc<PosterIt
                 media_key: item.media_key.clone().into(),
                 image: empty_image(),
                 progress,
+                dub_badge: "".into(),
+                sub_badge: "".into(),
             }
         })
         .collect();
@@ -238,6 +248,21 @@ mod tests {
         assert_eq!(poster.poster, "https://p/1.jpg");
         assert_eq!(poster.poster_headers, "Referer: https://p/");
         assert!(poster.progress.abs() < f32::EPSILON);
+        assert_eq!(poster.dub_badge, "");
+        assert_eq!(poster.sub_badge, "");
+    }
+
+    #[test]
+    fn an_anime_search_result_carries_its_dub_and_sub_badges() {
+        let mut item = found("Example Saga", "https://p/anime");
+        item.dub_status = vec![core_model::DubStatus::Subbed, core_model::DubStatus::Dubbed];
+        item.episodes = HashMap::from([
+            (core_model::DubStatus::Subbed, 12),
+            (core_model::DubStatus::Dubbed, 8),
+        ]);
+        let poster = poster_from_search(&item);
+        assert_eq!(poster.dub_badge, "Dub Ep 8");
+        assert_eq!(poster.sub_badge, "Sub Ep 12");
     }
 
     #[test]

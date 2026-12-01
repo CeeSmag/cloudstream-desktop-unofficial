@@ -12,6 +12,10 @@ export struct PosterItem {
     media-key: string,
     image: image,
     progress: float,
+    /// Anime Dub badge text (`"Dub"` or `"Dub Ep 8"`); empty when absent.
+    dub-badge: string,
+    /// Anime Sub badge text (`"Sub"` or `"Sub Ep 12"`); empty when absent.
+    sub-badge: string,
 }
 
 export struct ShelfSection {

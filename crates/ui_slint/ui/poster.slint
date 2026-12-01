@@ -2,6 +2,30 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { PosterItem } from "types.slint";
+import { PreferredDub } from "dub_choice.slint";
+
+/// Compact Dub / Sub corner badge rendered on anime poster tiles (matching official CloudStream).
+component PosterCornerBadge inherits Rectangle {
+    in property <string> label;
+    in property <color> fill;
+
+    height: 19px;
+    width: badge-row.preferred-width;
+    border-radius: 5px;
+    background: root.fill;
+
+    badge-row := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        Text {
+            text: root.label;
+            color: #ffffff;
+            font-size: 10.5px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
 
 /// Full-bleed cinema poster tile with bright TV focus ring and ambient glow.
 export component PosterTile inherits Rectangle {
@@ -9,6 +33,8 @@ export component PosterTile inherits Rectangle {
     in property <string> subtitle;
     in property <image> artwork;
     in property <float> progress: 0;
+    in property <string> dub-badge: "";
+    in property <string> sub-badge: "";
     in property <bool> focused: false;
     /// The context menu's remove entry ("Remove from Library"); empty for none.
     in property <string> remove-text: "";
@@ -62,6 +88,30 @@ export component PosterTile inherits Rectangle {
                         commands: Icons.film;
                         size: 36px;
                         color: #ffffff30;
+                    }
+                }
+
+                // Top-right Dub / Sub badges stacked as in official CloudStream
+                if (PreferredDub.show-dub-badges && root.dub-badge != "") || (PreferredDub.show-sub-badges && root.sub-badge != ""): VerticalLayout {
+                    x: parent.width - self.preferred-width - 6px;
+                    y: 6px;
+                    width: self.preferred-width;
+                    spacing: 4px;
+                    alignment: start;
+
+                    if PreferredDub.show-dub-badges && root.dub-badge != "": HorizontalLayout {
+                        alignment: end;
+                        PosterCornerBadge {
+                            label: root.dub-badge;
+                            fill: #3b65f5eb;
+                        }
+                    }
+                    if PreferredDub.show-sub-badges && root.sub-badge != "": HorizontalLayout {
+                        alignment: end;
+                        PosterCornerBadge {
+                            label: root.sub-badge;
+                            fill: #e03a62eb;
+                        }
                     }
                 }
 
@@ -191,6 +241,8 @@ export component PosterRow inherits Flickable {
             subtitle: item.subtitle;
             artwork: item.image;
             progress: item.progress;
+            dub-badge: item.dub-badge;
+            sub-badge: item.sub-badge;
             focused: i == root.focused-index;
             remove-text: root.remove-text;
             clicked => { root.open-at(i); }
@@ -235,6 +287,8 @@ export component PosterGrid inherits ScrollView {
             subtitle: item.subtitle;
             artwork: item.image;
             progress: item.progress;
+            dub-badge: item.dub-badge;
+            sub-badge: item.sub-badge;
             focused: i == root.focused-index;
             remove-text: root.remove-text;
             clicked => { root.open-at(i); }
@@ -277,6 +331,8 @@ export component InlinePosterGrid inherits Rectangle {
             subtitle: item.subtitle;
             artwork: item.image;
             progress: item.progress;
+            dub-badge: item.dub-badge;
+            sub-badge: item.sub-badge;
             focused: i == root.focused-index;
             clicked => { root.open-at(i); }
         }

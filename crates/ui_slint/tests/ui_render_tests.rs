@@ -87,30 +87,30 @@ fn strings(items: &[&str]) -> ModelRc<SharedString> {
     ))
 }
 
+fn make_poster(title: &str, sub: &str, prog: f32, rgb: (u8, u8, u8)) -> PosterItem {
+    PosterItem {
+        title: title.into(),
+        subtitle: sub.into(),
+        provider: "StreamFlix".into(),
+        url: "https://example.invalid/item".into(),
+        media_key: title.into(),
+        image: sample_artwork(rgb.0, rgb.1, rgb.2),
+        progress: prog,
+        ..PosterItem::default()
+    }
+}
+
 fn sample_posters() -> ModelRc<PosterItem> {
-    let items = [
-        ("Dune: Part Two", "2024 · Movie", 0.62, (48, 72, 130)),
-        ("Severance", "S2 E4 · 2025", 0.35, (28, 92, 108)),
-        ("Andor", "2022 · Series", 0.0, (112, 54, 46)),
-        ("Frieren", "2023 · Anime", 0.85, (64, 58, 124)),
-        ("The Bear", "2024 · Series", 0.0, (36, 78, 96)),
-    ];
-    ModelRc::new(VecModel::from(
-        items
-            .into_iter()
-            .map(|(title, sub, prog, (r, g, b))| PosterItem {
-                title: title.into(),
-                subtitle: sub.into(),
-                provider: "StreamFlix".into(),
-                url: "https://example.invalid/item".into(),
-                poster: "".into(),
-                poster_headers: "".into(),
-                media_key: title.into(),
-                image: sample_artwork(r, g, b),
-                progress: prog,
-            })
-            .collect::<Vec<_>>(),
-    ))
+    let mut frieren = make_poster("Frieren", "2023 · Anime", 0.85, (64, 58, 124));
+    frieren.dub_badge = "Dub Ep 12".into();
+    frieren.sub_badge = "Sub Ep 28".into();
+    ModelRc::new(VecModel::from(vec![
+        make_poster("Dune: Part Two", "2024 · Movie", 0.62, (48, 72, 130)),
+        make_poster("Severance", "S2 E4 · 2025", 0.35, (28, 92, 108)),
+        make_poster("Andor", "2022 · Series", 0.0, (112, 54, 46)),
+        frieren,
+        make_poster("The Bear", "2024 · Series", 0.0, (36, 78, 96)),
+    ]))
 }
 
 fn populate_settings(ui: &CloudStream) {

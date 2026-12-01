@@ -22,12 +22,16 @@ pub(crate) fn wire_dub_picker(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.global::<DubChoice>()
         .on_chosen(move |index| choose_dub(&c, row(index)));
+    let preferred = ui.global::<PreferredDub>();
     let c = ctx.clone();
-    ui.global::<PreferredDub>()
-        .on_chosen(move |label| set_preferred_dub(&c, &label));
+    preferred.on_chosen(move |label| set_preferred_dub(&c, &label));
+    let c = ctx.clone();
+    preferred.on_set_show_dub_badges(move |enabled| set_badge_flag(&c, true, enabled));
+    let c = ctx.clone();
+    preferred.on_set_show_sub_badges(move |enabled| set_badge_flag(&c, false, enabled));
 }
 
-/// Shows the default group in Settings.
+/// Shows the default group and poster badge toggles in Settings.
 pub(crate) fn show_preferred_dub(ui: &CloudStream, services: &UiServices) {
     let preferred = ui.global::<PreferredDub>();
     preferred.set_labels(string_model(
@@ -36,6 +40,31 @@ pub(crate) fn show_preferred_dub(ui: &CloudStream, services: &UiServices) {
     match services.settings.preferred_dub() {
         Ok(dub) => preferred.set_value(dub_label(dub).into()),
         Err(error) => tracing::warn!(%error, "could not read the preferred language group"),
+    }
+    preferred.set_show_dub_badges(services.settings.show_dub_badges().unwrap_or(true));
+    preferred.set_show_sub_badges(services.settings.show_sub_badges().unwrap_or(true));
+}
+
+fn set_badge_flag(ctx: &BridgeContext, is_dub: bool, enabled: bool) {
+    let kind = if is_dub { "dub" } else { "sub" };
+    tracing::debug!(kind, enabled, "poster badge visibility changed");
+    let saved = if is_dub {
+        ctx.services.settings.set_show_dub_badges(enabled)
+    } else {
+        ctx.services.settings.set_show_sub_badges(enabled)
+    };
+    match saved {
+        Ok(()) => {
+            if let Some(ui) = ctx.window() {
+                let preferred = ui.global::<PreferredDub>();
+                if is_dub {
+                    preferred.set_show_dub_badges(enabled);
+                } else {
+                    preferred.set_show_sub_badges(enabled);
+                }
+            }
+        }
+        Err(error) => tracing::warn!(kind, %error, "could not save poster badge setting"),
     }
 }
 

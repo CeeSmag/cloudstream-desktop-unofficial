@@ -78,6 +78,24 @@ export component SettingsPreferencesPage inherits VerticalLayout {
             }
             SettingDivider { }
             SettingRow {
+                label: "Show Dub badges on posters";
+                description: "Display Dub availability and episode count badges on anime posters";
+                TvSwitch {
+                    checked: PreferredDub.show-dub-badges;
+                    toggled => { PreferredDub.set-show-dub-badges(self.checked); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
+                label: "Show Sub badges on posters";
+                description: "Display Sub availability and episode count badges on anime posters";
+                TvSwitch {
+                    checked: PreferredDub.show-sub-badges;
+                    toggled => { PreferredDub.set-show-sub-badges(self.checked); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
                 label: "Sources that can't skip ahead";
                 description: "Some hosts send a video only from its start, so resuming means downloading everything before that point. Off hides them; on, they play only when nothing else works";
                 highlighted: SkipAheadSources.highlight;

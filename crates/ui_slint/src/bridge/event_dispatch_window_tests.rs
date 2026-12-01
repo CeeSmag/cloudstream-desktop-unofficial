@@ -11,12 +11,12 @@ use storage::{ResumeStore, WatchProgressStore};
 use super::apply_event;
 use crate::bridge::details_callbacks::wire_details;
 use crate::bridge::details_page::details_page;
-use crate::bridge::dub_picker::wire_dub_picker;
+use crate::bridge::dub_picker::{show_preferred_dub, wire_dub_picker};
 use crate::bridge::session::DetailsTarget;
 use crate::bridge::test_bridge::TestBridge;
 use crate::request_tickets::{RequestKind, Ticket};
 use crate::ui_events::{DetailsPage, UiEvent};
-use crate::DubChoice;
+use crate::{DubChoice, PreferredDub};
 
 struct QuietPlayer;
 
@@ -325,4 +325,35 @@ fn single_group_title_does_not_lock_dub_choice_before_other_group_arrives() {
     let second = bridge.ctx.issue_ticket(RequestKind::Details);
     deliver(&bridge, second, anime_page(&bridge));
     assert_eq!(shown_episodes(&bridge), ["dub-1", "dub-2"]);
+}
+
+#[test]
+fn poster_badge_toggles_persist_and_reload_on_startup() {
+    let bridge = TestBridge::new("poster_badge_toggles");
+    wire_dub_picker(&bridge.ctx, &bridge.ui);
+    show_preferred_dub(&bridge.ui, &bridge.ctx.services);
+    let preferred = bridge.ui.global::<PreferredDub>();
+    assert!(preferred.get_show_dub_badges());
+    assert!(preferred.get_show_sub_badges());
+
+    preferred.invoke_set_show_dub_badges(false);
+    preferred.invoke_set_show_sub_badges(false);
+    assert!(!preferred.get_show_dub_badges());
+    assert!(!preferred.get_show_sub_badges());
+    assert!(!bridge
+        .ctx
+        .services
+        .settings
+        .show_dub_badges()
+        .expect("reads"));
+    assert!(!bridge
+        .ctx
+        .services
+        .settings
+        .show_sub_badges()
+        .expect("reads"));
+
+    preferred.set_show_dub_badges(true);
+    show_preferred_dub(&bridge.ui, &bridge.ctx.services);
+    assert!(!preferred.get_show_dub_badges());
 }

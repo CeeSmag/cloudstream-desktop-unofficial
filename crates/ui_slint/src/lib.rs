@@ -35,6 +35,7 @@ mod playback_watch;
 mod player_failures;
 mod plugin_filter;
 mod plugin_rows;
+mod poster_badges;
 mod poster_limits;
 mod posters;
 mod repository_discovery;

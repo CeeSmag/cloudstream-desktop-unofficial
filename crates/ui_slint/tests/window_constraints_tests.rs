@@ -113,6 +113,8 @@ fn sample_poster() -> PosterItem {
         media_key: "sample".into(),
         image: slint::Image::default(),
         progress: 0.4,
+        dub_badge: "Dub Ep 8".into(),
+        sub_badge: "Sub Ep 12".into(),
     }
 }
 

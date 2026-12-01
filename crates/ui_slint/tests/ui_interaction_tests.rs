@@ -122,6 +122,7 @@ fn verify_dub_picker(ui: &CloudStream) {
     preferred.on_chosen(move |label| *picked_ref.borrow_mut() = label);
     preferred.invoke_chosen("Dub".into());
     assert_eq!(picked.borrow().as_str(), "Dub");
+    verify_dub_badge_toggles(&preferred);
     picker.set_labels(strings(&[]));
 
     let extras = ui.global::<TitlePageExtras>();
@@ -134,6 +135,21 @@ fn verify_dub_picker(ui: &CloudStream) {
         !extras.get_coming_soon(),
         "playable unless the provider says otherwise"
     );
+}
+
+fn verify_dub_badge_toggles(preferred: &PreferredDub<'_>) {
+    assert!(preferred.get_show_dub_badges());
+    assert!(preferred.get_show_sub_badges());
+    let dub_flag = Rc::new(RefCell::new(true));
+    let dub_flag_ref = Rc::clone(&dub_flag);
+    preferred.on_set_show_dub_badges(move |on| *dub_flag_ref.borrow_mut() = on);
+    preferred.invoke_set_show_dub_badges(false);
+    assert!(!*dub_flag.borrow());
+    let sub_flag = Rc::new(RefCell::new(true));
+    let sub_flag_ref = Rc::clone(&sub_flag);
+    preferred.on_set_show_sub_badges(move |on| *sub_flag_ref.borrow_mut() = on);
+    preferred.invoke_set_show_sub_badges(false);
+    assert!(!*sub_flag.borrow());
 }
 
 fn verify_player_controls(ui: &CloudStream) {
@@ -299,6 +315,8 @@ fn verify_home_shelves(ui: &CloudStream) {
             media_key: "dune".into(),
             image: slint::Image::default(),
             progress: 0.5,
+            dub_badge: "Dub Ep 4".into(),
+            sub_badge: "Sub Ep 12".into(),
         }])),
     }])));
     assert_eq!(ui.get_home_shelves().row_count(), 1);
