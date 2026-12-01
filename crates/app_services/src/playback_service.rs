@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use core_model::{PlayableLink, SubtitleTrack, WatchProgress};
-use player_api::{PlaybackState, PlaybackStatus, VideoPlayer};
+use player_api::{PlaybackState, PlaybackStatus, PlayerNotice, VideoPlayer};
 use storage::{ResumeStore, WatchProgressStore};
 
 use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
@@ -133,6 +133,11 @@ impl PlaybackService {
     /// Number of external subtitle files queued or currently attaching in the player.
     pub fn pending_subtitles(&self) -> usize {
         self.player.pending_subtitles()
+    }
+
+    /// What the viewer should be told about the stream since the last call (each once).
+    pub fn take_notices(&self) -> Vec<PlayerNotice> {
+        self.player.take_notices()
     }
 
     /// Pauses or resumes the current stream.

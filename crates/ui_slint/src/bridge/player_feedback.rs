@@ -1,5 +1,8 @@
 //! The pop-up in the middle of the player that confirms what the viewer just did.
 
+use player_api::PlayerNotice;
+
+use crate::feedback_text::notice_feedback;
 use crate::CloudStream;
 
 /// Shows `text` with `icon` (and a level bar from 0 to 1 when given); a newer one replaces it.
@@ -8,4 +11,38 @@ pub(crate) fn show_feedback(ui: &CloudStream, icon: &str, text: String, level: O
     ui.set_player_feedback(text.into());
     ui.set_player_feedback_level(level.map_or(-1.0, |level| level.clamp(0.0, 1.0)));
     ui.set_player_feedback_count(ui.get_player_feedback_count().wrapping_add(1));
+}
+
+/// Shows what the viewer should know about the stream (for example audio tracks left out), each
+/// notice once; the newest replaces an older one still on screen.
+pub(crate) fn show_notices(ui: &CloudStream, notices: &[PlayerNotice]) {
+    for notice in notices {
+        let (icon, text) = notice_feedback(notice);
+        tracing::info!(?notice, "telling the viewer about the stream");
+        show_feedback(ui, icon, text, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::test_bridge::TestBridge;
+
+    #[test]
+    fn a_notice_reaches_the_pop_up_once_and_no_notice_changes_nothing() {
+        let bridge = TestBridge::new("player-notice");
+        let before = bridge.ui.get_player_feedback_count();
+        show_notices(&bridge.ui, &[]);
+        assert_eq!(bridge.ui.get_player_feedback_count(), before);
+        show_notices(&bridge.ui, &[PlayerNotice::AudioFilesLeftOut { count: 2 }]);
+        assert_eq!(
+            bridge.ui.get_player_feedback_count(),
+            before.wrapping_add(1)
+        );
+        assert_eq!(
+            bridge.ui.get_player_feedback().as_str(),
+            "2 audio tracks could not be added"
+        );
+        assert_eq!(bridge.ui.get_player_feedback_icon().as_str(), "audio");
+    }
 }

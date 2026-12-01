@@ -16,6 +16,7 @@ use crate::{CloudStream, TrackChoice};
 use super::bridge_context::BridgeContext;
 use super::playback_reactions::react_to_status;
 use super::player_callbacks::flush_single_click;
+use super::player_feedback::show_notices;
 use super::player_seeking::{send_due_seek, shown_position};
 use super::player_timeline::show_timeline;
 
@@ -46,6 +47,7 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_fullscreen(ui.window().is_fullscreen());
     show_tracks_if_changed(ctx, ui, &playback.tracks());
     sync_subtitles_indicator(ctx, ui);
+    show_notices(ui, &playback.take_notices());
     show_timeline(ctx, ui, &status);
     follow_window_size(ctx, ui);
     react_to_status(ctx, ui, &status.state);

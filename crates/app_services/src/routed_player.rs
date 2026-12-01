@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use player_api::{
     CacheLimits, Chapter, GlVideoTarget, Language, MediaTrack, PlaybackRequest, PlaybackStatus,
-    PlayerError, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
+    PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
 };
 
 use crate::request_router::RequestRouter;
@@ -109,6 +109,13 @@ impl VideoPlayer for RoutedPlayer {
 
     fn gl_target(&self) -> Option<Arc<dyn GlVideoTarget>> {
         self.inner.gl_target()
+    }
+
+    /// The router's notices about the stream it routed, then the player's own.
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        let mut notices = self.router.take_notices();
+        notices.extend(self.inner.take_notices());
+        notices
     }
 }
 

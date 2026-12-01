@@ -1,11 +1,12 @@
 //! Sends HLS and header-bearing progressive streams through the local stream proxy when allowed,
-//! and a video's separate audio files whenever they need headers of their own.
+//! and a video's separate audio files whenever they need headers of their own. Audio files that
+//! cannot get their headers are left out and the player screen is told (a [`PlayerNotice`]).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use app_services::RequestRouter;
 use extension_api::{ProviderGateway, VideoInterceptorId};
-use player_api::{AudioSource, PlaybackRequest, StreamKind};
+use player_api::{AudioSource, PlaybackRequest, PlayerNotice, StreamKind};
 use stream_proxy::{ManifestHint, ProxyConfig, StreamGroupSpec, StreamProxy, StreamSpec, Upstream};
 
 use crate::intercepted_upstream::InterceptedUpstream;
@@ -19,6 +20,8 @@ pub(crate) struct StreamProxyRouter {
     enabled: Switch,
     gateway: Option<Arc<dyn ProviderGateway>>,
     proxy: OnceLock<Option<StreamProxy>>,
+    /// What the viewer should be told about the last stream routed, until the screen takes it.
+    notices: Mutex<Vec<PlayerNotice>>,
 }
 
 impl StreamProxyRouter {
@@ -27,6 +30,7 @@ impl StreamProxyRouter {
             enabled: Box::new(enabled),
             gateway: None,
             proxy: OnceLock::new(),
+            notices: Mutex::new(Vec::new()),
         }
     }
 
@@ -204,8 +208,30 @@ impl StreamProxyRouter {
     }
 }
 
-impl RequestRouter for StreamProxyRouter {
-    fn route(&self, request: &PlaybackRequest) -> PlaybackRequest {
+/// What the viewer should be told when `routed` plays instead of `request`.
+pub(crate) fn notices_for(
+    request: &PlaybackRequest,
+    routed: &PlaybackRequest,
+) -> Vec<PlayerNotice> {
+    let count = request
+        .audio_files
+        .len()
+        .saturating_sub(routed.audio_files.len());
+    if count == 0 {
+        Vec::new()
+    } else {
+        vec![PlayerNotice::AudioFilesLeftOut { count }]
+    }
+}
+
+impl StreamProxyRouter {
+    /// The notices of the stream just routed replace those of the one before: a notice the screen
+    /// had not taken yet must never be shown under the next stream.
+    fn remember_notices(&self, notices: Vec<PlayerNotice>) {
+        *self.notices.lock().unwrap_or_else(PoisonError::into_inner) = notices;
+    }
+
+    fn routed(&self, request: &PlaybackRequest) -> PlaybackRequest {
         match proxy_need(request, (self.enabled)()) {
             ProxyNeed::Direct => played_directly(request),
             ProxyNeed::Allowed => self.through_proxy(request),
@@ -224,6 +250,18 @@ impl RequestRouter for StreamProxyRouter {
                 self.through_proxy(request)
             }
         }
+    }
+}
+
+impl RequestRouter for StreamProxyRouter {
+    fn route(&self, request: &PlaybackRequest) -> PlaybackRequest {
+        let routed = self.routed(request);
+        self.remember_notices(notices_for(request, &routed));
+        routed
+    }
+
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        std::mem::take(&mut *self.notices.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     fn release(&self) {
@@ -485,3 +523,7 @@ mod tests {
 #[cfg(test)]
 #[path = "stream_proxy_live_tests.rs"]
 mod live_tests;
+
+#[cfg(test)]
+#[path = "stream_proxy_router_notice_tests.rs"]
+mod notice_tests;

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     CacheLimits, Chapter, GlVideoTarget, Language, MediaTrack, PlaybackRequest, PlaybackStatus,
-    PlayerError, SubtitleSource, TrackKind, VideoFrame,
+    PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame,
 };
 
 /// A video player the app can drive.
@@ -108,5 +108,11 @@ pub trait VideoPlayer: Send + Sync {
     /// viewer chose that; `None` means pictures come through [`VideoPlayer::latest_frame`].
     fn gl_target(&self) -> Option<Arc<dyn GlVideoTarget>> {
         None
+    }
+
+    /// What the viewer should be told about the stream since the last call; each notice is
+    /// handed out once.
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        Vec::new()
     }
 }

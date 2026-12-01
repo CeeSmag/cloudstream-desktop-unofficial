@@ -2,10 +2,22 @@
 //!
 //! Ported from the old app (`feedbackText.ts`, `BufferingIndicator.tsx`).
 
-use player_api::{PlaybackState, PlaybackStatus};
+use player_api::{PlaybackState, PlaybackStatus, PlayerNotice};
 
 /// Longest text a pop-up shows before it is cut with an ellipsis.
 const MAX_POPUP_CHARS: usize = 60;
+
+/// The pop-up's icon and words for something the viewer should know about the stream.
+pub(crate) fn notice_feedback(notice: &PlayerNotice) -> (&'static str, String) {
+    match notice {
+        PlayerNotice::AudioFilesLeftOut { count: 1 } => {
+            ("audio", "1 audio track could not be added".to_owned())
+        }
+        PlayerNotice::AudioFilesLeftOut { count } => {
+            ("audio", format!("{count} audio tracks could not be added"))
+        }
+    }
+}
 
 /// `+10 s` or `−10 s` for a jump forward or back.
 pub(crate) fn seek_text(delta_ms: i64) -> String {
@@ -84,6 +96,21 @@ pub(crate) fn wheel_volume_delta(delta_y: f32, carry: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_feedback_says_how_many_audio_tracks_are_missing() {
+        let one = PlayerNotice::AudioFilesLeftOut { count: 1 };
+        let three = PlayerNotice::AudioFilesLeftOut { count: 3 };
+        assert_eq!(
+            notice_feedback(&one),
+            ("audio", "1 audio track could not be added".to_owned())
+        );
+        assert_eq!(
+            notice_feedback(&three).1,
+            "3 audio tracks could not be added"
+        );
+        assert!(notice_feedback(&three).1.chars().count() <= MAX_POPUP_CHARS);
+    }
 
     #[test]
     fn wheel_volume_delta_notches_and_touchpad_steps() {

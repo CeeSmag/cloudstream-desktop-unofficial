@@ -134,6 +134,9 @@ impl VideoPlayer for ScriptedPlayer {
     fn gl_target(&self) -> Option<Arc<dyn player_api::GlVideoTarget>> {
         Some(Arc::new(NoGl))
     }
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        vec![PlayerNotice::AudioFilesLeftOut { count: 1 }]
+    }
     fn latest_frame(&self, last_seen_serial: u64) -> Option<Arc<VideoFrame>> {
         Some(Arc::new(VideoFrame {
             width: 1,
@@ -160,6 +163,9 @@ impl RequestRouter for RecordingRouter {
     }
     fn release(&self) {
         note(&self.log, "router release");
+    }
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        vec![PlayerNotice::AudioFilesLeftOut { count: 2 }]
     }
 }
 
@@ -265,4 +271,16 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
     assert_eq!(player.pending_subtitles(), 3);
     assert!(player.is_embedded());
     assert_eq!(player.latest_frame(9).map(|frame| frame.serial), Some(10));
+}
+
+#[test]
+fn notices_come_from_the_router_then_the_player() {
+    let (player, _log) = routed(false);
+    assert_eq!(
+        player.take_notices(),
+        [
+            PlayerNotice::AudioFilesLeftOut { count: 2 },
+            PlayerNotice::AudioFilesLeftOut { count: 1 }
+        ]
+    );
 }

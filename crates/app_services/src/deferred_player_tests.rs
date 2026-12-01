@@ -96,6 +96,9 @@ impl VideoPlayer for RecordingPlayer {
     fn pending_subtitles(&self) -> usize {
         3
     }
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        vec![PlayerNotice::AudioFilesLeftOut { count: 1 }]
+    }
     fn set_preferred_audio(&self, language: Option<Language>) {
         note(&self.log, format!("audio {}", language.is_some()));
     }
@@ -181,6 +184,7 @@ fn nothing_is_started_until_the_first_play_and_questions_get_idle_answers() {
     assert!(rig.player.tracks().is_empty());
     assert!(rig.player.chapters().is_empty());
     assert_eq!(rig.player.pending_subtitles(), 0);
+    assert!(rig.player.take_notices().is_empty());
     assert!(rig.player.latest_frame(0).is_none());
     assert!(
         rig.player.gl_target().is_none(),
@@ -262,6 +266,10 @@ fn once_started_every_call_goes_straight_through() {
     assert_eq!(rig.player.status().position_ms, 42);
     assert_eq!(rig.player.tracks().len(), 1);
     assert_eq!(rig.player.pending_subtitles(), 3);
+    assert_eq!(
+        rig.player.take_notices(),
+        [PlayerNotice::AudioFilesLeftOut { count: 1 }]
+    );
     assert!(rig.player.latest_frame(0).is_some());
     assert!(
         rig.player.gl_target().is_some(),

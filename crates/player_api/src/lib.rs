@@ -9,6 +9,7 @@ mod media_track;
 mod playback_request;
 mod playback_status;
 mod player_error;
+mod player_notice;
 mod video_frame;
 mod video_player;
 
@@ -22,5 +23,6 @@ pub use playback_request::{
 };
 pub use playback_status::{PlaybackState, PlaybackStatus};
 pub use player_error::PlayerError;
+pub use player_notice::PlayerNotice;
 pub use video_frame::VideoFrame;
 pub use video_player::VideoPlayer;

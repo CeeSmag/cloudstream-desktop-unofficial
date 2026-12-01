@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use player_api::{
     CacheLimits, Chapter, GlVideoTarget, Language, MediaTrack, PlaybackRequest, PlaybackStatus,
-    PlayerError, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
+    PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
 };
 
 /// Builds the real player. Called on the first play, again after a failure.
@@ -235,6 +235,11 @@ impl VideoPlayer for DeferredPlayer {
 
     fn gl_target(&self) -> Option<Arc<dyn GlVideoTarget>> {
         self.ready().and_then(|player| player.gl_target())
+    }
+
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        self.ready()
+            .map_or_else(Vec::new, |player| player.take_notices())
     }
 }
 
