@@ -226,7 +226,7 @@ Any file that shares state between threads (`Mutex`, `RwLock`, `Condvar`, atomic
 ## 11. Git Workflow
 
 - Larger work happens on a feature branch; small, finished changes may go straight to `main`. Releases are made by tagging `main` (see `docs/RELEASING.md`).
-- **Commit on every change, always** (owner's rule, 2026-11-09): after each finished change (feature, fix, refactor, test, docs, even a small tweak) make a local commit straight away, so any change can be undone on its own with `git revert`/`git reset`. Never leave finished work uncommitted, never batch several changes into one commit, never one giant commit at the end. Each commit has its tests passing and all §8 gates green; not mid-way, not with failing tests.
+- **Commit when each stage of an implementation is finished** (owner's rule, 2026-11-09, changed 2026-12-01): when a stage is done (a step or phase of a plan, or a fix / docs change that stands on its own) make a local commit straight away, so each stage can be undone on its own with `git revert`/`git reset`. Small tweaks inside a stage go into that stage's commit, not a commit each. Never leave a finished stage uncommitted, never batch several stages into one commit, never one giant commit at the end. Each commit has its tests passing and all §8 gates green; not mid-stage, not with failing tests.
 - Commit locally only. Never push, tag or release unless the owner says so.
 - One logical change per commit. Don't mix refactor + feature + formatting.
 - Message format (Conventional Commits): `type(scope): imperative summary` — types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`. Body explains *why* and lists tests added.
