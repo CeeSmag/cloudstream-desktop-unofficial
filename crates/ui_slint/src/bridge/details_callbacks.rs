@@ -13,6 +13,7 @@ use super::bridge_context::BridgeContext;
 use super::catalog_events::show_library;
 use super::details_artwork::forget_details_artwork;
 use super::details_view::show_episode_list;
+use super::dub_picker::{show_dub_picker, wire_dub_picker};
 use super::focus_navigation::restore_focus;
 use super::home_callbacks::row;
 use super::session::DetailsTarget;
@@ -32,6 +33,7 @@ pub(crate) fn wire_details(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_skip_checks(move || c.session.borrow().control.skip_checks());
     wire_episode_controls(ctx, ui);
+    wire_dub_picker(ctx, ui);
 }
 
 fn wire_episode_controls(ctx: &BridgeContext, ui: &CloudStream) {
@@ -113,6 +115,7 @@ pub(crate) fn close_details(ctx: &BridgeContext) {
     ui.set_details_cast_items(empty_cast());
     ui.set_episode_total_count(0);
     ui.set_episodes(empty_episodes());
+    show_dub_picker(&ui, &[], None);
     restore_focus(ctx, &ui);
 }
 

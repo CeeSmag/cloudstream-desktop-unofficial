@@ -12,10 +12,10 @@ use slint::{
 };
 use ui_slint::{
     AvailablePlugin, BrowseFilter, CastItem, CloudStream, CloudflareBannerPhase,
-    CloudflareBannerState, DetailsMeta, EpisodeItem, FilterChip, HomeExpanded, PaginationItem,
-    PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog, PosterItem, RepoDetail,
-    RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview, ShelfSection, SourceItem,
-    SourceMenuInfo, TrackChoice, WebViewDialog,
+    CloudflareBannerState, DetailsMeta, DubChoice, EpisodeItem, FilterChip, HomeExpanded,
+    PaginationItem, PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog, PosterItem,
+    RepoDetail, RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview, ShelfSection,
+    SourceItem, SourceMenuInfo, TrackChoice, WebViewDialog,
 };
 
 const WIDTH: u32 = 1280;
@@ -401,6 +401,9 @@ fn populate_details(ui: &CloudStream) {
     ui.set_play_label("Play S1 E1".into());
     ui.set_show_secondary_play(true);
     ui.set_details_bookmarked(false);
+    // An anime with both language groups: the Dub / Sub pills render before the seasons.
+    ui.global::<DubChoice>()
+        .set_labels(strings(&["Sub", "Dub"]));
     ui.set_season_labels(strings(&["Season 1", "Season 2", "Season 3"]));
     ui.set_active_season_label("Season 1".into());
     ui.set_episodes_ascending(true);

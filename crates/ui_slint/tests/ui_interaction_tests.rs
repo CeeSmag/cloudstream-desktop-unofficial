@@ -12,8 +12,8 @@ use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, PlatformError, SharedString, VecModel};
 use ui_slint::{
     AvailablePlugin, BrowseFilter, CloudStream, CloudflareBannerPhase, CloudflareBannerState,
-    EpisodeItem, PluginItem, PosterItem, RepoDetail, RepoList, RepositoryItem, SecurityDialog,
-    ShelfSection, SourceItem, TrackChoice,
+    DubChoice, EpisodeItem, PluginItem, PosterItem, PreferredDub, RepoDetail, RepoList,
+    RepositoryItem, SecurityDialog, ShelfSection, SourceItem, TrackChoice,
 };
 
 struct HeadlessPlatform {
@@ -95,6 +95,30 @@ fn verify_details_and_episodes(ui: &CloudStream) {
     ui.on_play_episode(move |idx| *ep_ref.borrow_mut() = idx);
     ui.invoke_play_episode(1);
     assert_eq!(*played_ep.borrow(), 1);
+}
+
+fn verify_dub_picker(ui: &CloudStream) {
+    let picker = ui.global::<DubChoice>();
+    picker.set_labels(strings(&["Sub", "Dub"]));
+    picker.set_active(0);
+    let chosen = Rc::new(RefCell::new(-1i32));
+    let chosen_ref = Rc::clone(&chosen);
+    picker.on_chosen(move |index| *chosen_ref.borrow_mut() = index);
+    picker.invoke_chosen(1);
+    assert_eq!(*chosen.borrow(), 1);
+
+    let preferred = ui.global::<PreferredDub>();
+    assert_eq!(
+        preferred.get_value().as_str(),
+        "Sub",
+        "Sub until the viewer picks Dub"
+    );
+    let picked = Rc::new(RefCell::new(SharedString::new()));
+    let picked_ref = Rc::clone(&picked);
+    preferred.on_chosen(move |label| *picked_ref.borrow_mut() = label);
+    preferred.invoke_chosen("Dub".into());
+    assert_eq!(picked.borrow().as_str(), "Dub");
+    picker.set_labels(strings(&[]));
 }
 
 fn verify_player_controls(ui: &CloudStream) {
@@ -413,6 +437,7 @@ fn headless_ui_bindings_callbacks_and_navigation_flows() {
     let ui = CloudStream::new().expect("instantiate CloudStream");
     verify_provider_and_search(&ui);
     verify_details_and_episodes(&ui);
+    verify_dub_picker(&ui);
     verify_player_controls(&ui);
     verify_focus_controls(&ui);
     verify_tracks_and_cloudflare(&ui);

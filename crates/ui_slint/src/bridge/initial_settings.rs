@@ -3,6 +3,7 @@
 use app_services::UiServices;
 use player_api::all_languages;
 
+use super::dub_picker::show_preferred_dub;
 use super::performance_callbacks::show_performance;
 use super::preference_callbacks::apply_player_language_preferences;
 use super::subtitle_languages::show_subtitle_languages;
@@ -18,6 +19,7 @@ use crate::CloudStream;
 pub(crate) fn apply_settings_to_ui(ui: &CloudStream, services: &UiServices) {
     apply_switches(ui, services);
     apply_preferred_resolution(ui, services);
+    show_preferred_dub(ui, services);
     show_tuning_values(ui, services);
     show_performance(ui, services);
     apply_languages(ui, services);

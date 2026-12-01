@@ -1,9 +1,10 @@
 //! Builds a title page from the provider's answer and the viewer's history.
 
 use app_services::UiServices;
-use core_model::{CastMember, LoadDetails, WatchProgress};
+use core_model::{CastMember, DubStatus, LoadDetails, WatchProgress};
 use slint::{ModelRc, VecModel};
 
+use crate::dub_groups::{dub_of_key, dub_options, initial_dub, DubHints};
 use crate::text_sanitize::clean_display_text;
 use crate::ui_events::{DetailsPage, EpisodeRow};
 use crate::{CastItem, DetailsMeta};
@@ -31,12 +32,15 @@ pub(crate) fn details_page(
     };
     let (title, plot, tags) = clean_details_text(&details, &fallback_title);
     let episodes = episode_rows(&details, &progress);
+    let resume_media_key = pointer.as_ref().map(|pointer| pointer.media_key.clone());
+    let dub = opening_dub(services, &target, &episodes, resume_media_key.as_deref());
     DetailsPage {
         title,
         plot,
         resume: pointer.as_ref().map(resume_label).unwrap_or_default(),
-        resume_media_key: pointer.map(|pointer| pointer.media_key),
+        resume_media_key,
         episodes,
+        dub,
         poster_url: details.poster_url,
         background_url: details.background_poster_url,
         provider: target.provider,
@@ -79,6 +83,36 @@ fn clean_details_text(
         .map(|tag| clean_display_text(tag))
         .collect();
     (title, plot, tags)
+}
+
+/// The language group the page opens on (see [`initial_dub`]).
+fn opening_dub(
+    services: &UiServices,
+    target: &DetailsTarget,
+    episodes: &[EpisodeRow],
+    resume_key: Option<&str>,
+) -> Option<DubStatus> {
+    let options = dub_options(episodes);
+    if options.len() <= 1 {
+        return options.first().copied();
+    }
+    let remembered = services
+        .library
+        .dub_choice(&target.provider, &target.url)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the language group chosen for the title");
+            None
+        });
+    let preferred = services.settings.preferred_dub().unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read the preferred language group; using Sub");
+        DubStatus::Subbed
+    });
+    let hints = DubHints {
+        resumed: dub_of_key(episodes, resume_key),
+        remembered,
+        preferred,
+    };
+    initial_dub(&options, hints)
 }
 
 fn load_resume_pointer(services: &UiServices, target: &DetailsTarget) -> Option<WatchProgress> {
@@ -193,13 +227,9 @@ pub(crate) fn resume_label(pointer: &WatchProgress) -> String {
 }
 
 fn episode_rows(details: &LoadDetails, progress: &[WatchProgress]) -> Vec<EpisodeRow> {
-    // One language group per page until the viewer can choose: the provider's first, as before
-    // both groups were read.
-    let first_group = details.episodes.first().map(|episode| episode.dub);
     details
         .episodes
         .iter()
-        .filter(|episode| Some(episode.dub) == first_group)
         .map(|episode| episode_row(episode, progress))
         .collect()
 }
@@ -241,6 +271,7 @@ fn episode_row(episode: &core_model::EpisodeInfo, progress: &[WatchProgress]) ->
         season: episode.season.unwrap_or(-1),
         episode: episode.episode,
         poster_url: episode.poster_url.clone(),
+        dub: episode.dub,
     }
 }
 

@@ -112,7 +112,10 @@ pub(crate) struct DetailsPage {
     pub resume: String,
     /// The episode (or movie) the viewer left off at.
     pub resume_media_key: Option<String>,
+    /// Every episode of every language group, in the provider's order.
     pub episodes: Vec<EpisodeRow>,
+    /// The language group the page opens on (`None` without episodes).
+    pub dub: Option<core_model::DubStatus>,
     pub poster_url: Option<String>,
     pub background_url: Option<String>,
     pub provider: String,
@@ -152,6 +155,8 @@ pub(crate) struct EpisodeRow {
     pub episode: Option<i32>,
     /// Optional episode still / thumbnail address.
     pub poster_url: Option<String>,
+    /// The language group the provider listed it in.
+    pub dub: core_model::DubStatus,
 }
 
 /// The provider's entry found for a Browse title, if any.

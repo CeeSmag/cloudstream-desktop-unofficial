@@ -2,6 +2,7 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvSelect, TvSwitch } from "controls.slint";
 import { Card, MutedLabel, SectionTitle, SettingDivider, SettingRow } from "widgets.slint";
+import { PreferredDub } from "dub_choice.slint";
 
 /// Settings > Preferences: playback toggles, Home provider, audio & subtitle languages.
 export component SettingsPreferencesPage inherits VerticalLayout {
@@ -60,6 +61,17 @@ export component SettingsPreferencesPage inherits VerticalLayout {
                     model: root.preferred-resolution-labels;
                     current-value: root.preferred-resolution-value;
                     selected(value) => { root.set-preferred-resolution(value); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
+                label: "Anime episodes";
+                description: "Which language group a title opens on when it has both; a title you switch remembers your choice";
+                TvSelect {
+                    width: 200px;
+                    model: PreferredDub.labels;
+                    current-value: PreferredDub.value;
+                    selected(value) => { PreferredDub.chosen(value); }
                 }
             }
             SettingDivider { }

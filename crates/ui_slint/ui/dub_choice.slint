@@ -1,0 +1,22 @@
+/// The language groups (Dub / Sub) of the open title page, set from Rust
+/// (`src/bridge/dub_picker.rs`). Shown as pills before the season pills when a title lists its
+/// episodes in more than one group.
+export global DubChoice {
+    /// Pill texts in the provider's order ("Sub", "Dub").
+    in property <[string]> labels: [];
+    /// Index of the shown group in `labels`.
+    in property <int> active: 0;
+    /// The viewer picked the group at this index.
+    callback chosen(int);
+}
+
+/// The group a title with both opens on (Settings > Preferences), set from Rust
+/// (`src/bridge/dub_picker.rs`).
+export global PreferredDub {
+    /// The pill texts offered ("Sub", "Dub").
+    in property <[string]> labels: ["Sub", "Dub"];
+    /// The current choice.
+    in property <string> value: "Sub";
+    /// The viewer picked another default.
+    callback chosen(string);
+}

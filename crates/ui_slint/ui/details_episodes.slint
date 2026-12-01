@@ -2,6 +2,7 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { CastItem, EpisodeItem } from "types.slint";
 import { TvSelect } from "controls.slint";
+import { DubChoice } from "dub_choice.slint";
 
 /// Compact pill for season tabs and episode range pagination.
 component FilterPill inherits Rectangle {
@@ -243,6 +244,8 @@ export component EpisodeSection inherits VerticalLayout {
     callback select-macro(int);
     callback select-range(int);
 
+    /// Dub / Sub pills come first in the picker row (`episode_pickers.rs`).
+    property <int> dub-pills: DubChoice.labels.length > 1 ? DubChoice.labels.length : 0;
     property <int> cols: max(1, root.columns);
     property <length> gap: 14px;
     property <length> card-width: max(
@@ -286,6 +289,16 @@ export component EpisodeSection inherits VerticalLayout {
                 spacing: 8px;
                 cross-axis-alignment: center;
 
+                if root.dub-pills > 0: HorizontalLayout {
+                    spacing: 6px;
+                    for label[i] in DubChoice.labels: FilterPill {
+                        text: label;
+                        active: i == DubChoice.active;
+                        focused: root.focus-visible && root.focus-row == root.seasons-row && root.focus-col == i;
+                        clicked => { DubChoice.chosen(i); }
+                    }
+                }
+
                 if root.season-labels.length > 6: TvSelect {
                     model: root.season-labels;
                     current-value: root.active-season-label;
@@ -297,7 +310,7 @@ export component EpisodeSection inherits VerticalLayout {
                     for label[i] in root.season-labels: FilterPill {
                         text: label;
                         active: label == root.active-season-label;
-                        focused: root.focus-visible && root.focus-row == root.seasons-row && root.focus-col == i;
+                        focused: root.focus-visible && root.focus-row == root.seasons-row && root.focus-col == root.dub-pills + i;
                         clicked => { root.season-chosen(label); }
                     }
                 }

@@ -19,6 +19,7 @@ mod details_callbacks;
 mod details_loading;
 mod details_page;
 mod details_view;
+mod dub_picker;
 mod event_dispatch;
 mod extension_catalog;
 mod extension_changes;

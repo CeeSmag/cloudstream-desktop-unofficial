@@ -1,0 +1,167 @@
+//! The Dub / Sub pills of a title page: which language group's episodes the page lists.
+
+use core_model::DubStatus;
+use slint::ComponentHandle;
+
+use app_services::UiServices;
+
+use crate::dub_groups::{
+    dub_from_label, dub_label, dub_options, rows_of_group, PREFERRED_DUB_CHOICES,
+};
+use crate::episode_groups::{initial_season, normalized_season, season_labels};
+use crate::posters::string_model;
+use crate::{CloudStream, DubChoice, PreferredDub};
+
+use super::bridge_context::BridgeContext;
+use super::details_view::show_episode_list;
+use super::home_callbacks::row;
+
+pub(crate) fn wire_dub_picker(ctx: &BridgeContext, ui: &CloudStream) {
+    let c = ctx.clone();
+    ui.global::<DubChoice>()
+        .on_chosen(move |index| choose_dub(&c, row(index)));
+    let c = ctx.clone();
+    ui.global::<PreferredDub>()
+        .on_chosen(move |label| set_preferred_dub(&c, &label));
+}
+
+/// Shows the default group in Settings.
+pub(crate) fn show_preferred_dub(ui: &CloudStream, services: &UiServices) {
+    let preferred = ui.global::<PreferredDub>();
+    preferred.set_labels(string_model(
+        PREFERRED_DUB_CHOICES.map(|dub| dub_label(dub).to_owned()),
+    ));
+    match services.settings.preferred_dub() {
+        Ok(dub) => preferred.set_value(dub_label(dub).into()),
+        Err(error) => tracing::warn!(%error, "could not read the preferred language group"),
+    }
+}
+
+fn set_preferred_dub(ctx: &BridgeContext, label: &str) {
+    let Some(dub) = dub_from_label(label) else {
+        tracing::warn!(%label, "unknown language group choice ignored");
+        return;
+    };
+    tracing::debug!(?dub, "preferred language group changed");
+    match ctx.services.settings.set_preferred_dub(dub) {
+        Ok(()) => {
+            if let Some(ui) = ctx.window() {
+                ui.global::<PreferredDub>().set_value(label.into());
+            }
+        }
+        Err(error) => tracing::warn!(%error, "could not save the preferred language group"),
+    }
+}
+
+/// Shows the pills of `options` with `shown` selected; one group or none shows no pills.
+pub(crate) fn show_dub_picker(ui: &CloudStream, options: &[DubStatus], shown: Option<DubStatus>) {
+    let picker = ui.global::<DubChoice>();
+    picker.set_labels(string_model(
+        options.iter().map(|dub| dub_label(*dub).to_owned()),
+    ));
+    let active = shown
+        .and_then(|dub| options.iter().position(|option| *option == dub))
+        .unwrap_or(0);
+    picker.set_active(i32::try_from(active).unwrap_or(0));
+}
+
+/// The viewer picked the group at `index`: list its episodes, keep the season when it has it,
+/// and remember the choice for this title (as the official app does).
+fn choose_dub(ctx: &BridgeContext, index: usize) {
+    let Some(ui) = ctx.window() else {
+        return;
+    };
+    let Some(change) = switch_group(ctx, index) else {
+        return;
+    };
+    tracing::debug!(provider = %change.provider, dub = ?change.dub, "language group chosen");
+    if let Err(error) =
+        ctx.services
+            .library
+            .set_dub_choice(&change.provider, &change.url, change.dub)
+    {
+        tracing::warn!(%error, "could not remember the language group chosen for the title");
+    }
+    let season = {
+        let session = ctx.session.borrow();
+        keep_season(
+            &session.episodes,
+            ui.get_season_filter(),
+            change.resume_key.as_deref(),
+        )
+    };
+    ui.set_season_filter(season);
+    ui.set_season_labels(string_model(season_labels(&ctx.session.borrow().episodes)));
+    ui.global::<DubChoice>()
+        .set_active(i32::try_from(index).unwrap_or(0));
+    show_episode_list(ctx, &ui);
+}
+
+/// What changed when the shown group switched.
+struct GroupChange {
+    provider: String,
+    url: String,
+    dub: DubStatus,
+    resume_key: Option<String>,
+}
+
+/// Puts the group at `index` on the page's session; `None` when it is already shown or unknown.
+fn switch_group(ctx: &BridgeContext, index: usize) -> Option<GroupChange> {
+    let mut session = ctx.session.borrow_mut();
+    let dub = dub_options(&session.all_episodes).get(index).copied()?;
+    if session.details.dub == Some(dub) {
+        return None;
+    }
+    session.episodes = rows_of_group(&session.all_episodes, dub);
+    session.details.dub = Some(dub);
+    session.details.episode_chunk = 0;
+    Some(GroupChange {
+        provider: session.details.provider.clone(),
+        url: session.details.url.clone(),
+        dub,
+        resume_key: session.details.resume_media_key.clone(),
+    })
+}
+
+/// The season to show in the new group: the one shown before when the group has it, else the
+/// resumed episode's or the first (the official app keeps the nearest season).
+fn keep_season(
+    episodes: &[crate::ui_events::EpisodeRow],
+    current: i32,
+    resume_key: Option<&str>,
+) -> i32 {
+    let has_current = episodes
+        .iter()
+        .any(|row| normalized_season(row.season) == current);
+    if has_current {
+        current
+    } else {
+        initial_season(episodes, resume_key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_events::EpisodeRow;
+
+    fn row(data: &str, season: i32) -> EpisodeRow {
+        EpisodeRow {
+            data: data.to_owned(),
+            season,
+            ..EpisodeRow::default()
+        }
+    }
+
+    #[test]
+    fn keep_season_keeps_the_shown_season_when_the_group_has_it() {
+        let episodes = [row("a", 1), row("b", 2)];
+        assert_eq!(keep_season(&episodes, 2, None), 2);
+    }
+
+    #[test]
+    fn keep_season_falls_back_to_the_groups_first_season() {
+        let episodes = [row("a", 1)];
+        assert_eq!(keep_season(&episodes, 3, None), 1);
+    }
+}

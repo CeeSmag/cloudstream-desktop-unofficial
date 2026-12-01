@@ -2,13 +2,15 @@
 
 use slint::{ComponentHandle, Model};
 
-use crate::episode_groups::MAX_SEASON_TABS;
+use crate::episode_pickers::PickerPill;
 use crate::focus_grid::{Direction, FocusGrid, FocusPoint, NAV_ROW};
-use crate::{CloudStream, HomeExpanded, HomeLayout, PluginUpdates, RepoDetail, SecurityDialog};
+use crate::{
+    CloudStream, DubChoice, HomeExpanded, HomeLayout, PluginUpdates, RepoDetail, SecurityDialog,
+};
 
 use super::bridge_context::BridgeContext;
 use super::focus_screens::{
-    current_screen, screen_rows, DetailsAction, DetailsButtons, FocusScreen,
+    current_screen, episode_pickers, screen_rows, DetailsAction, DetailsButtons, FocusScreen,
 };
 use super::library_actions::{remove_bookmark, remove_continue};
 use super::live_guide_callbacks::{handle_guide_key, GuideKeyOutcome};
@@ -160,13 +162,9 @@ fn activate_home(ui: &CloudStream, point: FocusPoint) {
 }
 
 fn activate_details(ctx: &BridgeContext, ui: &CloudStream, point: FocusPoint) {
-    let season_count = ui.get_season_labels().row_count();
-    let seasons_row = if season_count > 1 && season_count <= MAX_SEASON_TABS {
-        1
-    } else {
-        -1
-    };
-    let episodes_row = if seasons_row == 1 { 2 } else { 1 };
+    let pickers = episode_pickers(ui);
+    let pickers_row = if pickers.len() > 0 { 1 } else { -1 };
+    let episodes_row = if pickers_row == 1 { 2 } else { 1 };
     if point.row == 0 {
         let action = DetailsButtons::of(ui)
             .order()
@@ -180,13 +178,8 @@ fn activate_details(ctx: &BridgeContext, ui: &CloudStream, point: FocusPoint) {
             Some(DetailsAction::PlayNow) => ui.invoke_skip_checks(),
             None => {}
         }
-    } else if point.row == seasons_row {
-        if let Some(label) = ui
-            .get_season_labels()
-            .row_data(usize::try_from(point.col).unwrap_or(0))
-        {
-            ui.invoke_season_chosen(label);
-        }
+    } else if point.row == pickers_row {
+        activate_picker(ui, pickers.pill(usize::try_from(point.col).unwrap_or(0)));
     } else {
         let cols = ui.get_episode_columns().max(1);
         let shown =
@@ -194,6 +187,20 @@ fn activate_details(ctx: &BridgeContext, ui: &CloudStream, point: FocusPoint) {
         if let Some(episode) = ui.get_episodes().row_data(shown) {
             ui.invoke_play_episode(episode.index);
         }
+    }
+}
+
+fn activate_picker(ui: &CloudStream, pill: Option<PickerPill>) {
+    match pill {
+        Some(PickerPill::Dub(index)) => ui
+            .global::<DubChoice>()
+            .invoke_chosen(i32::try_from(index).unwrap_or(0)),
+        Some(PickerPill::Season(index)) => {
+            if let Some(label) = ui.get_season_labels().row_data(index) {
+                ui.invoke_season_chosen(label);
+            }
+        }
+        None => {}
     }
 }
 

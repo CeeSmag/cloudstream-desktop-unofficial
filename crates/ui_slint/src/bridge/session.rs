@@ -81,8 +81,11 @@ pub(crate) struct Session {
     /// What Browse shows, and the last page loaded with the number of pages.
     pub(crate) browse_filters: BrowseFilters,
     pub(crate) browse_page: (u32, u32),
-    /// The episodes of the title page, in the provider's order (all seasons).
+    /// The episodes of the title page's shown language group, in the provider's order (all
+    /// seasons). Play, next and previous episode walk this list.
     pub(crate) episodes: Vec<EpisodeRow>,
+    /// Every episode of every language group, in the provider's order.
+    pub(crate) all_episodes: Vec<EpisodeRow>,
     /// What to do when the playing stream fails or ends.
     pub(crate) watch: PlaybackWatch,
     /// The filters of the Sources menu (reset for every new video).
@@ -137,6 +140,8 @@ pub(crate) struct DetailsTarget {
     pub(crate) episode_chunk: usize,
     /// Ephemeral artwork URLs hydrated for this title page (forgotten on close).
     pub(crate) ephemeral_urls: Vec<String>,
+    /// The language group shown (`None` for a title without episodes).
+    pub(crate) dub: Option<core_model::DubStatus>,
 }
 
 impl Session {

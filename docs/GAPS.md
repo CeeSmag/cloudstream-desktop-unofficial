@@ -16,7 +16,10 @@ plugin API.
 
 ### Most important
 
-1. **Anime dub/sub lists are merged.**
+1. **Anime dub/sub lists are merged.** *Fixed:* every group is kept (`core_model::episode_list`),
+   the title page shows Dub / Sub pills (`ui_slint::dub_groups`, `bridge/dub_picker.rs`), the
+   choice is remembered per title, and Settings > Preferences > "Anime episodes" sets the default
+   (Sub unless the viewer picks Dub; the official default is Dub, changed on the owner's decision).
    Anime plugins send episodes grouped by language (`{"Dubbed": [...], "Subbed": [...]}`), and the
    groups usually point to *different* streams. `episodes_list_or_groups` in
    `crates/core_model/src/load_details.rs` keeps only the first non-empty group, and `BTreeMap`

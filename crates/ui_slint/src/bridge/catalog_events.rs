@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::dub_groups::{dub_options, rows_of_group};
 use crate::episode_groups::{chunk_for_key, initial_season, season_episodes, season_labels};
 use crate::focus_grid::FocusPoint;
 use crate::home_scroll::reset_home_scroll;
@@ -23,6 +24,7 @@ use super::details_artwork::{
 };
 use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
+use super::dub_picker::show_dub_picker;
 use super::extension_catalog::refresh_plugins;
 use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
@@ -225,14 +227,20 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
         .services
         .library
         .is_bookmarked(&page.provider, &page.url);
-    let season = initial_season(&page.episodes, page.resume_media_key.as_deref());
+    let shown = match page.dub {
+        Some(dub) => rows_of_group(&page.episodes, dub),
+        None => page.episodes.clone(),
+    };
+    let season = initial_season(&shown, page.resume_media_key.as_deref());
     let resume_chunk = page.resume_media_key.as_deref().and_then(|key| {
-        let sorted = season_episodes(&page.episodes, season, true);
+        let sorted = season_episodes(&shown, season, true);
         chunk_for_key(&sorted, key)
     });
     let meta_info = format_details_meta(&page);
     let cast_model = cast_items_model(&page.cast_members);
-    store_details_session(ctx, &page, resume_chunk.unwrap_or(0));
+    show_dub_picker(ui, &dub_options(&page.episodes), page.dub);
+    ui.set_season_labels(string_model(season_labels(&shown)));
+    store_details_session(ctx, &page, shown, resume_chunk.unwrap_or(0));
     ui.set_details_loading(false);
     ui.set_details_bookmarked(bookmarked.unwrap_or(false));
     ui.set_details_title(page.title.into());
@@ -242,14 +250,18 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     ui.set_details_cast_items(cast_model);
     ui.set_resume_label(page.resume.into());
     ui.set_season_filter(season);
-    ui.set_season_labels(string_model(season_labels(&page.episodes)));
     ui.set_details_resume_key(page.resume_media_key.unwrap_or_default().into());
     show_episode_list(ctx, ui);
     show_details_artwork(ctx, ui);
     hydrate_cast_portraits(ctx, ui);
 }
 
-fn store_details_session(ctx: &BridgeContext, page: &DetailsPage, episode_chunk: usize) {
+fn store_details_session(
+    ctx: &BridgeContext,
+    page: &DetailsPage,
+    shown: Vec<crate::ui_events::EpisodeRow>,
+    episode_chunk: usize,
+) {
     let mut session = ctx.session.borrow_mut();
     let poster_url = page
         .poster_url
@@ -268,6 +280,8 @@ fn store_details_session(ctx: &BridgeContext, page: &DetailsPage, episode_chunk:
         episodes_descending: false,
         episode_chunk,
         ephemeral_urls: Vec::new(),
+        dub: page.dub,
     };
-    session.episodes.clone_from(&page.episodes);
+    session.episodes = shown;
+    session.all_episodes.clone_from(&page.episodes);
 }

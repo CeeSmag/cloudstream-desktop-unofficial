@@ -40,6 +40,7 @@ fn format_details_meta_extracts_badges_and_facts() {
         resume: String::new(),
         resume_media_key: None,
         episodes: Vec::new(),
+        dub: None,
         poster_url: None,
         background_url: None,
         provider: "SampleCine".into(),
@@ -86,7 +87,7 @@ fn clean_details_text_normalizes_math_bold_plot_and_episodes() {
 }
 
 #[test]
-fn episode_rows_show_only_the_providers_first_language_group() {
+fn episode_rows_keep_every_language_group_tagged() {
     let episode = |data: &str, dub| core_model::EpisodeInfo {
         data: data.into(),
         dub,
@@ -100,9 +101,16 @@ fn episode_rows_show_only_the_providers_first_language_group() {
         ],
         ..LoadDetails::default()
     };
-    let rows: Vec<String> = episode_rows(&details, &[])
+    let rows: Vec<(String, core_model::DubStatus)> = episode_rows(&details, &[])
         .into_iter()
-        .map(|row| row.data)
+        .map(|row| (row.data, row.dub))
         .collect();
-    assert_eq!(rows, ["sub-1", "sub-2"]);
+    assert_eq!(
+        rows,
+        [
+            ("sub-1".to_owned(), core_model::DubStatus::Subbed),
+            ("dub-1".to_owned(), core_model::DubStatus::Dubbed),
+            ("sub-2".to_owned(), core_model::DubStatus::Subbed)
+        ]
+    );
 }

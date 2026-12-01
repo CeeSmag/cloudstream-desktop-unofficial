@@ -2,9 +2,10 @@
 
 use slint::{ComponentHandle, Model};
 
-use crate::episode_groups::{episode_columns_for_width, MAX_SEASON_TABS};
+use crate::episode_groups::episode_columns_for_width;
+use crate::episode_pickers::EpisodePickers;
 use crate::focus_grid::grid_rows;
-use crate::{CloudStream, HomeExpanded, HomeLayout};
+use crate::{CloudStream, DubChoice, HomeExpanded, HomeLayout};
 
 /// The screens with their own focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,12 +120,20 @@ fn home_rows(ui: &CloudStream, columns: usize) -> Vec<usize> {
     rows
 }
 
+/// The title page's picker row (Dub / Sub pills, then season pills) as the UI shows it.
+pub(crate) fn episode_pickers(ui: &CloudStream) -> EpisodePickers {
+    EpisodePickers::new(
+        ui.global::<DubChoice>().get_labels().row_count(),
+        ui.get_season_labels().row_count(),
+    )
+}
+
 fn details_rows(ui: &CloudStream) -> Vec<usize> {
     let buttons = DetailsButtons::of(ui);
     let mut rows = vec![buttons.count()];
-    let seasons = ui.get_season_labels().row_count();
-    if seasons > 1 && seasons <= MAX_SEASON_TABS {
-        rows.push(seasons);
+    let pickers = episode_pickers(ui);
+    if pickers.len() > 0 {
+        rows.push(pickers.len());
     }
     let cols = usize::try_from(ui.get_episode_columns())
         .unwrap_or(1)
