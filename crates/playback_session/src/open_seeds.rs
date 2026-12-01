@@ -2,22 +2,28 @@
 
 use std::time::{Duration, Instant};
 
-use app_services::{LinkHealth, PreferredResolution, StreamChecker};
+use app_services::{LinkHealth, PreferredResolution, SeekSupport, StreamChecker};
 use core_model::PlayableLink;
 use title_cache::{Freshness, Lookup};
 
+use crate::checked_open::PlayingSeed;
 use crate::open_run::{check_one, check_pending, OpenState};
 use crate::open_types::{OpenCache, OpenHooks};
 
 /// Plants the stream that is already playing (during Refresh Sources) so it stays in the list as
-/// working and is never duplicated when the provider returns it again.
-pub(crate) fn plant_playing(state: &mut OpenState, playing: &PlayableLink, hooks: &OpenHooks<'_>) {
+/// working and is never duplicated when the provider returns it again. It keeps what its check
+/// found about skipping ahead, so the player still knows after the refresh.
+pub(crate) fn plant_playing(
+    state: &mut OpenState,
+    playing: &PlayingSeed<'_>,
+    hooks: &OpenHooks<'_>,
+) {
     state.ordered.push((
-        playing.clone(),
+        playing.link.clone(),
         Some(LinkHealth::Working {
             size_bytes: None,
             subtitles: Vec::new(),
-            seek: app_services::SeekSupport::Seekable,
+            seek: playing.seek,
         }),
     ));
     state.checked = 1;
@@ -42,7 +48,7 @@ pub(crate) fn plant_saved(
     checker: &StreamChecker,
     hooks: &OpenHooks<'_>,
 ) {
-    let Some((freshness, seeds)) = saved_seeds(open_cache, state.preferred_resolution) else {
+    let Some((freshness, seeds)) = saved_seeds(open_cache, state.rules.resolution) else {
         return;
     };
     tracing::info!(
@@ -92,16 +98,18 @@ fn check_trusted_seed(state: &mut OpenState, checker: &StreamChecker, hooks: &Op
     let Some((link, slot)) = state.ordered.first_mut() else {
         return;
     };
-    let matches_preferred = state.preferred_resolution.matches_quality(link.quality);
+    let matches_preferred = state.rules.resolution.matches_quality(link.quality);
     let health = checker.check(link);
-    let is_ok = health.is_working();
+    let playable = state.rules.can_play(&health);
+    // A saved source that can't skip ahead never starts at once: the search may find one that can.
+    let starts_at_once = matches_preferred && health.seek().is_some_and(SeekSupport::is_seekable);
     *slot = Some(health);
     state.checked = 1;
     state.next_to_check = 1;
-    if is_ok {
+    if playable {
         state.working = 1;
         state.play_index = Some(0);
-        if matches_preferred {
+        if starts_at_once {
             state.announce_ready(hooks);
         }
     }
@@ -117,7 +125,13 @@ fn check_stale_seeds(state: &mut OpenState, checker: &StreamChecker, hooks: &Ope
         let ready_matches = state
             .play_index
             .and_then(|idx| state.ordered.get(idx))
-            .is_some_and(|(link, _)| state.preferred_resolution.matches_quality(link.quality));
+            .is_some_and(|(link, health)| {
+                state.rules.resolution.matches_quality(link.quality)
+                    && health
+                        .as_ref()
+                        .and_then(LinkHealth::seek)
+                        .is_some_and(SeekSupport::is_seekable)
+            });
         if ready_matches {
             state.announce_ready(hooks);
             break;

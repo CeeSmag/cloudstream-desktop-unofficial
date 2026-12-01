@@ -280,7 +280,11 @@ fn plant_playing_seeds_playing_stream_as_working_and_already_ready() {
     };
     let mut state = OpenState::new();
     let current = link(1080, "https://x/playing.mp4");
-    crate::open_seeds::plant_playing(&mut state, &current, &hooks);
+    let playing = crate::checked_open::PlayingSeed {
+        link: &current,
+        seek: app_services::SeekSupport::Seekable,
+    };
+    crate::open_seeds::plant_playing(&mut state, &playing, &hooks);
     assert!(state.ready_announced);
     assert_eq!(state.play_index, Some(0));
     assert_eq!(state.checked, 1);
@@ -520,4 +524,30 @@ fn distinct_subtitles_are_all_kept_and_repeats_dropped() {
     );
     let urls: Vec<&str> = state.subtitles.iter().map(|t| t.url.as_str()).collect();
     assert_eq!(urls, vec!["https://s/en.vtt", "https://s/ar.vtt"]);
+}
+
+/// A refresh keeps what the playing stream's check found: the player must still know it can't
+/// skip ahead after the list is searched again.
+#[test]
+fn plant_playing_keeps_that_the_playing_stream_cant_skip_ahead() {
+    let (skip, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
+    let hooks = OpenHooks {
+        on_progress: &|_| {},
+        on_update: &|_| {},
+        on_ready: &|_| {},
+        skip: &skip,
+        cancel: &cancel,
+    };
+    let mut state = OpenState::new();
+    let current = link(1080, "https://x/whole.mkv");
+    let playing = crate::checked_open::PlayingSeed {
+        link: &current,
+        seek: app_services::SeekSupport::FromStartOnly,
+    };
+    crate::open_seeds::plant_playing(&mut state, &playing, &hooks);
+    let health = state.ordered[0].1.as_ref().expect("planted as checked");
+    assert_eq!(
+        health.seek(),
+        Some(app_services::SeekSupport::FromStartOnly)
+    );
 }

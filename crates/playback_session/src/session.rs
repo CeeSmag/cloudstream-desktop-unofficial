@@ -3,10 +3,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use app_services::{PreferredResolution, StreamResolver};
+use app_services::{PreferredResolution, SeekSupport, StreamResolver};
 use core_model::PlayableLink;
 
-use crate::checked_open::{open_with_seed, OpenSeed, OpenTarget};
+use crate::checked_open::{open_with_seed, OpenSeed, OpenTarget, PlayingSeed};
+use crate::open_gate::SeekPolicy;
 use crate::open_types::{title_key, CheckedOpen, OpenCache, OpenError, OpenHooks, OpenProgress};
 use crate::subtitle_priority::{CheckGate, CheckPriority};
 use title_cache::TitleCache;
@@ -110,6 +111,8 @@ pub struct OpenRequest<'a> {
     pub cache: Option<&'a Arc<TitleCache>>,
     /// Preferred resolution group for automatic stream selection (largest working file in group).
     pub preferred_resolution: PreferredResolution,
+    /// Whether sources that can't skip ahead may be played.
+    pub seek_policy: SeekPolicy,
     /// Progress / update / ready hooks.
     pub on_progress: &'a (dyn Fn(OpenProgress) + Sync),
     /// Full snapshot after each batch or check.
@@ -138,6 +141,7 @@ pub fn run_open(request: OpenRequest<'_>) -> Result<CheckedOpen, OpenError> {
         provider: request.provider,
         data: request.data,
         preferred_resolution: request.preferred_resolution,
+        seek_policy: request.seek_policy,
     };
     let seed = open_cache.as_ref().map_or(OpenSeed::None, OpenSeed::Cache);
     open_with_seed(&target, seed, &hooks, &request.control.check_gate)
@@ -155,6 +159,8 @@ pub struct RefreshRequest<'a> {
     pub media_key: &'a str,
     /// Stream currently playing (kept in the refreshed list as working so playback continues).
     pub playing_link: Option<&'a PlayableLink>,
+    /// Whether the playing stream can skip ahead (kept with it in the refreshed list).
+    pub playing_seek: SeekSupport,
     /// Optional disk cache.
     pub cache: Option<&'a Arc<TitleCache>>,
     /// Live source list to publish into.
@@ -200,10 +206,15 @@ pub fn refresh_sources(request: RefreshRequest<'_>) -> Result<CheckedOpen, OpenE
         provider: request.provider,
         data: request.data,
         preferred_resolution: PreferredResolution::Any,
+        // A refresh keeps the playing stream; the viewer's filter applies to the menu.
+        seek_policy: SeekPolicy::AllowFromStartOnly,
     };
-    let seed = request
-        .playing_link
-        .map_or(OpenSeed::None, OpenSeed::Playing);
+    let seed = request.playing_link.map_or(OpenSeed::None, |link| {
+        OpenSeed::Playing(PlayingSeed {
+            link,
+            seek: request.playing_seek,
+        })
+    });
     let opened = open_with_seed(&target, seed, &hooks, &request.control.check_gate)?;
     let pinned = pin_playing_index(&opened, playing_url);
     request.live.publish(pinned.clone());

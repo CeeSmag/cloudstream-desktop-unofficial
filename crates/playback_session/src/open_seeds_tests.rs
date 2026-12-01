@@ -19,7 +19,8 @@ use crate::open_types::{OpenCache, OpenHooks};
 const SAVED_AT_SECS: u64 = 10_000;
 const TWO_HOURS: u64 = 7_200;
 
-/// Answers as working video for the listed addresses, 404 for every other.
+/// Answers as working video for the listed addresses, 404 for every other. Addresses containing
+/// `whole` ignore ranges, so they can only be read from their start.
 struct MapProbe {
     ok: Vec<String>,
 }
@@ -27,6 +28,11 @@ struct MapProbe {
 impl HttpProbe for MapProbe {
     fn probe(&self, url: &str, _headers: &[(String, String)]) -> Result<ProbeResponse, RepoError> {
         let works = self.ok.iter().any(|known| known == url);
+        let range = if url.contains("whole") {
+            extension_repo::RangeAnswer::Whole
+        } else {
+            extension_repo::RangeAnswer::Partial
+        };
         Ok(ProbeResponse {
             status: if works { 200 } else { 404 },
             content_type: if works {
@@ -36,6 +42,7 @@ impl HttpProbe for MapProbe {
             },
             head: if works { vec![0; 8] } else { Vec::new() },
             total_bytes: works.then_some(1_000),
+            range,
             ..ProbeResponse::default()
         })
     }
@@ -242,4 +249,45 @@ fn fresh_cache_with_only_non_preferred_resolution_does_not_fast_start() {
         Some(0),
         "it still remains available as a fallback if the live search finds no 1080p"
     );
+}
+
+/// A saved source that can't skip ahead never starts at once: the search may find one that can.
+#[test]
+fn a_fresh_saved_stream_that_cant_skip_ahead_waits_for_the_gate() {
+    let seeds = [
+        link(1080, "https://x/whole.mp4"),
+        link(720, "https://x/low.mp4"),
+    ];
+    let seeded = cache_with("fresh_whole", &seeds, 0);
+    let mut state = OpenState::new();
+    let ready = plant(
+        &mut state,
+        &seeded.open_cache,
+        &checker(&["https://x/whole.mp4", "https://x/low.mp4"]),
+    );
+    assert!(
+        ready.is_empty(),
+        "no start at once on a source that can't skip ahead"
+    );
+    assert_eq!(
+        state.play_index,
+        Some(1),
+        "the seekable saved stream is the pick so far"
+    );
+}
+
+#[test]
+fn a_stale_list_does_not_start_on_a_saved_stream_that_cant_skip_ahead() {
+    let seeds = [
+        link(1080, "https://x/whole-a.mp4"),
+        link(720, "https://x/b.mp4"),
+    ];
+    let seeded = cache_with("stale_whole", &seeds, TWO_HOURS);
+    let mut state = OpenState::new();
+    let ready = plant(
+        &mut state,
+        &seeded.open_cache,
+        &checker(&["https://x/whole-a.mp4", "https://x/b.mp4"]),
+    );
+    assert_eq!(ready, vec![1], "b can skip ahead and starts");
 }

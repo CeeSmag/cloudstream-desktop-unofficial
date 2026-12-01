@@ -773,3 +773,175 @@ fn timed_out_pool_stops_claiming_when_working_exists_and_fails_empty_search() {
         Err(OpenError::Empty)
     ));
 }
+
+/// Hosts named `whole-<bytes>.mp4` ignore ranges (the file can only be read from its start); hosts
+/// named `part-<bytes>.mp4` serve them. Every probe is counted per address.
+struct SeekProbe {
+    calls: Mutex<std::collections::HashMap<String, usize>>,
+    /// How long a host that serves ranges takes to answer (0 for the stress run).
+    partial_delay: Duration,
+}
+
+impl SeekProbe {
+    fn new(partial_delay: Duration) -> Self {
+        Self {
+            calls: Mutex::new(std::collections::HashMap::new()),
+            partial_delay,
+        }
+    }
+
+    fn calls_per_address(&self) -> Vec<usize> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .values()
+            .copied()
+            .collect()
+    }
+}
+
+impl HttpProbe for SeekProbe {
+    fn probe(&self, url: &str, _: &[(String, String)]) -> Result<ProbeResponse, RepoError> {
+        *self
+            .calls
+            .lock()
+            .expect("calls")
+            .entry(url.to_owned())
+            .or_default() += 1;
+        let name = url.rsplit('/').next().unwrap_or_default();
+        let whole = name.starts_with("whole-");
+        let size = name
+            .trim_start_matches("whole-")
+            .trim_start_matches("part-")
+            .strip_suffix(".mp4")
+            .and_then(|digits| digits.parse::<u64>().ok());
+        if whole {
+            std::thread::yield_now();
+        } else if !self.partial_delay.is_zero() {
+            std::thread::sleep(self.partial_delay);
+        }
+        Ok(ProbeResponse {
+            status: if whole { 200 } else { 206 },
+            content_type: "video/mp4".into(),
+            head: vec![0; 8],
+            total_bytes: size,
+            range: if whole {
+                extension_repo::RangeAnswer::Whole
+            } else {
+                extension_repo::RangeAnswer::Partial
+            },
+            ..ProbeResponse::default()
+        })
+    }
+}
+
+/// Opens `links` through the parallel pool with `seek` and returns what was chosen, the indices
+/// announced, and the open's last progress.
+fn open_with_seek_rules(
+    links: Vec<PlayableLink>,
+    probe: &Arc<SeekProbe>,
+    seek: crate::open_gate::SeekPolicy,
+) -> (CheckedOpen, Vec<usize>, OpenProgress) {
+    let checker = StreamChecker::new(Arc::clone(probe) as Arc<dyn HttpProbe>);
+    let search =
+        ScriptedGateway::search(vec![ScriptedBatch::ok(Duration::ZERO, links, vec![], true)]);
+    let (skip, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
+    let announced = Mutex::new(Vec::new());
+    let last = Mutex::new(zero_progress());
+    let on_ready = |index: usize| announced.lock().expect("ready").push(index);
+    let on_progress = |progress: OpenProgress| *last.lock().expect("progress") = progress;
+    let hooks = OpenHooks {
+        on_progress: &on_progress,
+        on_update: &|_| {},
+        on_ready: &on_ready,
+        skip: &skip,
+        cancel: &cancel,
+    };
+    let gate = CheckGate::default();
+    let config = PoolConfig::standard(&checker, &hooks, &gate);
+    let rules = crate::open_gate::PickRules {
+        resolution: PreferredResolution::Any,
+        seek,
+    };
+    let opened = run_search_pool(search, OpenState::with_rules(rules), &config).expect("pool");
+    let announced = announced.lock().expect("ready").clone();
+    let progress = *last.lock().expect("progress");
+    (opened, announced, progress)
+}
+
+fn chosen_url(opened: &CheckedOpen) -> String {
+    let index = opened.play_index.expect("a stream is chosen");
+    opened.links[index].0.url.clone()
+}
+
+/// Race (§9): checks finish in every order across the pool's workers. Whatever the order, a
+/// seekable source wins over a larger one that can't skip ahead, every link is checked once, and
+/// with only seekable sources allowed a source that can't skip ahead is never chosen or counted.
+#[test]
+fn race_concurrent_checks_always_choose_a_seekable_source_and_check_each_link_once() {
+    use crate::open_gate::SeekPolicy;
+    for iteration in 0..150 {
+        let mut links = vec![
+            link(2160, "https://seek.test/whole-9000.mp4"),
+            link(1080, "https://seek.test/part-1200.mp4"),
+            link(2160, "https://seek.test/whole-7000.mp4"),
+            link(1080, "https://seek.test/part-3000.mp4"),
+            link(720, "https://seek.test/whole-8000.mp4"),
+        ];
+        links.rotate_left(iteration % 5);
+        let probe = Arc::new(SeekProbe::new(Duration::ZERO));
+        let (opened, announced, progress) =
+            open_with_seek_rules(links.clone(), &probe, SeekPolicy::AllowFromStartOnly);
+        assert_eq!(chosen_url(&opened), "https://seek.test/part-3000.mp4");
+        assert_eq!(announced.len(), 1, "announced exactly once");
+        assert!(probe.calls_per_address().iter().all(|&calls| calls == 1));
+        assert_eq!(progress.working, 5);
+
+        let probe = Arc::new(SeekProbe::new(Duration::ZERO));
+        let (opened, _, progress) = open_with_seek_rules(links, &probe, SeekPolicy::SeekableOnly);
+        assert_eq!(chosen_url(&opened), "https://seek.test/part-3000.mp4");
+        assert_eq!(
+            progress.working, 2,
+            "sources that can't skip ahead do not count"
+        );
+    }
+}
+
+/// Deterministic interleaving: the large source that can't skip ahead answers first, the small
+/// seekable one 40 ms later. The later answer wins and only it is announced.
+#[test]
+fn a_seekable_source_answering_after_one_that_cant_skip_ahead_still_wins() {
+    let links = vec![
+        link(2160, "https://seek.test/whole-9000.mp4"),
+        link(1080, "https://seek.test/part-1200.mp4"),
+    ];
+    let probe = Arc::new(SeekProbe::new(Duration::from_millis(40)));
+    let (opened, announced, _) = open_with_seek_rules(
+        links,
+        &probe,
+        crate::open_gate::SeekPolicy::AllowFromStartOnly,
+    );
+    assert_eq!(chosen_url(&opened), "https://seek.test/part-1200.mp4");
+    assert_eq!(announced, vec![1]);
+}
+
+/// Only sources that can't skip ahead: allowed, the best of them plays; turned off, none does.
+#[test]
+fn only_sources_that_cant_skip_ahead_play_when_allowed_and_never_when_turned_off() {
+    use crate::open_gate::SeekPolicy;
+    let links = vec![
+        link(1080, "https://seek.test/whole-1000.mp4"),
+        link(1080, "https://seek.test/whole-5000.mp4"),
+    ];
+    let probe = Arc::new(SeekProbe::new(Duration::ZERO));
+    let (opened, _, _) =
+        open_with_seek_rules(links.clone(), &probe, SeekPolicy::AllowFromStartOnly);
+    assert_eq!(chosen_url(&opened), "https://seek.test/whole-5000.mp4");
+    let probe = Arc::new(SeekProbe::new(Duration::ZERO));
+    let (opened, announced, progress) =
+        open_with_seek_rules(links, &probe, SeekPolicy::SeekableOnly);
+    assert_eq!(opened.play_index, None);
+    assert!(announced.is_empty());
+    assert_eq!(progress.working, 0);
+    assert_eq!(progress.checked, 2);
+}

@@ -126,7 +126,7 @@ impl SharedPool {
         if let Some(index) = pick_best_unclaimed(
             &self.state.ordered,
             &self.claimed,
-            self.state.preferred_resolution,
+            self.state.rules.resolution,
         ) {
             if let Some(slot) = self.claimed.get_mut(index) {
                 *slot = true;
@@ -143,19 +143,20 @@ impl SharedPool {
     }
 
     fn record_check(&mut self, index: usize, health: LinkHealth, skip: bool) -> Emit {
-        let is_ok = health.is_working();
+        // A source the viewer turned off (can't skip ahead) does not count as working.
+        let playable = self.state.rules.can_play(&health);
         if let Some((_, slot)) = self.state.ordered.get_mut(index) {
             *slot = Some(health);
         }
         self.state.checked += 1;
-        if is_ok {
+        if playable {
             self.state.working += 1;
-            self.state.play_index = Some(best_after_working(
+            self.state.play_index = best_after_working(
                 self.state.play_index,
                 index,
                 &self.state.ordered,
-                self.state.preferred_resolution,
-            ));
+                self.state.rules,
+            );
         }
         let announce_index = self.take_ready_if_due(skip);
         Emit {

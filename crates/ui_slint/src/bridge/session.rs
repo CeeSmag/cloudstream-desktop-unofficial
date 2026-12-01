@@ -1,6 +1,6 @@
 //! State the UI thread keeps between callbacks.
 
-use app_services::PlaybackItem;
+use app_services::{LinkHealth, PlaybackItem, SeekSupport};
 use playback_session::{LiveSources, LoadFocus, OpenControl};
 
 use crate::browse_filters::BrowseFilters;
@@ -187,6 +187,18 @@ impl Session {
     }
 
     /// Stops the in-flight open/refresh and starts a new one under a fresh ticket and control.
+    /// Whether source `index` of the open video can skip ahead; an unchecked one counts as
+    /// seekable, as the player treated every source before the check knew.
+    pub(crate) fn seek_of(&self, index: usize) -> SeekSupport {
+        self.live
+            .snapshot()
+            .links
+            .get(index)
+            .and_then(|(_, health)| health.as_ref())
+            .and_then(LinkHealth::seek)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn begin_source_refresh(&mut self) -> (OpenControl, crate::request_tickets::Ticket) {
         self.control.cancel_open();
         if let Some(delivery) = self.subtitle_delivery.take() {

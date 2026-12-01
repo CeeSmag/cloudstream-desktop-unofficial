@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use app_services::LinkSearch;
-use app_services::{LinkHealth, PreferredResolution, StreamChecker};
+use app_services::{LinkHealth, StreamChecker};
 use core_model::{PlayableLink, SubtitleTrack};
 
 #[cfg(test)]
 use crate::check_pool::{run_search_pool, PoolConfig};
-use crate::open_gate::{best_after_working, should_announce_ready, ReadyWhen};
+use crate::open_gate::{best_after_working, should_announce_ready, PickRules, ReadyWhen};
 use crate::open_types::{CheckedOpen, OpenError, OpenHooks, OpenProgress};
 #[cfg(test)]
 use crate::subtitle_priority::CheckGate;
@@ -30,16 +30,24 @@ pub(crate) struct OpenState {
     pub(crate) started: Instant,
     pub(crate) search_done: bool,
     pub(crate) ready_announced: bool,
-    pub(crate) preferred_resolution: PreferredResolution,
+    pub(crate) rules: PickRules,
 }
 
 impl OpenState {
     #[cfg(test)]
     pub(crate) fn new() -> Self {
-        Self::with_preferred(PreferredResolution::Any)
+        Self::with_preferred(app_services::PreferredResolution::Any)
     }
 
-    pub(crate) fn with_preferred(preferred_resolution: PreferredResolution) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_preferred(resolution: app_services::PreferredResolution) -> Self {
+        Self::with_rules(PickRules {
+            resolution,
+            seek: crate::open_gate::SeekPolicy::AllowFromStartOnly,
+        })
+    }
+
+    pub(crate) fn with_rules(rules: PickRules) -> Self {
         Self {
             ordered: Vec::new(),
             subtitles: Vec::new(),
@@ -50,7 +58,7 @@ impl OpenState {
             started: Instant::now(),
             search_done: false,
             ready_announced: false,
-            preferred_resolution,
+            rules,
         }
     }
 
@@ -137,17 +145,12 @@ pub(crate) fn check_one(state: &mut OpenState, checker: &StreamChecker, hooks: &
         return;
     };
     let health = checker.check(link);
-    let is_ok = health.is_working();
+    let playable = state.rules.can_play(&health);
     *slot = Some(health);
     state.checked += 1;
-    if is_ok {
+    if playable {
         state.working += 1;
-        state.play_index = Some(best_after_working(
-            state.play_index,
-            index,
-            &state.ordered,
-            state.preferred_resolution,
-        ));
+        state.play_index = best_after_working(state.play_index, index, &state.ordered, state.rules);
     }
     state.next_to_check += 1;
     (hooks.on_progress)(state.progress());

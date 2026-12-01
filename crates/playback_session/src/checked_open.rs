@@ -6,11 +6,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use app_services::{PreferredResolution, StreamResolver};
+use app_services::{PreferredResolution, SeekSupport, StreamResolver};
 use core_model::PlayableLink;
 use extension_repo::UreqProbe;
 
 use crate::check_pool::{run_search_pool, PoolConfig};
+use crate::open_gate::{PickRules, SeekPolicy};
 use crate::open_run::{finish, OpenState};
 use crate::open_seeds::{plant_playing, plant_saved};
 use crate::open_types::{CheckedOpen, OpenCache, OpenError, OpenHooks, OpenProgress};
@@ -39,6 +40,7 @@ pub fn check_and_pick(
         provider,
         data,
         preferred_resolution: PreferredResolution::Any,
+        seek_policy: SeekPolicy::AllowFromStartOnly,
     };
     open_with(&target, None, &hooks)
 }
@@ -53,13 +55,21 @@ pub struct OpenTarget<'a> {
     pub data: &'a str,
     /// Preferred resolution group for automatic stream selection (largest working file in group).
     pub preferred_resolution: PreferredResolution,
+    /// Whether sources that can't skip ahead may be played.
+    pub seek_policy: SeekPolicy,
+}
+
+/// The stream that is playing when its sources are refreshed, and whether it can skip ahead.
+pub(crate) struct PlayingSeed<'a> {
+    pub(crate) link: &'a PlayableLink,
+    pub(crate) seek: SeekSupport,
 }
 
 /// Optional initial seed for an open: either disk-cached links or an already-playing link.
 pub(crate) enum OpenSeed<'a> {
     None,
     Cache(&'a OpenCache),
-    Playing(&'a PlayableLink),
+    Playing(PlayingSeed<'a>),
 }
 
 /// Full open: optional cache seeds, deferred `on_ready` (best working), live `on_update`, skip.
@@ -83,9 +93,12 @@ pub(crate) fn open_with_seed(
     let checker = target
         .streams
         .stream_checker(Arc::new(UreqProbe::default()));
-    let mut state = OpenState::with_preferred(target.preferred_resolution);
+    let mut state = OpenState::with_rules(PickRules {
+        resolution: target.preferred_resolution,
+        seek: target.seek_policy,
+    });
     match seed {
-        OpenSeed::Playing(link) => plant_playing(&mut state, link, hooks),
+        OpenSeed::Playing(playing) => plant_playing(&mut state, &playing, hooks),
         OpenSeed::Cache(open_cache) => plant_saved(&mut state, open_cache, &checker, hooks),
         OpenSeed::None => {}
     }

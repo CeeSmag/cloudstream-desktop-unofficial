@@ -6,7 +6,7 @@ use crate::background_work::{spawn_work, UiSender};
 use crate::ui_events::UiEvent;
 
 use super::bridge_context::BridgeContext;
-use super::stream_opening::{build_refresh_job, OpenJob};
+use super::stream_opening::{build_refresh_job, OpenJob, PlayingNow};
 
 /// Searches the playing title's streams again while the current one keeps playing.
 pub(crate) fn refresh_playing(ctx: &BridgeContext) {
@@ -23,11 +23,7 @@ pub(crate) fn refresh_playing(ctx: &BridgeContext) {
     });
 }
 
-fn run_refresh_job(
-    job: &OpenJob,
-    playing_link: Option<core_model::PlayableLink>,
-    sender: &UiSender,
-) {
+fn run_refresh_job(job: &OpenJob, playing: Option<PlayingNow>, sender: &UiSender) {
     let ticket = job.ticket;
     let on_progress = |progress: OpenProgress| sender.send(UiEvent::OpenProgress(ticket, progress));
     let on_update = |open: &CheckedOpen| sender.send(UiEvent::OpenUpdate(ticket, open.clone()));
@@ -36,7 +32,8 @@ fn run_refresh_job(
         provider: &job.item.provider,
         data: &job.data,
         media_key: &job.item.media_key,
-        playing_link: playing_link.as_ref(),
+        playing_link: playing.as_ref().map(|now| &now.link),
+        playing_seek: playing.as_ref().map(|now| now.seek).unwrap_or_default(),
         cache: Some(&job.services.title_cache),
         live: &job.live,
         control: &job.control,

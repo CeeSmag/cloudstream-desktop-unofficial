@@ -456,6 +456,7 @@ async fn when_open_streams(world: &mut AppWorld, title: String, provider: String
         media_key: &title,
         cache: None,
         preferred_resolution: app_services::PreferredResolution::Any,
+        seek_policy: playback_session::SeekPolicy::AllowFromStartOnly,
         on_progress: &|_| {},
         on_update: &|_| {},
         on_ready: &|_| {},

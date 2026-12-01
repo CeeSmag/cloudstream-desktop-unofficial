@@ -5,12 +5,17 @@ on a dedicated poller while checking candidates concurrently in rank order with 
 seeds from `TitleCache` (fresh titles start at once; stale titles get a short probe window),
 supports subtitle-priority gating of background checks (`CheckPriority`), and enforces the open gate
 (full search + all checks, viewer skip, or 60 s total cap; 30 s empty fail), picking the **best**
-working stream (largest file matching `PreferredResolution`, falling back across resolutions, with
-`link_rank` as tie-breaker).
+working stream: one that can skip ahead first (`SeekSupport` from the check), then the largest file
+matching `PreferredResolution`, falling back across resolutions, with `link_rank` as tie-breaker.
+`SeekPolicy::SeekableOnly` (the viewer turned off sources that can't skip ahead) never picks or
+counts the others. A saved seed starts at once only when it can skip ahead.
+
+Deviation from the official app (which ranks by quality only): a host that ignores HTTP ranges can
+be resumed only by reading everything before the resume point, so seekable sources rank first.
 
 | Part | Responsibility |
 |---|---|
-| `run_open` / `OpenRequest` | Full stream open with progress, incremental snapshot, and first-working hooks |
+| `run_open` / `OpenRequest` / `SeekPolicy` | Full stream open with progress, incremental snapshot, and first-working hooks |
 | `refresh_sources` / `RefreshRequest` | Drops cached links and re-searches while keeping the playing stream pinned |
 | `open_with` / `check_and_pick` / `OpenTarget` | Core open loop over a `StreamResolver` and optional `OpenCache` |
 | `OpenControl` / `LiveSources` / `CheckPriority` / `LoadFocus` | Shared skip/cancel/subtitle-priority/focus controls and live snapshot of streams/subtitles |

@@ -24,6 +24,12 @@ use super::player_polling::{clear_video_frame, reset_tracks_ui, sync_subtitles_i
 use super::source_picker::show_sources;
 use super::subtitle_delivery::{DeliveryRequest, SubtitleDeliveryHandle};
 
+/// The stream playing when its sources are refreshed, and whether it can skip ahead.
+pub(crate) struct PlayingNow {
+    pub(crate) link: core_model::PlayableLink,
+    pub(crate) seek: app_services::SeekSupport,
+}
+
 /// What a worker needs to open or refresh one video.
 pub(crate) struct OpenJob {
     pub(crate) ticket: Ticket,
@@ -33,6 +39,7 @@ pub(crate) struct OpenJob {
     pub(crate) control: OpenControl,
     pub(crate) live: LiveSources,
     pub(crate) preferred_resolution: PreferredResolution,
+    pub(crate) seek_policy: playback_session::SeekPolicy,
 }
 
 /// Starts finding streams for `item` (`data` is the provider's episode or movie payload);
@@ -52,6 +59,7 @@ pub(crate) fn begin_open(ctx: &BridgeContext, item: PlaybackItem, data: String, 
         control,
         live,
         preferred_resolution,
+        seek_policy: playback_session::SeekPolicy::AllowFromStartOnly,
     };
     let sender = ctx.sender();
     spawn_work("open-streams", move || run_open_job(&job, &sender));
@@ -188,6 +196,7 @@ fn run_open_job(job: &OpenJob, sender: &UiSender) {
         media_key: &job.item.media_key,
         cache: Some(&job.services.title_cache),
         preferred_resolution: job.preferred_resolution,
+        seek_policy: job.seek_policy,
         on_progress: &on_progress,
         on_update: &on_update,
         on_ready: &on_ready,
@@ -210,12 +219,17 @@ fn run_open_job(job: &OpenJob, sender: &UiSender) {
 }
 
 /// New ticket, control, and subtitle delivery handle so the still-running open cannot race refresh.
-pub(crate) fn build_refresh_job(
-    ctx: &BridgeContext,
-) -> (OpenJob, Option<core_model::PlayableLink>) {
+pub(crate) fn build_refresh_job(ctx: &BridgeContext) -> (OpenJob, Option<PlayingNow>) {
     let mut session = ctx.session.borrow_mut();
     let (control, ticket) = session.begin_source_refresh();
-    let playing_link = session.links.get(session.selected).cloned();
+    let playing_link = session
+        .links
+        .get(session.selected)
+        .cloned()
+        .map(|link| PlayingNow {
+            link,
+            seek: session.seek_of(session.selected),
+        });
     let item = session
         .target
         .clone()
@@ -234,6 +248,7 @@ pub(crate) fn build_refresh_job(
         control,
         live: session.live.clone(),
         preferred_resolution: read_preferred_resolution(ctx),
+        seek_policy: playback_session::SeekPolicy::AllowFromStartOnly,
     };
     (job, playing_link)
 }
