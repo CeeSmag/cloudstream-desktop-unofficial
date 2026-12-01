@@ -168,3 +168,110 @@ fn hls_from_a_host_that_refuses_ranges_plays_through_the_proxy() {
     );
     player.stop().expect("stops");
 }
+
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and an fMP4 init+media pair (CS_TEST_DASH_INIT, CS_TEST_DASH_SEGMENT)"]
+fn intercepted_dash_plays_through_the_proxy_with_real_libmpv() {
+    let init = std::fs::read(
+        std::env::var("CS_TEST_DASH_INIT").expect("CS_TEST_DASH_INIT names an fMP4 init segment"),
+    )
+    .expect("read dash init");
+    let media = std::fs::read(
+        std::env::var("CS_TEST_DASH_SEGMENT")
+            .expect("CS_TEST_DASH_SEGMENT names an fMP4 media segment"),
+    )
+    .expect("read dash segment");
+    let (mpd_url, seen) = start_dash_origin(init, media);
+    let proxy = stream_proxy::StreamProxy::start(stream_proxy::ProxyConfig::default())
+        .expect("proxy starts");
+    let local_url = proxy
+        .open(&stream_proxy::StreamSpec {
+            url: mpd_url,
+            headers: vec![("X-Token".to_owned(), "t".to_owned())],
+            referer: "https://site.test/".to_owned(),
+            upstream: None,
+            manifest_hint: stream_proxy::ManifestHint::Dash,
+        })
+        .expect("proxy opens DASH");
+    let player = headless_player();
+    let req = PlaybackRequest {
+        url: local_url,
+        kind: StreamKind::Dash,
+        title: "dash-t4".to_owned(),
+        ..PlaybackRequest::default()
+    };
+    assert_eq!(
+        play_request_and_watch(&player, &req, Duration::from_secs(30)),
+        PlaybackState::Playing,
+        "DASH stream did not play"
+    );
+    let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert!(seen.iter().any(|asked| asked.path == "/dash/init.mp4"));
+    player.stop().expect("stops");
+    proxy.shutdown();
+}
+
+fn play_request_and_watch(
+    player: &dyn VideoPlayer,
+    req: &PlaybackRequest,
+    limit: Duration,
+) -> PlaybackState {
+    player.play(req).expect("loadfile accepted");
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        let status = player.status();
+        let played = status.state == PlaybackState::Playing && status.position_ms >= PLAYED_MS;
+        if played || matches!(status.state, PlaybackState::Failed(_)) {
+            return status.state;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    player.status().state
+}
+
+fn start_dash_origin(init: Vec<u8>, media: Vec<u8>) -> (String, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let port = listener.local_addr().expect("addr").port();
+    let seen: Seen = Arc::default();
+    let (init, media, recorded) = (Arc::new(init), Arc::new(media), Arc::clone(&seen));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (i, m, s) = (Arc::clone(&init), Arc::clone(&media), Arc::clone(&recorded));
+            std::thread::spawn(move || answer_dash(stream, &i, &m, &s));
+        }
+    });
+    (format!("http://127.0.0.1:{port}/dash/manifest.mpd"), seen)
+}
+
+fn answer_dash(mut stream: TcpStream, init: &[u8], media: &[u8], seen: &Mutex<Vec<Asked>>) {
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(count) => head.extend_from_slice(&chunk[..count]),
+        }
+    }
+    let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+    let path = text.split(' ').nth(1).unwrap_or_default().to_owned();
+    seen.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(Asked {
+            path: path.clone(),
+            had_headers: text.contains("x-token: t"),
+            ranged: text.contains("\nrange:"),
+        });
+    let mpd = r#"<?xml version="1.0"?><MPD type="static" mediaPresentationDuration="PT4S"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate initialization="init.mp4" media="seg-$Number$.m4s" startNumber="1" timescale="1000" duration="4000"/><Representation id="1" bandwidth="500000"/></AdaptationSet></Period></MPD>"#;
+    let (status, kind, body) = match path.as_str() {
+        "/dash/manifest.mpd" => ("200 OK", "application/dash+xml", mpd.as_bytes().to_vec()),
+        "/dash/init.mp4" => ("200 OK", "video/mp4", init.to_vec()),
+        "/dash/seg-1.m4s" => ("200 OK", "video/iso.segment", media.to_vec()),
+        _ => ("404 Not Found", "text/plain", b"none".to_vec()),
+    };
+    let resp = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.write_all(&body);
+}
