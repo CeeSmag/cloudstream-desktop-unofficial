@@ -22,6 +22,10 @@ pub(crate) struct WorkerMaps {
     by_path: HashMap<PathBuf, Worker>,
     provider_to_path: HashMap<String, PathBuf>,
     search_to_path: HashMap<String, PathBuf>,
+    interceptor_to_path: HashMap<String, PathBuf>,
+    body_to_path: HashMap<String, PathBuf>,
+    body_to_interceptor: HashMap<String, String>,
+    verifier_to_path: HashMap<String, PathBuf>,
     /// Every loaded plugin (live or parked).
     records: HashMap<PathBuf, PluginRecord>,
     /// Live workers oldest-first for LRU eviction.
@@ -93,9 +97,9 @@ impl WorkerMaps {
 
     /// Drops the live worker but keeps provider routes and the record (for later revive).
     pub(crate) fn park(&mut self, path: &Path) -> Option<Worker> {
-        // Always drop LRU / search routes even when already parked, or enforce loops forever.
+        // Always drop LRU / ephemeral routes even when already parked, or enforce loops forever.
         self.live_order.retain(|entry| entry != path);
-        self.search_to_path.retain(|_, mapped| mapped != path);
+        self.clear_ephemeral_routes(path);
         self.by_path.remove(path)
     }
 
@@ -112,6 +116,10 @@ impl WorkerMaps {
         self.records.get(path)
     }
 
+    pub(crate) fn has_provider(&self, provider: &str) -> bool {
+        self.provider_to_path.contains_key(provider)
+    }
+
     pub(crate) fn path_for_provider(&self, provider: &str) -> Result<PathBuf, GatewayError> {
         self.provider_to_path.get(provider).cloned().ok_or_else(|| {
             GatewayError::Unavailable(format!("no worker loaded for provider '{provider}'"))
@@ -126,12 +134,16 @@ impl WorkerMaps {
         self.by_path.contains_key(path)
     }
 
-    /// Oldest live path that is not `keep`, has no call in progress and no open link search.
+    /// Oldest live path that is not `keep`, has no call in progress, no open link search, and
+    /// no open video interceptor, response body, or extractor verifier job.
     pub(crate) fn oldest_live_except(&self, keep: &Path) -> Option<PathBuf> {
         self.live_order
             .iter()
             .find(|path| {
-                path.as_path() != keep && !self.is_leased(path) && !self.has_open_search(path)
+                path.as_path() != keep
+                    && !self.is_leased(path)
+                    && !self.has_open_search(path)
+                    && !self.has_open_hook(path)
             })
             .cloned()
     }
@@ -140,6 +152,12 @@ impl WorkerMaps {
         self.search_to_path
             .values()
             .any(|mapped| mapped.as_path() == path)
+    }
+
+    fn has_open_hook(&self, path: &Path) -> bool {
+        self.interceptor_to_path.values().any(|p| p == path)
+            || self.body_to_path.values().any(|p| p == path)
+            || self.verifier_to_path.values().any(|p| p == path)
     }
 
     /// Marks `path` as the most recently used live worker (LRU).
@@ -153,6 +171,10 @@ impl WorkerMaps {
         let workers: Vec<Worker> = self.by_path.drain().map(|(_, worker)| worker).collect();
         self.provider_to_path.clear();
         self.search_to_path.clear();
+        self.interceptor_to_path.clear();
+        self.body_to_path.clear();
+        self.body_to_interceptor.clear();
+        self.verifier_to_path.clear();
         self.records.clear();
         self.live_order.clear();
         self.in_flight.clear();
@@ -187,9 +209,99 @@ impl WorkerMaps {
         self.search_to_path.remove(id);
     }
 
+    pub(crate) fn remember_interceptor(&mut self, id: String, path: PathBuf) {
+        self.interceptor_to_path.insert(id, path);
+    }
+
+    pub(crate) fn forget_interceptor(&mut self, id: &str) {
+        self.interceptor_to_path.remove(id);
+        let owned_bodies: Vec<String> = self
+            .body_to_interceptor
+            .iter()
+            .filter(|(_, parent)| parent.as_str() == id)
+            .map(|(body, _)| body.clone())
+            .collect();
+        for body in owned_bodies {
+            self.body_to_interceptor.remove(&body);
+            self.body_to_path.remove(&body);
+        }
+    }
+
+    pub(crate) fn lease_interceptor(
+        &mut self,
+        id: &str,
+    ) -> Result<(Worker, PathBuf), GatewayError> {
+        let path = self.interceptor_to_path.get(id).cloned().ok_or_else(|| {
+            GatewayError::Unavailable(format!("no worker owns video interceptor '{id}'"))
+        })?;
+        let worker = self.lease_path(&path).ok_or_else(|| {
+            GatewayError::Transport(format!("worker for video interceptor '{id}' is gone"))
+        })?;
+        Ok((worker, path))
+    }
+
+    pub(crate) fn worker_for_interceptor(&self, id: &str) -> Option<Worker> {
+        let path = self.interceptor_to_path.get(id)?;
+        self.by_path.get(path).cloned()
+    }
+
+    pub(crate) fn remember_body(&mut self, body_id: String, interceptor_id: String, path: PathBuf) {
+        self.body_to_path.insert(body_id.clone(), path);
+        self.body_to_interceptor.insert(body_id, interceptor_id);
+    }
+
+    pub(crate) fn forget_body(&mut self, body_id: &str) {
+        self.body_to_path.remove(body_id);
+        self.body_to_interceptor.remove(body_id);
+    }
+
+    pub(crate) fn lease_body(&mut self, body_id: &str) -> Result<(Worker, PathBuf), GatewayError> {
+        let path = self.body_to_path.get(body_id).cloned().ok_or_else(|| {
+            GatewayError::Unavailable(format!("no worker owns intercepted body '{body_id}'"))
+        })?;
+        let worker = self.lease_path(&path).ok_or_else(|| {
+            GatewayError::Transport(format!("worker for intercepted body '{body_id}' is gone"))
+        })?;
+        Ok((worker, path))
+    }
+
+    pub(crate) fn worker_for_body(&self, body_id: &str) -> Option<Worker> {
+        let path = self.body_to_path.get(body_id)?;
+        self.by_path.get(path).cloned()
+    }
+
+    pub(crate) fn remember_verifier(&mut self, id: String, path: PathBuf) {
+        self.verifier_to_path.insert(id, path);
+    }
+
+    pub(crate) fn forget_verifier(&mut self, id: &str) {
+        self.verifier_to_path.remove(id);
+    }
+
+    pub(crate) fn worker_for_verifier(&self, id: &str) -> Option<Worker> {
+        let path = self.verifier_to_path.get(id)?;
+        self.by_path.get(path).cloned()
+    }
+
     fn clear_path_routes(&mut self, path: &Path) {
         self.provider_to_path.retain(|_, mapped| mapped != path);
+        self.clear_ephemeral_routes(path);
+    }
+
+    fn clear_ephemeral_routes(&mut self, path: &Path) {
         self.search_to_path.retain(|_, mapped| mapped != path);
+        self.interceptor_to_path.retain(|_, mapped| mapped != path);
+        let dropped_bodies: Vec<String> = self
+            .body_to_path
+            .iter()
+            .filter(|(_, mapped)| mapped.as_path() == path)
+            .map(|(body, _)| body.clone())
+            .collect();
+        for body in dropped_bodies {
+            self.body_to_path.remove(&body);
+            self.body_to_interceptor.remove(&body);
+        }
+        self.verifier_to_path.retain(|_, mapped| mapped != path);
     }
 }
 

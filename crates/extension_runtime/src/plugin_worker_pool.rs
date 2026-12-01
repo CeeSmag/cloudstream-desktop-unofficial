@@ -7,9 +7,12 @@ use std::time::Duration;
 
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
+    PlayableLink, PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
 };
-use extension_api::{GatewayError, ProviderGateway};
+use extension_api::{
+    GatewayError, InterceptedBodyChunk, InterceptedBodyId, InterceptedRequest,
+    InterceptedResponseHead, ProviderGateway, VerifierJobId, VideoInterceptorId,
+};
 
 use crate::plugin_worker_maps::{PluginRecord, Worker, WorkerMaps};
 use crate::{RpcProviderGateway, SidecarLaunchConfig, SidecarProcessTransport};
@@ -274,6 +277,48 @@ impl ProviderGateway for PluginWorkerPool {
 
     fn set_resident_worker_limit(&self, limit: Option<usize>) {
         self.apply_resident_worker_limit(limit);
+    }
+
+    fn open_video_interceptor(
+        &self,
+        link: &PlayableLink,
+    ) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        self.open_video_interceptor_for(link)
+    }
+
+    fn intercepted_fetch(
+        &self,
+        id: &VideoInterceptorId,
+        request: &InterceptedRequest,
+    ) -> Result<InterceptedResponseHead, GatewayError> {
+        self.intercepted_fetch_for(id, request)
+    }
+
+    fn read_intercepted_body(
+        &self,
+        body_id: &InterceptedBodyId,
+        max_bytes: usize,
+    ) -> Result<InterceptedBodyChunk, GatewayError> {
+        self.read_intercepted_body_for(body_id, max_bytes)
+    }
+
+    fn close_intercepted_body(&self, body_id: &InterceptedBodyId) -> Result<(), GatewayError> {
+        self.close_intercepted_body_for(body_id)
+    }
+
+    fn close_video_interceptor(&self, id: &VideoInterceptorId) -> Result<(), GatewayError> {
+        self.close_video_interceptor_for(id)
+    }
+
+    fn start_verifier_job(
+        &self,
+        link: &PlayableLink,
+    ) -> Result<Option<VerifierJobId>, GatewayError> {
+        self.start_verifier_job_for(link)
+    }
+
+    fn cancel_verifier_job(&self, id: &VerifierJobId) -> Result<(), GatewayError> {
+        self.cancel_verifier_job_for(id)
     }
 }
 

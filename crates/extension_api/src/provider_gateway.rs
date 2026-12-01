@@ -3,10 +3,13 @@ use std::time::Duration;
 
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
+    PlayableLink, PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
 };
 
-use crate::GatewayError;
+use crate::{
+    GatewayError, InterceptedBodyChunk, InterceptedBodyId, InterceptedRequest,
+    InterceptedResponseHead, VerifierJobId, VideoInterceptorId,
+};
 
 /// The app's only view of extensions: load them, then query their providers.
 ///
@@ -124,5 +127,70 @@ pub trait ProviderGateway: Send + Sync {
     /// park workers ignore it.
     fn set_resident_worker_limit(&self, limit: Option<usize>) {
         let _ = limit;
+    }
+
+    /// Opens the provider's `MainAPI.getVideoInterceptor(link)` hook if the provider returned one.
+    /// Returns `Ok(None)` when the provider has no interceptor for this link.
+    fn open_video_interceptor(
+        &self,
+        link: &PlayableLink,
+    ) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        let _ = link;
+        Err(GatewayError::Unavailable(
+            "this runtime does not support video interceptors".to_owned(),
+        ))
+    }
+
+    /// Executes one HTTP GET request through an open video interceptor handle.
+    fn intercepted_fetch(
+        &self,
+        id: &VideoInterceptorId,
+        request: &InterceptedRequest,
+    ) -> Result<InterceptedResponseHead, GatewayError> {
+        let _ = (id, request);
+        Err(GatewayError::Unavailable(
+            "this runtime does not support video interceptors".to_owned(),
+        ))
+    }
+
+    /// Reads the next chunk (up to `max_bytes`) from an open intercepted response body.
+    fn read_intercepted_body(
+        &self,
+        body_id: &InterceptedBodyId,
+        max_bytes: usize,
+    ) -> Result<InterceptedBodyChunk, GatewayError> {
+        let _ = (body_id, max_bytes);
+        Err(GatewayError::Unavailable(
+            "this runtime does not support video interceptors".to_owned(),
+        ))
+    }
+
+    /// Closes an open intercepted response body handle.
+    fn close_intercepted_body(&self, body_id: &InterceptedBodyId) -> Result<(), GatewayError> {
+        let _ = body_id;
+        Ok(())
+    }
+
+    /// Closes an open video interceptor handle and any of its open response bodies.
+    fn close_video_interceptor(&self, id: &VideoInterceptorId) -> Result<(), GatewayError> {
+        let _ = id;
+        Ok(())
+    }
+
+    /// Starts `MainAPI.extractorVerifierJob(link.extractor_data)` when `extractor_data` is set.
+    fn start_verifier_job(
+        &self,
+        link: &PlayableLink,
+    ) -> Result<Option<VerifierJobId>, GatewayError> {
+        let _ = link;
+        Err(GatewayError::Unavailable(
+            "this runtime does not support extractor verifier jobs".to_owned(),
+        ))
+    }
+
+    /// Cancels a running extractor verifier job.
+    fn cancel_verifier_job(&self, id: &VerifierJobId) -> Result<(), GatewayError> {
+        let _ = id;
+        Ok(())
     }
 }

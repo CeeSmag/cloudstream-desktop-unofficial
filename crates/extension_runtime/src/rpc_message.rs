@@ -86,7 +86,14 @@ pub(crate) fn same_extension_load(left: &Value, right: &Value) -> bool {
 pub(crate) fn is_per_process_method(method: &str) -> bool {
     matches!(
         method,
-        "poll_link_search" | "cancel_link_search" | "take_added_repositories"
+        "poll_link_search"
+            | "cancel_link_search"
+            | "take_added_repositories"
+            | "intercepted_fetch"
+            | "read_body"
+            | "close_body"
+            | "close_video_interceptor"
+            | "cancel_verifier_job"
     )
 }
 
@@ -98,6 +105,13 @@ pub(crate) fn missing_sidecar_error(method: &str) -> Option<GatewayError> {
         )),
         "poll_link_search" | "cancel_link_search" => Some(GatewayError::Transport(
             "sidecar exited before link search finished".to_owned(),
+        )),
+        "intercepted_fetch"
+        | "read_body"
+        | "close_body"
+        | "close_video_interceptor"
+        | "cancel_verifier_job" => Some(GatewayError::Transport(
+            "sidecar exited while video hook was active".to_owned(),
         )),
         _ => None,
     }

@@ -129,7 +129,7 @@ impl PluginWorkerPool {
         )))
     }
 
-    fn lease(&self, path: PathBuf, worker: Worker) -> WorkerLease<'_> {
+    pub(crate) fn lease(&self, path: PathBuf, worker: Worker) -> WorkerLease<'_> {
         WorkerLease {
             pool: self,
             path,

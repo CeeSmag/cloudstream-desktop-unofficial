@@ -10,8 +10,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use core_model::{DubStatus, LinkSearchCursor, MainPageEntry, ShowStatus};
-use extension_api::{GatewayError, ProviderGateway};
+use core_model::{DubStatus, LinkSearchCursor, MainPageEntry, PlayableLink, ShowStatus};
+use extension_api::{
+    GatewayError, InterceptedBodyId, InterceptedRequest, ProviderGateway, VerifierJobId,
+    VideoInterceptorId,
+};
 use extension_runtime::{RpcProviderGateway, RpcTransport};
 use serde_json::Value;
 
@@ -78,6 +81,10 @@ const ANIME_CONTRACT: &str =
 /// Written by `LinkReplyContractTest` (Kotlin), like [`ANIME_CONTRACT`].
 const AUDIO_TRACKS_CONTRACT: &str = include_str!(
     "../../../sidecar/cs-sidecar/src/test/resources/contract/link_with_audio_tracks.json"
+);
+/// Written by `VideoInterceptionContractTest` (Kotlin), like [`ANIME_CONTRACT`].
+const VIDEO_INTERCEPTION_CONTRACT: &str = include_str!(
+    "../../../sidecar/cs-sidecar/src/test/resources/contract/video_interception_replies.json"
 );
 
 fn gateway(transport: RecordedTransport) -> RpcProviderGateway<RecordedTransport> {
@@ -361,4 +368,66 @@ fn a_recorded_subtitle_keeps_its_language_and_address() {
     let subtitle = found.expect("one of the recorded updates carried a subtitle");
     assert_eq!(subtitle.lang, "English");
     assert!(subtitle.url.ends_with(".srt"));
+}
+
+#[test]
+fn video_interception_contract_replies_decode_through_gateway() {
+    let fixture: Value =
+        serde_json::from_str(VIDEO_INTERCEPTION_CONTRACT).expect("valid contract JSON");
+    let gateway = gateway(RecordedTransport::replying_in_turn(vec![
+        fixture["opened"].clone(),
+        fixture["head"].clone(),
+        fixture["chunk"].clone(),
+        fixture["eofChunk"].clone(),
+        Value::Null,
+        Value::Null,
+        fixture["verifier"].clone(),
+        Value::Null,
+    ]));
+    let link = PlayableLink {
+        source: "SampleCine".to_owned(),
+        url: "https://cdn.example/master.m3u8".to_owned(),
+        extractor_data: Some("tok".to_owned()),
+        ..PlayableLink::default()
+    };
+    assert_interceptor_contract(&gateway, &link);
+    let vj = gateway
+        .start_verifier_job(&link)
+        .expect("start")
+        .expect("id");
+    assert_eq!(vj, VerifierJobId("vj-contract-1".to_owned()));
+    gateway.cancel_verifier_job(&vj).expect("cancel verifier");
+}
+
+fn assert_interceptor_contract(
+    gateway: &RpcProviderGateway<RecordedTransport>,
+    link: &PlayableLink,
+) {
+    let vi = gateway
+        .open_video_interceptor(link)
+        .expect("open")
+        .expect("id");
+    assert_eq!(vi, VideoInterceptorId("vi-contract-1".to_owned()));
+    let req = InterceptedRequest {
+        url: "https://cdn.example/master.m3u8".to_owned(),
+        headers: vec![("X-Test".to_owned(), "1".to_owned())],
+        range: Some("bytes=0-15".to_owned()),
+    };
+    let head = gateway.intercepted_fetch(&vi, &req).expect("fetch");
+    assert_eq!(head.status, 206);
+    assert_eq!(head.body_id, InterceptedBodyId("vb-contract-1".to_owned()));
+    assert_eq!(head.headers.len(), 2);
+    let chunk = gateway
+        .read_intercepted_body(&head.body_id, 4096)
+        .expect("chunk");
+    assert_eq!(chunk.bytes, b"#EXTM3U\n");
+    assert!(!chunk.eof);
+    let eof = gateway
+        .read_intercepted_body(&head.body_id, 4096)
+        .expect("eof");
+    assert!(eof.bytes.is_empty() && eof.eof);
+    gateway
+        .close_intercepted_body(&head.body_id)
+        .expect("close body");
+    gateway.close_video_interceptor(&vi).expect("close vi");
 }

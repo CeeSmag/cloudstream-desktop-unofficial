@@ -4,6 +4,7 @@
 
 #[cfg(any(windows, test))]
 mod acl_session_cache;
+mod base64_decode;
 mod call_timeouts;
 #[cfg(feature = "test-support")]
 pub mod fake_link_search;
@@ -12,6 +13,7 @@ pub mod fake_search_runtime;
 mod jvm_crash_report;
 mod jvm_profile;
 mod plugin_setting_reply;
+mod plugin_worker_interception;
 mod plugin_worker_maps;
 mod plugin_worker_pool;
 mod plugin_worker_resident;
@@ -20,6 +22,7 @@ mod reply_wait;
 mod rpc_message;
 mod rpc_provider_gateway;
 mod rpc_transport;
+mod rpc_video_interception;
 #[cfg(windows)]
 mod sidecar_app_container_acl;
 #[cfg(windows)]

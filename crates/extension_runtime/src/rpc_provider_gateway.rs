@@ -2,10 +2,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use core_model::{
-    DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
-    PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
+    redact_url, DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails,
+    MainPageEntry, PlayableLink, PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo,
+    SearchPage,
 };
-use extension_api::{GatewayError, ProviderGateway};
+use extension_api::{
+    GatewayError, InterceptedBodyChunk, InterceptedBodyId, InterceptedRequest,
+    InterceptedResponseHead, ProviderGateway, VerifierJobId, VideoInterceptorId,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
@@ -25,7 +29,7 @@ impl<T: RpcTransport> RpcProviderGateway<T> {
         Self { transport }
     }
 
-    fn call_typed<R: DeserializeOwned>(
+    pub(crate) fn call_typed<R: DeserializeOwned>(
         &self,
         method: &str,
         params: Value,
@@ -45,26 +49,41 @@ impl<T: RpcTransport> RpcProviderGateway<T> {
 /// A call that takes longer than this is reported as slow.
 const SLOW_CALL: Duration = Duration::from_secs(10);
 
-/// What a call is about, for the log: the provider, the extension file, or the address.
+/// What a call is about, for the log: the provider, the extension file, a hook handle, or a
+/// redacted host (never a full stream URL with tokens).
 pub(crate) fn call_target(params: &Value) -> String {
     let field = |name: &str| params.get(name).and_then(Value::as_str);
-    let target = field("provider")
-        .or_else(|| field("path"))
-        .or_else(|| field("url"))
-        .unwrap_or_default();
-    target
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(target)
-        .to_owned()
+    if let Some(target) = field("provider").or_else(|| field("path")) {
+        return target
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(target)
+            .to_owned();
+    }
+    if let Some(handle) = field("id").or_else(|| field("bodyId")) {
+        return handle.to_owned();
+    }
+    if let Some(source) = params
+        .get("link")
+        .and_then(|link| link.get("source"))
+        .and_then(Value::as_str)
+    {
+        return source.to_owned();
+    }
+    field("url").map(redact_url).unwrap_or_default()
 }
 
-/// Calls made in bulk or on a timer (home page rows, the poll for added repositories); they
-/// are only logged at debug level unless they fail or are slow.
+/// Calls made in bulk or on a timer (home page rows, the poll for added repositories, streaming
+/// body reads); they are only logged at debug level unless they fail or are slow.
 fn is_background_poll(method: &str) -> bool {
     matches!(
         method,
-        "main_page" | "take_added_repositories" | "poll_link_search"
+        "main_page"
+            | "take_added_repositories"
+            | "poll_link_search"
+            | "intercepted_fetch"
+            | "read_body"
+            | "close_body"
     )
 }
 
@@ -219,6 +238,48 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
         );
         self.call_typed::<Value>("set_debug_logging", params, PROVIDER_CALL_TIMEOUT)
             .map(drop)
+    }
+
+    fn open_video_interceptor(
+        &self,
+        link: &PlayableLink,
+    ) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        self.rpc_open_video_interceptor(link)
+    }
+
+    fn intercepted_fetch(
+        &self,
+        id: &VideoInterceptorId,
+        request: &InterceptedRequest,
+    ) -> Result<InterceptedResponseHead, GatewayError> {
+        self.rpc_intercepted_fetch(id, request)
+    }
+
+    fn read_intercepted_body(
+        &self,
+        body_id: &InterceptedBodyId,
+        max_bytes: usize,
+    ) -> Result<InterceptedBodyChunk, GatewayError> {
+        self.rpc_read_intercepted_body(body_id, max_bytes)
+    }
+
+    fn close_intercepted_body(&self, body_id: &InterceptedBodyId) -> Result<(), GatewayError> {
+        self.rpc_close_intercepted_body(body_id)
+    }
+
+    fn close_video_interceptor(&self, id: &VideoInterceptorId) -> Result<(), GatewayError> {
+        self.rpc_close_video_interceptor(id)
+    }
+
+    fn start_verifier_job(
+        &self,
+        link: &PlayableLink,
+    ) -> Result<Option<VerifierJobId>, GatewayError> {
+        self.rpc_start_verifier_job(link)
+    }
+
+    fn cancel_verifier_job(&self, id: &VerifierJobId) -> Result<(), GatewayError> {
+        self.rpc_cancel_verifier_job(id)
     }
 }
 
