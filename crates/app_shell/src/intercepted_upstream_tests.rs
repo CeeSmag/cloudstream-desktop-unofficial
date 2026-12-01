@@ -42,6 +42,14 @@ impl FakeInterceptorGateway {
             let playlist =
                 "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:4,\nseg.ts\n";
             VecDeque::from([playlist.as_bytes().to_vec()])
+        } else if url.ends_with("stream.mpd") {
+            let mpd = r#"<MPD type="static"><Period><AdaptationSet>
+                <SegmentTemplate media="$RepresentationID$/seg-$Number$.m4s"/>
+                <Representation id="1080p" bandwidth="4000000"/>
+            </AdaptationSet></Period></MPD>"#;
+            VecDeque::from([mpd.as_bytes().to_vec()])
+        } else if url.ends_with("seg-1.m4s") {
+            VecDeque::from([b"DASH-INTERCEPTED-SEG".to_vec()])
         } else if url.ends_with("key.bin") {
             VecDeque::from([b"0123456789abcdef".to_vec()])
         } else if url.ends_with("audio.m4a") {
@@ -217,6 +225,40 @@ fn intercepted_hls_manifest_key_segment_and_audio_all_route_through_gateway_even
     // Closing the interceptor makes subsequent fetches return 502 cleanly.
     gw.closed.store(true, Ordering::SeqCst);
     assert_eq!(http_get(seg_url).0, 502);
+}
+
+#[test]
+fn intercepted_dash_routes_through_proxy_while_plain_dash_stays_direct() {
+    let plain_dash = PlaybackRequest {
+        url: "https://cdn.example/stream.mpd".to_owned(),
+        kind: StreamKind::Dash,
+        ..PlaybackRequest::default()
+    };
+    assert_eq!(proxy_need(&plain_dash, true), ProxyNeed::Direct);
+
+    let gw = Arc::new(FakeInterceptorGateway::new(None));
+    let router =
+        StreamProxyRouter::new(|| false).with_gateway(Arc::clone(&gw) as Arc<dyn ProviderGateway>);
+    let intercepted_dash = PlaybackRequest {
+        interceptor_id: Some("vi-dash".to_owned()),
+        ..plain_dash
+    };
+    assert_eq!(proxy_need(&intercepted_dash, false), ProxyNeed::Required);
+
+    let routed = router.route(&intercepted_dash);
+    assert!(routed.url.ends_with(".mpd"), "routed url: {}", routed.url);
+    let (status, body) = http_get(&routed.url);
+    assert_eq!(status, 200);
+    let mpd = String::from_utf8(body).expect("utf8");
+    let media_tpl = mpd
+        .split(r#"media=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("rewritten media template");
+    let seg_url = media_tpl
+        .replace("$RepresentationID$", "1080p")
+        .replace("$Number$", "1");
+    assert_eq!(http_get(&seg_url), (200, b"DASH-INTERCEPTED-SEG".to_vec()));
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use app_services::RequestRouter;
 use extension_api::{ProviderGateway, VideoInterceptorId};
 use player_api::{AudioSource, PlaybackRequest, StreamKind};
-use stream_proxy::{ProxyConfig, StreamGroupSpec, StreamProxy, StreamSpec, Upstream};
+use stream_proxy::{ManifestHint, ProxyConfig, StreamGroupSpec, StreamProxy, StreamSpec, Upstream};
 
 use crate::intercepted_upstream::InterceptedUpstream;
 
@@ -87,11 +87,15 @@ pub(crate) enum ProxyNeed {
     Required,
 }
 
-/// What `request` needs, given whether the viewer allows the proxy. Plain DASH stays direct.
+/// What `request` needs, given whether the viewer allows the proxy.
+/// Plain DASH stays direct; intercepted DASH (a provider `getVideoInterceptor` hook) goes through
+/// the proxy so the plugin's interceptor runs on the manifest and every segment.
 pub(crate) fn proxy_need(request: &PlaybackRequest, allowed: bool) -> ProxyNeed {
-    if matches!(request.kind, StreamKind::Dash) {
+    if request.interceptor_id.is_some() {
+        ProxyNeed::Required
+    } else if matches!(request.kind, StreamKind::Dash) {
         ProxyNeed::Direct
-    } else if request.interceptor_id.is_some() || audio_needs_own_headers(request) {
+    } else if audio_needs_own_headers(request) {
         ProxyNeed::Required
     } else if allowed && needs_proxy(request) {
         ProxyNeed::Allowed
@@ -136,13 +140,18 @@ pub(crate) fn played_directly(request: &PlaybackRequest) -> PlaybackRequest {
 /// When a video interceptor is active, both main and audio tracks share it while keeping their own
 /// headers (matching official `CS3IPlayer.getAudioSources`).
 fn group_spec(request: &PlaybackRequest, upstream: Option<Arc<dyn Upstream>>) -> StreamGroupSpec {
+    let manifest_hint = if matches!(request.kind, StreamKind::Dash) {
+        ManifestHint::Dash
+    } else {
+        ManifestHint::Auto
+    };
     StreamGroupSpec {
         main: StreamSpec {
             url: request.url.clone(),
             headers: request.headers.clone(),
             referer: request.referer.clone(),
             upstream: upstream.clone(),
-            ..StreamSpec::default()
+            manifest_hint,
         },
         extras: request
             .audio_files
