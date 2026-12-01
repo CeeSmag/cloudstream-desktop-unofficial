@@ -41,6 +41,12 @@ with `--exchange <dir> --profile <dir>` and communicates over stdin and stdout.
   new one with a tiny page of our own and the site's origin as base address (Windows: it navigates to the
   site's `robots.txt`), a document of the same origin that still serves browser fetches.
 
+- Hidden isolated `WebViewResolver` windows (`resolve_manager.rs`, `page_resolve.rs`, `webview2_resolve.rs`,
+  `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) run under `--resolve-profiles <dir>`
+  with a fresh throwaway profile per resolve (deleted on finish) and never share cookies with the
+  Cloudflare pass profile. *Approved deviation:* `useOkhttp` uses the browser's own network stack on
+  both Windows and Linux rather than proxying sub-requests cross-process.
+
 Run `cargo test -p cloudflare_window` for the decision and race tests. Run
 `python scripts/check_verify_window.py <helper>` for native browser and window checks.
 On Linux, use an X11 session with `xdotool` and a window manager.

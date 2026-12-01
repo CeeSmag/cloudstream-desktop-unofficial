@@ -28,7 +28,16 @@ plugin API.
    The official app has a dub/sub picker on the title page and a default preference
    (`display_sub_key`, `getApiDubstatusSettings`).
 
-2. **`WebViewResolver` does nothing on desktop.**
+2. **`WebViewResolver` does nothing on desktop.** *Fixed:* the library overlay
+   (`WebViewResolver.jvm.kt`) installs a set-once `PageResolveBackend` wired in `CloudflareSetup.kt`
+   to `PageResolve.kt`, which exchanges atomic `resolve-`/`resolveevent-`/`resolvereply-`/
+   `resolveresult-` files with `cloudflare_bridge` (forwarded silently without any Cloudflare
+   permission banner) and `cloudstream-verify` (`cloudflare_window`: hidden throwaway WebView2 /
+   WebKitGTK windows under `<data>/webview_resolver/<id>`, deleted on finish, honoring
+   `interceptUrl`, `additionalUrls`, `script`/`scriptCallback`, custom headers/`userAgent`, and
+   the official resource blacklist; missing WebView2 surfaces the install dialog once per run).
+   *Approved deviation:* `useOkhttp` uses the browser's own network stack on both Windows and Linux
+   rather than proxying sub-requests through OkHttp cross-process. Was:
    In the pinned library's `WebViewResolver.jvm.kt`, the interceptor only passes the request
    through, and `resolveUsingWebView(request, …)` is `TODO("Not yet implemented")`. Plugins and
    extractors use it to load a page in a browser and catch the hidden stream address. With the
@@ -51,7 +60,20 @@ plugin API.
    audio files. `core_model::PlayableLink` has no field for them, so such streams would play
    silent. mpv can attach extra audio (`audio-files` / `audio-add`), so this is fixable.
 
-5. **Hooks that run during playback are never called.**
+5. **Hooks that run during playback are never called.** *Fixed:*
+   - `MainAPI.getVideoInterceptor(extractorLink)`: `sidecar/VideoInterception.kt` opens the
+     provider's interceptor and streams responses over chunked RPC (`open_video_interceptor`,
+     `video_interceptor_fetch`, `video_interceptor_read`, `video_interceptor_close`,
+     `close_video_interceptor`); `extension_runtime` pins the owning worker against parking;
+     `app_services::InterceptedFetcher` + `PlaybackLinkHooks` probe and manage the lifecycle; and
+     `app_shell::InterceptedUpstream` routes HLS, progressive, separate audio, and intercepted DASH
+     (rewritten by `stream_proxy` using `quick-xml`) through the local proxy even when the user's
+     proxy switch is off. *Approved deviation:* provider subtitles keep direct download (pre-fetched
+     before stream selection).
+   - `MainAPI.extractorVerifierJob(extractorData)`: `PlayableLink.extractor_data` flows through
+     `PlaybackService` to `start_extractor_verifier_job` / `cancel_extractor_verifier_job` in the
+     sidecar, cancelling any prior job on source switch or stop and ignoring `NotImplementedError`.
+   Was:
    - `MainAPI.getVideoInterceptor(extractorLink)`: the official player sends every video request
      through the provider's own OkHttp interceptor (headers that change, token refresh). Our player
      and `stream_proxy` never call into the JVM for this.

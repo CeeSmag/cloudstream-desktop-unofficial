@@ -24,6 +24,9 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   the status from that answer. Only viewer-initiated presentation can request Windows
   foreground permission.
 - The `fetch-<id>.txt` exchange serves browser requests from a verified same-origin document.
+- The `resolve-<id>.txt` exchange (`resolve_exchange.rs`, `watch_resolves.rs`) forwards `WebViewResolver`
+  requests silently to `cloudstream-verify` without showing the Cloudflare permission banner, cancelling
+  on withdrawal and emitting `CloudflareEvent::ResolveRuntimeMissing` if the browser runtime is absent.
 
 - `WatchHandle::set_helper_windows` sets how many verified browser windows the helper keeps; `VerifyHelper`
   passes it as `--max-windows <n>` when it starts the helper.
