@@ -25,7 +25,7 @@ use super::details_artwork::{
 use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
 use super::dub_picker::{remember_shown_group, show_dub_picker};
-use super::extension_catalog::refresh_plugins;
+use super::extension_catalog::{refresh_plugins, sync_home_providers};
 use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
 use super::home_loading::{load_home, HomeContent};
@@ -55,20 +55,10 @@ fn show_startup_view(ui: &CloudStream, view: &StartupView) {
     ui.set_startup_indeterminate(view.indeterminate);
 }
 
-pub(crate) fn show_startup_done(
-    ctx: &BridgeContext,
-    ui: &CloudStream,
-    providers: &[String],
-    error: Option<String>,
-) {
-    ui.set_providers(string_model(providers.iter().cloned()));
-    let saved = ctx.services.settings.home_provider().ok().flatten();
-    let chosen = saved
-        .filter(|name| providers.contains(name))
-        .or_else(|| providers.first().cloned());
+pub(crate) fn show_startup_done(ctx: &BridgeContext, ui: &CloudStream, error: Option<String>) {
+    let chosen = sync_home_providers(ctx, ui);
     match chosen {
         Some(first) => {
-            ui.set_selected_provider(first.clone().into());
             show_startup_view(ui, &home_loading_view(&first));
             let weak = ctx.ui.clone();
             let cleanup = ctx.extras.borrow().cleanup.clone();

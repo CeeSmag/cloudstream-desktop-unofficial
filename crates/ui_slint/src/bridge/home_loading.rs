@@ -1,6 +1,6 @@
 //! Loads the Home shelves of the chosen provider in the background.
 
-use app_services::{is_live_provider, UiServices};
+use app_services::{is_live_provider, select_home_provider, UiServices};
 use core_model::{MainPageEntry, ProviderInfo, SearchResult};
 
 use crate::background_work::spawn_work;
@@ -9,6 +9,7 @@ use crate::ui_events::UiEvent;
 use crate::HomeLayout;
 
 use super::bridge_context::BridgeContext;
+use super::catalog_events::show_home;
 
 /// One provider shelf shown on Home, together with the metadata needed to page it when expanded.
 #[derive(Debug, Clone)]
@@ -29,8 +30,10 @@ pub(crate) struct HomeContent {
     pub(crate) shelves: Vec<HomeShelf>,
 }
 
-/// Loads every main-page shelf of the selected provider (or the first one). The layout switches
-/// at once (a live provider's guide shows its own loading state), the shelves follow.
+/// Loads every main-page shelf of the selected Home provider (or the first eligible one). The
+/// layout switches at once (a live provider's guide shows its own loading state), the shelves
+/// follow. When no provider declares a Home page (`has_main_page == true`), Home clears at once
+/// without invoking `main_page`.
 pub(crate) fn load_home(ctx: &BridgeContext) {
     let ticket = ctx.issue_ticket(RequestKind::Home);
     let services = ctx.owned_services();
@@ -39,20 +42,19 @@ pub(crate) fn load_home(ctx: &BridgeContext) {
         .window()
         .map(|ui| ui.get_selected_provider().to_string())
         .unwrap_or_default();
-    let chosen = chosen_provider(&services, &wanted);
-    let layout = chosen.as_ref().map_or(HomeLayout::Shelves, home_layout);
+    let Some(info) = chosen_provider(&services, &wanted) else {
+        clear_home(ctx);
+        return;
+    };
+    let layout = home_layout(&info);
     if let Some(ui) = ctx.window() {
         ui.set_home_loading(true);
         ui.set_home_layout(layout);
     }
     spawn_work("home", move || {
-        let shelves = chosen
-            .as_ref()
-            .map(|info| provider_shelves(&services, info))
-            .unwrap_or_default();
-        let provider = chosen.map(|info| info.name).unwrap_or_default();
+        let shelves = provider_shelves(&services, &info);
         let content = HomeContent {
-            provider,
+            provider: info.name,
             layout,
             shelves,
         };
@@ -60,14 +62,28 @@ pub(crate) fn load_home(ctx: &BridgeContext) {
     });
 }
 
-/// The provider named `wanted`, or the first one when it is gone.
+fn clear_home(ctx: &BridgeContext) {
+    if let Some(ui) = ctx.window() {
+        let empty = HomeContent {
+            provider: String::new(),
+            layout: HomeLayout::Shelves,
+            shelves: Vec::new(),
+        };
+        show_home(ctx, &ui, &empty);
+    }
+}
+
+/// The enabled `has_main_page == true` provider named `wanted`, or the first eligible one.
 fn chosen_provider(services: &UiServices, wanted: &str) -> Option<ProviderInfo> {
-    let providers = services.extensions.providers();
-    providers
-        .iter()
-        .find(|info| info.name == wanted)
-        .or_else(|| providers.first())
-        .cloned()
+    let disabled = services
+        .settings
+        .disabled_providers()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read disabled providers; checking all Home providers");
+            Vec::new()
+        });
+    let eligible = services.extensions.home_providers(&disabled);
+    select_home_provider(&eligible, Some(wanted))
 }
 
 /// The TV-style guide for a provider of live channels only, else the shelves.
@@ -80,6 +96,9 @@ pub(crate) fn home_layout(info: &ProviderInfo) -> HomeLayout {
 }
 
 fn provider_shelves(services: &UiServices, info: &ProviderInfo) -> Vec<HomeShelf> {
+    if !info.has_main_page {
+        return Vec::new();
+    }
     info.main_page
         .iter()
         .flat_map(|entry| entry_shelves(services, info, entry))
@@ -91,7 +110,7 @@ fn entry_shelves(
     info: &ProviderInfo,
     entry: &MainPageEntry,
 ) -> Vec<HomeShelf> {
-    match services.catalog.home(&info.name, entry) {
+    match services.catalog.home_for_provider(info, 1, entry) {
         Ok(Some(page)) => {
             let has_next = page.has_next;
             page.items

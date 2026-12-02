@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use app_services::PluginHit;
+use app_services::{home_providers, select_home_provider, PluginHit};
 use slint::ComponentHandle;
 
 use crate::background_work::spawn_work;
@@ -17,6 +17,7 @@ use crate::ui_events::{IconList, UiEvent};
 use crate::{AvailablePlugin, CloudStream, PluginUpdates};
 
 use super::bridge_context::BridgeContext;
+use super::catalog_events::show_continue_watching;
 use super::icon_hydrate::hydrate_icons;
 use super::plugin_list::show_new_catalog;
 use super::repo_list::{show_repositories, sync_open_repo_detail};
@@ -223,18 +224,43 @@ fn catalog_languages(hits: &[PluginHit]) -> HashMap<String, String> {
         .collect()
 }
 
-/// The provider drop-downs; the chosen provider stays unless it is gone.
-pub(crate) fn refresh_providers(ctx: &BridgeContext, ui: &CloudStream) {
-    let names: Vec<String> = ctx
+/// Updates the Home provider drop-downs (enabled `has_main_page == true` providers only) and
+/// `has_installed_providers`. Keeps the current selection when still eligible, otherwise tries the
+/// saved `home_provider` setting, then falls back to the first eligible Home provider.
+pub(crate) fn sync_home_providers(ctx: &BridgeContext, ui: &CloudStream) -> Option<String> {
+    let all = ctx.services.extensions.providers();
+    let disabled = ctx
         .services
-        .extensions
-        .providers()
-        .into_iter()
-        .map(|info| info.name)
-        .collect();
-    let chosen = ui.get_selected_provider().to_string();
-    if !names.contains(&chosen) {
-        ui.set_selected_provider(names.first().cloned().unwrap_or_default().into());
-    }
+        .settings
+        .disabled_providers()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read disabled providers; checking all Home providers");
+            Vec::new()
+        });
+    let eligible = home_providers(&all, &disabled);
+    let names: Vec<String> = eligible.iter().map(|info| info.name.clone()).collect();
+    let current = ui.get_selected_provider().to_string();
+    let preferred = if names.contains(&current) {
+        Some(current.clone())
+    } else {
+        ctx.services.settings.home_provider().ok().flatten()
+    };
+    let chosen = select_home_provider(&eligible, preferred.as_deref()).map(|info| info.name);
+    ui.set_has_installed_providers(!all.is_empty());
     ui.set_providers(string_model(names));
+    let next = chosen.clone().unwrap_or_default();
+    if current != next {
+        ui.set_selected_provider(next.into());
+    }
+    chosen
+}
+
+/// Refreshes the Home provider drop-downs after a plugin change; updates the hero banner if the
+/// active Home provider changed.
+pub(crate) fn refresh_providers(ctx: &BridgeContext, ui: &CloudStream) {
+    let previous = ui.get_selected_provider().to_string();
+    let next = sync_home_providers(ctx, ui).unwrap_or_default();
+    if previous != next {
+        show_continue_watching(ctx, ui);
+    }
 }

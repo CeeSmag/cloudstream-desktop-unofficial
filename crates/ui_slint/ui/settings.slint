@@ -74,6 +74,7 @@ export component SettingsPage inherits Rectangle {
     in property <string> perf-warning: "";
     in property <bool> perf-can-reset: false;
     in property <[string]> provider-labels: [];
+    in property <bool> has-installed-providers: false;
     in property <string> selected-provider: "";
     in property <[string]> audio-labels: [];
     in property <string> audio-value: "";
@@ -230,6 +231,7 @@ export component SettingsPage inherits Rectangle {
                     stream-proxy: root.stream-proxy;
                     auto-subtitles: root.auto-subtitles;
                     provider-labels: root.provider-labels;
+                    has-installed-providers: root.has-installed-providers;
                     selected-provider: root.selected-provider;
                     audio-labels: root.audio-labels;
                     audio-value: root.audio-value;

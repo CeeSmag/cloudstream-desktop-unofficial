@@ -167,6 +167,7 @@ export component CloudStream inherits Window {
     in-out property <bool> plugins-loading: false;
     in-out property <bool> details-bookmarked: false;
     in property <[string]> providers: [];
+    in property <bool> has-installed-providers: false;
     in property <[string]> cache-size-labels: [];
     in property <string> cache-size-value: "";
     in property <[string]> ahead-labels: [];
@@ -475,6 +476,7 @@ export component CloudStream inherits Window {
                 shelves: root.home-shelves;
                 provider-name: root.selected-provider;
                 has-providers: root.providers.length > 0;
+                has-installed-providers: root.has-installed-providers;
                 loading: root.home-loading;
                 hero-title: root.hero-title;
                 hero-subtitle: root.hero-subtitle;
@@ -550,6 +552,7 @@ export component CloudStream inherits Window {
                 perf-warning: root.perf-warning;
                 perf-can-reset: root.perf-can-reset;
                 provider-labels: root.providers;
+                has-installed-providers: root.has-installed-providers;
                 selected-provider: root.selected-provider;
                 audio-labels: root.audio-labels;
                 audio-value: root.audio-value;

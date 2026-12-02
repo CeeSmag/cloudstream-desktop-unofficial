@@ -112,14 +112,12 @@ fn start_extensions(ctx: &BridgeContext) {
         });
         let done = match report {
             Ok(report) => UiEvent::StartupDone {
-                providers: report.providers.iter().map(|p| p.name.clone()).collect(),
                 error: report
                     .failures
                     .first()
                     .map(|(name, reason)| format!("{name}: {reason}")),
             },
             Err(error) => UiEvent::StartupDone {
-                providers: Vec::new(),
                 error: Some(error.to_string()),
             },
         };

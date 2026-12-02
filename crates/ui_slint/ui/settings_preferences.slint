@@ -48,6 +48,7 @@ export component SettingsPreferencesPage inherits VerticalLayout {
     in property <bool> stream-proxy: true;
     in property <bool> auto-subtitles: true;
     in property <[string]> provider-labels: [];
+    in property <bool> has-installed-providers: false;
     in property <string> selected-provider: "";
     in property <[string]> audio-labels: [];
     in property <string> audio-value: "";
@@ -216,7 +217,7 @@ export component SettingsPreferencesPage inherits VerticalLayout {
                 width: 240px;
                 model: root.provider-labels;
                 current-value: root.selected-provider;
-                placeholder: "No provider selected";
+                placeholder: root.has-installed-providers ? "No providers with a Home page" : "No provider selected";
                 selected(value) => { root.set-provider(value); }
             }
         }

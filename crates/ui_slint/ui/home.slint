@@ -202,6 +202,7 @@ export component HomePage inherits ScrollView {
     in property <[ShelfSection]> shelves: [];
     in property <string> provider-name: "";
     in property <bool> has-providers: false;
+    in property <bool> has-installed-providers: false;
     in property <bool> loading: false;
     in property <string> hero-title: "";
     in property <string> hero-subtitle: "";
@@ -355,21 +356,21 @@ export component HomePage inherits ScrollView {
                         TvIcon {
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
-                            commands: root.has-providers ? Icons.film : Icons.puzzle;
+                            commands: root.has-providers ? Icons.film : (root.has-installed-providers ? Icons.search : Icons.puzzle);
                             size: 24px;
                             color: Theme.accent-hi;
                         }
                     }
                 }
                 Text {
-                    text: root.has-providers ? "Nothing to show from " + root.provider-name + " right now." : "Welcome to CloudStream";
+                    text: root.has-providers ? "Nothing to show from " + root.provider-name + " right now." : (root.has-installed-providers ? "No Home shelves available" : "Welcome to CloudStream");
                     color: Theme.text;
                     font-size: 24px;
                     font-weight: 700;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: root.has-providers ? "Switch providers in the top bar or in Settings → Preferences." : "Add a repository and install a plugin in Settings → Extensions to fill Home.";
+                    text: root.has-providers ? "Switch providers in the top bar or in Settings → Preferences." : (root.has-installed-providers ? "Your installed providers are search-only. Use Search or Browse to find titles, or install a provider with a homepage in Settings → Extensions." : "Add a repository and install a plugin in Settings → Extensions to fill Home.");
                     color: Theme.muted;
                     font-size: 14.5px;
                     horizontal-alignment: center;

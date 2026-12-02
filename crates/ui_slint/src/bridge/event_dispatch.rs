@@ -44,8 +44,8 @@ fn apply_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
             total,
             current,
         } => show_startup_progress(ui, finished, total, &current),
-        UiEvent::StartupDone { providers, error } => {
-            show_startup_done(ctx, ui, &providers, error);
+        UiEvent::StartupDone { error } => {
+            show_startup_done(ctx, ui, error);
         }
         UiEvent::HomeLoaded(_, content) => show_home(ctx, ui, &content),
         UiEvent::Live(_, event) => show_live_event(ctx, ui, event),

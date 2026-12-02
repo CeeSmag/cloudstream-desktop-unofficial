@@ -12,7 +12,6 @@ pub(crate) enum UiEvent {
         current: String,
     },
     StartupDone {
-        providers: Vec<String>,
         error: Option<String>,
     },
     HomeLoaded(Ticket, HomeContent),
