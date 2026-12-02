@@ -3,7 +3,9 @@
 use chrono::FixedOffset;
 use slint::{ModelRc, VecModel};
 
-use crate::episode_facts::{episode_facts_line, has_upcoming_tag, EpisodeFacts};
+use crate::episode_facts::{
+    episode_facts_line, has_upcoming_tag, strip_upcoming_tag, EpisodeFacts,
+};
 use crate::episode_groups::{
     chunk_count, chunk_slice, first_playable_episode_in_season, macro_labels,
     range_labels_for_macro, season_episodes, season_label, MACRO_CHUNK_COUNT,
@@ -69,8 +71,13 @@ fn to_episode_item(index: usize, row: &EpisodeRow, now: Now) -> EpisodeItem {
         upcoming_tagged: has_upcoming_tag(&row.name),
     };
     let (facts, upcoming) = episode_facts_line(facts, now.ms, now.zone);
+    let display_name = if upcoming {
+        strip_upcoming_tag(&row.name)
+    } else {
+        row.name.clone()
+    };
     EpisodeItem {
-        name: row.name.clone().into(),
+        name: display_name.into(),
         episode_label: row.episode_label.clone().into(),
         data: row.data.clone().into(),
         watched: row.watched,

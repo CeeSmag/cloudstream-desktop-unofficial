@@ -373,7 +373,7 @@ fn sample_details_episodes() -> ModelRc<EpisodeItem> {
                 poster: "".into(),
                 image: sample_episode_thumb(rgb.0, rgb.1, rgb.2),
                 facts: if idx == 5 {
-                    "Upcoming in 2d 3h 4m · 58m".into()
+                    "Dec 6, 2026 · 58m".into()
                 } else {
                     "September 1, 2022 · 66m · Rated: 7.9".into()
                 },

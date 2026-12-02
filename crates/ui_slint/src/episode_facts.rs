@@ -28,6 +28,36 @@ pub(crate) fn has_upcoming_tag(name: &str) -> bool {
     starts || ends
 }
 
+/// Removes a leading or trailing bracketed `[UPCOMING]` tag (and any adjacent separator like
+/// `·` or `-`) so episode titles do not duplicate the card's `UPCOMING` badge.
+pub(crate) fn strip_upcoming_tag(name: &str) -> String {
+    let trimmed = name.trim();
+    let len = UPCOMING_TAG.len();
+    let without_head = trimmed
+        .get(..len)
+        .filter(|head| head.eq_ignore_ascii_case(UPCOMING_TAG))
+        .and_then(|_| trimmed.get(len..))
+        .unwrap_or(trimmed);
+    let without_tail = without_head
+        .len()
+        .checked_sub(len)
+        .and_then(|start| {
+            without_head
+                .get(start..)
+                .filter(|tail| tail.eq_ignore_ascii_case(UPCOMING_TAG))
+                .and_then(|_| without_head.get(..start))
+        })
+        .unwrap_or(without_head);
+    let cleaned = without_tail.trim_matches(|ch: char| {
+        ch.is_whitespace() || matches!(ch, '·' | '•' | '-' | '–' | '—' | '|' | ':')
+    });
+    if cleaned.is_empty() {
+        trimmed.to_owned()
+    } else {
+        cleaned.to_owned()
+    }
+}
+
 /// Canonical rule for whether an episode has not aired yet at `now_ms`: either its air date is
 /// still in the future or the provider explicitly tagged its title with `[UPCOMING]`.
 pub(crate) fn is_episode_upcoming(date_ms: Option<i64>, name: &str, now_ms: i64) -> bool {
@@ -84,6 +114,19 @@ pub(crate) fn episode_rating_text(score: Option<Score>) -> Option<String> {
     (out_of_ten > LOWEST_SHOWN_SCORE).then(|| format!("Rated: {out_of_ten:.1}"))
 }
 
+/// Formats a millisecond timestamp as a full calendar date (`"June 19, 2023"`) in `zone`.
+pub(crate) fn format_calendar_date(date_ms: i64, zone: FixedOffset) -> Option<String> {
+    let date = DateTime::from_timestamp_millis(date_ms)?.with_timezone(&zone);
+    Some(date.format("%B %-d, %Y").to_string())
+}
+
+/// Compact calendar date (`"Dec 6, 2026"`) for upcoming episode cards so the full date fits
+/// beside the `UPCOMING` badge without eliding the year.
+pub(crate) fn format_short_calendar_date(date_ms: i64, zone: FixedOffset) -> Option<String> {
+    let date = DateTime::from_timestamp_millis(date_ms)?.with_timezone(&zone);
+    Some(date.format("%b %-d, %Y").to_string())
+}
+
 /// When the episode aired or airs, seen from `now_ms` in the viewer's time zone `zone`.
 pub(crate) fn episode_air_date(date_ms: i64, now_ms: i64, zone: FixedOffset) -> Option<AirDate> {
     if now_ms < date_ms {
@@ -93,26 +136,25 @@ pub(crate) fn episode_air_date(date_ms: i64, now_ms: i64, zone: FixedOffset) -> 
             readable_seconds(seconds)
         )));
     }
-    let aired = DateTime::from_timestamp_millis(date_ms)?.with_timezone(&zone);
-    Some(AirDate::Aired(aired.format("%B %-d, %Y").to_string()))
+    Some(AirDate::Aired(format_calendar_date(date_ms, zone)?))
 }
 
 /// The facts line of an episode card ("June 19, 2023 · 24m · Rated: 8.0") and whether the
-/// episode is still upcoming (its card then offers no play button and no progress).
+/// episode is still upcoming (its card renders a single `UPCOMING` badge next to this line, so
+/// the line itself shows the visible calendar date instead of repeating `"Upcoming"`).
 pub(crate) fn episode_facts_line(
     facts: EpisodeFacts,
     now_ms: i64,
     zone: FixedOffset,
 ) -> (String, bool) {
-    let air_date = facts
-        .date_ms
-        .and_then(|date_ms| episode_air_date(date_ms, now_ms, zone));
-    let upcoming = matches!(air_date, Some(AirDate::Upcoming(_))) || facts.upcoming_tagged;
-    let date_text = match air_date {
-        Some(AirDate::Upcoming(text) | AirDate::Aired(text)) => Some(text),
-        None if facts.upcoming_tagged => Some("Upcoming".to_owned()),
-        None => None,
-    };
+    let upcoming = facts.date_ms.is_some_and(|air| now_ms < air) || facts.upcoming_tagged;
+    let date_text = facts.date_ms.and_then(|date_ms| {
+        if upcoming {
+            format_short_calendar_date(date_ms, zone)
+        } else {
+            format_calendar_date(date_ms, zone)
+        }
+    });
     let parts: Vec<String> = [
         date_text,
         episode_runtime_text(facts.run_time_minutes),
@@ -211,10 +253,29 @@ mod tests {
             ("June 19, 2023 · 24m · Rated: 8.0".to_owned(), false)
         );
         let (text, upcoming) = episode_facts_line(facts, aired - 60_000, utc());
-        assert!(upcoming && text.starts_with("Upcoming in 1m"), "{text}");
+        assert!(upcoming, "future air date marks episode upcoming");
+        assert_eq!(
+            text, "Jun 19, 2023 · 24m · Rated: 8.0",
+            "upcoming facts show the compact calendar date without duplicating Upcoming"
+        );
         assert_eq!(
             episode_facts_line(EpisodeFacts::default(), aired, utc()),
             (String::new(), false)
+        );
+    }
+
+    #[test]
+    fn strip_upcoming_tag_removes_redundant_marker_and_separator() {
+        assert_eq!(
+            strip_upcoming_tag("Panic Attack · [UPCOMING]"),
+            "Panic Attack"
+        );
+        assert_eq!(strip_upcoming_tag("[UPCOMING] - Game On"), "Game On");
+        assert_eq!(strip_upcoming_tag("Game On [upcoming]"), "Game On");
+        assert_eq!(strip_upcoming_tag("  [UPCOMING]  "), "[UPCOMING]");
+        assert_eq!(
+            strip_upcoming_tag("The Upcoming Storm"),
+            "The Upcoming Storm"
         );
     }
 
@@ -239,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn episode_facts_line_marks_tagged_tba_episode_upcoming() {
+    fn episode_facts_line_marks_tagged_tba_episode_upcoming_without_duplicate_label() {
         let facts = EpisodeFacts {
             date_ms: None,
             run_time_minutes: Some(45),
@@ -248,7 +309,7 @@ mod tests {
         };
         assert_eq!(
             episode_facts_line(facts, 10_000, utc()),
-            ("Upcoming · 45m".to_owned(), true)
+            ("45m".to_owned(), true)
         );
     }
 

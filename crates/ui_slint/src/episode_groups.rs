@@ -214,10 +214,11 @@ pub(crate) fn chunk_for_key(sorted: &[(usize, &EpisodeRow)], key: &str) -> Optio
         .map(|pos| pos / CHUNK_SIZE)
 }
 
-/// Responsive episode card column count (`1..=4`) matching CSS `minmax(320px, 1fr)` with 16px gap.
+/// Responsive episode card column count (`1..=3`), capped at 3 per row so cards keep room for
+/// full titles and visible air dates.
 pub(crate) fn episode_columns_for_width(logical_width: f32) -> i32 {
-    let avail = (logical_width - 86.0).clamp(320.0, 1520.0);
-    (((avail + 16.0) / 336.0).floor() as i32).clamp(1, 4)
+    let avail = (logical_width - 116.0).clamp(320.0, 1404.0);
+    (((avail + 14.0) / 350.0).floor() as i32).clamp(1, 3)
 }
 
 #[cfg(test)]
@@ -377,8 +378,9 @@ mod tests {
     fn episode_columns_scale_across_window_widths() {
         assert_eq!(episode_columns_for_width(600.0), 1);
         assert_eq!(episode_columns_for_width(960.0), 2);
+        assert_eq!(episode_columns_for_width(1180.0), 3);
         assert_eq!(episode_columns_for_width(1280.0), 3);
-        assert_eq!(episode_columns_for_width(1600.0), 4);
-        assert_eq!(episode_columns_for_width(2400.0), 4);
+        assert_eq!(episode_columns_for_width(1600.0), 3);
+        assert_eq!(episode_columns_for_width(2400.0), 3);
     }
 }

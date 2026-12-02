@@ -207,6 +207,7 @@ component EpisodeCard inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if root.episode.facts != "": Text {
+                    horizontal-stretch: 1;
                     text: root.episode.facts;
                     color: root.episode.upcoming ? Theme.warn : Theme.muted;
                     font-size: 10.5px;
