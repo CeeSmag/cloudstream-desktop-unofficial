@@ -17,6 +17,7 @@ use super::home_preview::show_home_preview_loaded;
 use super::live_guide::show_channel_info;
 use super::player_timeline::show_online_parts;
 use super::plugin_settings_dialog::{show_listed, show_saved};
+use super::plugin_settings_surface::{show_surface_opened, show_surface_update};
 use super::repository_discovery::show_discovered_repositories;
 use super::storage_usage_view::show_storage_usage;
 use super::stream_events::{
@@ -99,6 +100,8 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::ReloadExtensionsCatalog => load_extensions_catalog(ctx),
         UiEvent::PluginSettingsListed(_, listed) => show_listed(ctx, ui, listed),
         UiEvent::PluginSettingsSaved(_, outcome) => show_saved(ctx, ui, outcome),
+        UiEvent::PluginSettingsUiOpened(_, opened) => show_surface_opened(ctx, ui, *opened),
+        UiEvent::PluginSettingsUiUpdated(_, outcome) => show_surface_update(ctx, ui, outcome),
         UiEvent::TrailersFound(_, streams) => show_found_trailers(ctx, ui, streams),
         _ => {}
     }

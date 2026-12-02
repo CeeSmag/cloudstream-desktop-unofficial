@@ -42,6 +42,7 @@ pub(crate) fn wire_navigation(ctx: &BridgeContext, ui: &CloudStream) {
 /// An open modal takes every key first; "back" closes it.
 fn modal_takes_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) -> bool {
     if super::webview_dialog::dialog_takes_key(ctx, ui, key)
+        || super::plugin_settings_surface::surface_takes_key(ctx, ui, key)
         || super::plugin_settings_dialog::dialog_takes_key(ctx, ui, key)
     {
         return true;

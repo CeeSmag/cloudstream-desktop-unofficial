@@ -296,11 +296,15 @@ fn home_settings_button_opens_plugin_settings_dialog_for_active_provider() {
     wait_until(&bridge, |b| !b.ui.get_home_loading());
 
     open_active_provider_settings(&bridge.ctx);
-    let dialog = bridge.ui.global::<PluginSettingsDialog>();
-    assert!(dialog.get_open());
+    assert!(bridge
+        .ui
+        .global::<crate::PluginSettingsSurface>()
+        .get_open());
     wait_until(&bridge, |b| {
-        !b.ui.global::<PluginSettingsDialog>().get_loading()
+        let dialog = b.ui.global::<PluginSettingsDialog>();
+        dialog.get_open() && !dialog.get_loading()
     });
+    let dialog = bridge.ui.global::<PluginSettingsDialog>();
     assert_eq!(dialog.get_plugin_name().as_str(), "SampleCine");
 }
 

@@ -1,0 +1,285 @@
+import { Spinner } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { TvButton, TvTextInput } from "controls.slint";
+
+/// Live offscreen-rendered `Plugin.openSettings(context)` modal (Compose + Android View ShadowUi).
+export global PluginSettingsSurface {
+    in-out property <bool> open: false;
+    in property <string> plugin-name: "";
+    in property <bool> loading: false;
+    in property <image> frame;
+    in property <length> surface-width: 480px;
+    in property <length> surface-height: 700px;
+    in-out property <bool> paste-bar-open: false;
+    in-out property <string> paste-draft: "";
+    in property <string> external-url-host: "";
+    in property <string> toast-text: "";
+    in-out property <int> focus-request: 0;
+
+    callback pointer-down(float, float);
+    callback pointer-move(float, float);
+    callback pointer-up(float, float);
+    callback scroll(float, float, float, float);
+    callback key-down(string, bool, bool, bool, bool);
+    callback key-up(string, bool, bool, bool, bool);
+    callback send-paste(string);
+    callback open-external-url();
+    callback dismiss-external-url();
+    callback open-raw-form();
+    callback close();
+}
+
+/// Modal overlay presenting a plugin's live native settings UI with minimal desktop chrome.
+export component PluginSettingsSurfaceOverlay inherits Rectangle {
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    background: Theme.overlay-scrim;
+
+    // Clicking the dimmed backdrop closes the dialog cleanly.
+    TouchArea {
+        clicked => { PluginSettingsSurface.close(); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: min(PluginSettingsSurface.surface-width + 2px, root.width - 36px);
+                background: #10131e;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+                drop-shadow-blur: 36px;
+                drop-shadow-color: #000000d0;
+
+                // Stop backdrop click-through inside the modal card.
+                TouchArea { }
+
+                VerticalLayout {
+                    spacing: 0px;
+
+                    // Main live plugin settings canvas
+                    Rectangle {
+                        width: 100%;
+                        height: min(PluginSettingsSurface.surface-height, root.height - 132px);
+                        background: #10131e;
+                        clip: true;
+
+                        if PluginSettingsSurface.loading: VerticalLayout {
+                            alignment: center;
+                            spacing: 12px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Spinner { width: 26px; height: 26px; indeterminate: true; }
+                            }
+                            Text {
+                                text: "Opening " + PluginSettingsSurface.plugin-name + " settings…";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        if !PluginSettingsSurface.loading: canvas-focus := FocusScope {
+                            x: 0px;
+                            y: 0px;
+                            width: 100%;
+                            height: 100%;
+                            init => { self.focus(); }
+
+                            key-pressed(event) => {
+                                if event.modifiers.control && (event.text == "v" || event.text == "V") {
+                                    PluginSettingsSurface.paste-bar-open = true;
+                                    return accept;
+                                }
+                                PluginSettingsSurface.key-down(
+                                    event.text,
+                                    event.modifiers.control,
+                                    event.modifiers.shift,
+                                    event.modifiers.alt,
+                                    event.modifiers.meta,
+                                );
+                                return accept;
+                            }
+
+                            key-released(event) => {
+                                PluginSettingsSurface.key-up(
+                                    event.text,
+                                    event.modifiers.control,
+                                    event.modifiers.shift,
+                                    event.modifiers.alt,
+                                    event.modifiers.meta,
+                                );
+                                return accept;
+                            }
+
+                            Image {
+                                width: 100%;
+                                height: 100%;
+                                source: PluginSettingsSurface.frame;
+                                image-fit: fill;
+                            }
+
+                            TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down {
+                                        canvas-focus.focus();
+                                        PluginSettingsSurface.pointer-down(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    } else if event.kind == PointerEventKind.up {
+                                        PluginSettingsSurface.pointer-up(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    } else if event.kind == PointerEventKind.move {
+                                        PluginSettingsSurface.pointer-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    }
+                                }
+                                scroll-event(event) => {
+                                    PluginSettingsSurface.scroll(
+                                        self.mouse-x / 1px,
+                                        self.mouse-y / 1px,
+                                        -event.delta-x / 40px,
+                                        -event.delta-y / 40px,
+                                    );
+                                    return accept;
+                                }
+                            }
+                        }
+
+                        if PluginSettingsSurface.toast-text != "": Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: parent.height - self.height - 14px;
+                            height: 34px;
+                            width: min(parent.width - 32px, toast-label.preferred-width + 28px);
+                            border-radius: 17px;
+                            background: #1b2134ee;
+                            border-width: 1px;
+                            border-color: #5b8cff66;
+                            toast-label := Text {
+                                text: PluginSettingsSurface.toast-text;
+                                color: Theme.text;
+                                font-size: 12.5px;
+                                font-weight: 500;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Optional external-link confirmation banner (Option A: safe browser sign-in)
+                    if PluginSettingsSurface.external-url-host != "": Rectangle {
+                        width: 100%;
+                        background: #171d30;
+                        border-width: 1px;
+                        border-color: #2c385a;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            alignment: space-between;
+                            Text {
+                                text: "Sign in on " + PluginSettingsSurface.external-url-host;
+                                color: Theme.text;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            TvButton {
+                                text: "Open in browser";
+                                kind: "primary";
+                                clicked => { PluginSettingsSurface.open-external-url(); }
+                            }
+                            TvButton {
+                                text: "Dismiss";
+                                kind: "secondary";
+                                clicked => { PluginSettingsSurface.dismiss-external-url(); }
+                            }
+                        }
+                    }
+
+                    // Optional quick-paste strip (uses native Slint TextInput clipboard on all OSes)
+                    if PluginSettingsSurface.paste-bar-open: Rectangle {
+                        width: 100%;
+                        background: #141826;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            TvTextInput {
+                                horizontal-stretch: 1;
+                                text <=> PluginSettingsSurface.paste-draft;
+                                placeholder-text: "Ctrl+V token or text here, then press Enter…";
+                                accepted => {
+                                    PluginSettingsSurface.send-paste(PluginSettingsSurface.paste-draft);
+                                }
+                            }
+                            TvButton {
+                                text: "Send";
+                                kind: "primary";
+                                clicked => {
+                                    PluginSettingsSurface.send-paste(PluginSettingsSurface.paste-draft);
+                                }
+                            }
+                        }
+                    }
+
+                    // Minimal unobtrusive utility strip outside the plugin canvas
+                    Rectangle {
+                        width: 100%;
+                        height: 44px;
+                        background: #0d1019;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            alignment: space-between;
+                            Text {
+                                text: PluginSettingsSurface.plugin-name;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
+                                padding-top: 5px;
+                                padding-bottom: 5px;
+                                TvButton {
+                                    text: PluginSettingsSurface.paste-bar-open ? "Hide paste" : "Paste";
+                                    kind: "secondary";
+                                    clicked => {
+                                        PluginSettingsSurface.paste-bar-open = !PluginSettingsSurface.paste-bar-open;
+                                    }
+                                }
+                                TvButton {
+                                    text: "Raw settings";
+                                    kind: "secondary";
+                                    clicked => { PluginSettingsSurface.open-raw-form(); }
+                                }
+                                TvButton {
+                                    text: "Close";
+                                    kind: "secondary";
+                                    clicked => { PluginSettingsSurface.close(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -57,6 +57,12 @@ pub(crate) fn wire_plugin_settings_dialog(ctx: &BridgeContext, ui: &CloudStream)
 }
 
 pub(crate) fn open_for(ctx: &BridgeContext, file: String) {
+    super::plugin_settings_surface::open_surface_or_fallback(ctx, file);
+}
+
+/// Opens the generic preference-scanning settings form directly (used as fallback when a plugin
+/// has no live `openSettings` UI, or when the user chooses "Raw settings").
+pub(crate) fn open_form_for(ctx: &BridgeContext, file: String) {
     let Some(ui) = ctx.window() else {
         return;
     };

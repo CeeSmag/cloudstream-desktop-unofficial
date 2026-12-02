@@ -19,6 +19,7 @@ use super::home_preview::HomePreviewState;
 use super::live_guide::LiveGuideState;
 use super::player_timeline::Timeline;
 use super::plugin_settings_dialog::PluginSettingsState;
+use super::plugin_settings_surface::PluginSettingsSurfaceState;
 use super::security_dialog::PendingTrustAction;
 use super::subtitle_delivery::SubtitleDeliveryHandle;
 use super::webview_dialog::WebViewSession;
@@ -127,6 +128,8 @@ pub(crate) struct Session {
     pub(crate) webview: WebViewSession,
     /// The plugin settings dialog's fields and what the viewer typed.
     pub(crate) plugin_settings: PluginSettingsState,
+    /// The live offscreen `Plugin.openSettings` surface state.
+    pub(crate) settings_surface: PluginSettingsSurfaceState,
 }
 
 /// Which title the details page shows.
