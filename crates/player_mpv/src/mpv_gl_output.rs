@@ -330,6 +330,20 @@ impl GlVideoTarget for GlOutput {
         }))
     }
 
+    fn release_target(&self) {
+        if let Some(attached) = self.lock().as_mut() {
+            if let Some(target) = attached.target.take() {
+                delete_target(&attached.gl, &target);
+                attached.drawn = false;
+                tracing::debug!(
+                    width = target.width,
+                    height = target.height,
+                    "released idle OpenGL video texture and framebuffer"
+                );
+            }
+        }
+    }
+
     fn detach(&self) {
         self.signal.clear_wake();
         if let Some(attached) = self.lock().take() {

@@ -6,11 +6,9 @@ use player_api::PlaybackState;
 use crate::playback_watch::{mark_selected_broken, WatchAction, WatchInput};
 use crate::CloudStream;
 
-use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
-use super::catalog_events::show_continue_watching;
 use super::details_callbacks::play_episode;
-use super::player_callbacks::report;
+use super::player_exit::exit_player;
 use super::seek_source_preference::allows_from_start;
 use super::source_picker::show_sources;
 use super::stream_events::sync_focus_ui;
@@ -62,27 +60,7 @@ fn fallback_to_source(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
 }
 
 fn close_after_end(ctx: &BridgeContext, ui: &CloudStream, reason: Option<String>) {
-    ctx.session.borrow_mut().abandon_open();
-    super::source_persist::persist_playing_sources(ctx);
-    if let Some(playback) = &ctx.services.playback {
-        report("stop", playback.stop());
-    }
-    super::player_polling::clear_video_frame(ctx, ui);
-    ui.set_show_sources(false);
-    ui.set_sources_loading(false);
-    ui.set_sources_status("".into());
-    ui.set_subtitles_loading(false);
-    ui.set_subtitles_status("".into());
-    ui.set_focus_sources(false);
-    ui.set_focus_subtitles(false);
-    ui.set_player_open_panel(0);
-    ui.set_player_open(false);
-    show_continue_watching(ctx, ui);
-    resume_active_screen_artwork(ctx, ui);
-    if let Some(reason) = reason {
-        tracing::warn!(%reason, "playback gave up");
-        ui.set_notice(reason.into());
-    }
+    exit_player(ctx, ui, reason);
 }
 
 /// Opens the episode after the one that ended: from the title page when it still lists it.

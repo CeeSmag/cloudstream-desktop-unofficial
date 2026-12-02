@@ -196,6 +196,11 @@ impl PlaybackService {
         Ok(stopped?)
     }
 
+    /// Releases the idle underlying player engine to reclaim memory; the next playback rebuilds it.
+    pub fn release(&self) {
+        self.player.release();
+    }
+
     /// The audio and subtitle tracks of the current stream.
     pub fn tracks(&self) -> Vec<player_api::MediaTrack> {
         self.player.tracks()

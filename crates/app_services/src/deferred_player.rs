@@ -27,12 +27,14 @@ struct Remembered {
     verbose_log: Option<bool>,
 }
 
-enum State {
-    Waiting(Remembered),
-    Ready(Arc<dyn VideoPlayer>),
+#[derive(Default)]
+struct State {
+    remembered: Remembered,
+    player: Option<Arc<dyn VideoPlayer>>,
 }
 
-/// A [`VideoPlayer`] that builds the player behind it on the first [`VideoPlayer::play`].
+/// A [`VideoPlayer`] that builds the player behind it on the first [`VideoPlayer::play`], and
+/// releases it again when [`VideoPlayer::release`] is called while idle.
 pub struct DeferredPlayer {
     embedded: bool,
     factory: PlayerFactory,
@@ -45,7 +47,7 @@ impl DeferredPlayer {
         Self {
             embedded,
             factory,
-            state: Mutex::new(State::Waiting(Remembered::default())),
+            state: Mutex::new(State::default()),
         }
     }
 
@@ -55,47 +57,32 @@ impl DeferredPlayer {
 
     /// The real player, once there is one.
     fn ready(&self) -> Option<Arc<dyn VideoPlayer>> {
-        match &*self.lock() {
-            State::Ready(player) => Some(Arc::clone(player)),
-            State::Waiting(_) => None,
-        }
+        self.lock().player.as_ref().map(Arc::clone)
     }
 
-    /// Records a setting while waiting, or hands back the player to apply it to. One lock covers
-    /// both: a setting made while the player starts is either replayed or applied, never lost.
-    fn remember_or_player(
+    /// Always records a setting in `remembered` (so a rebuild after [`Self::release`] replays it)
+    /// and returns the live player if one exists.
+    fn remember_and_player(
         &self,
         remember: impl FnOnce(&mut Remembered),
     ) -> Option<Arc<dyn VideoPlayer>> {
-        match &mut *self.lock() {
-            State::Waiting(remembered) => {
-                remember(remembered);
-                None
-            }
-            State::Ready(player) => Some(Arc::clone(player)),
-        }
+        let mut state = self.lock();
+        remember(&mut state.remembered);
+        state.player.as_ref().map(Arc::clone)
     }
 
-    /// The real player, built now if this is the first call. Everyone else waits on the lock, so
-    /// the factory runs once however many plays arrive together.
+    /// The real player, built now if none is running. Everyone else waits on the lock, so the
+    /// factory runs once however many plays arrive together.
     fn ready_or_start(&self) -> Result<Arc<dyn VideoPlayer>, PlayerError> {
         let mut state = self.lock();
-        let remembered = match &mut *state {
-            State::Ready(player) => return Ok(Arc::clone(player)),
-            State::Waiting(remembered) => std::mem::take(remembered),
-        };
-        tracing::info!("starting the video player for the first video");
-        match (self.factory)() {
-            Ok(player) => {
-                apply(&*player, &remembered);
-                *state = State::Ready(Arc::clone(&player));
-                Ok(player)
-            }
-            Err(error) => {
-                *state = State::Waiting(remembered); // kept for the next try
-                Err(error)
-            }
+        if let Some(player) = &state.player {
+            return Ok(Arc::clone(player));
         }
+        tracing::info!("starting the video player");
+        let player = (self.factory)()?;
+        apply(&*player, &state.remembered);
+        state.player = Some(Arc::clone(&player));
+        Ok(player)
     }
 }
 
@@ -148,14 +135,14 @@ impl VideoPlayer for DeferredPlayer {
     }
 
     fn set_volume(&self, percent: u8) -> Result<(), PlayerError> {
-        match self.remember_or_player(|remembered| remembered.volume = Some(percent)) {
+        match self.remember_and_player(|remembered| remembered.volume = Some(percent)) {
             Some(player) => player.set_volume(percent),
             None => Ok(()),
         }
     }
 
     fn set_cache_limits(&self, limits: CacheLimits) -> Result<(), PlayerError> {
-        match self.remember_or_player(|remembered| remembered.cache_limits = Some(limits)) {
+        match self.remember_and_player(|remembered| remembered.cache_limits = Some(limits)) {
             Some(player) => player.set_cache_limits(limits),
             None => Ok(()),
         }
@@ -188,7 +175,7 @@ impl VideoPlayer for DeferredPlayer {
     fn set_preferred_audio(&self, language: Option<Language>) {
         let remembered = language;
         if let Some(player) =
-            self.remember_or_player(|state| state.preferred_audio = Some(remembered))
+            self.remember_and_player(|state| state.preferred_audio = Some(remembered))
         {
             player.set_preferred_audio(language);
         }
@@ -196,7 +183,7 @@ impl VideoPlayer for DeferredPlayer {
 
     fn set_verbose_log(&self, enabled: bool) {
         if let Some(player) =
-            self.remember_or_player(|remembered| remembered.verbose_log = Some(enabled))
+            self.remember_and_player(|remembered| remembered.verbose_log = Some(enabled))
         {
             player.set_verbose_log(enabled);
         }
@@ -205,7 +192,7 @@ impl VideoPlayer for DeferredPlayer {
     fn set_preferred_subtitles(&self, languages: &[Language]) {
         let remembered = languages.to_vec();
         if let Some(player) =
-            self.remember_or_player(|state| state.preferred_subtitles = Some(remembered))
+            self.remember_and_player(|state| state.preferred_subtitles = Some(remembered))
         {
             player.set_preferred_subtitles(languages);
         }
@@ -222,7 +209,7 @@ impl VideoPlayer for DeferredPlayer {
 
     fn set_surface_size(&self, width: u32, height: u32) {
         if let Some(player) =
-            self.remember_or_player(|remembered| remembered.surface = Some((width, height)))
+            self.remember_and_player(|remembered| remembered.surface = Some((width, height)))
         {
             player.set_surface_size(width, height);
         }
@@ -240,6 +227,15 @@ impl VideoPlayer for DeferredPlayer {
     fn take_notices(&self) -> Vec<PlayerNotice> {
         self.ready()
             .map_or_else(Vec::new, |player| player.take_notices())
+    }
+
+    fn release(&self) {
+        let dropped = self.lock().player.take();
+        if let Some(player) = dropped {
+            tracing::info!("releasing idle video player to reclaim memory");
+            let _ = player.stop();
+            drop(player);
+        }
     }
 }
 

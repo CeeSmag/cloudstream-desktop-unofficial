@@ -24,6 +24,7 @@ use super::focus_screens::follow_window_width;
 use super::gl_video::{install as install_gl_video, GlVideoState};
 use super::image_store::SharedImageStore;
 use super::initial_settings::apply_settings_to_ui;
+use super::player_exit::tick_idle_player_reaper;
 use super::player_polling::{poll_player, show_latest_frame};
 use super::session::Session;
 use crate::poster_limits::IMAGE_STORE_BYTES;
@@ -82,6 +83,7 @@ fn ui_tick(ctx: &BridgeContext) {
     };
     drain_events(ctx, &ui);
     poll_player(ctx, &ui);
+    tick_idle_player_reaper(ctx, &ui);
     sync_cursor(ctx, &ui);
     drain_cloudflare(ctx, &ui);
     follow_window_width(&ui);

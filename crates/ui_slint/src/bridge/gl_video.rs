@@ -34,6 +34,10 @@ pub(crate) struct GlVideoState {
     failed: Cell<bool>,
     /// The picture last handed to the window: texture, width, height.
     shown: Cell<Option<(u32, u32, u32)>>,
+    /// Set on player exit: delete FBO + texture on the next GL frame while keeping context warm.
+    release_target_requested: Cell<bool>,
+    /// Set after 60 s idle: detach GL render context on the next GL frame, then run callback.
+    pending_detach: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 impl GlVideoState {
@@ -45,6 +49,32 @@ impl GlVideoState {
     /// Forgets the picture shown, so the next one is handed over again.
     pub(crate) fn forget_picture(&self) {
         self.shown.set(None);
+    }
+
+    /// Schedules freeing the GL FBO and RGBA texture on the next `BeforeRendering` frame.
+    pub(crate) fn request_release_target(&self) {
+        self.shown.set(None);
+        if self.is_attached() {
+            self.release_target_requested.set(true);
+        }
+    }
+
+    /// Schedules full GL detach on the rendering thread before running `on_detached`. If no GL
+    /// target is attached (software mode or never attached), runs `on_detached` immediately.
+    pub(crate) fn request_detach(&self, on_detached: Box<dyn FnOnce()>) {
+        self.shown.set(None);
+        self.release_target_requested.set(false);
+        if self.is_attached() {
+            *self.pending_detach.borrow_mut() = Some(on_detached);
+        } else {
+            on_detached();
+        }
+    }
+
+    /// Cancels any pending GL release or detach (called when a new video starts opening).
+    pub(crate) fn cancel_detach(&self) {
+        self.release_target_requested.set(false);
+        let _ = self.pending_detach.borrow_mut().take();
     }
 }
 
@@ -92,6 +122,8 @@ impl Notifier {
             }
             RenderingState::BeforeRendering => self.before_rendering(api),
             RenderingState::RenderingTeardown => {
+                let _ = self.state.pending_detach.borrow_mut().take();
+                self.state.release_target_requested.set(false);
                 if let Some(target) = self.state.target.borrow_mut().take() {
                     target.detach();
                 }
@@ -109,10 +141,24 @@ impl Notifier {
             return;
         };
         let state = &self.state;
-        if !state.is_attached() && !attach(state, &self.services, &self.weak, get_proc_address) {
+        if let Some(on_detached) = state.pending_detach.borrow_mut().take() {
+            if let Some(target) = state.target.borrow_mut().take() {
+                target.detach();
+            }
+            state.shown.set(None);
+            on_detached();
             return;
         }
         if !ui.get_player_open() {
+            if state.release_target_requested.replace(false) {
+                if let Some(target) = state.target.borrow().as_ref() {
+                    target.release_target();
+                }
+                state.shown.set(None);
+            }
+            return;
+        }
+        if !state.is_attached() && !attach(state, &self.services, &self.weak, get_proc_address) {
             return;
         }
         let size = ui.window().size();

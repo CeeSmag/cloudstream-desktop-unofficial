@@ -2,7 +2,7 @@
 //! and a video's separate audio files whenever they need headers of their own. Audio files that
 //! cannot get their headers are left out and the player screen is told (a [`PlayerNotice`]).
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use app_services::RequestRouter;
 use extension_api::{ProviderGateway, VideoInterceptorId};
@@ -14,12 +14,12 @@ use crate::intercepted_upstream::InterceptedUpstream;
 /// Whether the viewer allows the proxy; asked before every stream, so the switch applies at once.
 type Switch = Box<dyn Fn() -> bool + Send + Sync>;
 
-/// The proxy is started on the first proxied stream, not before: an app that never needs it, or
-/// whose viewer switched the proxy off, never opens a port.
+/// The proxy is started on the first proxied stream and shut down when playback stops, so an idle
+/// app never holds a listener thread, HTTP client pool, or rewritten segment map in memory.
 pub(crate) struct StreamProxyRouter {
     enabled: Switch,
     gateway: Option<Arc<dyn ProviderGateway>>,
-    proxy: OnceLock<Option<StreamProxy>>,
+    proxy: Mutex<Option<StreamProxy>>,
     /// What the viewer should be told about the last stream routed, until the screen takes it.
     notices: Mutex<Vec<PlayerNotice>>,
 }
@@ -29,7 +29,7 @@ impl StreamProxyRouter {
         Self {
             enabled: Box::new(enabled),
             gateway: None,
-            proxy: OnceLock::new(),
+            proxy: Mutex::new(None),
             notices: Mutex::new(Vec::new()),
         }
     }
@@ -39,17 +39,19 @@ impl StreamProxyRouter {
         self
     }
 
-    /// The proxy, started now if it was not; `None` when it cannot start (said once in the log).
-    fn proxy(&self) -> Option<&StreamProxy> {
-        self.proxy
-            .get_or_init(|| match StreamProxy::start(ProxyConfig::default()) {
-                Ok(proxy) => Some(proxy),
+    /// Runs `action` against the active proxy, starting one on demand if none is running.
+    fn with_proxy<T>(&self, action: impl FnOnce(&StreamProxy) -> T) -> Option<T> {
+        let mut slot = self.proxy.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            match StreamProxy::start(ProxyConfig::default()) {
+                Ok(proxy) => *slot = Some(proxy),
                 Err(error) => {
                     tracing::warn!(%error, "the stream proxy cannot start; streams play directly");
-                    None
+                    return None;
                 }
-            })
-            .as_ref()
+            }
+        }
+        slot.as_ref().map(action)
     }
 }
 
@@ -180,11 +182,12 @@ impl StreamProxyRouter {
     }
 
     fn through_proxy(&self, request: &PlaybackRequest) -> PlaybackRequest {
-        let Some(proxy) = self.proxy() else {
+        let upstream = self.upstream_for(request);
+        let spec = group_spec(request, upstream);
+        let Some(opened) = self.with_proxy(|proxy| proxy.open_group(&spec)) else {
             return played_directly(request);
         };
-        let upstream = self.upstream_for(request);
-        match proxy.open_group(&group_spec(request, upstream)) {
+        match opened {
             // The headers go to each host through the proxy; the player needs none.
             Ok(group) => PlaybackRequest {
                 url: group.main,
@@ -265,8 +268,14 @@ impl RequestRouter for StreamProxyRouter {
     }
 
     fn release(&self) {
-        if let Some(Some(proxy)) = self.proxy.get() {
+        let stopped = self
+            .proxy
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(proxy) = stopped {
             proxy.close();
+            proxy.shutdown();
         }
     }
 }
@@ -379,7 +388,7 @@ mod tests {
         let hls = request("https://h.test/a/master.m3u8", StreamKind::Hls);
         assert_eq!(off.route(&hls), hls);
         assert!(
-            off.proxy.get().is_none(),
+            off.proxy.lock().expect("proxy").is_none(),
             "switched off: no port was opened"
         );
         let on = StreamProxyRouter::new(|| true);
@@ -392,9 +401,26 @@ mod tests {
             request("https://h.test/a/manifest.mpd", StreamKind::Dash)
         );
         assert!(
-            on.proxy.get().is_none(),
+            on.proxy.lock().expect("proxy").is_none(),
             "no proxied stream: no port was opened"
         );
+    }
+
+    #[test]
+    fn release_shuts_down_proxy_and_next_route_restarts_cleanly() {
+        let router = StreamProxyRouter::new(|| true);
+        let hls = request("https://h.test/a/master.m3u8", StreamKind::Hls);
+        let first = router.route(&hls);
+        assert!(first.url.starts_with("http://127.0.0.1:"));
+        assert!(router.proxy.lock().expect("proxy").is_some());
+        router.release();
+        assert!(
+            router.proxy.lock().expect("proxy").is_none(),
+            "idle proxy is shut down on exit"
+        );
+        let second = router.route(&hls);
+        assert!(second.url.starts_with("http://127.0.0.1:"));
+        router.release();
     }
 
     #[test]

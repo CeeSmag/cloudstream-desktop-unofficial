@@ -23,6 +23,7 @@ mod focus_grid;
 mod from_start_plan;
 pub mod home_scroll;
 mod icon_address;
+mod idle_player_reaper;
 mod language_country;
 mod language_flag;
 mod language_table;

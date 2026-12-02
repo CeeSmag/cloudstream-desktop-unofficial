@@ -115,4 +115,8 @@ pub trait VideoPlayer: Send + Sync {
     fn take_notices(&self) -> Vec<PlayerNotice> {
         Vec::new()
     }
+
+    /// Releases the underlying player engine and its threads/buffers while idle; the next
+    /// [`VideoPlayer::play`] transparently rebuilds it with all remembered settings.
+    fn release(&self) {}
 }

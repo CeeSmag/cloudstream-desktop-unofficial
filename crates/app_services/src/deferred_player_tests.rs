@@ -367,3 +367,62 @@ fn stress_a_setting_changed_while_the_player_starts_is_never_lost() {
         );
     }
 }
+
+#[test]
+fn release_drops_the_player_and_next_play_rebuilds_with_all_remembered_settings() {
+    let rig = rig(0);
+    rig.player.set_volume(75).expect("volume before start");
+    rig.player.play(&request("first")).expect("first play");
+    rig.player.set_volume(42).expect("volume while playing");
+    rig.player.set_verbose_log(true);
+    assert_eq!(rig.starts.load(Ordering::SeqCst), 1);
+
+    rig.player.release();
+    assert_eq!(rig.player.status(), PlaybackStatus::default());
+
+    rig.player.play(&request("second")).expect("second play");
+    assert_eq!(rig.starts.load(Ordering::SeqCst), 2, "rebuilt cleanly");
+    let log = entries(&rig.log);
+    let second_play = log.iter().position(|e| e == "play second").expect("second");
+    let after_stop = &log[..second_play];
+    assert!(
+        after_stop.iter().rev().take(4).any(|e| e == "volume 42"),
+        "latest volume replayed on rebuild: {after_stop:?}"
+    );
+    assert!(
+        after_stop.iter().rev().take(4).any(|e| e == "verbose true"),
+        "latest verbose flag replayed on rebuild: {after_stop:?}"
+    );
+}
+
+#[test]
+fn stress_concurrent_play_and_release_never_deadlock_or_drop_volume() {
+    let rig = rig(0);
+    let players: Vec<_> = (0..3)
+        .map(|idx| {
+            let p = Arc::clone(&rig.player);
+            thread::spawn(move || {
+                for step in 0..200 {
+                    let _ = p.play(&request(&format!("t{idx}-{step}")));
+                    let _ = p.set_volume(55);
+                    let _ = p.status();
+                }
+            })
+        })
+        .collect();
+    let releaser = {
+        let p = Arc::clone(&rig.player);
+        thread::spawn(move || {
+            for _ in 0..200 {
+                p.release();
+                thread::yield_now();
+            }
+        })
+    };
+    for handle in players {
+        handle.join().expect("player thread");
+    }
+    releaser.join().expect("releaser thread");
+    rig.player.release();
+    assert_eq!(rig.player.status(), PlaybackStatus::default());
+}

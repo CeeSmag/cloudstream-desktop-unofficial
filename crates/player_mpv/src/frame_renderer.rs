@@ -23,6 +23,8 @@ const STRIDE_ALIGNMENT: usize = 64;
 pub(crate) struct FrameShared {
     slot: Mutex<Option<Arc<VideoFrame>>>,
     size: AtomicU64,
+    /// Bumped on [`Self::clear`] so the render thread drops its recycled spare buffer promptly.
+    clear_generation: AtomicU64,
 }
 
 impl FrameShared {
@@ -30,6 +32,7 @@ impl FrameShared {
         Self {
             slot: Mutex::new(None),
             size: AtomicU64::new(pack(width, height)),
+            clear_generation: AtomicU64::new(0),
         }
     }
 
@@ -51,9 +54,15 @@ impl FrameShared {
             .cloned()
     }
 
-    /// Drops the last picture so a finished stream does not stay on screen.
+    /// Drops the last picture and signals the render thread to free its recycled spare buffer.
     pub(crate) fn clear(&self) {
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.clear_generation.fetch_add(1, Ordering::Release);
+    }
+
+    /// Monotonic counter bumped whenever [`Self::clear`] runs.
+    pub(crate) fn clear_generation(&self) -> u64 {
+        self.clear_generation.load(Ordering::Acquire)
     }
 
     /// Shows `frame` as the newest picture. Returns the pixel buffer of the picture it replaced when
@@ -151,11 +160,17 @@ impl Drop for FrameRenderer {
 
 fn run(context: &MpvRenderContext, signal: &FrameSignal, shared: &FrameShared, stop: &AtomicBool) {
     // The buffer of the previous picture, when nobody holds it any more: filled again, so the
-    // steady state allocates nothing per frame.
+    // steady state allocates nothing per frame. Dropped promptly when playback stops.
     let mut spare: Option<Vec<u8>> = None;
+    let mut seen_clear = shared.clear_generation();
     let mut serial: u64 = 0;
     while !stop.load(Ordering::Relaxed) {
         signal.wait(WAIT);
+        let clear_now = shared.clear_generation();
+        if clear_now != seen_clear {
+            spare = None;
+            seen_clear = clear_now;
+        }
         if !context.has_new_frame() {
             continue;
         }
@@ -313,6 +328,16 @@ mod tests {
         });
         assert!(shared.latest(3).is_none());
         assert_eq!(shared.latest(2).map(|frame| frame.serial), Some(3));
+    }
+
+    #[test]
+    fn clear_drops_published_frame_and_bumps_clear_generation() {
+        let shared = FrameShared::new(64, 64);
+        let before = shared.clear_generation();
+        shared.publish(frame(1, 16));
+        shared.clear();
+        assert!(shared.latest(0).is_none());
+        assert!(shared.clear_generation() > before);
     }
 
     /// A frame whose every byte is `serial % 251`: a torn or reused frame shows as mixed bytes.

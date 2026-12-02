@@ -11,14 +11,11 @@ use crate::CloudStream;
 
 use crate::feedback_text::{volume_text, wheel_volume_delta};
 
-use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
-use super::catalog_events::show_continue_watching;
 use super::cursor_sync::wire_cursor;
+use super::player_exit::exit_player;
 use super::player_feedback::show_feedback;
-use super::player_polling::clear_video_frame;
 use super::player_seeking::wire_seeking;
-use super::source_persist::persist_playing_sources;
 use super::start_over_confirm::{forget_start_over, pick_source};
 use super::stream_events::{toggle_focus_sources, toggle_focus_subtitles};
 use super::stream_refresh::refresh_playing;
@@ -188,30 +185,15 @@ fn toggle_pause(ctx: &BridgeContext) {
 }
 
 fn leave_player(ctx: &BridgeContext) {
-    // Drop any in-flight open so a late OpenReady cannot reopen the player.
-    ctx.session.borrow_mut().abandon_open();
-    persist_playing_sources(ctx);
-    if let Some(playback) = &ctx.services.playback {
-        report("stop", playback.stop());
-    }
     if let Some(ui) = ctx.window() {
-        reset_player_ui(ctx, &ui);
-        show_continue_watching(ctx, &ui);
-        resume_active_screen_artwork(ctx, &ui);
+        exit_player(ctx, &ui, None);
+    } else {
+        ctx.session.borrow_mut().abandon_open();
+        ctx.session.borrow_mut().clear_playback_state();
+        if let Some(playback) = &ctx.services.playback {
+            report("stop", playback.stop());
+        }
     }
-}
-
-fn reset_player_ui(ctx: &BridgeContext, ui: &CloudStream) {
-    clear_video_frame(ctx, ui);
-    ui.set_show_sources(false);
-    ui.set_sources_loading(false);
-    ui.set_sources_status("".into());
-    ui.set_subtitles_loading(false);
-    ui.set_subtitles_status("".into());
-    ui.set_focus_sources(false);
-    ui.set_focus_subtitles(false);
-    ui.set_player_open_panel(0);
-    ui.set_player_open(false);
 }
 
 /// Logs a player command that failed; the screen keeps showing the player's real state.

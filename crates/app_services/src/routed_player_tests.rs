@@ -137,6 +137,9 @@ impl VideoPlayer for ScriptedPlayer {
     fn take_notices(&self) -> Vec<PlayerNotice> {
         vec![PlayerNotice::AudioFilesLeftOut { count: 1 }]
     }
+    fn release(&self) {
+        note(&self.log, "player release");
+    }
     fn latest_frame(&self, last_seen_serial: u64) -> Option<Arc<VideoFrame>> {
         Some(Arc::new(VideoFrame {
             width: 1,
@@ -283,4 +286,11 @@ fn notices_come_from_the_router_then_the_player() {
             PlayerNotice::AudioFilesLeftOut { count: 1 }
         ]
     );
+}
+
+#[test]
+fn release_releases_the_player_and_then_the_router() {
+    let (player, log) = routed(false);
+    player.release();
+    assert_eq!(entries(&log), ["player release", "router release"]);
 }

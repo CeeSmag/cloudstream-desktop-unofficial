@@ -46,7 +46,12 @@ pub trait GlVideoTarget: Send + Sync {
     /// Draws the newest picture at `width` x `height`; `None` while there is none yet.
     fn render(&self, width: u32, height: u32) -> Result<Option<GlPicture>, PlayerError>;
 
+    /// Deletes the allocated framebuffer and RGBA texture without destroying the render context
+    /// (called immediately on player exit to reclaim GPU/VRAM while keeping the context warm during
+    /// the idle grace window). The GL context must be current.
+    fn release_target(&self) {}
+
     /// Frees the render context and the texture; the GL context must still be current. Called
-    /// when the GL context is about to go away.
+    /// when the GL context is about to go away or when the idle player is torn down.
     fn detach(&self);
 }

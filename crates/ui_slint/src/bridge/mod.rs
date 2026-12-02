@@ -41,6 +41,7 @@ mod live_guide_callbacks;
 mod performance_callbacks;
 mod playback_reactions;
 mod player_callbacks;
+mod player_exit;
 mod player_feedback;
 mod player_polling;
 mod player_seeking;

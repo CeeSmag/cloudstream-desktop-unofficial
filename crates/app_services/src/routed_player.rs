@@ -117,6 +117,11 @@ impl VideoPlayer for RoutedPlayer {
         notices.extend(self.inner.take_notices());
         notices
     }
+
+    fn release(&self) {
+        self.inner.release();
+        self.router.release();
+    }
 }
 
 #[cfg(test)]
