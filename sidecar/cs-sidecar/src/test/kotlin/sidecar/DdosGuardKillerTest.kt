@@ -29,7 +29,7 @@ class DdosGuardKillerTest {
 
     @Test
     fun `exposes stable field and passes non-403 responses through without bypass`() {
-        assertEquals(0, DdosGuardKiller.`$stable`)
+        assertEquals(Int::class.javaPrimitiveType, DdosGuardKiller::class.java.getDeclaredField("\$stable").type)
 
         val client = OkHttpClient.Builder()
             .addInterceptor(DdosGuardKiller(alwaysBypass = false))

@@ -27,8 +27,6 @@ import com.lagradost.cloudstream3.ui.player.SubtitleData
 import org.jsoup.Jsoup
 
 object AppContextUtils {
-    @JvmField
-    val `$stable`: Int = 0
 
     fun View.isLtr(): Boolean = true
 

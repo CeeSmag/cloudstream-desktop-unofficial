@@ -215,7 +215,7 @@ class CloudflareKillerTest {
     @Test
     fun `exposes TAG and stable companion constants and handles concurrent savedCookies safely`() {
         assertEquals("CloudflareKiller", CloudflareKiller.TAG)
-        assertEquals(0, CloudflareKiller.`$stable`)
+        assertEquals(Int::class.javaPrimitiveType, CloudflareKiller::class.java.getDeclaredField("\$stable").type)
 
         val killer = CloudflareKiller()
         val threads = 8

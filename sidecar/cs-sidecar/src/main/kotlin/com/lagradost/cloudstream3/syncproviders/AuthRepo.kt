@@ -35,8 +35,6 @@ abstract class AuthRepo(open val api: AuthAPI) {
     val isAvailable: Boolean get() = !api.requiresLogin || authUser() != null
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         private val oauthPayload = ConcurrentHashMap<String, String>()
     }

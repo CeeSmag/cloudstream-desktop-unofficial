@@ -34,7 +34,5 @@ abstract class SubtitleAPI : AuthAPI() {
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

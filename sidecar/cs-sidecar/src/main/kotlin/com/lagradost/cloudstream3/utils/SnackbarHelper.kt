@@ -12,8 +12,6 @@ import android.app.Activity
 import sidecar.SidecarLog
 
 object SnackbarHelper {
-    @JvmField
-    val `$stable`: Int = 0
 
     const val LENGTH_SHORT: Int = -1
     const val LENGTH_LONG: Int = 0

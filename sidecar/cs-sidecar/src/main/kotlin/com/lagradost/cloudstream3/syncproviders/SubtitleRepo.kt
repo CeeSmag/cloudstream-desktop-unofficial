@@ -14,8 +14,6 @@ import com.lagradost.cloudstream3.utils.Coroutines.atomicListOf
 /** Stateless safe abstraction of SubtitleAPI */
 class SubtitleRepo(override val api: SubtitleAPI) : AuthRepo(api) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         data class SavedSearchResponse(
             val unixTime: Long,

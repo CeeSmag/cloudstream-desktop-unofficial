@@ -20,8 +20,6 @@ import android.view.View
 import sidecar.SidecarLog
 
 object UIHelper {
-    @JvmField
-    val `$stable`: Int = 0
 
     private fun density(): Float =
         runCatching { DesktopContextProvider.context.resources.displayMetrics.density }

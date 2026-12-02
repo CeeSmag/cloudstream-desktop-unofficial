@@ -25,8 +25,6 @@ class AbstractSubtitleEntities {
         var headers: Map<String, String> = emptyMap(),
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -42,13 +40,9 @@ class AbstractSubtitleEntities {
         var year: Int? = null,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

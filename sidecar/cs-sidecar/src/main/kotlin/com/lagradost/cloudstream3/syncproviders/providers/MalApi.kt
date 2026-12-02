@@ -152,8 +152,6 @@ class MALApi : SyncAPI() {
         @JsonProperty("statistics") val statistics: Statistics?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -266,8 +264,6 @@ class MALApi : SyncAPI() {
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         private val malStatusAsString =
             arrayOf("watching", "completed", "on_hold", "dropped", "plan_to_watch")

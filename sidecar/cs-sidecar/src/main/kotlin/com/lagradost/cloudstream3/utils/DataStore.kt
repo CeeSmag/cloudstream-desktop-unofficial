@@ -64,8 +64,6 @@ class PreferenceDelegate<T : Any>(
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -101,8 +99,6 @@ data class Editor(
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -110,8 +106,6 @@ data class Editor(
 object DataStore {
     const val PREFERENCES_NAME = "rebuild_preference"
 
-    @JvmField
-    val `$stable`: Int = 0
 
     @Deprecated(
         "Please do not use the mapper version from DataStore. Preferably use methods from AppUtils " +

@@ -17,8 +17,6 @@ import android.content.Context
  */
 class AcraApplication {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         @JvmStatic
         val context: Context?

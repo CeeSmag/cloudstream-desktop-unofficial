@@ -1,5 +1,7 @@
 plugins {
     kotlin("jvm")
+    id("org.jetbrains.compose") version "1.11.1"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.3.20"
     application
 }
 
@@ -55,6 +57,17 @@ dependencies {
     implementation("org.ow2.asm:asm-tree:9.6")
     implementation("org.ow2.asm:asm-analysis:9.6")
     implementation(libs.sqldelight.sqlite.driver)
+    // Compose Multiplatform Desktop + headless Skiko raster for live plugin settings UIs
+    // (both Jetpack Compose plugins and adapted ShadowUi for Android View plugins).
+    // Material 2 and materialIconsExtended (36 MB) are excluded to keep the bundle lean.
+    implementation(compose.desktop.currentOs) {
+        exclude(group = "org.jetbrains.compose.material", module = "material")
+    }
+    implementation(compose.runtime)
+    implementation(compose.ui)
+    implementation(compose.foundation)
+    implementation(compose.material3)
+    implementation(compose.animation)
 
     pitestRuntime("org.pitest:pitest-command-line:1.30.2")
     pitestRuntime("org.pitest:pitest-junit5-plugin:1.2.3")

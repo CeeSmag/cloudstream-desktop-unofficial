@@ -63,8 +63,6 @@ data class PluginData(
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -72,8 +70,6 @@ const val PLUGIN_VERSION_NOT_SET = Int.MIN_VALUE
 const val PLUGIN_VERSION_ALWAYS_UPDATE = -1
 
 object PluginManager {
-    @JvmField
-    val `$stable`: Int = 0
 
     val lock = Mutex()
     const val TAG = "PluginManager"

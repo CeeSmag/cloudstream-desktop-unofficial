@@ -27,8 +27,6 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 object RepositoryManager {
-    @JvmField
-    val `$stable`: Int = 0
 
     const val ONLINE_PLUGINS_FOLDER = "Extensions"
 

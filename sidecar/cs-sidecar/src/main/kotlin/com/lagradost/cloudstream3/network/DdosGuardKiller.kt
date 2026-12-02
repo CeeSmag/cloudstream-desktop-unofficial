@@ -78,7 +78,5 @@ class DdosGuardKiller(private val alwaysBypass: Boolean) : Interceptor {
     companion object {
         private const val CHECK_JS_URL = "https://check.ddos-guard.net/check.js"
 
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

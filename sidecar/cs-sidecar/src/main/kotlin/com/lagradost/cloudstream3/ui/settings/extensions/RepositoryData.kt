@@ -35,7 +35,5 @@ data class RepositoryData(
     )
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

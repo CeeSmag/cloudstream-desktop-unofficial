@@ -77,8 +77,6 @@ class CloudflareKiller : Interceptor {
     companion object {
         const val TAG = "CloudflareKiller"
 
-        @JvmField
-        val `$stable`: Int = 0
 
         private val CHALLENGE_CODES = setOf(403, 503)
 

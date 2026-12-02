@@ -24,8 +24,6 @@ data class AuthLoginPage(
     val payload: String? = null,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -43,8 +41,6 @@ data class AuthToken(
         refreshTokenLifetime != null && unixTime + marginSec >= refreshTokenLifetime
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -57,8 +53,6 @@ data class AuthUser(
     val profilePictureHeaders: Map<String, String>? = null,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -67,8 +61,6 @@ data class AuthData(
     @JsonProperty("token") val token: AuthToken,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -80,8 +72,6 @@ data class AuthPinData(
     val interval: Int,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -92,8 +82,6 @@ data class AuthLoginRequirement(
     val server: Boolean = false,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -104,8 +92,6 @@ data class AuthLoginResponse(
     @JsonProperty("server") val server: String?,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -123,8 +109,6 @@ abstract class AuthAPI {
     open val inAppLoginRequirement: AuthLoginRequirement? = null
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         @Deprecated(
             message = "Use APIHolder.unixTime instead",

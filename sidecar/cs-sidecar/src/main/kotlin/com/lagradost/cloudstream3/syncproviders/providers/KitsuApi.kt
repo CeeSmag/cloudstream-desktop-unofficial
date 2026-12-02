@@ -462,8 +462,6 @@ class KitsuApi : SyncAPI() {
     )
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         const val KITSU_CACHED_LIST: String = "kitsu_cached_list"
 
@@ -510,8 +508,6 @@ class KitsuApi : SyncAPI() {
 
 // Adapted from CloudStream's Kitsu GraphQL episode metadata helper (originally GPL-3.0 from Saikou).
 object Kitsu {
-    @JvmField
-    val `$stable`: Int = 0
 
     private suspend fun getKitsuData(query: String): KitsuResponse {
         val headers = mapOf(
@@ -613,8 +609,6 @@ query {
             @JsonProperty("thumbnail") val thumbnail: Thumbnail? = null,
         ) {
             companion object {
-                @JvmField
-                val `$stable`: Int = 0
             }
         }
 

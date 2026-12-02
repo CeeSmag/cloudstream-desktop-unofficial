@@ -31,8 +31,6 @@ class CloudStreamApp : Application() {
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         /** Use to get Activity from Context. */
         tailrec fun Context?.getActivity(): Activity? {

@@ -20,8 +20,6 @@ class Addic7ed : SubtitleAPI() {
     override val requiresLogin = false
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         const val HOST = "https://www.addic7ed.com"
         const val TAG = "ADDIC7ED"

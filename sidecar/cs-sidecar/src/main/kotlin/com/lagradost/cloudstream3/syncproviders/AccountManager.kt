@@ -30,8 +30,6 @@ import java.util.concurrent.TimeUnit
 
 abstract class AccountManager {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         const val NONE_ID: Int = -1
 

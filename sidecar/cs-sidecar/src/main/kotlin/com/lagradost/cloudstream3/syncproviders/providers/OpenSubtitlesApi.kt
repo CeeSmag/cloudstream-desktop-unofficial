@@ -43,8 +43,6 @@ class OpenSubtitlesApi : SubtitleAPI() {
     override val createAccountUrl = "https://www.opensubtitles.com/en/users/sign_up"
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         const val API_KEY = "uyBLgFD17MgrYmA0gSXoKllMJBelOYj2"
         const val HOST = "https://api.opensubtitles.com/api/v1"

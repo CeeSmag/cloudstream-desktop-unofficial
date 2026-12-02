@@ -21,8 +21,6 @@ data class Repository(
     @JsonProperty("pluginLists") val pluginLists: List<String>,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -50,8 +48,6 @@ data class SitePlugin(
     @JsonProperty("fileHash") val fileHash: String?,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
@@ -61,8 +57,6 @@ data class PluginWrapper(
     @JsonProperty("plugin") val plugin: SitePlugin,
 ) {
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         private val localRepository = Repository("", "", "", 1, emptyList())
         private val localRepositoryData = RepositoryData("", "", "")

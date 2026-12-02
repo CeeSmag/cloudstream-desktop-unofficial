@@ -65,8 +65,6 @@ abstract class SyncAPI : AuthAPI() {
         override var score: Score? = null,
     ) : SearchResponse {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -86,8 +84,6 @@ abstract class SyncAPI : AuthAPI() {
         override var maxEpisodes: Int? = null,
     ) : AbstractSyncStatus() {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -115,8 +111,6 @@ abstract class SyncAPI : AuthAPI() {
         var actors: List<ActorData>? = null,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -151,8 +145,6 @@ abstract class SyncAPI : AuthAPI() {
         }
 
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -161,8 +153,6 @@ abstract class SyncAPI : AuthAPI() {
         val supportedListSorting: Set<ListSorting> = emptySet(),
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -171,8 +161,6 @@ abstract class SyncAPI : AuthAPI() {
         val items: List<LibraryItem>,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -196,13 +184,9 @@ abstract class SyncAPI : AuthAPI() {
         val tags: List<String>? = null,
     ) : SearchResponse {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

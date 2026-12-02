@@ -145,8 +145,6 @@ class SimklApi : SyncAPI() {
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         private const val CLIENT_ID: String = ""
         private const val CLIENT_SECRET: String = ""
@@ -264,8 +262,6 @@ class SimklApi : SyncAPI() {
             @JsonProperty("img") val img: String?,
         ) {
             companion object {
-                @JvmField
-                val `$stable`: Int = 0
 
                 fun convertToEpisodes(list: List<EpisodeMetadata>?): List<MediaObject.Season.Episode>? =
                     list?.map { MediaObject.Season.Episode(it.episode) }
@@ -310,8 +306,6 @@ class SimklApi : SyncAPI() {
                 @JsonProperty("anilist") val anilist: String? = null,
             ) {
                 companion object {
-                    @JvmField
-                    val `$stable`: Int = 0
 
                     fun fromMap(map: Map<SimklSyncServices, String>): Ids = Ids(
                         simkl = map[SimklSyncServices.Simkl]?.toIntOrNull(),
@@ -336,8 +330,6 @@ class SimklApi : SyncAPI() {
             }
 
             companion object {
-                @JvmField
-                val `$stable`: Int = 0
             }
         }
 

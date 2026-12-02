@@ -80,7 +80,5 @@ class LocalList : SyncAPI() {
         private const val FAVORITES_LIST_RES = 100
         private const val SUBSCRIPTION_LIST_RES = 101
 
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

@@ -25,8 +25,6 @@ class SubSourceApi : SubtitleAPI() {
     override val requiresLogin = false
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         const val APIURL = "https://api.subsource.net/v1"
     }

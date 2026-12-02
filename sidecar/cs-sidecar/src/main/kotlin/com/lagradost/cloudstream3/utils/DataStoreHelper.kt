@@ -72,14 +72,10 @@ class UserPreferenceDelegate<T : Any>(
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }
 
 object DataStoreHelper {
-    @JvmField
-    val `$stable`: Int = 0
 
     const val TAG = "data_store_helper"
 
@@ -113,8 +109,6 @@ object DataStoreHelper {
         @JsonProperty("lockPin") val lockPin: String? = null,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -123,8 +117,6 @@ object DataStoreHelper {
         @JsonProperty("duration") val duration: Long,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -188,8 +180,6 @@ object DataStoreHelper {
         )
 
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -215,8 +205,6 @@ object DataStoreHelper {
         posterHeaders, plot, score, tags,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -241,8 +229,6 @@ object DataStoreHelper {
         posterHeaders, plot, score, tags,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -267,8 +253,6 @@ object DataStoreHelper {
         posterHeaders, plot, score, tags,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -289,8 +273,6 @@ object DataStoreHelper {
         @JsonProperty("score") override var score: Score? = null,
     ) : SearchResponse {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 

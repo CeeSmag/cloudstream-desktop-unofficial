@@ -104,9 +104,8 @@ class AppUtilsAndUiHelpersCompatTest {
             """{"Pages":{"Gogoanime":{"1":{"url":"https://example.test/gogo"}}}}""",
         )
         assertEquals("https://example.test/gogo", page.pages?.gogoanime?.get("1")?.url)
-        assertEquals(0, SyncUtil.`$stable`)
-        assertEquals(0, AppContextUtils.`$stable`)
-        assertEquals(0, UIHelper.`$stable`)
-        assertEquals(0, SnackbarHelper.`$stable`)
+        for (cls in listOf(SyncUtil::class.java, AppContextUtils::class.java, UIHelper::class.java, SnackbarHelper::class.java)) {
+            assertEquals(Int::class.javaPrimitiveType, cls.getDeclaredField("\$stable").type)
+        }
     }
 }

@@ -12,6 +12,13 @@ public class Context {
     public static final int MODE_PRIVATE = 0;
     public static final String WINDOW_SERVICE = "window";
     public static final String UI_MODE_SERVICE = "uimode";
+    public static final String CLIPBOARD_SERVICE = "clipboard";
+
+    /**
+     * Optional host hook that intercepts `startActivity(Intent)` URLs during a settings UI session
+     * so the trusted desktop host can ask the user before opening any external link.
+     */
+    public static volatile java.util.function.Consumer<String> externalUrlHandler = null;
 
     private static final String DEFAULT_PACKAGE_NAME = "com.lagradost.cloudstream3.desktop";
 
@@ -114,16 +121,25 @@ public class Context {
         if (UI_MODE_SERVICE.equals(name)) {
             return new android.app.UiModeManager();
         }
+        if (CLIPBOARD_SERVICE.equals(name)) {
+            return new ClipboardManager();
+        }
         return null;
     }
 
     public void startActivity(Intent intent) {
         if (intent != null && intent.getData() != null) {
+            String url = intent.getData().toString();
+            java.util.function.Consumer<String> handler = externalUrlHandler;
+            if (handler != null) {
+                handler.accept(url);
+                return;
+            }
             try {
                 if (java.awt.Desktop.isDesktopSupported()) {
                     java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
                     if (desktop.isSupported(java.awt.Desktop.Action.BROWSE)) {
-                        desktop.browse(new java.net.URI(intent.getData().toString()));
+                        desktop.browse(new java.net.URI(url));
                     }
                 }
             } catch (Exception ignored) {

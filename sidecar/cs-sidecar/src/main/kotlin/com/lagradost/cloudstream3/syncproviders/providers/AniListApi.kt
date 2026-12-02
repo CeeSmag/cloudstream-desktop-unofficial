@@ -170,8 +170,6 @@ class AniListApi : SyncAPI() {
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
 
         const val MAX_STALE = 60 * 10
         private val aniListStatusString =
@@ -457,8 +455,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("romaji") val romaji: String?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -468,8 +464,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("extraLarge") val extraLarge: String?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -710,8 +704,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("coverImage") val coverImage: MediaCoverImage?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -746,8 +738,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("nodes") val nodes: List<Recommendation> = emptyList(),
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -755,8 +745,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("node") val node: Recommendation,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -764,8 +752,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("mediaRecommendation") val mediaRecommendation: RecommendedMedia?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -840,8 +826,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("color") val color: String?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -850,8 +834,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("timeUntilAiring") val timeUntilAiring: Int?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -873,8 +855,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("userPreferred") val userPreferred: String?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -915,8 +895,6 @@ class AniListApi : SyncAPI() {
         @JsonProperty("hasNextPage") val hasNextPage: Boolean?,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 

@@ -122,8 +122,6 @@ class SubtitleResource {
         val origin: SubtitleOrigin,
     ) {
         companion object {
-            @JvmField
-            val `$stable`: Int = 0
         }
     }
 
@@ -168,7 +166,5 @@ class SubtitleResource {
         const val MAX_ZIP_ENTRIES = 64
         private const val COPY_CHUNK_BYTES = 8192L
 
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

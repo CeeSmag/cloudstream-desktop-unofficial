@@ -35,7 +35,5 @@ class SyncRepo(override val api: SyncAPI) : AuthRepo(api) {
     }
 
     companion object {
-        @JvmField
-        val `$stable`: Int = 0
     }
 }

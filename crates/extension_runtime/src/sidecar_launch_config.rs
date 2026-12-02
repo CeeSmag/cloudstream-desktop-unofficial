@@ -85,6 +85,10 @@ impl SidecarLaunchConfig {
         );
         // AppContainer cannot open HKCU\Software\JavaSoft\Prefs; keep prefs in memory.
         self.add_java_option("-Djava.util.prefs.PreferencesFactory=sidecar.NoOpPreferencesFactory");
+        // Keep Skiko's native raster library inside the sandbox's writable data_dir (never $HOME).
+        let skiko_dir = data_dir.join("skiko");
+        let skiko_option = format!("-Dskiko.library.path=\"{}\"", skiko_dir.display());
+        self.add_java_option(&skiko_option);
         // A crash report belongs where the sandbox can write and someone looks (`jvm_crash_report.rs`).
         self.add_java_option(&crash_report_options(data_dir));
         self.os_fs_sandbox = true;
@@ -170,6 +174,14 @@ mod tests {
         assert!(
             value.contains("PreferencesFactory=sidecar.NoOpPreferencesFactory"),
             "AppContainer-safe prefs factory must be set"
+        );
+        let expected_skiko = Path::new("/my data/sidecar").join("skiko");
+        assert!(
+            value.contains(&format!(
+                "-Dskiko.library.path=\"{}\"",
+                expected_skiko.display()
+            )),
+            "Skiko library path must stay inside data_dir: {value}"
         );
     }
 

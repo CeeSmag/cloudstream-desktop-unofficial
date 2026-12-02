@@ -18,8 +18,6 @@ import sidecar.SidecarLog
 import java.util.concurrent.TimeUnit
 
 object SyncUtil {
-    @JvmField
-    val `$stable`: Int = 0
 
     private val regexs = listOf(
         Regex("""(9anime)\.(?:to|center|id)/watch/.*?\.([^/?]*)"""),

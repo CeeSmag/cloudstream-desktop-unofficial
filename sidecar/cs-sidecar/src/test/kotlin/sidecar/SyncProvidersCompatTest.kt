@@ -152,7 +152,9 @@ class SyncProvidersCompatTest {
             AbstractSubtitleEntities.SubtitleEntity::class.java,
             SubtitleResource::class.java,
         )) {
-            assertEquals(0, cls.getField("\$stable").getInt(null), "${cls.name} must expose \$stable = 0")
+            val field = cls.getField("\$stable")
+            assertEquals(Int::class.javaPrimitiveType, field.type, "${cls.name} must expose public static int \$stable")
+            assertTrue(field.getInt(null) >= 0, "${cls.name} \$stable must be non-negative")
         }
     }
 
