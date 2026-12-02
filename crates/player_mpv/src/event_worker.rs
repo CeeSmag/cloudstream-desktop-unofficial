@@ -1,24 +1,26 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use player_api::{MediaTrack, TrackKind};
 
-use crate::audio_attacher::{add_audio_in_background, has_audio_track, AudioBatch};
+use crate::audio_attacher::{
+    attach_external_audio_in_background, has_audio_track, ExternalAudioRequest,
+};
 use crate::cached_ranges::downloaded_ranges;
 use crate::chapter_reader::read_chapters;
 use crate::diagnostics_timer::{DiagnosticsTimer, DIAGNOSTICS_DELAY};
+use crate::external_tracks::{
+    remove_external_tracks, virtual_index, ExternalTracks, StreamGeneration,
+};
 use crate::load_tracker::LoadTracker;
 use crate::mpv_api::MpvHandle;
 use crate::mpv_event::MpvEvent;
-use crate::pending_audio::{take_audio_when_loaded, PendingAudio};
-use crate::pending_subtitles::{take_when_loaded, PendingSubtitles};
+use crate::mpv_option_format::subtitle_label;
 use crate::playback_diagnostics::read_diagnostics;
 use crate::preferred_audio::{preferred_audio_choice, AudioChoice, AudioPreference};
 use crate::preferred_subtitles::{preferred_subtitle_choice, SubtitleChoice, SubtitlePreference};
 use crate::status_tracker::{Reading, StatusTracker};
-use crate::subtitle_activity::SubtitleActivity;
-use crate::subtitle_attacher::{attach_in_background, AttachContext, StreamGeneration};
 use crate::track_reader::{has_video_track, read_tracks, report_subtitle_tracks};
 
 /// How long the event thread waits per iteration; also its stop-latency and how old the position
@@ -29,10 +31,8 @@ const EVENT_WAIT: Duration = Duration::from_millis(100);
 pub(crate) struct EventWorker {
     pub(crate) handle: Arc<MpvHandle>,
     pub(crate) tracker: Arc<StatusTracker>,
-    pub(crate) pending_subtitles: Arc<Mutex<PendingSubtitles>>,
-    /// Separate audio files of a video-only stream, added once it has loaded.
-    pub(crate) pending_audio: Arc<Mutex<PendingAudio>>,
-    pub(crate) subtitle_activity: Arc<SubtitleActivity>,
+    /// Lazy catalog of external subtitles and separate audio files (at most one of each attached).
+    pub(crate) external_tracks: Arc<ExternalTracks>,
     pub(crate) stop_flag: Arc<AtomicBool>,
     pub(crate) stream_generation: StreamGeneration,
     pub(crate) audio_preference: Arc<AudioPreference>,
@@ -54,34 +54,36 @@ impl EventWorker {
             Self::report_hardware_problem(event, generation);
             self.log_diagnostics_when_due(&mut diagnostics, loads.loaded(), generation);
             if event == MpvEvent::FileLoaded {
-                tracing::info!(
-                    generation,
-                    waiting_subtitle_files = self.waiting_subtitles(),
-                    "stream loaded"
-                );
-                self.attach_subtitles(loads.loaded());
-                // The track list first: whether the stream has audio of its own decides
-                // whether a separate audio file is selected.
-                self.refresh_tracks();
-                self.add_audio(loads.loaded());
-                self.refresh_chapters();
-                self.apply_audio_preference();
-            } else if loads.loaded().is_some() {
-                // Subtitles the provider found after the stream started.
-                self.attach_subtitles(loads.loaded());
+                self.on_file_loaded(loads.loaded(), generation);
             }
             if event == MpvEvent::Shutdown {
                 break;
             }
             self.poll_progress();
             ticks += 1;
-            let periodic = crate::track_refresh::due(ticks, &self.tracker.snapshot().state);
-            if periodic || self.subtitle_activity.take_tracks_dirty() {
-                self.refresh_tracks();
-            }
-            if periodic {
-                self.refresh_chapters();
-            }
+            self.refresh_periodic(ticks, loads.loaded());
+        }
+    }
+
+    fn on_file_loaded(&self, loaded: Option<u64>, generation: u64) {
+        tracing::info!(
+            generation,
+            external_subtitles = self.external_tracks.subtitle_count(generation),
+            "stream loaded"
+        );
+        self.refresh_tracks(loaded);
+        self.attach_initial_audio_if_silent(loaded);
+        self.refresh_chapters();
+        self.apply_audio_preference();
+    }
+
+    fn refresh_periodic(&self, ticks: u32, loaded: Option<u64>) {
+        let periodic = crate::track_refresh::due(ticks, &self.tracker.snapshot().state);
+        if periodic || self.external_tracks.take_dirty() {
+            self.refresh_tracks(loaded);
+        }
+        if periodic {
+            self.refresh_chapters();
         }
     }
 
@@ -111,53 +113,27 @@ impl EventWorker {
         }
     }
 
-    fn waiting_subtitles(&self) -> usize {
-        self.pending_subtitles
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
-    }
-
-    /// Hands the stream's external subtitles to background workers; nothing here waits on a download.
-    fn attach_subtitles(&self, loaded: Option<u64>) {
-        let Some((generation, subtitles)) = take_when_loaded(
-            &self.pending_subtitles,
-            &self.stream_generation,
-            &self.subtitle_activity,
-            loaded,
-        ) else {
+    /// Attaches ONLY the first external audio file when a video-only stream has no audio of its
+    /// own; all remaining external audio files stay unloaded until selected by the viewer.
+    fn attach_initial_audio_if_silent(&self, loaded: Option<u64>) {
+        let generation = self.stream_generation.load(Ordering::SeqCst);
+        if loaded != Some(generation) || has_audio_track(&self.tracker.tracks()) {
+            return;
+        }
+        let Some(file) = self.external_tracks.audio_at(generation, 0) else {
             return;
         };
-        tracing::debug!(
-            generation,
-            files = subtitles.len(),
-            "attaching subtitle files"
-        );
-        let ctx = AttachContext {
+        if !self.external_tracks.set_active_audio(generation, Some(0)) {
+            return;
+        }
+        attach_external_audio_in_background(ExternalAudioRequest {
             handle: Arc::clone(&self.handle),
             current: Arc::clone(&self.stream_generation),
-            activity: Arc::clone(&self.subtitle_activity),
-        };
-        attach_in_background(ctx, generation, subtitles);
-    }
-
-    /// Hands the stream's separate audio files to a background thread.
-    fn add_audio(&self, loaded: Option<u64>) {
-        if let Some((generation, files)) =
-            take_audio_when_loaded(&self.pending_audio, &self.stream_generation, loaded)
-        {
-            let stream_has_audio = has_audio_track(&self.tracker.tracks());
-            let batch = AudioBatch {
-                generation,
-                files,
-                stream_has_audio,
-            };
-            add_audio_in_background(
-                Arc::clone(&self.handle),
-                Arc::clone(&self.stream_generation),
-                batch,
-            );
-        }
+            external_tracks: Arc::clone(&self.external_tracks),
+            generation,
+            index: 0,
+            file,
+        });
     }
 
     /// Plays the audio track in the viewer's preferred language when the stream has one.
@@ -176,7 +152,8 @@ impl EventWorker {
                         language = language.name,
                         "playing the preferred audio track"
                     );
-                    self.refresh_tracks();
+                    let generation = self.stream_generation.load(Ordering::SeqCst);
+                    self.refresh_tracks(Some(generation));
                 }
                 Err(error) => {
                     tracing::warn!(%error, id, language = language.name, "could not switch to the preferred audio track; keeping the stream's default");
@@ -205,22 +182,24 @@ impl EventWorker {
         }
     }
 
-    /// Re-reads the track list (subtitles added after loading show up here too).
-    pub(crate) fn refresh_tracks(&self) {
+    /// Re-reads mpv's track list and merges it with the lazy external catalog.
+    pub(crate) fn refresh_tracks(&self, loaded: Option<u64>) {
+        let generation = self.stream_generation.load(Ordering::SeqCst);
         let get = |name: &str| self.handle.get_string(name);
-        let mut tracks = read_tracks(get);
-        if self.apply_subtitle_preference(&tracks) {
-            tracks = read_tracks(get);
+        let mpv_tracks = read_tracks(get);
+        let mut merged = self.external_tracks.merged_tracks(generation, &mpv_tracks);
+        if loaded == Some(generation) && self.apply_subtitle_preference(&merged, generation) {
+            let refreshed = read_tracks(get);
+            merged = self.external_tracks.merged_tracks(generation, &refreshed);
         }
-        report_subtitle_tracks(&tracks, &self.reported_subtitle_tracks);
-        self.tracker.set_tracks(tracks);
+        report_subtitle_tracks(&merged, &self.reported_subtitle_tracks);
+        self.tracker.set_tracks(merged);
         self.tracker.set_has_video(has_video_track(get));
     }
 
-    /// Shows the subtitle in the viewer's preferred language as soon as one is there, upgrading
-    /// if a higher-priority language arrives late, and never against the viewer's own choice.
-    fn apply_subtitle_preference(&self, tracks: &[MediaTrack]) -> bool {
-        let generation = self.stream_generation.load(Ordering::SeqCst);
+    /// Shows the subtitle in the viewer's preferred language (attaching at most one external file
+    /// at a time), upgrading if a higher-priority language arrives late, never overriding manual picks.
+    fn apply_subtitle_preference(&self, tracks: &[MediaTrack], generation: u64) -> bool {
         let languages = self.subtitle_preference.languages();
         if languages.is_empty() {
             return false;
@@ -238,16 +217,54 @@ impl EventWorker {
                     return false;
                 }
                 self.subtitle_preference.mark_chosen(generation, rank);
-                match self.handle.set_property("sid", &id.to_string()) {
-                    Ok(()) => {
-                        tracing::info!(id, rank, "showing the subtitle in the preferred language");
-                        true
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, id, "could not show the subtitle in the preferred language");
-                        false
-                    }
-                }
+                self.switch_preferred_subtitle(generation, id, rank)
+            }
+        }
+    }
+
+    fn switch_preferred_subtitle(&self, generation: u64, id: i64, rank: usize) -> bool {
+        let _guard = self.external_tracks.lock_subtitle_switch();
+        if self.stream_generation.load(Ordering::SeqCst) != generation {
+            return false;
+        }
+        remove_external_tracks(&self.handle, TrackKind::Subtitle);
+        if let Some(index) = virtual_index(id) {
+            return self.attach_preferred_external_sub(generation, index, rank);
+        }
+        let _ = self.external_tracks.set_active_subtitle(generation, None);
+        match self.handle.set_property("sid", &id.to_string()) {
+            Ok(()) => {
+                tracing::info!(
+                    id,
+                    rank,
+                    "showing the embedded subtitle in the preferred language"
+                );
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, id, "could not show the subtitle in the preferred language");
+                false
+            }
+        }
+    }
+
+    fn attach_preferred_external_sub(&self, generation: u64, index: usize, rank: usize) -> bool {
+        let Some(sub) = self.external_tracks.subtitle_at(generation, index) else {
+            return false;
+        };
+        let label = subtitle_label(&sub);
+        match self.handle.command(&["sub-add", &sub.url, "select", label]) {
+            Ok(()) => {
+                let _ = self
+                    .external_tracks
+                    .set_active_subtitle(generation, Some(index));
+                tracing::info!(index, rank, label, "attached preferred external subtitle");
+                true
+            }
+            Err(error) => {
+                let _ = self.external_tracks.set_active_subtitle(generation, None);
+                tracing::warn!(%error, index, label, "could not attach preferred external subtitle");
+                false
             }
         }
     }

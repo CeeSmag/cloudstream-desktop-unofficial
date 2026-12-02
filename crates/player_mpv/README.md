@@ -23,6 +23,10 @@ if it is missing.
   from its start, so mpv plays it at once from 0 instead of reading up to a start point.
   `PlaybackStatus.downloaded` comes from `demuxer-cache-state` (`cached_ranges`). Real libmpv with a
   local host that ignores ranges: `t4_from_start_stream.rs` (needs `CS_FROM_START_VIDEO`, a WebM/MKV).
+- **Lazy external tracks:** `external_tracks` holds metadata for external subtitles and separate
+  audio files, exposing them in `tracks()` with virtual IDs while attaching **at most one**
+  external subtitle (`sub-add` / `sub-remove`) and **at most one** external audio track
+  (`audio-add` / `audio-remove`) to libmpv at a time.
 - **Test:** `cargo test -p player_mpv`; the tests that need libmpv are ignored:
   `CS_LIBMPV_PATH=...\libmpv-2.dll cargo test -p player_mpv -- --ignored`
   (`t4_playback_diagnostics` takes about 35 s).

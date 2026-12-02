@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use player_api::PlaybackState;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, ModelRc};
 
 use crate::click_sorter::ClickAction;
 use crate::CloudStream;
@@ -89,8 +89,10 @@ fn wire_player_panels(ctx: &BridgeContext, ui: &CloudStream) {
             let open = !ui.get_show_sources();
             if open {
                 ui.set_player_open_panel(0);
+                super::source_picker::show_sources(&c);
             } else {
                 forget_start_over(&c);
+                ui.set_sources(ModelRc::default());
             }
             ui.set_show_sources(open);
         }

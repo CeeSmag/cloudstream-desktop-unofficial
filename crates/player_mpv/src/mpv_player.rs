@@ -8,7 +8,9 @@ use player_api::{
     PlaybackStatus, PlayerError, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
 };
 
+use crate::audio_attacher::{attach_external_audio_in_background, ExternalAudioRequest};
 use crate::event_worker::EventWorker;
+use crate::external_tracks::{remove_external_tracks, virtual_index, ExternalTracks};
 use crate::frame_renderer::{
     start_embedding, start_embedding_into, wants_embedding, FrameRenderer, FrameShared,
     INITIAL_SURFACE,
@@ -17,15 +19,12 @@ use crate::loadfile_log::log_loadfile;
 use crate::mpv_api::{MpvApi, MpvHandle};
 use crate::mpv_gl_output::GlOutput;
 use crate::mpv_log::log_level;
-use crate::mpv_option_format::apply_request_options;
-use crate::pending_audio::{queue_audio, PendingAudio};
-use crate::pending_subtitles::{clear_for_stop, queue_for_new_stream, PendingSubtitles};
+use crate::mpv_option_format::{apply_request_options, subtitle_label};
 pub use crate::player_configuration::PlayerOptions;
 use crate::player_configuration::{apply_optional_options, configure, EMBEDDED_SW_OPTIONS};
 use crate::preferred_audio::{alang_value, AudioPreference};
 use crate::preferred_subtitles::SubtitlePreference;
 use crate::status_tracker::StatusTracker;
-use crate::subtitle_activity::SubtitleActivity;
 use crate::track_reader::read_tracks;
 
 /// Highest volume accepted; mpv itself allows amplifying up to 130.
@@ -34,9 +33,7 @@ const MAX_VOLUME_PERCENT: u8 = 130;
 /// `VideoPlayer` backed by libmpv: embedded (pictures handed to the app) or in mpv's own window.
 pub struct MpvPlayer {
     tracker: Arc<StatusTracker>,
-    pending_subtitles: Arc<Mutex<PendingSubtitles>>,
-    pending_audio: Arc<Mutex<PendingAudio>>,
-    subtitle_activity: Arc<SubtitleActivity>,
+    external_tracks: Arc<ExternalTracks>,
     stop_flag: Arc<AtomicBool>,
     stream_generation: Arc<AtomicU64>,
     audio_preference: Arc<AudioPreference>,
@@ -96,9 +93,7 @@ impl MpvPlayer {
 
     fn assemble(handle: Arc<MpvHandle>, outputs: EmbeddedOutputs) -> Result<Self, PlayerError> {
         let tracker = Arc::new(StatusTracker::default());
-        let pending_subtitles = Arc::new(Mutex::new(PendingSubtitles::default()));
-        let pending_audio = Arc::new(Mutex::new(PendingAudio::default()));
-        let subtitle_activity = Arc::new(SubtitleActivity::default());
+        let external_tracks = Arc::new(ExternalTracks::default());
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stream_generation = Arc::new(AtomicU64::new(0));
         let audio_preference = Arc::new(AudioPreference::default());
@@ -106,9 +101,7 @@ impl MpvPlayer {
         let event_thread = start_event_thread(EventWorker {
             handle: Arc::clone(&handle),
             tracker: Arc::clone(&tracker),
-            pending_subtitles: Arc::clone(&pending_subtitles),
-            pending_audio: Arc::clone(&pending_audio),
-            subtitle_activity: Arc::clone(&subtitle_activity),
+            external_tracks: Arc::clone(&external_tracks),
             stop_flag: Arc::clone(&stop_flag),
             stream_generation: Arc::clone(&stream_generation),
             audio_preference: Arc::clone(&audio_preference),
@@ -117,9 +110,7 @@ impl MpvPlayer {
         })?;
         Ok(Self {
             tracker,
-            pending_subtitles,
-            pending_audio,
-            subtitle_activity,
+            external_tracks,
             stop_flag,
             stream_generation,
             audio_preference,
@@ -130,6 +121,70 @@ impl MpvPlayer {
             _renderer: outputs.renderer,
             handle,
         })
+    }
+
+    fn refresh_tracks_now(&self, generation: u64) {
+        let mpv_tracks = read_tracks(|name| self.handle.get_string(name));
+        let merged = self.external_tracks.merged_tracks(generation, &mpv_tracks);
+        self.tracker.set_tracks(merged);
+    }
+
+    fn select_subtitle_track(&self, generation: u64, id: Option<i64>) -> Result<(), PlayerError> {
+        self.subtitle_preference.mark_changed_by_viewer(generation);
+        let _guard = self.external_tracks.lock_subtitle_switch();
+        remove_external_tracks(&self.handle, TrackKind::Subtitle);
+        match id {
+            None => {
+                let _ = self.external_tracks.set_active_subtitle(generation, None);
+                self.handle.set_property("sid", "no")?;
+            }
+            Some(vid) if virtual_index(vid).is_some() => {
+                let index = virtual_index(vid).unwrap_or(0);
+                if let Some(sub) = self.external_tracks.subtitle_at(generation, index) {
+                    let label = subtitle_label(&sub);
+                    self.handle
+                        .command(&["sub-add", &sub.url, "select", label])?;
+                    let _ = self
+                        .external_tracks
+                        .set_active_subtitle(generation, Some(index));
+                }
+            }
+            Some(real_id) => {
+                let _ = self.external_tracks.set_active_subtitle(generation, None);
+                self.handle.set_property("sid", &real_id.to_string())?;
+            }
+        }
+        self.refresh_tracks_now(generation);
+        Ok(())
+    }
+
+    fn select_audio_track(&self, generation: u64, id: Option<i64>) -> Result<(), PlayerError> {
+        if let Some(index) = id.and_then(virtual_index) {
+            let Some(file) = self.external_tracks.audio_at(generation, index) else {
+                return Ok(());
+            };
+            if self
+                .external_tracks
+                .set_active_audio(generation, Some(index))
+            {
+                attach_external_audio_in_background(ExternalAudioRequest {
+                    handle: Arc::clone(&self.handle),
+                    current: Arc::clone(&self.stream_generation),
+                    external_tracks: Arc::clone(&self.external_tracks),
+                    generation,
+                    index,
+                    file,
+                });
+            }
+            return Ok(());
+        }
+        let _guard = self.external_tracks.lock_audio_switch();
+        remove_external_tracks(&self.handle, TrackKind::Audio);
+        let _ = self.external_tracks.set_active_audio(generation, None);
+        let value = id.map_or_else(|| "no".to_owned(), |id| id.to_string());
+        self.handle.set_property("aid", &value)?;
+        self.refresh_tracks_now(generation);
+        Ok(())
     }
 }
 
@@ -186,17 +241,13 @@ impl VideoPlayer for MpvPlayer {
     #[tracing::instrument(level = "debug", skip_all, err)]
     fn play(&self, request: &PlaybackRequest) -> Result<(), PlayerError> {
         apply_request_options(&self.handle, request)?;
-        // Any subtitle download still running belongs to the previous stream. The generation and
-        // the queued files change together under one lock, so the event thread never pairs the new
-        // files with the old stream (or the old files with the new one).
-        let generation = queue_for_new_stream(
-            &self.pending_subtitles,
+        // Register external subtitles and separate audio metadata under one lock with the new
+        // stream generation: only the active track of each kind is ever attached to libmpv.
+        let _generation = self.external_tracks.reset_for_stream(
             &self.stream_generation,
-            &self.subtitle_activity,
             request.subtitles.clone(),
+            request.audio_files.clone(),
         );
-        // Queued before `loadfile`: the new file cannot load before its audio files wait for it.
-        queue_audio(&self.pending_audio, generation, request.audio_files.clone());
         self.unpause_before_new_stream();
         self.tracker.begin_loading();
         log_loadfile(request);
@@ -211,23 +262,13 @@ impl VideoPlayer for MpvPlayer {
         tracing::info!(
             files = subtitles.len(),
             languages = %describe_languages(subtitles),
-            "subtitle files found after the stream started"
+            "subtitle files registered in lazy catalog"
         );
-        // The event thread attaches whatever is waiting once the stream has loaded.
-        self.pending_subtitles
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(subtitles);
+        self.external_tracks.add_subtitles(subtitles);
     }
 
     fn pending_subtitles(&self) -> usize {
-        let generation = self.stream_generation.load(Ordering::SeqCst);
-        let queued = self
-            .pending_subtitles
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len_for(generation);
-        queued + self.subtitle_activity.count_for(generation)
+        0
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(paused = ?paused), err)]
@@ -247,12 +288,7 @@ impl VideoPlayer for MpvPlayer {
 
     #[tracing::instrument(level = "debug", skip_all, err)]
     fn stop(&self) -> Result<(), PlayerError> {
-        let generation = clear_for_stop(
-            &self.pending_subtitles,
-            &self.stream_generation,
-            &self.subtitle_activity,
-        );
-        queue_audio(&self.pending_audio, generation, Vec::new());
+        let _generation = self.external_tracks.clear_for_stop(&self.stream_generation);
         let outcome = self.handle.command(&["stop"]);
         // mpv keeps `pause` across files, so a stream stopped while paused would make the next one
         // start paused; the status and picture are reset here instead of waiting for mpv's event.
@@ -284,21 +320,11 @@ impl VideoPlayer for MpvPlayer {
 
     #[tracing::instrument(level = "debug", skip_all, fields(kind = ?kind, id = ?id), err)]
     fn select_track(&self, kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError> {
-        let property = match kind {
-            TrackKind::Audio => "aid",
-            TrackKind::Subtitle => "sid",
-        };
-        let value = id.map_or_else(|| "no".to_owned(), |id| id.to_string());
-        self.handle.set_property(property, &value)?;
-        if kind == TrackKind::Subtitle {
-            // From now on the viewer decides what shows.
-            let generation = self.stream_generation.load(Ordering::SeqCst);
-            self.subtitle_preference.mark_changed_by_viewer(generation);
+        let generation = self.stream_generation.load(Ordering::SeqCst);
+        match kind {
+            TrackKind::Subtitle => self.select_subtitle_track(generation, id),
+            TrackKind::Audio => self.select_audio_track(generation, id),
         }
-        // Re-read at once so the menu shows the new choice without waiting for the next refresh.
-        self.tracker
-            .set_tracks(read_tracks(|name| self.handle.get_string(name)));
-        Ok(())
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(language = ?language.map(|l| l.name)))]
