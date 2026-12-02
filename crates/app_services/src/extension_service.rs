@@ -244,6 +244,12 @@ impl ExtensionService {
         self.gateway.shutdown();
     }
 
+    /// Parks every idle plugin worker process (no call, search, interceptor, verifier job, or live
+    /// settings UI active) to reclaim RAM during fullscreen video playback.
+    pub fn park_idle_workers(&self) -> usize {
+        self.gateway.park_idle_workers()
+    }
+
     /// Tells the extension runtime whether debug logging is on. A runtime that cannot be
     /// reached is not an error here: it picks the choice up when it starts.
     pub fn set_debug_logging(&self, enabled: bool) {

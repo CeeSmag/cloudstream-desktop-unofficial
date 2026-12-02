@@ -88,3 +88,10 @@ fn a_bigger_pc_keeps_more_verified_browser_windows() {
     .map(|tier| preset(tier).helper_windows.count());
     assert_eq!(counts, [2, 4, 8]);
 }
+
+#[test]
+fn low_end_and_balanced_park_idle_plugins_during_playback_while_high_end_keeps_them_warm() {
+    assert!(preset(MemoryTier::LowEnd).park_plugins_during_playback);
+    assert!(preset(MemoryTier::Balanced).park_plugins_during_playback);
+    assert!(!preset(MemoryTier::HighEnd).park_plugins_during_playback);
+}

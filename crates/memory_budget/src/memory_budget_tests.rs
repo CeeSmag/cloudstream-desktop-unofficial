@@ -113,3 +113,24 @@ fn the_kept_helper_windows_follow_the_profile_unless_the_viewer_chose_a_count() 
         "a count that is not offered falls back to the preset"
     );
 }
+
+#[test]
+fn park_plugins_during_playback_follows_profile_unless_overridden() {
+    assert!(
+        MemoryBudget::resolve(MemoryTier::LowEnd, &BudgetOverrides::default())
+            .park_plugins_during_playback
+    );
+    assert!(
+        MemoryBudget::resolve(MemoryTier::Balanced, &BudgetOverrides::default())
+            .park_plugins_during_playback
+    );
+    assert!(
+        !MemoryBudget::resolve(MemoryTier::HighEnd, &BudgetOverrides::default())
+            .park_plugins_during_playback
+    );
+    let overrides = BudgetOverrides {
+        park_plugins_during_playback: Some(true),
+        ..BudgetOverrides::default()
+    };
+    assert!(MemoryBudget::resolve(MemoryTier::HighEnd, &overrides).park_plugins_during_playback);
+}

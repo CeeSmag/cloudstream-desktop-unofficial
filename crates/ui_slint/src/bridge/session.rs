@@ -132,6 +132,8 @@ pub(crate) struct Session {
     pub(crate) settings_surface: PluginSettingsSurfaceState,
     /// Counts down 60 s after exiting the player before tearing down idle `libmpv`.
     pub(crate) idle_player_reaper: crate::idle_player_reaper::IdlePlayerReaper,
+    /// Counts down 20 s after playback settles before parking idle plugin JVMs.
+    pub(crate) playback_plugin_parker: crate::playback_plugin_parker::PlaybackPluginParker,
     /// Scroll viewports and active hydration windows across every scrollable screen.
     pub(crate) viewports: super::viewport_hydration::ViewportState,
 }

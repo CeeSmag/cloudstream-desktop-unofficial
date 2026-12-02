@@ -190,6 +190,24 @@ impl PluginWorkerPool {
             self.park_oldest_idle_while(Path::new(""), |live| live > cap);
         }
     }
+
+    /// Parks every live worker that has no active call, open link search, video interceptor,
+    /// verifier job, or live settings UI session. Returns how many workers were parked.
+    pub(crate) fn park_all_idle_workers(&self) -> usize {
+        let mut parked = 0;
+        loop {
+            let victim = self.lock_maps().park_oldest_idle(Path::new(""));
+            let Some((path, worker)) = victim else {
+                return parked;
+            };
+            tracing::info!(
+                path = %path.display(),
+                "parking idle plugin worker during playback"
+            );
+            worker.shutdown();
+            parked += 1;
+        }
+    }
 }
 
 #[cfg(test)]

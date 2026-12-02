@@ -32,6 +32,7 @@ mod live_guide_model;
 mod live_playback;
 mod pagination;
 mod performance_text;
+mod playback_plugin_parker;
 mod playback_watch;
 mod player_failures;
 mod plugin_filter;

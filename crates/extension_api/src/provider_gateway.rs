@@ -169,6 +169,13 @@ pub trait ProviderGateway: Send + Sync {
         let _ = limit;
     }
 
+    /// Parks every live plugin process that has no active call, link search, video interceptor,
+    /// verifier job, or live settings UI session. Returns how many workers were parked; runtimes
+    /// that cannot park ignore it.
+    fn park_idle_workers(&self) -> usize {
+        0
+    }
+
     /// Opens the provider's `MainAPI.getVideoInterceptor(link)` hook if the provider returned one.
     /// Returns `Ok(None)` when the provider has no interceptor for this link.
     fn open_video_interceptor(

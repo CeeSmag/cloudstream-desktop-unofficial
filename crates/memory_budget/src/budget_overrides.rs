@@ -20,6 +20,8 @@ pub struct BudgetOverrides {
     pub helper_windows: Option<HelperWindows>,
     /// Where the video player draws its pictures.
     pub video_renderer: Option<VideoRenderer>,
+    /// Park idle plugin processes while watching video.
+    pub park_plugins_during_playback: Option<bool>,
 }
 
 impl BudgetOverrides {
@@ -33,6 +35,7 @@ impl BudgetOverrides {
             self.helper_idle.is_some(),
             self.helper_windows.is_some(),
             self.video_renderer.is_some(),
+            self.park_plugins_during_playback.is_some(),
         ]
         .into_iter()
         .filter(|changed| *changed)

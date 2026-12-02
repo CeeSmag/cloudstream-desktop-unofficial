@@ -19,6 +19,7 @@ export component SettingsGeneralPage inherits VerticalLayout {
     in property <string> storage-label: "";
     in property <[string]> worker-labels: [];
     in property <string> worker-value: "";
+    in property <bool> park-plugins-playback: true;
     in property <[string]> helper-idle-labels: [];
     in property <string> helper-idle-value: "";
     in property <[string]> helper-windows-labels: [];
@@ -48,6 +49,7 @@ export component SettingsGeneralPage inherits VerticalLayout {
     callback set-ahead(string);
     callback set-storage-cap(string);
     callback set-worker-limit(string);
+    callback set-park-plugins-playback(bool);
     callback set-helper-idle(string);
     callback set-helper-windows(string);
     callback set-video-renderer(string);
@@ -252,6 +254,15 @@ export component SettingsGeneralPage inherits VerticalLayout {
                     model: root.worker-labels;
                     current-value: root.worker-value;
                     selected(value) => { root.set-worker-limit(value); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
+                label: "Park idle plugins while watching";
+                description: "Closes idle plugin processes 20 seconds after a video starts (saves ~150 MB each); plugins restart automatically when you leave the player or refresh sources";
+                TvSwitch {
+                    checked: root.park-plugins-playback;
+                    toggled => { root.set-park-plugins-playback(self.checked); }
                 }
             }
             SettingDivider { }

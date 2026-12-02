@@ -345,3 +345,74 @@ fn stress_settings_calls_mixed_with_searches_never_fail() {
     );
     assert!(rig.alive.now.load(Ordering::SeqCst) <= 1);
 }
+
+#[test]
+fn park_idle_workers_stops_all_idle_jvms_and_revives_on_next_call() {
+    let rig = rig(4, "none");
+    for name in ["Alpha", "Beta", "Gamma"] {
+        load(&rig.pool, name);
+    }
+    assert_eq!(rig.alive.now.load(Ordering::SeqCst), 3);
+    assert_eq!(rig.pool.park_idle_workers(), 3);
+    assert_eq!(rig.alive.now.load(Ordering::SeqCst), 0);
+
+    rig.pool.search("Alpha", "q", 1).expect("revives Alpha");
+    assert_eq!(rig.alive.now.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn park_idle_workers_never_parks_leased_or_open_search_workers() {
+    let rig = rig(4, "Alpha");
+    for name in ["Alpha", "Beta", "Gamma"] {
+        load(&rig.pool, name);
+    }
+    let slow = {
+        let pool = Arc::clone(&rig.pool);
+        thread::spawn(move || pool.search("Alpha", "q", 1))
+    };
+    rig.gate.wait_until_entered();
+    let search_id = rig
+        .pool
+        .start_link_search("Beta", "data")
+        .expect("start search");
+
+    // Only Gamma is idle; Alpha has an in-flight lease and Beta has an open link search.
+    assert_eq!(rig.pool.park_idle_workers(), 1);
+    assert_eq!(rig.alive.now.load(Ordering::SeqCst), 2);
+
+    rig.gate.open();
+    slow.join().expect("thread").expect("Alpha finished");
+    rig.pool
+        .cancel_link_search(&search_id)
+        .expect("cancel Beta search");
+
+    // Once quiet, both remaining workers park cleanly.
+    assert_eq!(rig.pool.park_idle_workers(), 2);
+    assert_eq!(rig.alive.now.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn stress_concurrent_park_idle_workers_with_searches_never_fails() {
+    let rig = rig(3, "none");
+    let names = ["Alpha", "Beta", "Gamma"];
+    for name in names {
+        load(&rig.pool, name);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let parker = {
+        let pool = Arc::clone(&rig.pool);
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                let _ = pool.park_idle_workers();
+                thread::yield_now();
+            }
+        })
+    };
+    let failures = run_stress(&rig, names, false);
+    stop.store(true, Ordering::SeqCst);
+    parker.join().expect("parker thread");
+    assert_eq!(failures, 0, "calls failed while idle workers were parked");
+    let _ = rig.pool.park_idle_workers();
+    assert_eq!(rig.alive.now.load(Ordering::SeqCst), 0);
+}

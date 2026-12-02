@@ -62,6 +62,7 @@ export component SettingsPage inherits Rectangle {
     in property <string> storage-value: "";
     in property <[string]> worker-labels: [];
     in property <string> worker-value: "";
+    in property <bool> park-plugins-playback: true;
     in property <[string]> helper-idle-labels: [];
     in property <string> helper-idle-value: "";
     in property <[string]> helper-windows-labels: [];
@@ -116,6 +117,7 @@ export component SettingsPage inherits Rectangle {
     callback set-ahead(string);
     callback set-storage-cap(string);
     callback set-worker-limit(string);
+    callback set-park-plugins-playback(bool);
     callback set-helper-idle(string);
     callback set-helper-windows(string);
     callback set-video-renderer(string);
@@ -192,6 +194,7 @@ export component SettingsPage inherits Rectangle {
                     storage-label: root.storage-label;
                     worker-labels: root.worker-labels;
                     worker-value: root.worker-value;
+                    park-plugins-playback: root.park-plugins-playback;
                     helper-idle-labels: root.helper-idle-labels;
                     helper-idle-value: root.helper-idle-value;
                     helper-windows-labels: root.helper-windows-labels;
@@ -216,6 +219,7 @@ export component SettingsPage inherits Rectangle {
                     set-ahead(v) => { root.set-ahead(v); }
                     set-storage-cap(v) => { root.set-storage-cap(v); }
                     set-worker-limit(v) => { root.set-worker-limit(v); }
+                    set-park-plugins-playback(v) => { root.set-park-plugins-playback(v); }
                     set-helper-idle(v) => { root.set-helper-idle(v); }
                     set-helper-windows(v) => { root.set-helper-windows(v); }
                     set-video-renderer(v) => { root.set-video-renderer(v); }

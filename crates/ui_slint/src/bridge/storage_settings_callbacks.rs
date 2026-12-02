@@ -29,6 +29,8 @@ pub(crate) fn wire_storage_settings(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_set_worker_limit(move |value| set_worker_limit(&c, value));
     let c = ctx.clone();
+    ui.on_set_park_plugins_playback(move |enabled| set_park_plugins_playback(&c, enabled));
+    let c = ctx.clone();
     ui.on_set_helper_idle(move |value| set_helper_idle(&c, value.as_str()));
     let c = ctx.clone();
     ui.on_set_helper_windows(move |value| set_helper_windows(&c, value.as_str()));
@@ -173,6 +175,19 @@ fn set_worker_limit(ctx: &BridgeContext, value: SharedString) {
     ctx.services.extensions.set_resident_worker_limit(limit);
     if let Some(ui) = ctx.window() {
         ui.set_worker_value(value);
+        show_performance(&ui, &ctx.services);
+    }
+}
+
+fn set_park_plugins_playback(ctx: &BridgeContext, enabled: bool) {
+    saved(
+        "park plugins during playback",
+        ctx.services
+            .settings
+            .set_park_plugins_during_playback(enabled),
+    );
+    if let Some(ui) = ctx.window() {
+        ui.set_park_plugins_playback(enabled);
         show_performance(&ui, &ctx.services);
     }
 }

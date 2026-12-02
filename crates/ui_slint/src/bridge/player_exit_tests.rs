@@ -100,3 +100,88 @@ fn idle_reaper_releases_player_once_due_unless_cancelled() {
     }
     assert_eq!(player.releases.load(Ordering::SeqCst), 1);
 }
+
+#[derive(Default)]
+struct CountingParkGateway {
+    parks: AtomicUsize,
+}
+
+impl extension_api::ProviderGateway for CountingParkGateway {
+    fn load_extension(
+        &self,
+        _: &std::path::Path,
+        _: bool,
+    ) -> Result<Vec<core_model::ProviderInfo>, extension_api::GatewayError> {
+        Ok(Vec::new())
+    }
+    fn search(
+        &self,
+        _: &str,
+        _: &str,
+        _: u32,
+    ) -> Result<core_model::SearchPage, extension_api::GatewayError> {
+        Ok(core_model::SearchPage::default())
+    }
+    fn main_page(
+        &self,
+        _: &str,
+        _: u32,
+        _: &core_model::MainPageEntry,
+    ) -> Result<Option<core_model::HomePage>, extension_api::GatewayError> {
+        Ok(None)
+    }
+    fn load(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<core_model::LoadDetails>, extension_api::GatewayError> {
+        Ok(None)
+    }
+    fn load_links(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<core_model::PlayableLinks, extension_api::GatewayError> {
+        Ok(core_model::PlayableLinks::default())
+    }
+    fn extract(
+        &self,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<core_model::PlayableLinks, extension_api::GatewayError> {
+        Ok(core_model::PlayableLinks::default())
+    }
+    fn park_idle_workers(&self) -> usize {
+        self.parks.fetch_add(1, Ordering::SeqCst) + 1
+    }
+}
+
+#[test]
+fn playback_plugin_parker_runs_when_settled_and_respects_setting() {
+    let gateway = Arc::new(CountingParkGateway::default());
+    let bridge = TestBridge::with_gateway(
+        "park_during_play",
+        Arc::clone(&gateway) as Arc<dyn extension_api::ProviderGateway>,
+    );
+    bridge.ui.set_player_open(true);
+    let now = Instant::now();
+
+    // While sources are still loading, parking must wait.
+    {
+        let mut session = bridge.ctx.session.borrow_mut();
+        session.sources_loading = true;
+        session.playback_plugin_parker.arm_for(now, Duration::ZERO);
+    }
+    tick_playback_plugin_parker(&bridge.ctx, &bridge.ui);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(gateway.parks.load(Ordering::SeqCst), 0);
+
+    // Once settled, the background park runs once.
+    bridge.ctx.session.borrow_mut().sources_loading = false;
+    tick_playback_plugin_parker(&bridge.ctx, &bridge.ui);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while gateway.parks.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(gateway.parks.load(Ordering::SeqCst), 1);
+}

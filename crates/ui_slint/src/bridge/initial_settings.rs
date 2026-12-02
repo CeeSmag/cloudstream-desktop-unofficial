@@ -110,6 +110,11 @@ fn apply_storage_and_workers(ui: &CloudStream, services: &UiServices) {
         .iter()
         .map(|limit| worker_label(*limit));
     ui.set_worker_labels(string_model(labels));
+    let park = services
+        .settings
+        .park_plugins_during_playback()
+        .unwrap_or(true);
+    ui.set_park_plugins_playback(park);
 }
 
 fn apply_languages(ui: &CloudStream, services: &UiServices) {

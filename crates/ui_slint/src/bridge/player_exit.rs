@@ -24,7 +24,11 @@ use super::source_persist::persist_playing_sources;
 /// Stops playback, drops all per-video UI and session state immediately, frees idle GL textures,
 /// resumes active screen artwork, and arms the 60-second idle `libmpv` teardown timer.
 pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<String>) {
-    ctx.session.borrow_mut().abandon_open();
+    {
+        let mut session = ctx.session.borrow_mut();
+        session.abandon_open();
+        session.playback_plugin_parker.cancel();
+    }
     persist_playing_sources(ctx);
     if let Some(playback) = &ctx.services.playback {
         report("stop", playback.stop());
@@ -47,10 +51,61 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
     }
 }
 
-/// Cancels any pending idle `libmpv` teardown or GL detach when a new video opens.
+/// Cancels any pending idle `libmpv` teardown, playback plugin park, or GL detach when a new video opens.
 pub(crate) fn cancel_idle_teardown(ctx: &BridgeContext) {
-    ctx.session.borrow_mut().idle_player_reaper.cancel();
+    let mut session = ctx.session.borrow_mut();
+    session.idle_player_reaper.cancel();
+    session.playback_plugin_parker.cancel();
+    drop(session);
     ctx.gl.cancel_detach();
+}
+
+/// Arms the 20-second playback grace timer to park idle plugin JVMs once playback is settled.
+pub(crate) fn arm_playback_plugin_parker(ctx: &BridgeContext) {
+    if ctx
+        .services
+        .settings
+        .park_plugins_during_playback()
+        .unwrap_or(true)
+    {
+        ctx.session
+            .borrow_mut()
+            .playback_plugin_parker
+            .arm(Instant::now());
+    }
+}
+
+/// Checks the 20-second playback-idle timer and parks idle plugin JVMs off the UI thread.
+pub(crate) fn tick_playback_plugin_parker(ctx: &BridgeContext, ui: &CloudStream) {
+    if !ui.get_player_open() {
+        return;
+    }
+    let due = {
+        let mut session = ctx.session.borrow_mut();
+        if session.sources_loading {
+            false
+        } else {
+            session.playback_plugin_parker.take_due(Instant::now())
+        }
+    };
+    if !due {
+        return;
+    }
+    if !ctx
+        .services
+        .settings
+        .park_plugins_during_playback()
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let extensions = ctx.services.extensions.clone();
+    spawn_work("park-idle-plugins", move || {
+        let parked = extensions.park_idle_workers();
+        if parked > 0 {
+            tracing::info!(parked, "parked idle plugin worker(s) during playback");
+        }
+    });
 }
 
 /// Checks the 60-second idle timer on each UI tick and tears down `libmpv` once due.

@@ -10,6 +10,7 @@ use super::stream_opening::{build_refresh_job, OpenJob, PlayingNow};
 
 /// Searches the playing title's streams again while the current one keeps playing.
 pub(crate) fn refresh_playing(ctx: &BridgeContext) {
+    ctx.session.borrow_mut().playback_plugin_parker.cancel();
     let (job, playing_link) = build_refresh_job(ctx);
     if let Some(ui) = ctx.window() {
         ui.set_sources_loading(true);

@@ -23,6 +23,8 @@ pub struct MemoryBudget {
     pub helper_windows: HelperWindows,
     /// Where the video player draws its pictures.
     pub video_renderer: VideoRenderer,
+    /// Park idle plugin processes shortly after playback starts to free JVM RAM while watching.
+    pub park_plugins_during_playback: bool,
 }
 
 impl MemoryBudget {
@@ -59,6 +61,9 @@ impl MemoryBudget {
                 .video_renderer
                 .filter(|choice| VideoRenderer::CHOICES.contains(choice))
                 .unwrap_or(base.video_renderer),
+            park_plugins_during_playback: overrides
+                .park_plugins_during_playback
+                .unwrap_or(base.park_plugins_during_playback),
         }
     }
 }

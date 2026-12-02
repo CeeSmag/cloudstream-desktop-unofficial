@@ -5,6 +5,7 @@ use memory_budget::ResidentPlugins;
 use crate::{ServiceError, SettingsService};
 
 pub(crate) const KEY: &str = "plugin_worker_limit";
+pub(crate) const PARK_DURING_PLAYBACK_KEY: &str = "park_plugins_during_playback";
 
 /// Choices offered in Settings (`None` = unlimited).
 pub const PLUGIN_WORKER_LIMIT_CHOICES: &[Option<usize>] =
@@ -26,6 +27,28 @@ impl SettingsService {
     /// The viewer's own choice, if one is stored and readable.
     pub(crate) fn stored_worker_choice(&self) -> Result<Option<ResidentPlugins>, ServiceError> {
         Ok(self.stored(KEY)?.as_deref().and_then(parse_stored))
+    }
+
+    /// Whether idle plugin workers should be parked shortly after video playback starts.
+    pub fn park_plugins_during_playback(&self) -> Result<bool, ServiceError> {
+        Ok(self.performance_budget()?.park_plugins_during_playback)
+    }
+
+    /// Remembers whether idle plugin workers are parked during playback.
+    pub fn set_park_plugins_during_playback(&self, enabled: bool) -> Result<(), ServiceError> {
+        let value = if enabled { "true" } else { "false" };
+        self.store_value(PARK_DURING_PLAYBACK_KEY, value)
+    }
+
+    pub(crate) fn stored_park_during_playback(&self) -> Result<Option<bool>, ServiceError> {
+        Ok(self
+            .stored(PARK_DURING_PLAYBACK_KEY)?
+            .as_deref()
+            .and_then(|text| match text.trim() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            }))
     }
 }
 
@@ -79,5 +102,19 @@ mod tests {
         assert_eq!(service.plugin_worker_limit().expect("r"), Some(2));
         service.store_value(KEY, "many").expect("w");
         assert_eq!(service.plugin_worker_limit().expect("r"), Some(2));
+    }
+
+    #[test]
+    fn park_plugins_during_playback_defaults_from_profile_and_round_trips() {
+        let service = service();
+        assert!(service.park_plugins_during_playback().expect("default"));
+        service
+            .set_park_plugins_during_playback(false)
+            .expect("disable");
+        assert!(!service.park_plugins_during_playback().expect("disabled"));
+        service
+            .set_park_plugins_during_playback(true)
+            .expect("enable");
+        assert!(service.park_plugins_during_playback().expect("enabled"));
     }
 }

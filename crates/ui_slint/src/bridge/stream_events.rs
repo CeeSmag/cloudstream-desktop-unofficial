@@ -11,6 +11,7 @@ use crate::CloudStream;
 
 use super::artwork_suspend::suspend_background_artwork;
 use super::bridge_context::BridgeContext;
+use super::player_exit::arm_playback_plugin_parker;
 use super::player_polling::sync_subtitles_indicator;
 use super::session::resolve_selected_index;
 use super::source_picker::show_sources;
@@ -43,7 +44,14 @@ pub(crate) fn start_ready_stream(ctx: &BridgeContext, ui: &CloudStream, index: u
     ui.set_open_busy(false);
     suspend_background_artwork(ctx, ui);
     start_selected(ctx, ui, index);
-    ctx.session.borrow().on_stream_ready_focus();
+    let settled = {
+        let session = ctx.session.borrow();
+        session.on_stream_ready_focus();
+        !session.sources_loading
+    };
+    if settled {
+        arm_playback_plugin_parker(ctx);
+    }
     sync_subtitles_indicator(ctx, ui);
 }
 
@@ -125,6 +133,9 @@ pub(crate) fn on_open_finished(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_sources_status("".into());
     sync_focus_ui(ui, LoadFocus::Auto);
     sync_subtitles_indicator(ctx, ui);
+    if ui.get_player_open() {
+        arm_playback_plugin_parker(ctx);
+    }
 }
 
 /// Toggles manual Sources focus from the Sources panel's `Focus` button.

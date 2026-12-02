@@ -12,8 +12,8 @@ remembered startup calls (`load_extension`, settings).
 
 - Routes by provider name and by link-search id; `extract` fans out across live workers;
   `take_added_repositories` merges.
-- **Resident limit** (`plugin_worker_limit`, default 1 in `PluginWorkerPool::new`; `0` =
-  unlimited): excess workers are parked (JVM stopped; providers stay listed) and revived
+- **Resident limit & playback parking** (`plugin_worker_limit`, default 1 in `PluginWorkerPool::new`; `0` =
+  unlimited; plus `park_idle_workers` after playback settles): idle workers are parked (JVM stopped; providers stay listed) and revived
   on first call. Workers with an open link search, video interceptor, intercepted body,
   extractor verifier job (`plugin_worker_interception.rs`), or live plugin settings UI
   session (`plugin_worker_settings_ui.rs`) are pinned and not parked.

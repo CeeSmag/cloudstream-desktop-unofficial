@@ -304,6 +304,10 @@ impl ProviderGateway for PluginWorkerPool {
         self.apply_resident_worker_limit(limit);
     }
 
+    fn park_idle_workers(&self) -> usize {
+        self.park_all_idle_workers()
+    }
+
     fn open_video_interceptor(
         &self,
         link: &PlayableLink,

@@ -45,3 +45,12 @@ fn the_helper_windows_choice_counts_as_a_change() {
     };
     assert_eq!(overrides.changed_count(), 1);
 }
+
+#[test]
+fn the_park_plugins_during_playback_choice_counts_as_a_change() {
+    let overrides = BudgetOverrides {
+        park_plugins_during_playback: Some(false),
+        ..BudgetOverrides::default()
+    };
+    assert_eq!(overrides.changed_count(), 1);
+}
