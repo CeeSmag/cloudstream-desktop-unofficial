@@ -65,6 +65,30 @@ impl CatalogService {
         Ok(self.gateway.main_page(provider, page, entry)?)
     }
 
+    /// Loads `page` (1-based) of one home page category when `provider` declares a Home page
+    /// (`has_main_page == true`), returning `Ok(None)` without calling the gateway otherwise.
+    #[tracing::instrument(
+        level = "debug",
+        skip_all,
+        fields(provider = ?provider.name, page, has_main_page = provider.has_main_page),
+        err
+    )]
+    pub fn home_for_provider(
+        &self,
+        provider: &ProviderInfo,
+        page: u32,
+        entry: &MainPageEntry,
+    ) -> Result<Option<HomePage>, ServiceError> {
+        if !provider.has_main_page {
+            tracing::debug!(
+                provider = %provider.name,
+                "provider has no main page; skipping Home fetch"
+            );
+            return Ok(None);
+        }
+        self.home_page(&provider.name, page, entry)
+    }
+
     /// Loads the details of a title.
     #[tracing::instrument(level = "debug", skip_all, fields(provider = ?provider, url = ?url), err)]
     pub fn details(&self, provider: &str, url: &str) -> Result<LoadDetails, ServiceError> {
@@ -142,6 +166,50 @@ mod tests {
         assert_eq!(
             *gateway.main_page_calls.lock().expect("lock"),
             vec![("StreamFlix".to_owned(), 3, "Popular Movies".to_owned())]
+        );
+    }
+
+    #[test]
+    fn home_for_provider_skips_gateway_when_has_main_page_is_false() {
+        let gateway = Arc::new(FakeGateway::default());
+        let service = CatalogService::new(gateway.clone());
+        let search_only = ProviderInfo {
+            name: "ExampleSearchOnly".into(),
+            has_main_page: false,
+            ..ProviderInfo::default()
+        };
+        let page = service
+            .home_for_provider(&search_only, 1, &MainPageEntry::default())
+            .expect("returns ok");
+        assert!(page.is_none());
+        assert!(gateway.main_page_calls.lock().expect("lock").is_empty());
+    }
+
+    #[test]
+    fn home_for_provider_calls_gateway_when_has_main_page_is_true() {
+        let gateway = Arc::new(FakeGateway::default());
+        *gateway.main_page_reply.lock().expect("lock") = Some(Ok(Some(HomePage {
+            items: Vec::new(),
+            has_next: false,
+        })));
+        let service = CatalogService::new(gateway.clone());
+        let with_home = ProviderInfo {
+            name: "SampleCine".into(),
+            has_main_page: true,
+            ..ProviderInfo::default()
+        };
+        let entry = MainPageEntry {
+            name: "Trending".into(),
+            data: "trending".into(),
+            horizontal_images: false,
+        };
+        let page = service
+            .home_for_provider(&with_home, 1, &entry)
+            .expect("loads");
+        assert!(page.is_some());
+        assert_eq!(
+            *gateway.main_page_calls.lock().expect("lock"),
+            vec![("SampleCine".to_owned(), 1, "Trending".to_owned())]
         );
     }
 }
