@@ -7,7 +7,7 @@ import { InlinePosterGrid, PosterRow } from "poster.slint";
 import { MutedLabel, SkeletonRow } from "widgets.slint";
 import { LoadingLine } from "browse.slint";
 import { SimplePager } from "pagination.slint";
-import { HomeHero, HomePreview } from "home_hero.slint";
+import { HomeHero, HomeHeroBackdrop, HomePreview } from "home_hero.slint";
 
 /// Inline expansion state for a Home shelf (`shelf-index < 0` when none is expanded).
 /// When expanded, the shelf unrolls downward in place and all shelves below it hide until collapsed.
@@ -170,6 +170,12 @@ export component HomePage inherits ScrollView {
     /// False until the saved position is back, so restoring it jumps instead of animating.
     property <bool> restore-done: false;
     property <int> top-request: HomeScroll.top-request;
+    property <bool> has-hero: HomePreview.has-item || HomePreview.loading;
+    property <length> hero-height: clamp(root.visible-height * 0.72, 480px, 680px);
+    property <length> backdrop-height: max(root.visible-height, root.hero-height + 380px);
+
+    content-width: home-surface.width;
+    content-height: home-surface.height;
 
     init => {
         self.content-y = HomeScroll.page-y;
@@ -193,24 +199,46 @@ export component HomePage inherits ScrollView {
     }
     animate content-y { duration: root.restore-done ? 220ms : 0ms; easing: ease-out; }
 
-    VerticalLayout {
-        padding: 0px;
-        spacing: 0px;
+    home-surface := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: max(root.visible-width, 1px);
+        height: max(home-col.preferred-height, root.visible-height);
+        background: transparent;
 
-        if HomePreview.has-item || HomePreview.loading: HomeHero {
+        // Layer 0: Unclipped Cinema Peeking hero backdrop bleeding 380px beneath the hero into
+        // the Continue watching shelf (matching reference HomeHeroCarousel CINEMA_PEEKING).
+        if root.has-hero: HomeHeroBackdrop {
+            x: 0px;
+            y: 0px;
             width: 100%;
-            height: clamp(root.visible-height * 0.68, 460px, 640px);
-            focused: root.focus-in(root.hero-row) >= 0;
+            height: min(root.backdrop-height, parent.height);
+            hero-height: root.hero-height;
         }
 
-        VerticalLayout {
-            padding-left: Theme.page-left-pad;
-            padding-right: Theme.page-pad;
-            padding-top: (HomePreview.has-item || HomePreview.loading) ? 6px : Theme.top-controls-pad;
-            padding-bottom: Theme.page-pad;
-            spacing: 28px;
+        // Layer 1: Hero foreground metadata + controls, followed seamlessly by shelves.
+        home-col := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            padding: 0px;
+            spacing: 0px;
+            alignment: start;
 
-            if root.continue-items.length > 0: VerticalLayout {
+            if root.has-hero: HomeHero {
+                width: 100%;
+                height: root.hero-height;
+                focused: root.focus-in(root.hero-row) >= 0;
+            }
+
+            VerticalLayout {
+                padding-left: Theme.page-left-pad;
+                padding-right: Theme.page-pad;
+                padding-top: root.has-hero ? 4px : Theme.top-controls-pad;
+                padding-bottom: Theme.page-pad;
+                spacing: 28px;
+
+                if root.continue-items.length > 0: VerticalLayout {
             spacing: 6px;
             ShelfHeader {
                 title: "Continue watching";
@@ -369,6 +397,7 @@ export component HomePage inherits ScrollView {
                     }
                 }
             }
+        }
         }
         }
     }

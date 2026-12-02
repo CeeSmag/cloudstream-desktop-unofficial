@@ -157,8 +157,8 @@ pub(crate) fn show_home_preview_loaded(
     render_current_slide(ctx, ui);
 }
 
-/// Steps the featured carousel by `delta` (-1 or +1) and lazily fetches the next candidate when
-/// approaching the end of loaded slides.
+/// Steps the featured carousel by `delta` (-1 or +1) with wrap-around across loaded slides, and
+/// lazily fetches the next candidate when approaching the end.
 pub(crate) fn step_preview(ctx: &BridgeContext, delta: isize) {
     let Some(ui) = ctx.window() else {
         return;
@@ -166,13 +166,18 @@ pub(crate) fn step_preview(ctx: &BridgeContext, delta: isize) {
     let next_to_fetch = {
         let mut session = ctx.session.borrow_mut();
         let state = &mut session.home_preview;
-        if state.slides.is_empty() {
+        let len = state.slides.len();
+        if len <= 1 {
             return;
         }
         let target = if delta < 0 {
-            state.current.saturating_sub(1)
+            if state.current == 0 {
+                len - 1
+            } else {
+                state.current - 1
+            }
         } else {
-            (state.current + 1).min(state.slides.len().saturating_sub(1))
+            (state.current + 1) % len
         };
         if target == state.current {
             return;
@@ -343,8 +348,8 @@ fn apply_slide_text(ui: &CloudStream, item: &HomePreviewItem, pos: &SlidePositio
     preview.set_logo(slint::Image::default());
     preview.set_slide_index(i32::try_from(pos.index).unwrap_or(0));
     preview.set_slide_count(i32::try_from(pos.count).unwrap_or(0));
-    preview.set_can_prev(pos.index > 0);
-    preview.set_can_next(pos.index + 1 < pos.count || pos.has_more);
+    preview.set_can_prev(pos.count > 1);
+    preview.set_can_next(pos.count > 1 || pos.has_more);
 }
 
 fn apply_slide_metadata(preview: &HomePreview<'_>, details: &LoadDetails) {
@@ -376,11 +381,17 @@ fn apply_slide_metadata(preview: &HomePreview<'_>, details: &LoadDetails) {
 }
 
 fn format_genres_line(tags: &[String]) -> String {
-    tags.iter()
-        .take(3)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" • ")
+    let mut distinct: Vec<&str> = Vec::with_capacity(2);
+    for tag in tags {
+        let s = tag.as_str();
+        if !distinct.contains(&s) {
+            distinct.push(s);
+            if distinct.len() == 2 {
+                break;
+            }
+        }
+    }
+    distinct.join(" • ")
 }
 
 fn format_tags(details: &LoadDetails) -> Vec<String> {

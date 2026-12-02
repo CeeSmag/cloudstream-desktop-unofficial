@@ -289,6 +289,13 @@ fn home_load_populates_featured_preview_cycles_slides_and_lazy_loads_more() {
     assert_eq!(preview.get_slide_index(), 1);
     select_preview_slide(&bridge.ctx, 0);
     assert_eq!(preview.get_slide_index(), 0);
+    let total = preview.get_slide_count();
+    step_preview(&bridge.ctx, -1);
+    assert_eq!(
+        preview.get_slide_index(),
+        total - 1,
+        "stepping backward from slide 0 wraps to the last loaded slide"
+    );
 }
 
 #[test]

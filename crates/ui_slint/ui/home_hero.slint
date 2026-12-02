@@ -11,7 +11,7 @@ export global HomePreview {
     in-out property <string> plot: "";
     /// e.g. `"Rating: 6.3"`, empty when absent.
     in-out property <string> rating-text: "";
-    /// Numeric score e.g. `"6.3"` for the inline star rating.
+    /// Numeric score e.g. `"6.3"` for the inline gold star rating.
     in-out property <string> rating-score: "";
     /// `"low"` (< 5.0 red), `"mid"` (< 8.0 amber), `"high"` (>= 8.0 green).
     in-out property <string> rating-tone: "mid";
@@ -20,7 +20,7 @@ export global HomePreview {
     in-out property <string> content-rating: "";
     in-out property <string> duration-text: "";
     in-out property <string> cast-text: "";
-    /// Dot-separated genres line e.g. `"War & Politics • Drama"`.
+    /// Up to 2 distinct dot-separated genres e.g. `"War & Politics • Drama"`.
     in-out property <string> genres-text: "";
     in-out property <[string]> tags: [];
     in-out property <image> backdrop;
@@ -35,11 +35,12 @@ export global HomePreview {
     callback select-slide(int);
 }
 
-/// Port of official `PercentageCropImageView` (`cropYCenterOffsetPct = 0.20`): keeps faces framed
-/// on wide banners instead of slicing off the top half of characters.
+/// TopCenter-aligned cover crop (`y-offset-pct = 0.0`, matching reference `HeroBackdropLayer`'s
+/// `ContentScale.Crop` + `Alignment.TopCenter`) so faces stay framed in the upper hero while the
+/// lower artwork bleeds smoothly behind Continue Watching.
 component PercentageCropBackdrop inherits Rectangle {
     in property <image> artwork;
-    in property <float> y-offset-pct: 0.20;
+    in property <float> y-offset-pct: 0.0;
     in property <float> x-offset-pct: 0.50;
     clip: true;
 
@@ -75,17 +76,103 @@ component PercentageCropBackdrop inherits Rectangle {
     }
 }
 
-/// Compact chevron button inside the translucent paired `< | >` hero slide control.
+/// Full-bleed Cinema Peeking backdrop layer (`HeroBackdropLayer` port): extends 380px below
+/// `hero-height` so the artwork bleeds softly behind the Continue Watching shelf and dissolves
+/// seamlessly into `Theme.bg`.
+export component HomeHeroBackdrop inherits Rectangle {
+    in property <length> hero-height: 540px;
+
+    background: Theme.bg;
+    clip: true;
+
+    if HomePreview.has-item: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+
+        // TopCenter HD backdrop kept 6px shorter than container + sealed below so DPI scaling
+        // cannot expose a 1px seam line above the lower shelves.
+        PercentageCropBackdrop {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: max(1px, parent.height - 6px);
+            artwork: HomePreview.backdrop;
+            y-offset-pct: 0.0;
+        }
+
+        // Left horizontal logo & nav-rail vignette matching reference HeroBackdropLayer (85% -> 0% at 72%).
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: max(1px, parent.height - 4px);
+            background: @linear-gradient(90deg,
+                #080b12d9 0%,
+                #080b12cc 8%,
+                #080b12b3 18%,
+                #080b128c 30%,
+                #080b1259 42%,
+                #080b122e 54%,
+                #080b120f 64%,
+                transparent 72%,
+                transparent 100%
+            );
+        }
+
+        // Soft top vignette so floating top-right translucent controls remain legible over bright art.
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 112px;
+            background: @linear-gradient(180deg, #080b1280 0%, #080b1226 55%, transparent 100%);
+        }
+
+        // Cinema Peeking vertical dissolve: leaves the upper ~52% bright and vivid, gently
+        // darkens across the CTA & Continue Watching header, lets artwork glow behind the first
+        // shelf row, then dissolves cleanly to solid Theme.bg by the bottom.
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: max(1px, parent.height - 4px);
+            background: @linear-gradient(180deg,
+                transparent 0%,
+                transparent 46%,
+                #080b1238 58%,
+                #080b1280 68%,
+                #080b12c8 80%,
+                #080b12f0 91%,
+                #080b12ff 97%,
+                #080b12ff 100%
+            );
+        }
+
+        // Solid bottom seal into Theme.bg.
+        Rectangle {
+            x: 0px;
+            y: parent.height - 8px;
+            width: 100%;
+            height: 8px;
+            background: Theme.bg;
+        }
+    }
+}
+
+/// Compact chevron button inside the translucent frosted `< | >` step pill (`HeroStepControlsPill`).
 component SlideArrowButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <bool> enabled: true;
     callback clicked();
 
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     border-radius: 6px;
-    background: root.enabled && touch.has-hover ? #ffffff22 : transparent;
+    background: root.enabled && touch.has-hover ? #ffffff24 : transparent;
     animate background { duration: 110ms; }
     accessible-role: AccessibleRole.button;
     accessible-label: root.label;
@@ -96,8 +183,8 @@ component SlideArrowButton inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         commands: root.icon;
-        size: 14px;
-        color: root.enabled ? (touch.has-hover ? #ffffff : #e2e8f0) : #ffffff40;
+        size: 15px;
+        color: root.enabled ? #ffffff : #ffffff48;
     }
 
     touch := TouchArea {
@@ -106,16 +193,16 @@ component SlideArrowButton inherits Rectangle {
     }
 }
 
-/// Clickable horizontal slide indicator dash (wide bright bar for active slide, subtle dash for others).
+/// Clickable horizontal slide indicator dash (`HeroDashes`: 36px active white, 12px inactive 40% white).
 component SlideDot inherits Rectangle {
     in property <bool> active;
     in property <int> index;
     callback picked(int);
 
-    width: root.active ? 26px : 8px;
-    height: 16px;
+    width: root.active ? 36px : 12px;
+    height: 24px;
     background: transparent;
-    animate width { duration: 180ms; easing: ease-out; }
+    animate width { duration: 220ms; easing: ease-out; }
     accessible-role: AccessibleRole.button;
     accessible-label: "Featured slide " + (root.index + 1);
     accessible-action-default => { root.picked(root.index); }
@@ -126,8 +213,8 @@ component SlideDot inherits Rectangle {
         width: parent.width;
         height: 4px;
         border-radius: 2px;
-        background: root.active ? #ffffff : (dot-touch.has-hover ? #ffffff88 : #ffffff44);
-        animate background { duration: 140ms; }
+        background: root.active ? #ffffff : (dot-touch.has-hover ? #ffffff99 : #ffffff66);
+        animate background { duration: 160ms; }
     }
 
     dot-touch := TouchArea {
@@ -136,18 +223,18 @@ component SlideDot inherits Rectangle {
     }
 }
 
-/// Primary crisp white hero CTA button (`▶ Watch Now`) matching the cinema hero reference.
+/// Primary crisp white hero CTA button (`HeroPrimaryCtaButton`: 48px tall, min 160px wide).
 component WatchNowButton inherits Rectangle {
     in property <bool> focused: false;
     callback clicked();
 
-    height: 44px;
-    width: cta-row.preferred-width + 36px;
+    height: 48px;
+    width: max(164px, cta-row.preferred-width + 48px);
     border-radius: 10px;
     background: cta-touch.has-hover ? #ffffff : #f4f6fb;
     border-width: root.focused ? 2.5px : 0px;
     border-color: Theme.focus-ring;
-    drop-shadow-blur: root.focused ? 24px : 14px;
+    drop-shadow-blur: root.focused ? 24px : 16px;
     drop-shadow-color: root.focused ? Theme.focus-glow : #00000066;
     animate background { duration: 130ms; }
     accessible-role: AccessibleRole.button;
@@ -155,22 +242,22 @@ component WatchNowButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
 
     cta-row := HorizontalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
-        spacing: 9px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px;
         alignment: center;
         cross-axis-alignment: center;
 
         TvIcon {
             commands: Icons.play;
             filled: true;
-            size: 14px;
+            size: 16px;
             color: #080b12;
         }
         Text {
             text: "Watch Now";
             color: #080b12;
-            font-size: 14.5px;
+            font-size: 15px;
             font-weight: 700;
             vertical-alignment: center;
         }
@@ -182,80 +269,45 @@ component WatchNowButton inherits Rectangle {
     }
 }
 
-/// Full-bleed, borderless featured title hero at the top of Home with HD backdrop, title logo,
-/// inline star rating & metadata, synopsis, primary Watch Now CTA, and bottom-right slide controls.
+/// Transparent foreground layer of the Cinema Peeking Home hero (`HeroMetadataLayer` +
+/// `HeroActionButtons` + `HeroDashes`), rendered over `HomeHeroBackdrop`.
 export component HomeHero inherits Rectangle {
     in property <bool> focused: false;
 
     property <string> rating-display: HomePreview.rating-score != ""
         ? HomePreview.rating-score
         : HomePreview.rating-text;
-    property <int> dot-count: min(HomePreview.slide-count, 8);
+    property <int> dot-count: min(HomePreview.slide-count, 6);
+    property <int> current-slide: HomePreview.slide-index;
+    property <length> info-max-width: clamp(root.width * 0.45, 400px, 750px);
 
-    border-radius: 0px;
-    border-width: 0px;
-    clip: true;
-    background: Theme.bg;
+    background: transparent;
     accessible-role: AccessibleRole.button;
     accessible-label: HomePreview.has-item ? "Featured: " + HomePreview.title : "Loading featured titles";
     accessible-action-default => { if HomePreview.has-item { HomePreview.open-current(); } }
+
+    changed current-slide => {
+        auto-advance.restart();
+    }
+
+    // Auto-advance slides every 8s when idle (paused while hovering or keyboard-focused).
+    auto-advance := Timer {
+        interval: 8s;
+        running: HomePreview.has-item && HomePreview.slide-count > 1 && !root.focused && !hero-touch.has-hover;
+        triggered => { HomePreview.next(); }
+    }
+
+    hero-touch := TouchArea {
+        mouse-cursor: HomePreview.has-item ? pointer : default;
+        clicked => { if HomePreview.has-item { HomePreview.open-current(); } }
+    }
 
     if HomePreview.has-item: Rectangle {
         x: 0px;
         y: 0px;
         width: 100%;
         height: 100%;
-        background: Theme.bg;
-
-        // Keep backdrop 6px shorter than the container and seal the bottom with solid Theme.bg
-        // so fractional DPI scaling or GPU gradient AA cannot expose a 1px horizontal seam.
-        PercentageCropBackdrop {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: parent.height - 6px;
-            artwork: HomePreview.backdrop;
-            y-offset-pct: 0.20;
-        }
-
-        // Bottom cinema gradient fading smoothly into Theme.bg (#080b12).
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: parent.height - 4px;
-            background: @linear-gradient(0deg, #080b12ff 0%, #080b12f2 12%, #080b12b8 32%, #080b1240 62%, transparent 100%);
-        }
-        // Left horizontal scrim keeping floating nav icons and hero text legible over bright scenes.
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: parent.height - 4px;
-            background: @linear-gradient(90deg, #080b12e8 0%, #080b129e 26%, #080b1236 54%, transparent 78%);
-        }
-        // Subtle top vignette so floating top-right translucent controls stay readable.
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 120px;
-            background: @linear-gradient(180deg, #080b128c 0%, #080b122e 55%, transparent 100%);
-        }
-        // Solid bottom seal into Theme.bg.
-        Rectangle {
-            x: 0px;
-            y: parent.height - 8px;
-            width: 100%;
-            height: 8px;
-            background: Theme.bg;
-        }
-
-        // Clicking anywhere on the hero backdrop opens the featured title's Details page.
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => { HomePreview.open-current(); }
-        }
+        background: transparent;
 
         VerticalLayout {
             x: 0px;
@@ -265,16 +317,17 @@ export component HomeHero inherits Rectangle {
             padding-left: Theme.page-left-pad;
             padding-right: Theme.page-pad;
             padding-top: Theme.top-controls-pad;
-            padding-bottom: 42px;
-            spacing: 12px;
+            padding-bottom: 36px;
+            spacing: 0px;
             alignment: end;
 
+            // Hero logo (prominent cinematic scale) or bold display title fallback
             if HomePreview.logo.width > 1: HorizontalLayout {
                 alignment: start;
                 Image {
                     source: HomePreview.logo;
-                    height: 86px;
-                    max-width: 440px;
+                    height: 136px;
+                    max-width: min(root.info-max-width, 640px);
                     image-fit: contain;
                     horizontal-alignment: left;
                 }
@@ -282,36 +335,36 @@ export component HomeHero inherits Rectangle {
             if HomePreview.logo.width <= 1: Text {
                 text: HomePreview.title;
                 color: #ffffff;
-                font-size: 42px;
+                font-size: 46px;
                 font-weight: 800;
                 letter-spacing: 0.4px;
                 overflow: elide;
-                max-width: 720px;
+                max-width: root.info-max-width;
             }
 
-            // Clean inline metadata line: ★ 7.6   2026   [TV-MA]   37m   War & Politics • Drama
+            Rectangle { height: 18px; }
+
+            // Clean inline metadata row: ★ 5.2   2026   [TV-MA]   37m   War & Politics • Drama
             if root.rating-display != "" || HomePreview.year-text != ""
                 || HomePreview.content-rating != "" || HomePreview.duration-text != ""
                 || HomePreview.genres-text != "": HorizontalLayout {
                 alignment: start;
-                spacing: 12px;
+                spacing: 14px;
                 cross-axis-alignment: center;
 
                 if root.rating-display != "": HorizontalLayout {
-                    spacing: 5px;
+                    spacing: 4px;
                     cross-axis-alignment: center;
                     TvIcon {
                         commands: Icons.star;
                         filled: true;
-                        size: 14px;
-                        color: HomePreview.rating-tone == "high"
-                            ? #3ecf8e
-                            : (HomePreview.rating-tone == "low" ? #ef5f6d : #f5b942);
+                        size: 16px;
+                        color: #ffd700;
                     }
                     Text {
                         text: root.rating-display;
                         color: #ffffff;
-                        font-size: 14px;
+                        font-size: 15px;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -319,23 +372,23 @@ export component HomeHero inherits Rectangle {
 
                 if HomePreview.year-text != "": Text {
                     text: HomePreview.year-text;
-                    color: #e2e8f0;
-                    font-size: 14px;
+                    color: #f4f6fb;
+                    font-size: 15px;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
 
                 if HomePreview.content-rating != "": Rectangle {
-                    height: 22px;
+                    height: 23px;
                     width: cert-lbl.preferred-width + 14px;
                     border-radius: 4px;
-                    background: #0b101d99;
+                    background: #0b101db8;
                     border-width: 1px;
                     border-color: #ffffff38;
                     cert-lbl := Text {
                         text: HomePreview.content-rating;
-                        color: #e2e8f0;
-                        font-size: 11.5px;
+                        color: #f4f6fb;
+                        font-size: 12px;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -344,44 +397,49 @@ export component HomeHero inherits Rectangle {
 
                 if HomePreview.duration-text != "": Text {
                     text: HomePreview.duration-text;
-                    color: #cbd5e1;
-                    font-size: 14px;
-                    font-weight: 500;
+                    color: #f4f6fb;
+                    font-size: 15px;
+                    font-weight: 600;
                     vertical-alignment: center;
                 }
 
                 if HomePreview.genres-text != "": Text {
                     text: HomePreview.genres-text;
-                    color: #d8e0ef;
-                    font-size: 14px;
-                    font-weight: 500;
+                    color: #f4f6fb;
+                    font-size: 15px;
+                    font-weight: 600;
                     overflow: elide;
-                    max-width: 420px;
+                    max-width: max(180px, root.info-max-width - 220px);
                     vertical-alignment: center;
                 }
             }
 
+            if HomePreview.plot != "": Rectangle { height: 14px; }
+
             if HomePreview.plot != "": Text {
                 text: HomePreview.plot;
-                color: #d8e0efe0;
-                font-size: 14.5px;
+                color: #ffffffd9;
+                font-size: 15px;
                 wrap: word-wrap;
-                max-height: 62px;
+                max-height: 66px;
                 overflow: elide;
-                max-width: 560px;
+                max-width: root.info-max-width;
             }
+
+            if HomePreview.plot == "" && HomePreview.cast-text != "": Rectangle { height: 10px; }
 
             if HomePreview.plot == "" && HomePreview.cast-text != "": Text {
                 text: HomePreview.cast-text;
-                color: #b8c4d9;
-                font-size: 13.5px;
+                color: #cfd6e6;
+                font-size: 14px;
                 overflow: elide;
-                max-width: 560px;
+                max-width: root.info-max-width;
             }
+
+            Rectangle { height: 22px; }
 
             HorizontalLayout {
                 alignment: start;
-                padding-top: 6px;
                 WatchNowButton {
                     focused: root.focused;
                     clicked => { HomePreview.open-current(); }
@@ -389,17 +447,17 @@ export component HomeHero inherits Rectangle {
             }
         }
 
-        // Slide indicators + paired translucent `< | >` pill (bottom-right, matching Image 2).
+        // Slide indicator dashes + frosted `< | >` step pill (bottom-right, matching HeroDashes).
         if HomePreview.slide-count > 1 || HomePreview.can-next: HorizontalLayout {
             width: self.preferred-width;
             height: self.preferred-height;
-            x: parent.width - self.width - 28px;
-            y: parent.height - self.height - 44px;
-            spacing: 14px;
+            x: parent.width - self.width - 32px;
+            y: parent.height - self.height - 32px;
+            spacing: 12px;
             cross-axis-alignment: center;
 
             HorizontalLayout {
-                spacing: 6px;
+                spacing: 8px;
                 cross-axis-alignment: center;
                 for idx in root.dot-count: SlideDot {
                     index: idx;
@@ -409,16 +467,16 @@ export component HomeHero inherits Rectangle {
             }
 
             Rectangle {
-                height: 32px;
+                height: 30px;
                 width: arrow-pair.preferred-width;
                 border-radius: 8px;
-                background: Theme.glass-pill;
+                background: #ffffff24;
                 border-width: 1px;
-                border-color: Theme.glass-border;
+                border-color: #ffffff2e;
 
                 arrow-pair := HorizontalLayout {
                     padding: 1px;
-                    spacing: 2px;
+                    spacing: 0px;
                     cross-axis-alignment: center;
 
                     SlideArrowButton {
