@@ -67,6 +67,9 @@ pub(crate) fn hydrate_icons(ctx: &BridgeContext, list: IconList) {
     let Some(ui) = ctx.window() else {
         return;
     };
+    if ui.get_player_open() {
+        return;
+    }
     for slot in show_stored_icons(&ui, &ctx.images, list) {
         request_icon(ctx, slot);
     }
@@ -157,8 +160,11 @@ fn request_icon(ctx: &BridgeContext, slot: IconSlot) {
             let Ok(artwork) = result else {
                 return; // the loader logged why; the row keeps its fallback glyph
             };
-            let shown = weak
-                .upgrade_in_event_loop(move |ui| show_loaded_icon(&ui, &images, &slot, &artwork));
+            let shown = weak.upgrade_in_event_loop(move |ui| {
+                if !ui.get_player_open() {
+                    show_loaded_icon(&ui, &images, &slot, &artwork);
+                }
+            });
             if let Err(error) = shown {
                 tracing::debug!(%error, "window closed before an icon arrived");
             }

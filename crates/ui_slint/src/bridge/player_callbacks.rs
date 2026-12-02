@@ -11,6 +11,7 @@ use crate::CloudStream;
 
 use crate::feedback_text::{volume_text, wheel_volume_delta};
 
+use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
 use super::cursor_sync::wire_cursor;
@@ -194,6 +195,7 @@ fn leave_player(ctx: &BridgeContext) {
     if let Some(ui) = ctx.window() {
         reset_player_ui(ctx, &ui);
         show_continue_watching(ctx, &ui);
+        resume_active_screen_artwork(ctx, &ui);
     }
 }
 

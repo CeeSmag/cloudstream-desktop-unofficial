@@ -305,6 +305,23 @@ struct SlidePosition {
     has_more: bool,
 }
 
+/// Re-hydrates only the active featured slide's backdrop and logo (used when returning from the
+/// video player after background artwork was suspended).
+pub(crate) fn rehydrate_current_slide_artwork(ctx: &BridgeContext, ui: &CloudStream) {
+    let current = {
+        let session = ctx.session.borrow();
+        let state = &session.home_preview;
+        state
+            .slides
+            .get(state.current)
+            .cloned()
+            .map(|item| (item, state.current))
+    };
+    if let Some((item, index)) = current {
+        hydrate_slide_artwork(ctx, ui, &item, index);
+    }
+}
+
 fn render_current_slide(ctx: &BridgeContext, ui: &CloudStream) {
     let snapshot = {
         let session = ctx.session.borrow();

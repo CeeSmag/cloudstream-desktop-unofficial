@@ -6,6 +6,7 @@ use player_api::PlaybackState;
 use crate::playback_watch::{mark_selected_broken, WatchAction, WatchInput};
 use crate::CloudStream;
 
+use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
 use super::details_callbacks::play_episode;
@@ -77,6 +78,7 @@ fn close_after_end(ctx: &BridgeContext, ui: &CloudStream, reason: Option<String>
     ui.set_player_open_panel(0);
     ui.set_player_open(false);
     show_continue_watching(ctx, ui);
+    resume_active_screen_artwork(ctx, ui);
     if let Some(reason) = reason {
         tracing::warn!(%reason, "playback gave up");
         ui.set_notice(reason.into());

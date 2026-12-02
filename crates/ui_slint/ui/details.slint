@@ -45,6 +45,8 @@ export component DetailsOverlay inherits Rectangle {
     in property <bool> focus-visible: false;
     in property <int> focus-row: 0;
     in property <int> focus-col: 0;
+    in-out property <length> scroll-y: 0px;
+    property <bool> restore-done: false;
     callback play();
     callback resume();
     callback close();
@@ -86,6 +88,7 @@ export component DetailsOverlay inherits Rectangle {
     accessible-role: AccessibleRole.main;
 
     changed title => {
+        root.scroll-y = 0px;
         page-scroll.content-y = 0px;
     }
 
@@ -143,6 +146,17 @@ export component DetailsOverlay inherits Rectangle {
         height: 100%;
         content-width: page-surface.width;
         content-height: page-surface.height;
+
+        init => {
+            self.content-y = root.scroll-y;
+            root.restore-done = true;
+        }
+
+        changed content-y => {
+            if root.restore-done {
+                root.scroll-y = self.content-y;
+            }
+        }
 
         page-surface := Rectangle {
             property <length> viewport-w: max(page-scroll.visible-width, 640px);

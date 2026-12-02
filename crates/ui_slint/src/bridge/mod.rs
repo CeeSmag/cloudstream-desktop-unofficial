@@ -2,6 +2,7 @@
 
 mod app_extras;
 mod app_start;
+mod artwork_suspend;
 mod bridge_context;
 mod browse_filter_callbacks;
 mod browse_loading;

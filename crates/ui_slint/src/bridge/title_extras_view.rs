@@ -49,6 +49,14 @@ fn show_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &TitleExtras) {
     hydrate_recommendations(ctx, ui);
 }
 
+/// Re-hydrates logo and recommendation artwork for the open title page without re-running
+/// trailer lookups (used when returning from fullscreen playback).
+pub(crate) fn rehydrate_title_extras_artwork(ctx: &BridgeContext, ui: &CloudStream) {
+    let extras = ctx.session.borrow().details.extras.clone();
+    hydrate_logo(ctx, &extras, ui.get_details_title().as_str());
+    hydrate_recommendations(ctx, ui);
+}
+
 /// Empties every extra (the page closed, or another title is loading).
 pub(crate) fn clear_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
     let global = ui.global::<TitlePageExtras>();

@@ -132,7 +132,6 @@ impl ImageStore {
 
     /// Drops every pin and every stored pixel buffer (used when suspending UI artwork during
     /// fullscreen video playback).
-    #[allow(dead_code)] // Wired by Stage 2 playback suspension.
     pub(crate) fn clear_all(&mut self) {
         self.pins.clear();
         self.entries.clear();

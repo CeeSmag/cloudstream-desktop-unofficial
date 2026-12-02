@@ -100,6 +100,7 @@ export component CloudStream inherits Window {
     in-out property <image> details-backdrop;
     in-out property <string> details-resume-key: "";
     in-out property <string> details-title: "";
+    in-out property <length> details-scroll-y: 0px;
     in-out property <string> details-plot: "";
     in-out property <DetailsMeta> details-meta-info;
     in-out property <string> resume-label: "";
@@ -384,8 +385,9 @@ export component CloudStream inherits Window {
         }
 
         // Main full-bleed viewport: pages fill 100% edge-to-edge while the left rail and
-        // top-right controls float transparently above them.
-        if !starting: Rectangle {
+        // top-right controls float transparently above them. Unmounted while fullscreen video
+        // plays so Slint releases background item trees and GPU texture caches.
+        if !starting && !player-open: Rectangle {
             x: 0px;
             y: 0px;
             width: 100%;
@@ -398,6 +400,7 @@ export component CloudStream inherits Window {
                 width: 100%;
                 height: 100%;
                 title: details-title;
+                scroll-y <=> details-scroll-y;
                 loading: details-loading;
                 poster: details-poster;
                 backdrop: details-backdrop;
@@ -658,12 +661,12 @@ export component CloudStream inherits Window {
                 }
                 toggle-fullscreen => { toggle-fullscreen(); }
             }
+        }
 
-            if CloudflareBannerState.phase != CloudflareBannerPhase.hidden: CloudflareBanner {
-                x: Theme.page-left-pad;
-                y: 62px;
-                width: max(320px, parent.width - Theme.page-left-pad - 24px);
-            }
+        if !starting && CloudflareBannerState.phase != CloudflareBannerPhase.hidden: CloudflareBanner {
+            x: Theme.page-left-pad;
+            y: 62px;
+            width: max(320px, parent.width - Theme.page-left-pad - 24px);
         }
 
         if player-open: PlayerOverlay {

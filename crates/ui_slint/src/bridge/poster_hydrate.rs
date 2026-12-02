@@ -45,6 +45,9 @@ pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
     let Some(ui) = ctx.window() else {
         return;
     };
+    if ui.get_player_open() {
+        return;
+    }
     let rows = poster_rows(&ui, kind);
     ctx.images.with(|store| {
         store.set_pins(
@@ -96,6 +99,9 @@ fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, refere
                 return; // the loader logged why; the tile keeps its placeholder
             };
             let shown = weak.upgrade_in_event_loop(move |ui| {
+                if ui.get_player_open() {
+                    return;
+                }
                 // Every tile of this address ends up with the same buffer, filed once.
                 let pixels = images.with(|store| match store.get(&key) {
                     Some(stored) => stored,
@@ -158,14 +164,17 @@ pub(crate) fn request_ephemeral_with_headers(
     );
 }
 
-/// Like [`request_ephemeral_with_headers`], decoding at `request.size` (e.g. `ArtworkSize::Hero`
-/// for 1280px wide backdrops or `ArtworkSize::Logo` for 500px title wordmarks).
+/// Loads one picture of the open page (details poster/backdrop/episodes/cast or hero slide),
+/// backed by disk cache so returning from fullscreen playback never refetches over the network.
 pub(crate) fn request_ephemeral_sized(
     ctx: &BridgeContext,
     request: ArtworkRequest<'_>,
     on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
 ) {
     if request.raw_url.is_empty() {
+        return;
+    }
+    if ctx.window().is_some_and(|ui| ui.get_player_open()) {
         return;
     }
     if let Some(artwork) = ctx
@@ -184,14 +193,16 @@ pub(crate) fn request_ephemeral_sized(
             return;
         };
         let pixels = StoredPixels::from_artwork(&artwork);
-        let shown = weak.upgrade_in_event_loop(move |ui| on_ready(&ui, pixels.to_image()));
+        let shown = weak.upgrade_in_event_loop(move |ui| {
+            if !ui.get_player_open() {
+                on_ready(&ui, pixels.to_image());
+            }
+        });
         if shown.is_err() {
             tracing::debug!("window closed before an image arrived");
         }
     });
-    ctx.services
-        .artwork
-        .request_ephemeral_sized(request, callback);
+    ctx.services.artwork.request_sized(request, callback);
 }
 
 /// Site `Referer` for a single provider, if known.
