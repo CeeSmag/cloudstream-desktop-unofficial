@@ -138,4 +138,14 @@ class ComposeBridgeLinkageTest {
             Context.externalUrlHandler = null
         }
     }
+
+    @Test
+    fun stateListDrawableExtendsDrawable() {
+        val drawable = android.graphics.drawable.StateListDrawable()
+        val child = android.graphics.drawable.ColorDrawable(0xFF112233.toInt())
+        drawable.addState(intArrayOf(), child)
+        assertTrue(drawable is android.graphics.drawable.Drawable)
+        assertEquals(1, drawable.stateCount)
+        assertEquals(child, drawable.getStateDrawable(0))
+    }
 }

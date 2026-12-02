@@ -54,7 +54,7 @@ type and its default in `PluginSettingsSchemaRegistry`.
 
 1. **Android-Compose & View Bridges (sidecar):**
    - `sidecar/cs-sidecar` bundles Compose Multiplatform Desktop (`org.jetbrains.compose` 1.11.1,
-     Material 3, Skiko; `-Dskiko.library.path=<data>/skiko` so Skiko extracts inside the OS sandbox
+     Material 3, Skiko; `-Dskiko.data.path=<data>/skiko` so Skiko extracts inside the OS sandbox
      write-allowlist).
    - Binary bridges resolve the Android-only Compose entry points that real `.cs3` plugins reference:
      `androidx.compose.ui.platform.ComposeView` (+ `ViewCompositionStrategy`), `LocalContext`,
