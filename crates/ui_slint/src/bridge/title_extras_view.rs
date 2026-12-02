@@ -1,6 +1,7 @@
 //! The provider's extras on the open title page: next airing, "Coming soon…", the logo and the
 //! recommended titles (Slint global `TitlePageExtras`).
 
+use poster_artwork::ArtworkSize;
 use slint::{ComponentHandle, Model};
 
 use crate::posters::{empty_posters, posters_from_search};
@@ -12,7 +13,10 @@ use super::bridge_context::BridgeContext;
 use super::details_artwork::remember_ephemeral;
 use super::details_loading::load_details;
 use super::home_callbacks::row;
-use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_with_headers};
+use super::poster_hydrate::{
+    artwork_headers, provider_referer, request_ephemeral_sized_with_headers,
+    request_ephemeral_with_headers,
+};
 use super::trailer_playback::{forget_trailers, look_for_trailers};
 
 pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
@@ -69,11 +73,17 @@ fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras, title: &str) {
     remember_ephemeral(ctx, &url);
     // Only for the page it was asked for: the viewer may have opened another title meanwhile.
     let expected = title.to_owned();
-    request_ephemeral_with_headers(ctx, &url, headers, move |ui, image| {
-        if ui.get_details_title().as_str() == expected {
-            ui.global::<TitlePageExtras>().set_logo(image);
-        }
-    });
+    request_ephemeral_sized_with_headers(
+        ctx,
+        &url,
+        ArtworkSize::Logo,
+        headers,
+        move |ui, image| {
+            if ui.get_details_title().as_str() == expected {
+                ui.global::<TitlePageExtras>().set_logo(image);
+            }
+        },
+    );
 }
 
 /// Loads the recommended titles' posters with each one's own headers and the provider's site.

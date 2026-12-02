@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use crate::artwork_load;
 use crate::artwork_memory_cache::MemoryCache;
 use crate::{
-    poster_address, ArtworkError, ArtworkFetcher, ArtworkHeaders, ArtworkSize, DecodedArtwork,
+    poster_address_for, ArtworkError, ArtworkFetcher, ArtworkHeaders, ArtworkSize, DecodedArtwork,
     DiskCache,
 };
 
@@ -134,7 +134,7 @@ impl ArtworkLoader {
 
     /// The poster for `raw_url` at `size` when it is already in memory.
     pub fn cached_sized(&self, raw_url: &str, size: ArtworkSize) -> Option<Arc<DecodedArtwork>> {
-        let url = poster_address(raw_url).ok()?;
+        let url = poster_address_for(raw_url, size).ok()?;
         self.shared.lock_memory().get(&size.cache_key(&url))
     }
 
@@ -150,7 +150,7 @@ impl ArtworkLoader {
     }
 
     /// Like [`Self::request`], at the request's size (tiles are decoded narrower and cost less
-    /// memory).
+    /// memory; hero backdrops keep HD resolution).
     pub fn request_sized(&self, request: ArtworkRequest<'_>, on_done: ArtworkCallback) {
         self.enqueue(JobSpec {
             raw_url: request.raw_url,
@@ -168,28 +168,40 @@ impl ArtworkLoader {
         headers: ArtworkHeaders,
         on_done: ArtworkCallback,
     ) {
+        self.request_ephemeral_sized(
+            ArtworkRequest {
+                raw_url,
+                size: ArtworkSize::Full,
+                headers,
+            },
+            on_done,
+        );
+    }
+
+    /// Like [`Self::request_sized`], without touching the disk cache (hero backdrops and logos).
+    pub fn request_ephemeral_sized(&self, request: ArtworkRequest<'_>, on_done: ArtworkCallback) {
         self.enqueue(JobSpec {
-            raw_url,
-            size: ArtworkSize::Full,
-            headers,
+            raw_url: request.raw_url,
+            size: request.size,
+            headers: request.headers,
             persist: false,
             on_done,
         });
     }
 
-    /// Drops a decoded poster from memory (details Back). Disk files are untouched.
+    /// Drops every decoded size of `raw_url` from memory (details Back, Home refresh). Disk files
+    /// are untouched.
     pub fn forget_memory(&self, raw_url: &str) {
-        let Ok(url) = poster_address(raw_url) else {
-            return;
-        };
         let mut memory = self.shared.lock_memory();
-        let _ = memory.forget(&ArtworkSize::Full.cache_key(&url));
-        let _ = memory.forget(&ArtworkSize::Tile.cache_key(&url));
-        let _ = memory.forget(&ArtworkSize::Icon.cache_key(&url));
+        for size in ArtworkSize::ALL {
+            if let Ok(url) = poster_address_for(raw_url, size) {
+                let _ = memory.forget(&size.cache_key(&url));
+            }
+        }
     }
 
     fn enqueue(&self, spec: JobSpec<'_>) {
-        let url = match poster_address(spec.raw_url) {
+        let url = match poster_address_for(spec.raw_url, spec.size) {
             Ok(url) => url,
             Err(error) => return (spec.on_done)(Err(error)),
         };

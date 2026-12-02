@@ -1,13 +1,14 @@
 //! Ephemeral artwork hydration (poster, backdrop, visible episode stills, cast portraits) for Details.
 
+use poster_artwork::ArtworkSize;
 use slint::Model;
 
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::poster_hydrate::{
-    artwork_headers, provider_referer, request_ephemeral_with_headers,
-    request_ephemeral_with_referer,
+    artwork_headers, provider_referer, request_ephemeral_sized_with_headers,
+    request_ephemeral_with_headers, request_ephemeral_with_referer,
 };
 
 /// Drops every ephemeral Details image from in-memory artwork cache when leaving or switching titles.
@@ -49,11 +50,17 @@ pub(crate) fn show_details_artwork(ctx: &BridgeContext, ui: &CloudStream) {
         .filter(|u| !u.is_empty() && Some(*u) != poster_url.as_deref())
     {
         remember_ephemeral(ctx, url);
-        request_ephemeral_with_headers(ctx, url, headers, move |ui, image| {
-            if ui.get_details_title() == title {
-                ui.set_details_backdrop(image);
-            }
-        });
+        request_ephemeral_sized_with_headers(
+            ctx,
+            url,
+            ArtworkSize::Hero,
+            headers,
+            move |ui, image| {
+                if ui.get_details_title() == title {
+                    ui.set_details_backdrop(image);
+                }
+            },
+        );
     }
 }
 

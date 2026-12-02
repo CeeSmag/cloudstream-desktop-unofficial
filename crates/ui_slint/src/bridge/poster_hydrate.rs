@@ -156,10 +156,22 @@ pub(crate) fn request_ephemeral_with_headers(
     headers: Vec<(String, String)>,
     on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
 ) {
+    request_ephemeral_sized_with_headers(ctx, url, ArtworkSize::Full, headers, on_ready);
+}
+
+/// Like [`request_ephemeral_with_headers`], decoding at `size` (e.g. `ArtworkSize::Hero` for
+/// 1280px wide backdrops or `ArtworkSize::Logo` for 500px title wordmarks).
+pub(crate) fn request_ephemeral_sized_with_headers(
+    ctx: &BridgeContext,
+    url: &str,
+    size: ArtworkSize,
+    headers: Vec<(String, String)>,
+    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
+) {
     if url.is_empty() {
         return;
     }
-    if let Some(artwork) = ctx.services.artwork.cached(url) {
+    if let Some(artwork) = ctx.services.artwork.cached_sized(url, size) {
         if let Some(ui) = ctx.window() {
             on_ready(&ui, slint::Image::from_rgba8(pixel_buffer(&artwork)));
         }
@@ -177,9 +189,14 @@ pub(crate) fn request_ephemeral_with_headers(
             tracing::debug!("window closed before an image arrived");
         }
     });
-    ctx.services
-        .artwork
-        .request_ephemeral(url, headers, callback);
+    ctx.services.artwork.request_ephemeral_sized(
+        ArtworkRequest {
+            raw_url: url,
+            size,
+            headers,
+        },
+        callback,
+    );
 }
 
 /// Site `Referer` for a single provider, if known.

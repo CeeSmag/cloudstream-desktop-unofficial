@@ -437,3 +437,49 @@ fn tile(raw_url: &str) -> ArtworkRequest<'_> {
         headers: Vec::new(),
     }
 }
+
+#[test]
+fn concurrent_tile_and_hero_requests_for_same_tmdb_url_stay_isolated() {
+    let fetcher = Arc::new(ScriptedFetcher {
+        wide: true,
+        ..ScriptedFetcher::holding()
+    });
+    let loader = loader(&fetcher, 2);
+    let raw = "https://image.tmdb.org/t/p/original/hero.jpg";
+    let (tx_tile, rx_tile) = mpsc::channel();
+    let (tx_hero, rx_hero) = mpsc::channel();
+
+    loader.request_sized(tile(raw), reporter(&tx_tile));
+    loader.request_ephemeral_sized(
+        ArtworkRequest {
+            raw_url: raw,
+            size: ArtworkSize::Hero,
+            headers: Vec::new(),
+        },
+        reporter(&tx_hero),
+    );
+    fetcher.release();
+
+    let tile_art = rx_tile
+        .recv_timeout(Duration::from_secs(5))
+        .expect("tile")
+        .expect("ok");
+    let hero_art = rx_hero
+        .recv_timeout(Duration::from_secs(5))
+        .expect("hero")
+        .expect("ok");
+    assert_eq!(tile_art.width, crate::TILE_ARTWORK_WIDTH);
+    assert_eq!(hero_art.width, 720, "hero keeps full 720px source width");
+    assert_eq!(
+        fetcher.calls_for("https://image.tmdb.org/t/p/w342/hero.jpg"),
+        1
+    );
+    assert_eq!(
+        fetcher.calls_for("https://image.tmdb.org/t/p/w1280/hero.jpg"),
+        1
+    );
+    assert!(loader.cached_sized(raw, ArtworkSize::Hero).is_some());
+    loader.forget_memory(raw);
+    assert!(loader.cached_sized(raw, ArtworkSize::Hero).is_none());
+    assert!(loader.cached_sized(raw, ArtworkSize::Tile).is_none());
+}

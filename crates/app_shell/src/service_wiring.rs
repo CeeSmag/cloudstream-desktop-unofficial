@@ -157,10 +157,10 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
     }
 }
 
-/// Decoded posters the loader itself keeps (hero and details art, repeated asks while one loads).
-/// The tiles on screen are kept by the UI's picture store, once per address; a large cache here
-/// would hold every tile a second time.
-const ARTWORK_LOADER_MEMORY_BYTES: usize = 16 * 1024 * 1024;
+/// Decoded posters the loader itself keeps (HD hero/details backdrops and logos, repeated asks
+/// while one loads). The tiles on screen are kept by the UI's picture store, once per address;
+/// 24 MiB holds 3-4 HD 1280x720 backdrops (~3.7 MiB each) plus logos without thrashing.
+const ARTWORK_LOADER_MEMORY_BYTES: usize = 24 * 1024 * 1024;
 
 /// The poster loader, with downloaded files kept in `dir` (trimmed by the post-Home cleanup worker).
 fn build_artwork(dir: &Path) -> Arc<ArtworkLoader> {

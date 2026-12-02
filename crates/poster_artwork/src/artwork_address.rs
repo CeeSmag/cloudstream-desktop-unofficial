@@ -4,17 +4,29 @@
 //! upload, often several megabytes for a tile that is shown 180 pixels wide. TMDB serves every
 //! image at fixed widths too, so the address is rewritten to the poster width the screen needs.
 
-use crate::ArtworkError;
+use crate::{ArtworkError, ArtworkSize};
 
-/// The TMDB width asked for instead of `original` (or anything wider).
+/// The TMDB width asked for poster tiles/full images instead of `original` (or anything wider).
 const TMDB_POSTER_SIZE: &str = "w342";
+/// The TMDB width asked for wide hero/details backdrops instead of `original` (or anything wider).
+const TMDB_HERO_SIZE: &str = "w1280";
+/// The TMDB width asked for title logos instead of `original` (or anything wider).
+const TMDB_LOGO_SIZE: &str = "w500";
 /// The TMDB image host.
 const TMDB_IMAGE_HOST: &str = "image.tmdb.org";
-/// TMDB widths up to this are small enough to keep.
+/// TMDB widths up to this are kept for tiles, icons, logos, and standard posters.
 const TMDB_MAX_KEPT_WIDTH: u32 = 500;
+/// TMDB widths up to this are kept for wide hero/details backdrops.
+const TMDB_HERO_MAX_KEPT_WIDTH: u32 = 1280;
 
-/// The address to download for `raw`, or why it cannot be downloaded.
+/// The address to download for `raw` at standard poster size, or why it cannot be downloaded.
 pub fn poster_address(raw: &str) -> Result<String, ArtworkError> {
+    poster_address_for(raw, ArtworkSize::Full)
+}
+
+/// The address to download for `raw` tailored to `size` (TMDB `original` becomes `w1280` for
+/// wide backdrops, `w500` for logos, and `w342` for poster tiles).
+pub fn poster_address_for(raw: &str, size: ArtworkSize) -> Result<String, ArtworkError> {
     let trimmed = raw.trim();
     let absolute = match trimmed.strip_prefix("//") {
         Some(rest) => format!("https://{rest}"),
@@ -23,7 +35,7 @@ pub fn poster_address(raw: &str) -> Result<String, ArtworkError> {
     if !(absolute.starts_with("https://") || absolute.starts_with("http://")) {
         return Err(ArtworkError::Unsupported(scheme_of(&absolute)));
     }
-    Ok(percent_encode_unsafe(&smaller_tmdb_size(&absolute)))
+    Ok(percent_encode_unsafe(&smaller_tmdb_size(&absolute, size)))
 }
 
 fn scheme_of(address: &str) -> String {
@@ -35,8 +47,9 @@ fn scheme_of(address: &str) -> String {
     }
 }
 
-/// `…image.tmdb.org/t/p/original/x.jpg` → `…/t/p/w342/x.jpg`; other addresses unchanged.
-fn smaller_tmdb_size(address: &str) -> String {
+/// Rewrites oversized TMDB `/t/p/<size>/` paths to a width appropriate for `target`; other hosts
+/// are returned unchanged.
+fn smaller_tmdb_size(address: &str, target: ArtworkSize) -> String {
     let Some((scheme, rest)) = address.split_once("://") else {
         return address.to_owned();
     };
@@ -49,19 +62,30 @@ fn smaller_tmdb_size(address: &str) -> String {
     else {
         return address.to_owned();
     };
-    if !is_too_wide(size) {
+    let (max_kept, replacement) = tmdb_target(target);
+    if !is_too_wide(size, max_kept) {
         return address.to_owned();
     }
-    format!("{scheme}://{TMDB_IMAGE_HOST}/t/p/{TMDB_POSTER_SIZE}/{file}")
+    format!("{scheme}://{TMDB_IMAGE_HOST}/t/p/{replacement}/{file}")
 }
 
-fn is_too_wide(size: &str) -> bool {
+fn tmdb_target(size: ArtworkSize) -> (u32, &'static str) {
+    match size {
+        ArtworkSize::Hero => (TMDB_HERO_MAX_KEPT_WIDTH, TMDB_HERO_SIZE),
+        ArtworkSize::Logo => (TMDB_MAX_KEPT_WIDTH, TMDB_LOGO_SIZE),
+        ArtworkSize::Tile | ArtworkSize::Full | ArtworkSize::Icon => {
+            (TMDB_MAX_KEPT_WIDTH, TMDB_POSTER_SIZE)
+        }
+    }
+}
+
+fn is_too_wide(size: &str, max_kept: u32) -> bool {
     if size == "original" {
         return true;
     }
     size.strip_prefix('w')
         .and_then(|width| width.parse::<u32>().ok())
-        .is_some_and(|width| width > TMDB_MAX_KEPT_WIDTH)
+        .is_some_and(|width| width > max_kept)
 }
 
 /// Encodes spaces, quotes and non-ASCII characters, which providers leave raw and the HTTP
@@ -138,5 +162,37 @@ mod tests {
             poster_address(""),
             Err(ArtworkError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn poster_address_for_hero_and_logo_keeps_high_res_tmdb_sizes() {
+        assert_eq!(
+            poster_address_for(
+                "https://image.tmdb.org/t/p/original/backdrop.jpg",
+                ArtworkSize::Hero
+            ),
+            Ok("https://image.tmdb.org/t/p/w1280/backdrop.jpg".to_owned())
+        );
+        assert_eq!(
+            poster_address_for(
+                "https://image.tmdb.org/t/p/w1280/backdrop.jpg",
+                ArtworkSize::Hero
+            ),
+            Ok("https://image.tmdb.org/t/p/w1280/backdrop.jpg".to_owned())
+        );
+        assert_eq!(
+            poster_address_for(
+                "https://image.tmdb.org/t/p/w780/backdrop.jpg",
+                ArtworkSize::Hero
+            ),
+            Ok("https://image.tmdb.org/t/p/w780/backdrop.jpg".to_owned())
+        );
+        assert_eq!(
+            poster_address_for(
+                "https://image.tmdb.org/t/p/original/logo.png",
+                ArtworkSize::Logo
+            ),
+            Ok("https://image.tmdb.org/t/p/w500/logo.png".to_owned())
+        );
     }
 }

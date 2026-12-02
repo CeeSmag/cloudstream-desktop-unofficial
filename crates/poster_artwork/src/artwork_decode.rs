@@ -2,13 +2,18 @@
 
 use crate::ArtworkError;
 
-/// Posters are shown at most this many pixels wide (tiles, hero art on a TV); wider images are
-/// shrunk so each one costs well under a megabyte of memory instead of up to 25 MB.
+/// Posters are shown at most this many pixels wide (details poster, episode thumbnails); wider
+/// images are shrunk so each one costs well under a megabyte of memory instead of up to 25 MB.
 pub const MAX_ARTWORK_WIDTH: u32 = 360;
 /// Poster tiles are decoded this wide: a tile is shown about 160 px wide, and every pixel kept in
 /// memory costs 4 bytes, so a tile at 240 px costs 0.35 MB instead of 0.78 MB at 360 px. A fixed
 /// choice for every PC (see `docs/MEMORY.md`).
 pub const TILE_ARTWORK_WIDTH: u32 = 240;
+/// Wide hero and details backdrops are decoded up to 1280 px wide (HD 16:9 ≈ 3.7 MB RGBA; only
+/// a few live in memory at once) so full-width cinema banners stay sharp without multi-MB originals.
+pub const HERO_ARTWORK_WIDTH: u32 = 1280;
+/// Title logos are decoded up to 500 px wide so transparent wordmarks stay crisp on HiDPI screens.
+pub const LOGO_ARTWORK_WIDTH: u32 = 500;
 /// Repository and plugin icons are decoded this wide: they are drawn in a 36-44 px box, and 96 px
 /// keeps them sharp at 2x scaling while costing 36 KB each instead of 230 KB as a tile.
 pub const ICON_ARTWORK_WIDTH: u32 = 96;
@@ -18,18 +23,27 @@ pub const ICON_ARTWORK_WIDTH: u32 = 96;
 pub enum ArtworkSize {
     /// A poster tile in a row or grid: [`TILE_ARTWORK_WIDTH`].
     Tile,
-    /// Hero and details artwork: [`MAX_ARTWORK_WIDTH`].
+    /// Details portrait poster and episode thumbnails: [`MAX_ARTWORK_WIDTH`].
     Full,
+    /// Full-width Home hero and Details backdrops: [`HERO_ARTWORK_WIDTH`].
+    Hero,
+    /// Title logo wordmarks: [`LOGO_ARTWORK_WIDTH`].
+    Logo,
     /// A repository or plugin icon: [`ICON_ARTWORK_WIDTH`].
     Icon,
 }
 
 impl ArtworkSize {
+    /// Every size variant (for forgetting all cached variants of a URL).
+    pub(crate) const ALL: [Self; 5] = [Self::Tile, Self::Full, Self::Hero, Self::Logo, Self::Icon];
+
     /// The widest this size is decoded.
     pub fn max_width(self) -> u32 {
         match self {
             Self::Tile => TILE_ARTWORK_WIDTH,
             Self::Full => MAX_ARTWORK_WIDTH,
+            Self::Hero => HERO_ARTWORK_WIDTH,
+            Self::Logo => LOGO_ARTWORK_WIDTH,
             Self::Icon => ICON_ARTWORK_WIDTH,
         }
     }
@@ -40,6 +54,8 @@ impl ArtworkSize {
         match self {
             Self::Tile => format!("tile|{url}"),
             Self::Full => url.to_owned(),
+            Self::Hero => format!("hero|{url}"),
+            Self::Logo => format!("logo|{url}"),
             Self::Icon => format!("icon|{url}"),
         }
     }
