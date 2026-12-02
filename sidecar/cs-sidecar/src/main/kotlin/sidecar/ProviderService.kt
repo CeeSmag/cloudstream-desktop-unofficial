@@ -113,6 +113,10 @@ class ProviderService {
     fun mainPage(providerName: String, page: Int, entry: MainPageEntry): HomePageResponse? = runBlocking {
         SidecarLog.debug { "mainPage provider=$providerName page=$page row=\"${entry.name}\"" }
         val provider = findProvider(providerName)
+        if (!provider.hasMainPage) {
+            SidecarLog.debug { "mainPage provider=$providerName hasMainPage=false; skipping getMainPage" }
+            return@runBlocking null
+        }
         val response = provider.getMainPage(page, MainPageRequest(entry.name, entry.data, entry.horizontalImages))
         SidecarLog.debug { "mainPage provider=$providerName row=\"${entry.name}\" rows=${response?.items?.size ?: 0}" }
         response
@@ -208,9 +212,14 @@ class ProviderService {
         APIHolder.allProviders.firstOrNull { it.name == name }
             ?: error("provider not loaded: $name")
 
-    private fun describe(api: MainAPI) =
-        ProviderInfo(
-            api.name, api.mainUrl, api.lang, api.supportedTypes.map { it.name }, api.hasMainPage,
-            api.mainPage.map { MainPageEntry(it.name, it.data, it.horizontalImages) },
+    internal fun describe(api: MainAPI): ProviderInfo {
+        val entries = if (api.hasMainPage) {
+            api.mainPage.map { MainPageEntry(it.name, it.data, it.horizontalImages) }
+        } else {
+            emptyList()
+        }
+        return ProviderInfo(
+            api.name, api.mainUrl, api.lang, api.supportedTypes.map { it.name }, api.hasMainPage, entries,
         )
+    }
 }
