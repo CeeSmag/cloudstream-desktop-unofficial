@@ -110,30 +110,6 @@ pub(crate) fn artwork_headers(
     headers
 }
 
-/// Loads one image (a hero artwork) and hands it to `on_ready` on the UI thread.
-pub(crate) fn request_artwork(
-    ctx: &BridgeContext,
-    url: &str,
-    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
-) {
-    if url.is_empty() {
-        return;
-    }
-    let weak = ctx.ui.clone();
-    let callback: poster_artwork::ArtworkCallback = Box::new(move |result| {
-        let Ok(artwork) = result else {
-            return;
-        };
-        let buffer = pixel_buffer(&artwork);
-        let shown =
-            weak.upgrade_in_event_loop(move |ui| on_ready(&ui, slint::Image::from_rgba8(buffer)));
-        if shown.is_err() {
-            tracing::debug!("window closed before an image arrived");
-        }
-    });
-    ctx.services.artwork.request(url, Vec::new(), callback);
-}
-
 /// Details artwork: memory only (never written to `artwork/` on disk), with optional `Referer`.
 pub(crate) fn request_ephemeral_with_referer(
     ctx: &BridgeContext,

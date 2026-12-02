@@ -1,6 +1,8 @@
 //! Results of background work, handed to the Slint event loop.
 
-use crate::bridge::{ChannelToOpen, ExtensionsCatalog, HomeContent, SearchSummary};
+use crate::bridge::{
+    ChannelToOpen, ExtensionsCatalog, HomeContent, HomePreviewBatch, SearchSummary,
+};
 use crate::request_tickets::Ticket;
 
 /// One finished piece of background work for the UI thread to show.
@@ -15,6 +17,7 @@ pub(crate) enum UiEvent {
         error: Option<String>,
     },
     HomeLoaded(Ticket, HomeContent),
+    HomePreviewLoaded(Ticket, HomePreviewBatch),
     /// Answers for the live guide and for watching a channel.
     Live(Ticket, LiveEvent),
     HomeSectionPageLoaded(Ticket, HomeSectionPage),
@@ -73,6 +76,7 @@ impl UiEvent {
     pub(crate) fn ticket(&self) -> Option<Ticket> {
         match self {
             Self::HomeLoaded(ticket, _)
+            | Self::HomePreviewLoaded(ticket, _)
             | Self::HomeSectionPageLoaded(ticket, _)
             | Self::SearchLoaded(ticket, _)
             | Self::BrowseLoaded(ticket, _)

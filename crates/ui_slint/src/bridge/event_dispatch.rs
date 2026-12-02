@@ -13,6 +13,7 @@ use super::details_loading::show_details_failed;
 use super::extension_catalog::{load_extensions_catalog, show_catalog};
 use super::extension_changes::{show_change_done, show_security_blocked};
 use super::home_expanded::show_home_section_page;
+use super::home_preview::show_home_preview_loaded;
 use super::live_guide::show_channel_info;
 use super::player_timeline::show_online_parts;
 use super::plugin_settings_dialog::{show_listed, show_saved};
@@ -48,6 +49,7 @@ fn apply_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
             show_startup_done(ctx, ui, error);
         }
         UiEvent::HomeLoaded(_, content) => show_home(ctx, ui, &content),
+        UiEvent::HomePreviewLoaded(_, batch) => show_home_preview_loaded(ctx, ui, batch),
         UiEvent::Live(_, event) => show_live_event(ctx, ui, event),
         UiEvent::HomeSectionPageLoaded(_, page) => show_home_section_page(ctx, ui, page),
         UiEvent::SearchLoaded(_, summary) => show_search(ctx, ui, &summary),

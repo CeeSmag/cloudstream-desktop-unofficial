@@ -5,8 +5,8 @@ use slint::{ComponentHandle, Model};
 use crate::episode_pickers::PickerPill;
 use crate::focus_grid::{Direction, FocusGrid, FocusPoint, NAV_ROW};
 use crate::{
-    CloudStream, DubChoice, HomeExpanded, HomeLayout, PluginUpdates, RepoDetail, SecurityDialog,
-    TitlePageExtras,
+    CloudStream, DubChoice, HomeExpanded, HomeLayout, HomePreview, PluginUpdates, RepoDetail,
+    SecurityDialog, TitlePageExtras,
 };
 
 use super::bridge_context::BridgeContext;
@@ -91,6 +91,19 @@ fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
         ui.set_settings_menu_request(ui.get_settings_menu_request() + 1);
         return;
     }
+    if screen == FocusScreen::Home
+        && matches!(direction, Direction::Left | Direction::Right)
+        && ui.get_hero_row() >= 0
+        && focus_of(ctx, screen).point().row == ui.get_hero_row()
+    {
+        let preview = ui.global::<HomePreview>();
+        if direction == Direction::Left && preview.get_can_prev() {
+            preview.invoke_prev();
+        } else if direction == Direction::Right && preview.get_can_next() {
+            preview.invoke_next();
+        }
+        return;
+    }
     let rows = screen_rows(ui, screen);
     let nav = if screen == FocusScreen::Details {
         0
@@ -148,7 +161,7 @@ fn activate(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
 
 fn activate_home(ui: &CloudStream, point: FocusPoint) {
     if point.row == ui.get_hero_row() {
-        ui.invoke_resume_hero();
+        ui.global::<HomePreview>().invoke_open_current();
     } else if point.row == ui.get_continue_row() {
         ui.invoke_open_library_hit(point.col);
     } else {

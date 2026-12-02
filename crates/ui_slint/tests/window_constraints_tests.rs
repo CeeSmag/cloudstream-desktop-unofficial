@@ -139,7 +139,9 @@ fn check_home_and_catalog_states(ui: &CloudStream, adapter: &RecordingWindowAdap
         title: "Popular".into(),
         items: posters.clone(),
     }])));
-    ui.set_hero_title("Sample Title".into());
+    let preview = ui.global::<ui_slint::HomePreview>();
+    preview.set_has_item(true);
+    preview.set_title("Sample Title".into());
     assert_unbounded_window(adapter, "home_populated");
 
     ui.global::<HomeExpanded>().set_shelf_index(0);

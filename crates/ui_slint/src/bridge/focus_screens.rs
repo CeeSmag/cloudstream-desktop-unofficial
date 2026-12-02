@@ -5,7 +5,10 @@ use slint::{ComponentHandle, Model};
 use crate::episode_groups::episode_columns_for_width;
 use crate::episode_pickers::EpisodePickers;
 use crate::focus_grid::grid_rows;
-use crate::{CloudStream, DubChoice, HomeExpanded, HomeLayout, SkipAheadSources, TitlePageExtras};
+use crate::{
+    CloudStream, DubChoice, HomeExpanded, HomeLayout, HomePreview, SkipAheadSources,
+    TitlePageExtras,
+};
 
 /// The screens with their own focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -96,7 +99,7 @@ fn home_rows(ui: &CloudStream, columns: usize) -> Vec<usize> {
     }
     let mut rows = Vec::new();
     let continue_count = ui.get_continue_items().row_count();
-    let has_hero = !ui.get_hero_title().is_empty();
+    let has_hero = ui.global::<HomePreview>().get_has_item();
     ui.set_hero_row(if has_hero { 0 } else { -1 });
     if has_hero {
         rows.push(1);

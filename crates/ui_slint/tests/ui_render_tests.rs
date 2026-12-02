@@ -13,7 +13,8 @@ use slint::{
 use ui_slint::{
     AvailablePlugin, BrowseFilter, CastItem, CloudStream, CloudflareBannerPhase,
     CloudflareBannerState, DetailsMeta, DubChoice, EpisodeItem, FilterChip, HomeExpanded,
-    PaginationItem, PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog, PosterItem,
+    HomePreview, PaginationItem, PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog,
+    PosterItem,
     RepoDetail, RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview, ShelfSection,
     SourceItem, SourceMenuInfo, TitlePageExtras, TrackChoice, WebViewDialog,
 };
@@ -286,9 +287,20 @@ fn populate_home_and_details(ui: &CloudStream) {
     browse.set_total_pages(167);
     browse.set_pages(sample_browse_pages());
     ui.set_search_items(posters);
-    ui.set_hero_title("Dune: Part Two".into());
-    ui.set_hero_subtitle("2024 · Resume at 1:18:42 · 4K HDR".into());
-    ui.set_hero_image(sample_artwork(44, 62, 118));
+    let preview = ui.global::<HomePreview>();
+    preview.set_has_item(true);
+    preview.set_title("Dune: Part Two".into());
+    preview.set_rating_text("Rating: 8.6".into());
+    preview.set_rating_tone("high".into());
+    preview.set_year_text("2024".into());
+    preview.set_duration_text("166m".into());
+    preview.set_plot("Paul Atreides unites with the Fremen on Arrakis.".into());
+    preview.set_cast_text("Cast: Sample Actor A, Sample Actor B".into());
+    preview.set_tags(strings(&["Sci-Fi", "Adventure"]));
+    preview.set_backdrop(sample_artwork(44, 62, 118));
+    preview.set_slide_index(0);
+    preview.set_slide_count(3);
+    preview.set_can_next(true);
     ui.set_hero_row(0);
     ui.set_continue_row(1);
     ui.set_shelf_row_base(2);
@@ -302,7 +314,7 @@ fn verify_home_views(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     ui.set_focus_col(0);
     assert_non_blank(&render_frame(window, "02_home"), "home");
 
-    ui.set_hero_title("".into());
+    ui.global::<HomePreview>().set_has_item(false);
     ui.set_continue_items(ModelRc::new(VecModel::from(Vec::<PosterItem>::new())));
     ui.set_focus_visible(false);
     assert_non_blank(&render_frame(window, "02a_home_shelves"), "home_shelves");

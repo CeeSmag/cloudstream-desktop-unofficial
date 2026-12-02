@@ -13,7 +13,7 @@ use slint::{
     Rgb8Pixel, SharedPixelBuffer, VecModel,
 };
 use ui_slint::home_scroll::{reset_home_scroll, wire_home_scroll};
-use ui_slint::{CloudStream, HomeExpanded, HomeScroll, PosterItem, ShelfSection};
+use ui_slint::{CloudStream, HomeExpanded, HomePreview, HomeScroll, PosterItem, ShelfSection};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
@@ -74,9 +74,11 @@ fn populate_home(ui: &CloudStream) {
         })
         .collect::<Vec<_>>();
     ui.set_home_shelves(ModelRc::new(VecModel::from(shelves)));
-    ui.set_hero_title("Hero title".into());
-    ui.set_hero_subtitle("2024 · Resume".into());
-    ui.set_hero_image(artwork(7));
+    let preview = ui.global::<HomePreview>();
+    preview.set_has_item(true);
+    preview.set_title("Hero title".into());
+    preview.set_year_text("2024".into());
+    preview.set_backdrop(artwork(7));
     ui.set_hero_row(0);
     ui.set_continue_row(1);
     ui.set_shelf_row_base(2);

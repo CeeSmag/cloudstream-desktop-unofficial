@@ -14,6 +14,7 @@ use super::extension_settings_callbacks::wire_extension_settings;
 use super::focus_navigation::wire_navigation;
 use super::home_callbacks::wire_home;
 use super::home_expanded::wire_home_expanded;
+use super::home_preview::wire_home_preview;
 use super::library_actions::wire_library_actions;
 use super::live_guide_callbacks::wire_live_guide;
 use super::performance_callbacks::wire_performance_settings;
@@ -37,6 +38,7 @@ use super::webview_dialog::wire_webview_dialog;
 pub(crate) fn wire_callbacks(ctx: &BridgeContext, ui: &CloudStream) {
     wire_home(ctx, ui);
     wire_home_expanded(ctx, ui);
+    wire_home_preview(ctx, ui);
     wire_home_scroll(ui);
     wire_live_guide(ctx, ui);
     wire_library_actions(ctx, ui);

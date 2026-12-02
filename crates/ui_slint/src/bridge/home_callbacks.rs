@@ -33,14 +33,6 @@ pub(crate) fn wire_home(ctx: &BridgeContext, ui: &CloudStream) {
     ui.on_open_shelf_item(move |shelf, index| open_shelf_item(&c, shelf, index));
     let c = ctx.clone();
     ui.on_open_library_hit(move |index| open_library_hit(&c, index));
-    let weak = ctx.ui.clone();
-    ui.on_resume_hero(move || {
-        if let Some(ui) = weak.upgrade() {
-            if ui.get_hero_index() >= 0 {
-                ui.invoke_open_library_hit(ui.get_hero_index());
-            }
-        }
-    });
 }
 
 fn select_tab(ctx: &BridgeContext, tab: i32) {

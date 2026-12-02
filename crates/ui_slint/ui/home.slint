@@ -4,9 +4,10 @@ import { Icons, TvIcon } from "icons.slint";
 import { PosterItem, ShelfSection } from "types.slint";
 import { TvBadge, TvButton } from "controls.slint";
 import { InlinePosterGrid, PosterRow } from "poster.slint";
-import { MutedLabel, PillButton, SkeletonRow } from "widgets.slint";
+import { MutedLabel, SkeletonRow } from "widgets.slint";
 import { LoadingLine } from "browse.slint";
 import { SimplePager } from "pagination.slint";
+import { HomeHero, HomePreview } from "home_hero.slint";
 
 /// Inline expansion state for a Home shelf (`shelf-index < 0` when none is expanded).
 /// When expanded, the shelf unrolls downward in place and all shelves below it hide until collapsed.
@@ -121,82 +122,6 @@ component ExpandableShelfHeader inherits Rectangle {
     }
 }
 
-/// Cinematic hero banner at the top of Home: last watched title with Resume & Details.
-component Hero inherits Rectangle {
-    in property <string> title;
-    in property <string> subtitle;
-    in property <image> artwork;
-    in property <bool> focused;
-    callback resume();
-    callback info();
-
-    border-radius: Theme.radius-lg;
-    clip: true;
-    background: Theme.panel;
-    border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: 28px;
-    drop-shadow-color: #00000080;
-
-    if root.artwork.width > 1: Image {
-        x: parent.width * 0.28;
-        width: parent.width * 0.72;
-        height: 100%;
-        source: root.artwork;
-        image-fit: cover;
-    }
-    // Multi-stop cinema scrim blending artwork into obsidian background
-    Rectangle {
-        background: @linear-gradient(90deg, #0b101d 0%, #0b101df5 32%, #0b101d80 58%, #0b101d00 82%);
-    }
-    Rectangle {
-        background: @linear-gradient(0deg, #080b12ee 0%, #080b1255 34%, transparent 65%);
-    }
-    VerticalLayout {
-        padding: 36px;
-        spacing: 12px;
-        alignment: end;
-        HorizontalLayout {
-            alignment: start;
-            TvBadge {
-                text: "CONTINUE WATCHING";
-                tone: "accent";
-            }
-        }
-        Text {
-            text: root.title;
-            color: Theme.text;
-            font-size: Theme.hero-size;
-            font-weight: 800;
-            wrap: word-wrap;
-            max-width: 720px;
-        }
-        if root.subtitle != "": Text {
-            text: root.subtitle;
-            color: Theme.text-secondary;
-            font-size: 15.5px;
-        }
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            padding-top: 6px;
-            PillButton {
-                text: "Resume";
-                icon: Icons.play;
-                icon-filled: true;
-                primary: true;
-                focused: root.focused;
-                clicked => { root.resume(); }
-            }
-            PillButton {
-                text: "Details";
-                icon: Icons.info;
-                clicked => { root.info(); }
-            }
-        }
-    }
-}
-
 export component HomePage inherits ScrollView {
     in property <[PosterItem]> continue-items: [];
     in property <[ShelfSection]> shelves: [];
@@ -204,21 +129,15 @@ export component HomePage inherits ScrollView {
     in property <bool> has-providers: false;
     in property <bool> has-installed-providers: false;
     in property <bool> loading: false;
-    in property <string> hero-title: "";
-    in property <string> hero-subtitle: "";
-    in property <image> hero-image;
     in property <int> columns: 4;
     in property <bool> focus-visible: false;
     in property <int> focus-row: 0;
     in property <int> focus-col: 0;
     in property <int> hero-row: -1;
     in property <int> continue-row: -1;
-    /// The banner's title in the continue-watching row (-1 for no banner).
-    in property <int> hero-index: -1;
     in property <int> shelf-row-base: 0;
     callback open-continue(int);
     callback open-shelf(int, int);
-    callback resume-hero();
     callback remove-continue(int);
     callback clear-continue();
     property <bool> asking-clear: false;
@@ -279,14 +198,9 @@ export component HomePage inherits ScrollView {
         padding-top: Theme.space-3;
         spacing: 28px;
 
-        if root.hero-title != "": Hero {
-            height: clamp(root.visible-height * 0.48, 300px, 440px);
-            title: root.hero-title;
-            subtitle: root.hero-subtitle;
-            artwork: root.hero-image;
+        if HomePreview.has-item || HomePreview.loading: HomeHero {
+            height: clamp(root.visible-height * 0.48, 320px, 440px);
             focused: root.focus-in(root.hero-row) >= 0;
-            resume => { root.resume-hero(); }
-            info => { root.open-continue(root.hero-index); }
         }
 
         if root.continue-items.length > 0: VerticalLayout {

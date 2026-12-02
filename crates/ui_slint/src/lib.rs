@@ -41,7 +41,6 @@ mod posters;
 mod repository_discovery;
 mod repository_filter;
 mod request_tickets;
-mod resume_hero;
 mod seek_bar;
 mod seek_scheduler;
 mod shelf_pager;

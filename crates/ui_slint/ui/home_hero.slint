@@ -1,0 +1,304 @@
+import { Spinner } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+
+/// Featured title preview carousel shown at the top of Home (port of official CloudStream's
+/// `HomeViewModel.preview`, `HomeScrollAdapter`, and `HomeParentItemAdapterPreview`).
+export global HomePreview {
+    in-out property <bool> loading: false;
+    in-out property <bool> has-item: false;
+    in-out property <string> title: "";
+    in-out property <string> plot: "";
+    /// e.g. `"Rating: 6.3"`, empty when absent.
+    in-out property <string> rating-text: "";
+    /// `"low"` (< 5.0 red), `"mid"` (< 8.0 amber), `"high"` (>= 8.0 green).
+    in-out property <string> rating-tone: "mid";
+    in-out property <string> year-text: "";
+    in-out property <string> duration-text: "";
+    in-out property <string> cast-text: "";
+    in-out property <[string]> tags: [];
+    in-out property <image> backdrop;
+    in-out property <image> logo;
+    in-out property <int> slide-index: 0;
+    in-out property <int> slide-count: 0;
+    in-out property <bool> can-prev: false;
+    in-out property <bool> can-next: false;
+    callback open-current();
+    callback prev();
+    callback next();
+}
+
+/// Port of official `PercentageCropImageView` (`cropYCenterOffsetPct = 0.20`): keeps faces framed
+/// on wide banners instead of slicing off the top half of characters.
+component PercentageCropBackdrop inherits Rectangle {
+    in property <image> artwork;
+    in property <float> y-offset-pct: 0.20;
+    in property <float> x-offset-pct: 0.50;
+    clip: true;
+
+    property <int> img-w: max(1, root.artwork.width);
+    property <int> img-h: max(1, root.artwork.height);
+    property <int> view-w: max(1, Math.round(self.width / 1px));
+    property <int> view-h: max(1, Math.round(self.height / 1px));
+    property <bool> wider: root.img-w * root.view-h > root.view-w * root.img-h;
+    property <int> clip-w: root.wider
+        ? max(1, min(root.img-w, Math.round((root.img-h * root.view-w) / root.view-h)))
+        : root.img-w;
+    property <int> clip-h: root.wider
+        ? root.img-h
+        : max(1, min(root.img-h, Math.round((root.img-w * root.view-h) / root.view-w)));
+    property <int> clip-x: root.wider
+        ? max(0, Math.round((root.img-w - root.clip-w) * root.x-offset-pct))
+        : 0;
+    property <int> clip-y: root.wider
+        ? 0
+        : max(0, Math.round((root.img-h - root.clip-h) * root.y-offset-pct));
+
+    if root.artwork.width > 1: Image {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        source: root.artwork;
+        source-clip-x: root.clip-x;
+        source-clip-y: root.clip-y;
+        source-clip-width: root.clip-w;
+        source-clip-height: root.clip-h;
+        image-fit: fill;
+    }
+}
+
+component SlideNavButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: !root.enabled ? #090d1666 : (touch.has-hover ? #ffffff30 : #090d16b8);
+    border-width: 1px;
+    border-color: root.enabled && touch.has-hover ? #ffffff55 : #ffffff24;
+    animate background, border-color { duration: 120ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    TvIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.icon;
+        size: 16px;
+        color: root.enabled ? #ffffff : #ffffff48;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { if root.enabled { root.clicked(); } }
+    }
+}
+
+component HeroGenreChip inherits Rectangle {
+    in property <string> text;
+
+    height: 26px;
+    width: chip-text.preferred-width + 20px;
+    border-radius: 6px;
+    background: #141b2acc;
+    border-width: 1px;
+    border-color: #ffffff22;
+
+    chip-text := Text {
+        text: root.text;
+        color: #e2e8f0;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// Full-width featured title banner at the top of Home with HD backdrop, title logo, rating, plot,
+/// cast, genre tags, and slide navigation.
+export component HomeHero inherits Rectangle {
+    in property <bool> focused: false;
+
+    border-radius: Theme.radius-lg;
+    clip: true;
+    background: Theme.panel;
+    border-width: root.focused ? 2.5px : 1px;
+    border-color: root.focused ? Theme.focus-ring : Theme.border;
+    drop-shadow-blur: root.focused ? 32px : 24px;
+    drop-shadow-color: root.focused ? Theme.focus-glow : #00000080;
+    accessible-role: AccessibleRole.button;
+    accessible-label: HomePreview.has-item ? "Featured: " + HomePreview.title : "Loading featured titles";
+    accessible-action-default => { if HomePreview.has-item { HomePreview.open-current(); } }
+
+    if HomePreview.has-item: Rectangle {
+        width: 100%;
+        height: 100%;
+
+        PercentageCropBackdrop {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            artwork: HomePreview.backdrop;
+            y-offset-pct: 0.20;
+        }
+
+        // Bottom cinema scrim so metadata pops while leaving the upper HD backdrop bright.
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: @linear-gradient(0deg, #070a11f5 0%, #070a11cc 34%, #070a1144 68%, transparent 100%);
+        }
+        // Subtle left scrim for logo & text contrast over bright scenes.
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: @linear-gradient(90deg, #070a11cc 0%, #070a1155 44%, transparent 78%);
+        }
+
+        // Clicking anywhere on the hero card opens the featured title's Details page.
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { HomePreview.open-current(); }
+        }
+
+        VerticalLayout {
+            padding: 28px;
+            spacing: 8px;
+            alignment: end;
+
+            if HomePreview.logo.width > 1: HorizontalLayout {
+                alignment: start;
+                Image {
+                    source: HomePreview.logo;
+                    height: 72px;
+                    max-width: 280px;
+                    image-fit: contain;
+                    horizontal-alignment: left;
+                }
+            }
+            if HomePreview.logo.width <= 1: Text {
+                text: HomePreview.title;
+                color: #ffffff;
+                font-size: 30px;
+                font-weight: 800;
+                overflow: elide;
+                max-width: 760px;
+            }
+
+            if HomePreview.rating-text != "" || HomePreview.year-text != "" || HomePreview.duration-text != "": HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                cross-axis-alignment: center;
+
+                if HomePreview.rating-text != "": Rectangle {
+                    height: 24px;
+                    width: rating-lbl.preferred-width + 14px;
+                    border-radius: 5px;
+                    background: HomePreview.rating-tone == "high"
+                        ? #3bb33b
+                        : (HomePreview.rating-tone == "low" ? #eb2f2f : #eda009);
+                    rating-lbl := Text {
+                        text: HomePreview.rating-text;
+                        color: #ffffff;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if HomePreview.year-text != "": Text {
+                    text: HomePreview.year-text;
+                    color: #e2e8f0;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if HomePreview.duration-text != "": Text {
+                    text: HomePreview.duration-text;
+                    color: #cbd5e1;
+                    font-size: 13.5px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+
+            if HomePreview.plot != "": Text {
+                text: HomePreview.plot;
+                color: #f1f5f9;
+                font-size: 14.5px;
+                wrap: word-wrap;
+                max-height: 60px;
+                overflow: elide;
+                max-width: 780px;
+            }
+
+            if HomePreview.cast-text != "": Text {
+                text: HomePreview.cast-text;
+                color: #94a3b8;
+                font-size: 13px;
+                overflow: elide;
+                max-width: 760px;
+            }
+
+            if HomePreview.tags.length > 0: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                for tag in HomePreview.tags: HeroGenreChip {
+                    text: tag;
+                }
+            }
+        }
+
+        // Slide controls (bottom-right) so users can browse featured titles with mouse or keyboard.
+        if HomePreview.slide-count > 1 || HomePreview.can-next: HorizontalLayout {
+            x: parent.width - self.preferred-width - 22px;
+            y: parent.height - self.preferred-height - 22px;
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            SlideNavButton {
+                icon: Icons.chevron-left;
+                label: "Previous featured title";
+                enabled: HomePreview.can-prev;
+                clicked => { HomePreview.prev(); }
+            }
+            Text {
+                text: (HomePreview.slide-index + 1) + " / " + max(1, HomePreview.slide-count);
+                color: #e2e8f0;
+                font-size: 12.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            SlideNavButton {
+                icon: Icons.chevron-right;
+                label: "Next featured title";
+                enabled: HomePreview.can-next;
+                clicked => { HomePreview.next(); }
+            }
+        }
+    }
+
+    if !HomePreview.has-item && HomePreview.loading: HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: 12px;
+        Spinner {
+            width: 22px;
+            height: 22px;
+            indeterminate: true;
+        }
+        Text {
+            text: "Loading featured titles…";
+            color: Theme.muted;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+}
