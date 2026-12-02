@@ -1931,6 +1931,7 @@ dependencies = [
  "core_model",
  "extension_api",
  "extension_runtime",
+ "flate2",
  "libc",
  "log_capture",
  "serde",

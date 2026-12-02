@@ -8,6 +8,7 @@ use std::time::Duration;
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
     PlayableLink, PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
+    SettingsUiInput, SettingsUiOpenSpec, SettingsUiUpdate,
 };
 use extension_api::{
     GatewayError, InterceptedBodyChunk, InterceptedBodyId, InterceptedRequest,
@@ -164,6 +165,30 @@ impl ProviderGateway for PluginWorkerPool {
     ) -> Result<(), GatewayError> {
         let lease = self.live_worker_for_path(path)?;
         lease.worker().save_plugin_settings(path, changes)
+    }
+
+    fn open_settings_ui(
+        &self,
+        path: &Path,
+        spec: SettingsUiOpenSpec,
+    ) -> Result<SettingsUiUpdate, GatewayError> {
+        self.open_settings_ui_for(path, spec)
+    }
+
+    fn input_settings_ui(
+        &self,
+        session_id: &str,
+        input: &SettingsUiInput,
+    ) -> Result<SettingsUiUpdate, GatewayError> {
+        self.input_settings_ui_for(session_id, input)
+    }
+
+    fn poll_settings_ui(&self, session_id: &str) -> Result<SettingsUiUpdate, GatewayError> {
+        self.poll_settings_ui_for(session_id)
+    }
+
+    fn close_settings_ui(&self, session_id: &str) -> Result<SettingsUiUpdate, GatewayError> {
+        self.close_settings_ui_for(session_id)
     }
 
     fn search(&self, provider: &str, query: &str, page: u32) -> Result<SearchPage, GatewayError> {

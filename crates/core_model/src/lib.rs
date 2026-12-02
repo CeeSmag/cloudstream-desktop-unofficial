@@ -15,6 +15,7 @@ mod load_details;
 mod playable_link;
 mod plugin_listing;
 mod plugin_setting;
+mod plugin_settings_ui;
 mod provider_info;
 mod redact_url;
 mod repository_entry;
@@ -38,6 +39,10 @@ pub use load_details::LoadDetails;
 pub use playable_link::{AudioTrackFile, PlayableLink, PlayableLinks, SubtitleTrack};
 pub use plugin_listing::PluginListing;
 pub use plugin_setting::{PluginSetting, PluginSettingChange, PluginSettingKind};
+pub use plugin_settings_ui::{
+    SettingsUiFrame, SettingsUiInput, SettingsUiKeyModifiers, SettingsUiMode, SettingsUiOpenSpec,
+    SettingsUiUpdate,
+};
 pub use provider_info::{MainPageEntry, ProviderInfo};
 pub use redact_url::{redact_url, redact_urls_in_text};
 pub use repository_entry::RepositoryEntry;

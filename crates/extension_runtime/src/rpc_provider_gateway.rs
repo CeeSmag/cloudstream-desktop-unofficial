@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use core_model::{
     redact_url, DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails,
     MainPageEntry, PlayableLink, PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo,
-    SearchPage,
+    SearchPage, SettingsUiInput, SettingsUiOpenSpec, SettingsUiUpdate,
 };
 use extension_api::{
     GatewayError, InterceptedBodyChunk, InterceptedBodyId, InterceptedRequest,
@@ -60,7 +60,10 @@ pub(crate) fn call_target(params: &Value) -> String {
             .unwrap_or(target)
             .to_owned();
     }
-    if let Some(handle) = field("id").or_else(|| field("bodyId")) {
+    if let Some(handle) = field("id")
+        .or_else(|| field("bodyId"))
+        .or_else(|| field("sessionId"))
+    {
         return handle.to_owned();
     }
     if let Some(source) = params
@@ -84,6 +87,8 @@ fn is_background_poll(method: &str) -> bool {
             | "intercepted_fetch"
             | "read_body"
             | "close_body"
+            | "input_plugin_settings_ui"
+            | "poll_plugin_settings_ui"
     )
 }
 
@@ -143,6 +148,30 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
         let params = json!({ "path": path.to_string_lossy(), "changes": changes });
         self.call_typed::<Value>("save_plugin_settings", params, PROVIDER_CALL_TIMEOUT)
             .map(drop)
+    }
+
+    fn open_settings_ui(
+        &self,
+        path: &Path,
+        spec: SettingsUiOpenSpec,
+    ) -> Result<SettingsUiUpdate, GatewayError> {
+        self.open_settings_ui_rpc(path, spec)
+    }
+
+    fn input_settings_ui(
+        &self,
+        session_id: &str,
+        input: &SettingsUiInput,
+    ) -> Result<SettingsUiUpdate, GatewayError> {
+        self.input_settings_ui_rpc(session_id, input)
+    }
+
+    fn poll_settings_ui(&self, session_id: &str) -> Result<SettingsUiUpdate, GatewayError> {
+        self.poll_settings_ui_rpc(session_id)
+    }
+
+    fn close_settings_ui(&self, session_id: &str) -> Result<SettingsUiUpdate, GatewayError> {
+        self.close_settings_ui_rpc(session_id)
     }
 
     fn search(&self, provider: &str, query: &str, page: u32) -> Result<SearchPage, GatewayError> {

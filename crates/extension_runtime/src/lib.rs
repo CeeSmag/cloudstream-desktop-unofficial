@@ -17,10 +17,12 @@ mod plugin_worker_interception;
 mod plugin_worker_maps;
 mod plugin_worker_pool;
 mod plugin_worker_resident;
+mod plugin_worker_settings_ui;
 mod reply_router;
 mod reply_wait;
 mod rpc_message;
 mod rpc_provider_gateway;
+mod rpc_settings_ui;
 mod rpc_transport;
 mod rpc_video_interception;
 #[cfg(windows)]

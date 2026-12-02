@@ -2,7 +2,9 @@
 //! viewer changed and reload the plugin so it reads them (docs/PLUGIN_SETTINGS.md).
 
 use content_policy::Verdict;
-use core_model::{InstalledExtension, PluginSettingChange};
+use core_model::{
+    InstalledExtension, PluginSettingChange, SettingsUiInput, SettingsUiOpenSpec, SettingsUiUpdate,
+};
 use extension_repo::plugin_path_in;
 
 use crate::content_support::judge_installed;
@@ -61,6 +63,82 @@ impl ExtensionService {
                 extension = %extension.file_name,
                 %error,
                 "the extension runtime did not unload before the settings reload"
+            );
+        }
+        self.unregister(&extension.file_name);
+        self.reload_after_trust(extension, &path, verdict)
+    }
+
+    /// Opens the plugin's own live `openSettings(context)` UI offscreen.
+    ///
+    /// # Errors
+    /// [`ServiceError::NotVideo`] or the runtime's error.
+    #[tracing::instrument(level = "debug", skip_all, fields(extension = %extension.file_name), err)]
+    pub fn open_plugin_settings_ui(
+        &self,
+        extension: &InstalledExtension,
+        spec: SettingsUiOpenSpec,
+    ) -> Result<SettingsUiUpdate, ServiceError> {
+        self.video_verdict(extension)?;
+        let path = plugin_path_in(self.installer.extensions_dir(), &extension.file_name)?;
+        Ok(self.gateway.open_settings_ui(&path, spec)?)
+    }
+
+    /// Sends one user interaction to an open live settings UI session.
+    ///
+    /// # Errors
+    /// Returns the runtime error if the session or worker failed.
+    pub fn input_plugin_settings_ui(
+        &self,
+        session_id: &str,
+        input: &SettingsUiInput,
+    ) -> Result<SettingsUiUpdate, ServiceError> {
+        Ok(self.gateway.input_settings_ui(session_id, input)?)
+    }
+
+    /// Polls an open live settings UI session for animations, toasts, URLs, or self-dismiss.
+    ///
+    /// # Errors
+    /// Returns the runtime error if the session or worker failed.
+    pub fn poll_plugin_settings_ui(
+        &self,
+        session_id: &str,
+    ) -> Result<SettingsUiUpdate, ServiceError> {
+        Ok(self.gateway.poll_settings_ui(session_id)?)
+    }
+
+    /// Closes an open live settings UI session and flushes any preference writes.
+    ///
+    /// # Errors
+    /// Returns the runtime error if closing failed.
+    pub fn close_plugin_settings_ui(
+        &self,
+        session_id: &str,
+    ) -> Result<SettingsUiUpdate, ServiceError> {
+        Ok(self.gateway.close_settings_ui(session_id)?)
+    }
+
+    /// Reloads an installed plugin after its live settings UI persisted preference changes.
+    ///
+    /// # Errors
+    /// [`ServiceError::NotVideo`] or the reload error.
+    #[tracing::instrument(level = "debug", skip_all, fields(extension = %extension.file_name), err)]
+    pub fn reload_after_settings_ui(
+        &self,
+        extension: &InstalledExtension,
+    ) -> Result<(), ServiceError> {
+        let _changes = self.lock_changes();
+        let verdict = self.video_verdict(extension)?;
+        let path = plugin_path_in(self.installer.extensions_dir(), &extension.file_name)?;
+        tracing::info!(
+            extension = %extension.file_name,
+            "live plugin settings modified preferences; reloading the plugin"
+        );
+        if let Err(error) = self.gateway.unload_extension(&path) {
+            tracing::warn!(
+                extension = %extension.file_name,
+                %error,
+                "the extension runtime did not unload before the live settings reload"
             );
         }
         self.unregister(&extension.file_name);

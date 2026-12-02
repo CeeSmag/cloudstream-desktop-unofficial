@@ -56,8 +56,76 @@ fn plugin_reply(method: &str, id: &Value, params: &Value) -> Option<Value> {
             let name = format!("{}:{}", std::process::id(), text("query"));
             Some(json!({"id": id, "result": {"items": [{"name": name, "url": "u"}]}}))
         }
+        _ => settings_ui_reply(method, id, params),
+    }
+}
+
+fn settings_ui_reply(method: &str, id: &Value, params: &Value) -> Option<Value> {
+    let text = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
+    match method {
+        "open_plugin_settings_ui" => Some(json!({
+            "id": id,
+            "result": {
+                "sessionId": "fake-ui-1", "mode": "compose", "open": true,
+                "dirty": false, "hasMoreFrames": true,
+                "frame": { "width": 2, "height": 1, "zlibRgbaBase64": zlib_rgba_b64(&[10, 20, 30, 255, 40, 50, 60, 255]) }
+            }
+        })),
+        "input_plugin_settings_ui" => {
+            let closing = text("kind") == "back";
+            Some(json!({
+                "id": id,
+                "result": {
+                    "sessionId": text("sessionId"), "mode": "compose", "open": !closing,
+                    "dirty": closing, "hasMoreFrames": false,
+                    "frame": { "width": 2, "height": 1, "zlibRgbaBase64": zlib_rgba_b64(&[99, 88, 77, 255, 66, 55, 44, 255]) },
+                    "toast": if closing { json!("Saved") } else { Value::Null },
+                }
+            }))
+        }
+        "poll_plugin_settings_ui" => Some(json!({
+            "id": id,
+            "result": { "sessionId": text("sessionId"), "mode": "compose", "open": true, "dirty": false, "hasMoreFrames": false }
+        })),
+        "close_plugin_settings_ui" => Some(json!({
+            "id": id,
+            "result": { "sessionId": text("sessionId"), "mode": "none", "open": false, "dirty": true, "hasMoreFrames": false }
+        })),
         _ => None,
     }
+}
+
+fn zlib_rgba_b64(raw: &[u8]) -> String {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+    let _ = enc.write_all(raw);
+    let bytes = enc.finish().unwrap_or_default();
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b0 = *chunk.first().unwrap_or(&0);
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        out.push(char::from(
+            *TABLE.get(usize::from(b0 >> 2)).unwrap_or(&b'A'),
+        ));
+        let idx1 = usize::from(((b0 & 0x03) << 4) | (b1 >> 4));
+        out.push(char::from(*TABLE.get(idx1).unwrap_or(&b'A')));
+        if chunk.len() > 1 {
+            let idx2 = usize::from(((b1 & 0x0f) << 2) | (b2 >> 6));
+            out.push(char::from(*TABLE.get(idx2).unwrap_or(&b'A')));
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            let idx3 = usize::from(b2 & 0x3f);
+            out.push(char::from(*TABLE.get(idx3).unwrap_or(&b'A')));
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 /// The streaming link search methods, answered like the real sidecar answers them.

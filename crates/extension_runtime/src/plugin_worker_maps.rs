@@ -26,6 +26,7 @@ pub(crate) struct WorkerMaps {
     body_to_path: HashMap<String, PathBuf>,
     body_to_interceptor: HashMap<String, String>,
     verifier_to_path: HashMap<String, PathBuf>,
+    settings_ui_to_path: HashMap<String, PathBuf>,
     /// Every loaded plugin (live or parked).
     records: HashMap<PathBuf, PluginRecord>,
     /// Live workers oldest-first for LRU eviction.
@@ -158,6 +159,7 @@ impl WorkerMaps {
         self.interceptor_to_path.values().any(|p| p == path)
             || self.body_to_path.values().any(|p| p == path)
             || self.verifier_to_path.values().any(|p| p == path)
+            || self.settings_ui_to_path.values().any(|p| p == path)
     }
 
     /// Marks `path` as the most recently used live worker (LRU).
@@ -175,6 +177,7 @@ impl WorkerMaps {
         self.body_to_path.clear();
         self.body_to_interceptor.clear();
         self.verifier_to_path.clear();
+        self.settings_ui_to_path.clear();
         self.records.clear();
         self.live_order.clear();
         self.in_flight.clear();
@@ -283,6 +286,32 @@ impl WorkerMaps {
         self.by_path.get(path).cloned()
     }
 
+    pub(crate) fn remember_settings_ui(&mut self, id: String, path: PathBuf) {
+        self.settings_ui_to_path.insert(id, path);
+    }
+
+    pub(crate) fn forget_settings_ui(&mut self, id: &str) {
+        self.settings_ui_to_path.remove(id);
+    }
+
+    pub(crate) fn lease_settings_ui(
+        &mut self,
+        id: &str,
+    ) -> Result<(Worker, PathBuf), GatewayError> {
+        let path = self.settings_ui_to_path.get(id).cloned().ok_or_else(|| {
+            GatewayError::Unavailable(format!("no worker owns settings UI session '{id}'"))
+        })?;
+        let worker = self.lease_path(&path).ok_or_else(|| {
+            GatewayError::Transport(format!("worker for settings UI session '{id}' is gone"))
+        })?;
+        Ok((worker, path))
+    }
+
+    pub(crate) fn worker_for_settings_ui(&self, id: &str) -> Option<Worker> {
+        let path = self.settings_ui_to_path.get(id)?;
+        self.by_path.get(path).cloned()
+    }
+
     fn clear_path_routes(&mut self, path: &Path) {
         self.provider_to_path.retain(|_, mapped| mapped != path);
         self.clear_ephemeral_routes(path);
@@ -302,6 +331,7 @@ impl WorkerMaps {
             self.body_to_interceptor.remove(&body);
         }
         self.verifier_to_path.retain(|_, mapped| mapped != path);
+        self.settings_ui_to_path.retain(|_, mapped| mapped != path);
     }
 }
 

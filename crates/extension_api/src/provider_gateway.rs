@@ -4,6 +4,7 @@ use std::time::Duration;
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
     PlayableLink, PlayableLinks, PluginSetting, PluginSettingChange, ProviderInfo, SearchPage,
+    SettingsUiInput, SettingsUiOpenSpec, SettingsUiUpdate,
 };
 
 use crate::{
@@ -47,6 +48,45 @@ pub trait ProviderGateway: Send + Sync {
         Err(GatewayError::Unavailable(
             "this runtime cannot save plugin settings".to_owned(),
         ))
+    }
+
+    /// Invokes `Plugin.openSettings(context)` for the plugin loaded from `path` and renders its
+    /// live UI offscreen. Runtimes without an offscreen UI host return `Unavailable`.
+    fn open_settings_ui(
+        &self,
+        path: &Path,
+        spec: SettingsUiOpenSpec,
+    ) -> Result<SettingsUiUpdate, GatewayError> {
+        let _ = (path, spec);
+        Err(GatewayError::Unavailable(
+            "this runtime cannot render live plugin settings".to_owned(),
+        ))
+    }
+
+    /// Sends one pointer, scroll, key, paste, back, or resize event to an open settings UI session.
+    fn input_settings_ui(
+        &self,
+        session_id: &str,
+        input: &SettingsUiInput,
+    ) -> Result<SettingsUiUpdate, GatewayError> {
+        let _ = (session_id, input);
+        Err(GatewayError::Unavailable(
+            "this runtime has no open plugin settings UI".to_owned(),
+        ))
+    }
+
+    /// Polls an open settings UI session for animation frames, toasts, URLs, or self-dismiss.
+    fn poll_settings_ui(&self, session_id: &str) -> Result<SettingsUiUpdate, GatewayError> {
+        let _ = session_id;
+        Err(GatewayError::Unavailable(
+            "this runtime has no open plugin settings UI".to_owned(),
+        ))
+    }
+
+    /// Closes an open settings UI session and synchronously flushes any modified preferences.
+    fn close_settings_ui(&self, session_id: &str) -> Result<SettingsUiUpdate, GatewayError> {
+        let _ = session_id;
+        Ok(SettingsUiUpdate::default())
     }
 
     /// Searches one provider; pages start at 1.
