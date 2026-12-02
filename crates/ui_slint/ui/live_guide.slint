@@ -6,6 +6,7 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvButton, TvTextInput } from "controls.slint";
 import { PosterItem } from "types.slint";
+import { ViewportEvents } from "viewport_events.slint";
 
 export global LiveGuide {
     /// Group titles: "★ Favourites" first, then one per Home row of the provider (a country).
@@ -317,6 +318,9 @@ export component LiveGuidePage inherits Rectangle {
                 accepted => { LiveGuide.search-accepted(); }
             }
             channel-list := ListView {
+                init => { ViewportEvents.live-guide(self.content-y, self.visible-height); }
+                changed content-y => { ViewportEvents.live-guide(self.content-y, self.visible-height); }
+                changed visible-height => { ViewportEvents.live-guide(self.content-y, self.visible-height); }
                 for channel[i] in LiveGuide.channels: VerticalLayout {
                     padding-bottom: 4px;
                     ChannelRow {

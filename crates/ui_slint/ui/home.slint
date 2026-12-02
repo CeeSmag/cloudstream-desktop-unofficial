@@ -8,6 +8,7 @@ import { MutedLabel, SkeletonRow } from "widgets.slint";
 import { LoadingLine } from "browse.slint";
 import { SimplePager } from "pagination.slint";
 import { HomeHero, HomeHeroBackdrop, HomePreview } from "home_hero.slint";
+import { ViewportEvents } from "viewport_events.slint";
 
 /// Inline expansion state for a Home shelf (`shelf-index < 0` when none is expanded).
 /// When expanded, the shelf unrolls downward in place and all shelves below it hide until collapsed.
@@ -180,12 +181,18 @@ export component HomePage inherits ScrollView {
     init => {
         self.content-y = HomeScroll.page-y;
         root.restore-done = true;
+        ViewportEvents.home(self.content-y, self.visible-height);
     }
 
     changed content-y => {
         if root.restore-done {
             HomeScroll.page-y = self.content-y;
+            ViewportEvents.home(self.content-y, self.visible-height);
         }
+    }
+
+    changed visible-height => {
+        ViewportEvents.home(self.content-y, self.visible-height);
     }
 
     changed top-request => {

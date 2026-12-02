@@ -144,6 +144,12 @@ impl ImageStore {
         self.pins.values().any(|urls| urls.contains(url))
     }
 
+    /// Whether `owner` still pins `url` in its active viewport window.
+    pub(crate) fn is_pinned_by(&self, owner: impl Into<ImageOwner>, url: &str) -> bool {
+        let owner = owner.into();
+        self.pins.get(&owner).is_some_and(|urls| urls.contains(url))
+    }
+
     /// Bytes of pixels held.
     #[cfg(test)]
     pub(crate) fn used_bytes(&self) -> usize {

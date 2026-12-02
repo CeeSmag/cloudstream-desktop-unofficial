@@ -6,6 +6,7 @@ import { TvBadge, TvButton, TvSegmented, TvSelect, TvTextInput } from "controls.
 import { InlinePosterGrid, PosterGrid } from "poster.slint";
 import { SectionTitle, MutedLabel, SkeletonRow } from "widgets.slint";
 import { PaginationBar } from "pagination.slint";
+import { ViewportEvents } from "viewport_events.slint";
 
 /// A spinner with a line of text: something is loading.
 export component LoadingLine inherits HorizontalLayout {
@@ -86,6 +87,15 @@ export component BrowsePage inherits ScrollView {
 
     /// A new page of titles starts at the top (changed when the app asks for a scroll reset).
     property <int> reset-token: BrowseFilter.scroll-reset;
+    init => {
+        ViewportEvents.browse(self.content-y, self.visible-height);
+    }
+    changed content-y => {
+        ViewportEvents.browse(self.content-y, self.visible-height);
+    }
+    changed visible-height => {
+        ViewportEvents.browse(self.content-y, self.visible-height);
+    }
     changed reset-token => {
         self.content-y = 0px;
     }
@@ -287,6 +297,7 @@ export component SearchPage inherits VerticalLayout {
         columns: root.columns;
         focused-index: root.focused-index;
         open-at(i) => { root.open-at(i); }
+        viewport-changed(y, h) => { ViewportEvents.search(y, h); }
     }
 }
 
@@ -328,5 +339,6 @@ export component LibraryPage inherits VerticalLayout {
         remove-text: "Remove from Library";
         open-at(i) => { root.open-at(i); }
         remove-at(i) => { root.remove-at(i); }
+        viewport-changed(y, h) => { ViewportEvents.library(y, h); }
     }
 }

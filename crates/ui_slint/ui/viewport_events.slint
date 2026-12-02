@@ -1,0 +1,18 @@
+/// Scroll viewport notifications from every scrollable screen so Rust hydrates only visible
+/// items (plus overscan) and evicts decoded images far outside the viewport.
+export global ViewportEvents {
+    /// Home vertical ScrollView (`content-y`, `visible-height`).
+    callback home(length, length);
+    /// Browse vertical ScrollView (`content-y`, `visible-height`).
+    callback browse(length, length);
+    /// Search PosterGrid ScrollView (`content-y`, `visible-height`).
+    callback search(length, length);
+    /// Library PosterGrid ScrollView (`content-y`, `visible-height`).
+    callback library(length, length);
+    /// Live Guide channel-list ListView (`content-y`, `visible-height`).
+    callback live-guide(length, length);
+    /// Settings ScrollView (`content-y`, `visible-height`), used for Extensions icon lists.
+    callback settings(length, length);
+    /// Extensions sub-tab switched (`0` = Repositories, `1` = Plugins).
+    callback extensions-tab-changed(int);
+}

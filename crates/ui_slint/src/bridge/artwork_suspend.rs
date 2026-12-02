@@ -13,10 +13,10 @@ use super::bridge_context::BridgeContext;
 use super::details_artwork::{
     hydrate_cast_portraits, hydrate_episode_thumbnails, show_details_artwork,
 };
-use super::home_preview::rehydrate_current_slide_artwork;
 use super::icon_hydrate::hydrate_icons;
 use super::poster_hydrate::hydrate_poster_images;
 use super::title_extras_view::rehydrate_title_extras_artwork;
+use super::viewport_hydration::sync_home_hero_visibility;
 
 /// The UI screen behind the video player that should be re-hydrated when playback closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +52,7 @@ pub(crate) fn suspend_background_artwork(ctx: &BridgeContext, ui: &CloudStream) 
     clear_details_and_preview_images(ui);
     clear_extension_icons(ui);
     ctx.images.with(|store| store.clear_all());
+    ctx.session.borrow_mut().viewports.reset_bounds();
     let cancelled = ctx.services.artwork.cancel_pending();
     ctx.services.artwork.clear_memory();
     tracing::debug!(cancelled, "suspended background UI artwork for playback");
@@ -89,18 +90,20 @@ fn resume_home(ctx: &BridgeContext, ui: &CloudStream) {
     if ui.global::<HomeExpanded>().get_shelf_index() >= 0 {
         hydrate_poster_images(ctx, PosterKind::HomeExpanded);
     }
-    rehydrate_current_slide_artwork(ctx, ui);
+    sync_home_hero_visibility(ctx, ui);
 }
 
-fn resume_extensions(ctx: &BridgeContext, ui: &CloudStream) {
+pub(crate) fn resume_extensions(ctx: &BridgeContext, ui: &CloudStream) {
     if ui.get_settings_page_index() != 2 {
         return;
     }
-    hydrate_icons(ctx, IconList::Repositories);
-    hydrate_icons(ctx, IconList::Installed);
-    hydrate_icons(ctx, IconList::Catalog);
-    if !ui.global::<RepoDetail>().get_open_url().is_empty() {
+    if ui.get_extensions_tab() == 1 {
+        hydrate_icons(ctx, IconList::Installed);
+        hydrate_icons(ctx, IconList::Catalog);
+    } else if !ui.global::<RepoDetail>().get_open_url().is_empty() {
         hydrate_icons(ctx, IconList::RepositoryDetail);
+    } else {
+        hydrate_icons(ctx, IconList::Repositories);
     }
 }
 
@@ -116,7 +119,7 @@ fn clear_poster_models(ui: &CloudStream) {
     }
 }
 
-fn clear_poster_model(model: &ModelRc<PosterItem>) {
+pub(crate) fn clear_poster_model(model: &ModelRc<PosterItem>) {
     for index in 0..model.row_count() {
         if let Some(mut item) = model.row_data(index) {
             if item.image.size().width > 0 {
@@ -174,7 +177,7 @@ fn clear_extension_icons(ui: &CloudStream) {
     detail.set_has_icon(false);
 }
 
-fn clear_repo_icons(model: &ModelRc<crate::RepositoryItem>) {
+pub(crate) fn clear_repo_icons(model: &ModelRc<crate::RepositoryItem>) {
     for index in 0..model.row_count() {
         if let Some(mut row) = model.row_data(index) {
             if row.has_icon {
@@ -186,7 +189,7 @@ fn clear_repo_icons(model: &ModelRc<crate::RepositoryItem>) {
     }
 }
 
-fn clear_available_icons(model: &ModelRc<crate::AvailablePlugin>) {
+pub(crate) fn clear_available_icons(model: &ModelRc<crate::AvailablePlugin>) {
     for index in 0..model.row_count() {
         if let Some(mut row) = model.row_data(index) {
             if row.has_icon {
@@ -198,7 +201,7 @@ fn clear_available_icons(model: &ModelRc<crate::AvailablePlugin>) {
     }
 }
 
-fn clear_plugin_icons(model: &ModelRc<crate::PluginItem>) {
+pub(crate) fn clear_plugin_icons(model: &ModelRc<crate::PluginItem>) {
     for index in 0..model.row_count() {
         if let Some(mut row) = model.row_data(index) {
             if row.has_icon {

@@ -17,6 +17,7 @@ use super::home_expanded::close_expanded_shelf;
 use super::home_loading::load_home;
 use super::preference_callbacks::saved;
 use super::security_dialog::open_trust_confirm;
+use super::viewport_hydration::on_settings_page_changed;
 
 /// The Extensions page's index in the Settings side bar.
 const EXTENSIONS_PAGE: i32 = 2;
@@ -26,6 +27,9 @@ pub(crate) fn wire_extension_settings(ctx: &BridgeContext, ui: &CloudStream) {
     ui.on_set_provider(move |name| set_provider(&c, name));
     let c = ctx.clone();
     ui.on_settings_page_shown(move |page| {
+        if let Some(ui) = c.window() {
+            on_settings_page_changed(&c, &ui, page);
+        }
         if page == EXTENSIONS_PAGE {
             load_extensions_catalog(&c);
         }

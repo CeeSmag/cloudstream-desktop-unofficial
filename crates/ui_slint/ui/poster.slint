@@ -261,6 +261,19 @@ export component PosterGrid inherits ScrollView {
     in property <string> remove-text: "";
     callback open-at(int);
     callback remove-at(int);
+    callback viewport-changed(length, length);
+
+    init => {
+        root.viewport-changed(self.content-y, self.visible-height);
+    }
+
+    changed content-y => {
+        root.viewport-changed(self.content-y, self.visible-height);
+    }
+
+    changed visible-height => {
+        root.viewport-changed(self.content-y, self.visible-height);
+    }
 
     changed scroll-reset => {
         self.content-y = 0px;

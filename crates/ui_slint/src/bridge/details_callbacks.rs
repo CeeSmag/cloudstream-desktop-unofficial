@@ -24,6 +24,7 @@ use super::session::DetailsTarget;
 use super::stream_opening::begin_open;
 use super::title_extras_view::{clear_title_extras, wire_title_extras};
 use super::trailer_playback::wire_trailer;
+use super::viewport_hydration::on_details_closed;
 
 pub(crate) fn wire_details(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -112,8 +113,16 @@ pub(crate) fn details_closed_flags() -> DetailsClosedFlags {
     }
 }
 
-/// Closes the title page; its late answer and a video still opening from it are dropped.
+/// Closes the title page and restores only the visible viewport of the underlying tab.
 pub(crate) fn close_details(ctx: &BridgeContext) {
+    close_details_without_resume(ctx);
+    if let Some(ui) = ctx.window() {
+        on_details_closed(ctx, &ui);
+    }
+}
+
+/// Closes the title page without re-hydrating the underlying tab (used right before switching tabs).
+pub(crate) fn close_details_without_resume(ctx: &BridgeContext) {
     let Some(ui) = ctx.window() else {
         return;
     };

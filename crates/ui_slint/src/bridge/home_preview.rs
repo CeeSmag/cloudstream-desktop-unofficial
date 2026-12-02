@@ -21,6 +21,7 @@ use super::bridge_context::BridgeContext;
 use super::details_loading::load_details;
 use super::home_loading::HomeShelf;
 use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_sized};
+use super::viewport_hydration::is_home_hero_in_view;
 
 /// Number of featured titles loaded initially (matches official `HomeViewModel.kt:382`).
 const INITIAL_PREVIEW_COUNT: usize = 3;
@@ -434,6 +435,11 @@ fn hydrate_slide_artwork(
     item: &HomePreviewItem,
     slide_index: usize,
 ) {
+    if !is_home_hero_in_view(ui, &ctx.session.borrow().viewports) {
+        ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
+        return;
+    }
+    ctx.session.borrow_mut().viewports.home_hero_hydrated = true;
     let details = &item.details;
     let backdrop_url = details
         .background_poster_url

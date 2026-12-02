@@ -7,10 +7,13 @@ use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::posters::decode_poster_headers;
 use crate::ui_events::PosterKind;
+use crate::viewport_window::WindowBounds;
 use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 
+use super::artwork_suspend::clear_poster_model;
 use super::bridge_context::BridgeContext;
 use super::image_store::StoredPixels;
+use super::viewport_hydration::{is_poster_kind_visible, poster_window};
 
 /// Where one poster sits: the model, the shelf (0 outside Home), the row and its address.
 #[derive(Debug, Clone)]
@@ -38,24 +41,29 @@ fn poster_store_key(kind: PosterKind, url: &str) -> String {
     }
 }
 
-/// Shows the artwork of every poster in the `kind` model: from the picture store when the address
-/// is already there (shared with every other tile), else loaded at `kind`'s size off the UI thread.
-/// The model's addresses are pinned for `kind`, so the pictures on screen are never evicted.
+/// Shows the artwork of visible posters in the `kind` model (plus overscan) and evicts decoded
+/// images far outside the viewport. Offscreen screens release their pins immediately.
 pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    if ui.get_player_open() {
+    if !is_poster_kind_visible(&ui, kind) {
+        release_poster_images(ctx, kind);
+        ctx.session.borrow_mut().viewports.clear_poster_bound(kind);
         return;
     }
-    let rows = poster_rows(&ui, kind);
-    ctx.images.with(|store| {
-        store.set_pins(
-            kind,
-            rows.iter()
-                .map(|(_, _, item)| poster_store_key(kind, item.poster.as_str())),
-        );
-    });
+    let bounds = poster_window(&ui, &ctx.session.borrow().viewports, kind);
+    ctx.session
+        .borrow_mut()
+        .viewports
+        .update_poster_bound(kind, bounds);
+    evict_posters_outside(&ui, kind, bounds);
+    let keep_keys = keep_poster_keys(&ui, kind, bounds);
+    ctx.images.with(|store| store.set_pins(kind, keep_keys));
+    let rows = hydrate_poster_rows(&ui, kind, bounds);
+    if rows.is_empty() {
+        return;
+    }
     let referers = provider_referers(ctx);
     for (shelf, index, item) in rows {
         let slot = PosterSlot {
@@ -99,15 +107,22 @@ fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, refere
                 return; // the loader logged why; the tile keeps its placeholder
             };
             let shown = weak.upgrade_in_event_loop(move |ui| {
-                if ui.get_player_open() {
+                if !is_poster_kind_visible(&ui, slot.kind) {
                     return;
                 }
-                // Every tile of this address ends up with the same buffer, filed once.
-                let pixels = images.with(|store| match store.get(&key) {
-                    Some(stored) => stored,
-                    None => store.insert(&key, StoredPixels::from_artwork(&artwork)),
+                // Drop stale answers whose row scrolled out of the active keep window.
+                let pixels = images.with(|store| {
+                    if !store.is_pinned_by(slot.kind, &key) {
+                        return None;
+                    }
+                    Some(match store.get(&key) {
+                        Some(stored) => stored,
+                        None => store.insert(&key, StoredPixels::from_artwork(&artwork)),
+                    })
                 });
-                apply_image(&ui, &slot, &pixels);
+                if let Some(pixels) = pixels {
+                    apply_image(&ui, &slot, &pixels);
+                }
             });
             if let Err(error) = shown {
                 tracing::debug!(%error, "window closed before a poster arrived");
@@ -230,30 +245,102 @@ pub(crate) fn stored_pixels(artwork: &DecodedArtwork) -> StoredPixels {
     StoredPixels::from_artwork(artwork)
 }
 
-fn poster_rows(ui: &CloudStream, kind: PosterKind) -> Vec<(usize, usize, PosterItem)> {
-    match kind {
-        PosterKind::Continue => model_rows(0, &ui.get_continue_items()),
-        PosterKind::Search => model_rows(0, &ui.get_search_items()),
-        PosterKind::Browse => model_rows(0, &ui.get_browse_items()),
-        PosterKind::Library => model_rows(0, &ui.get_library_items()),
-        PosterKind::Shelf => {
-            let shelves = ui.get_home_shelves();
-            shelves
-                .iter()
-                .enumerate()
-                .flat_map(|(shelf, section)| model_rows(shelf, &section.items))
-                .collect()
+fn evict_posters_outside(ui: &CloudStream, kind: PosterKind, bounds: WindowBounds) {
+    if kind == PosterKind::Shelf {
+        let shelves = ui.get_home_shelves();
+        for (shelf, section) in shelves.iter().enumerate() {
+            if !bounds.contains_keep(shelf) {
+                clear_poster_model(&section.items);
+            }
         }
-        PosterKind::HomeExpanded => model_rows(0, &ui.global::<HomeExpanded>().get_items()),
-        PosterKind::Channel => model_rows(0, &ui.global::<LiveGuide>().get_channels()),
+        return;
+    }
+    let Some(model) = flat_poster_model(ui, kind) else {
+        return;
+    };
+    for index in 0..model.row_count() {
+        if bounds.contains_keep(index) {
+            continue;
+        }
+        if let Some(mut item) = model.row_data(index) {
+            if item.image.size().width > 0 {
+                item.image = slint::Image::default();
+                model.set_row_data(index, item);
+            }
+        }
     }
 }
 
-fn model_rows(shelf: usize, model: &ModelRc<PosterItem>) -> Vec<(usize, usize, PosterItem)> {
+fn keep_poster_keys(ui: &CloudStream, kind: PosterKind, bounds: WindowBounds) -> Vec<String> {
+    if kind == PosterKind::Shelf {
+        let shelves = ui.get_home_shelves();
+        return bounds
+            .keep_range()
+            .filter_map(|shelf| shelves.row_data(shelf))
+            .flat_map(|section| {
+                section
+                    .items
+                    .iter()
+                    .filter(|item| !item.poster.is_empty())
+                    .map(|item| poster_store_key(kind, item.poster.as_str()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    }
+    let Some(model) = flat_poster_model(ui, kind) else {
+        return Vec::new();
+    };
+    bounds
+        .keep_range()
+        .filter_map(|index| model.row_data(index))
+        .filter(|item| !item.poster.is_empty())
+        .map(|item| poster_store_key(kind, item.poster.as_str()))
+        .collect()
+}
+
+fn hydrate_poster_rows(
+    ui: &CloudStream,
+    kind: PosterKind,
+    bounds: WindowBounds,
+) -> Vec<(usize, usize, PosterItem)> {
+    if kind == PosterKind::Shelf {
+        let shelves = ui.get_home_shelves();
+        return bounds
+            .hydrate_range()
+            .filter_map(|shelf| shelves.row_data(shelf).map(|section| (shelf, section)))
+            .flat_map(|(shelf, section)| missing_model_rows(shelf, &section.items))
+            .collect();
+    }
+    let Some(model) = flat_poster_model(ui, kind) else {
+        return Vec::new();
+    };
+    bounds
+        .hydrate_range()
+        .filter_map(|index| model.row_data(index).map(|item| (0, index, item)))
+        .filter(|(_, _, item)| !item.poster.is_empty() && item.image.size().width == 0)
+        .collect()
+}
+
+fn flat_poster_model(ui: &CloudStream, kind: PosterKind) -> Option<ModelRc<PosterItem>> {
+    match kind {
+        PosterKind::Continue => Some(ui.get_continue_items()),
+        PosterKind::Search => Some(ui.get_search_items()),
+        PosterKind::Browse => Some(ui.get_browse_items()),
+        PosterKind::Library => Some(ui.get_library_items()),
+        PosterKind::HomeExpanded => Some(ui.global::<HomeExpanded>().get_items()),
+        PosterKind::Channel => Some(ui.global::<LiveGuide>().get_channels()),
+        PosterKind::Shelf => None,
+    }
+}
+
+fn missing_model_rows(
+    shelf: usize,
+    model: &ModelRc<PosterItem>,
+) -> Vec<(usize, usize, PosterItem)> {
     model
         .iter()
         .enumerate()
-        .filter(|(_, item)| !item.poster.is_empty())
+        .filter(|(_, item)| !item.poster.is_empty() && item.image.size().width == 0)
         .map(|(index, item)| (shelf, index, item))
         .collect()
 }

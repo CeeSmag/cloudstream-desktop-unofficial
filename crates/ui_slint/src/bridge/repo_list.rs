@@ -19,6 +19,7 @@ use super::bridge_context::BridgeContext;
 use super::extension_catalog::available_row;
 use super::icon_hydrate::{hydrate_icons, release_icons};
 use super::plugin_list::sort_of;
+use super::viewport_hydration::release_icon_list;
 
 /// Plugins shown at first inside a repository and added by each "Show more".
 const PAGE: usize = 50;
@@ -105,6 +106,7 @@ pub(crate) fn open_repo_detail(ctx: &BridgeContext, url: String) {
     detail.set_sort("Sort: Name".into());
     detail.set_view(0);
     ctx.session.borrow_mut().repo_detail_page = PAGE;
+    release_icon_list(ctx, &ui, IconList::Repositories);
     show_repo_detail(ctx);
 }
 
@@ -196,6 +198,11 @@ pub(crate) fn close_repo_detail(ctx: &BridgeContext) {
     detail.set_has_more(false);
     detail.set_plugins(ModelRc::new(VecModel::from(Vec::new())));
     release_icons(ctx, IconList::RepositoryDetail);
+    ctx.session
+        .borrow_mut()
+        .viewports
+        .clear_icon_bound(IconList::RepositoryDetail);
+    hydrate_icons(ctx, IconList::Repositories);
 }
 
 /// Points the open repository's header at `icon_url`; its picture is shown once loaded.

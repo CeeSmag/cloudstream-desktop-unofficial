@@ -33,6 +33,7 @@ use super::source_picker::wire_source_picker;
 use super::start_over_confirm::wire_start_over_confirm;
 use super::storage_settings_callbacks::wire_storage_settings;
 use super::update_callbacks::wire_updates;
+use super::viewport_hydration::wire_viewport_events;
 use super::webview_dialog::wire_webview_dialog;
 
 /// Wires every callback of the window.
@@ -67,5 +68,6 @@ pub(crate) fn wire_callbacks(ctx: &BridgeContext, ui: &CloudStream) {
     wire_plugin_updates(ctx, ui);
     wire_updates(ctx, ui);
     wire_cloudflare(ctx, ui);
+    wire_viewport_events(ctx, ui);
     wire_navigation(ctx, ui);
 }

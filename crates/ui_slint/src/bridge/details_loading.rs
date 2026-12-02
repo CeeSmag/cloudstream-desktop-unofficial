@@ -13,6 +13,7 @@ use super::dub_picker::show_dub_picker;
 use super::focus_navigation::focus_details_start;
 use super::session::DetailsTarget;
 use super::title_extras_view::clear_title_extras;
+use super::viewport_hydration::{on_details_closed, on_details_opened};
 
 /// Opens the title page of `item`.
 pub(crate) fn load_details(ctx: &BridgeContext, item: &PosterItem) {
@@ -50,7 +51,11 @@ pub(crate) fn show_details_pending(ctx: &BridgeContext, title: &str, status: &st
     let Some(ui) = ctx.window() else {
         return;
     };
+    let was_closed = ui.get_details_title().is_empty();
     ui.set_details_title(title.into());
+    if was_closed {
+        on_details_opened(ctx, &ui);
+    }
     ui.set_details_plot(status.into());
     ui.set_details_meta_info(DetailsMeta::default());
     ui.set_details_tags(empty_strings());
@@ -80,6 +85,7 @@ pub(crate) fn show_details_failed(ctx: &BridgeContext, message: &str) {
     ui.set_details_loading(false);
     ui.set_details_title("".into());
     ui.set_notice(message.into());
+    on_details_closed(ctx, &ui);
 }
 
 fn empty_strings() -> slint::ModelRc<slint::SharedString> {

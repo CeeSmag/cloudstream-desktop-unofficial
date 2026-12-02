@@ -6,6 +6,7 @@ import { TvBadge } from "controls.slint";
 import { MutedLabel, SectionTitle } from "widgets.slint";
 import { PluginsTab } from "extensions_plugins.slint";
 import { RepoDetail, RepoList, RepositoriesTab, RepositoryDetailView } from "extensions_repos.slint";
+import { ViewportEvents } from "viewport_events.slint";
 
 /// One pill in the Extensions sub-navigation bar (Repositories | Plugins).
 component ExtensionsNavPill inherits Rectangle {
@@ -64,6 +65,7 @@ component ExtensionsNavPill inherits Rectangle {
 export component ExtensionsPage inherits VerticalLayout {
     /// 0 = Repositories, 1 = Plugins.
     in-out property <int> active-tab: 0;
+    changed active-tab => { ViewportEvents.extensions-tab-changed(self.active-tab); }
     in property <[RepositoryItem]> repositories: [];
     in property <[AvailablePlugin]> available: [];
     in property <[PluginItem]> plugins: [];

@@ -9,11 +9,13 @@ use poster_artwork::{ArtworkRequest, ArtworkSize, DecodedArtwork};
 use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::ui_events::IconList;
+use crate::viewport_window::WindowBounds;
 use crate::{AvailablePlugin, CloudStream, PluginItem, RepoDetail, RepositoryItem};
 
 use super::bridge_context::BridgeContext;
 use super::image_store::{SharedImageStore, StoredPixels};
 use super::poster_hydrate::stored_pixels;
+use super::viewport_hydration::{icon_window, is_icon_list_visible};
 
 type Pixels = StoredPixels;
 
@@ -24,8 +26,12 @@ const STORE_KEY_PREFIX: &str = "icon|";
 pub(crate) trait IconRow {
     /// The address it shows; empty when it has no icon.
     fn icon_url(&self) -> &str;
+    /// True when the row already has a decoded icon attached.
+    fn has_icon(&self) -> bool;
     /// Shows the loaded picture instead of the fallback glyph.
     fn show_icon(&mut self, pixels: &Pixels);
+    /// Drops the decoded picture back to the fallback glyph.
+    fn clear_icon(&mut self);
 }
 
 macro_rules! icon_row {
@@ -34,9 +40,16 @@ macro_rules! icon_row {
             fn icon_url(&self) -> &str {
                 self.icon_url.as_str()
             }
+            fn has_icon(&self) -> bool {
+                self.has_icon
+            }
             fn show_icon(&mut self, pixels: &Pixels) {
                 self.icon = pixels.to_image();
                 self.has_icon = true;
+            }
+            fn clear_icon(&mut self) {
+                self.icon = slint::Image::default();
+                self.has_icon = false;
             }
         }
     };
@@ -61,29 +74,54 @@ struct IconSlot {
     url: String,
 }
 
-/// Shows the icon of every row of `list`: from the picture store when it is there, else loaded
-/// off the UI thread. The list's icons are pinned so the ones on screen are never evicted.
+/// Shows the icons of visible rows in `list` (plus overscan) and evicts rows outside the keep
+/// window. Offscreen lists release their pins immediately.
 pub(crate) fn hydrate_icons(ctx: &BridgeContext, list: IconList) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    if ui.get_player_open() {
+    if !is_icon_list_visible(&ui, list) {
+        release_icons(ctx, list);
+        ctx.session.borrow_mut().viewports.clear_icon_bound(list);
         return;
     }
-    for slot in show_stored_icons(&ui, &ctx.images, list) {
+    let bounds = icon_window(&ui, &ctx.session.borrow().viewports, list);
+    ctx.session
+        .borrow_mut()
+        .viewports
+        .update_icon_bound(list, bounds);
+    evict_icons_outside(&ui, list, bounds);
+    for slot in show_stored_icons_in_window(&ui, &ctx.images, list, Some(bounds)) {
         request_icon(ctx, slot);
     }
 }
 
 /// Pins the icons of `list` and shows those the store already holds; returns the ones still
 /// to be loaded.
+#[cfg(test)]
 fn show_stored_icons(ui: &CloudStream, images: &SharedImageStore, list: IconList) -> Vec<IconSlot> {
+    show_stored_icons_in_window(ui, images, list, None)
+}
+
+fn show_stored_icons_in_window(
+    ui: &CloudStream,
+    images: &SharedImageStore,
+    list: IconList,
+    bounds: Option<WindowBounds>,
+) -> Vec<IconSlot> {
     let slots = icon_slots(ui, list);
     images.with(|store| {
-        store.set_pins(list, slots.iter().map(|slot| store_key(&slot.url)));
+        store.set_pins(
+            list,
+            slots
+                .iter()
+                .filter(|slot| slot_in_keep(slot.target, bounds))
+                .map(|slot| store_key(&slot.url)),
+        );
     });
     slots
         .into_iter()
+        .filter(|slot| slot_in_hydrate(slot.target, bounds) && !slot_already_loaded(ui, slot))
         .filter_map(
             |slot| match images.with(|store| store.get(&store_key(&slot.url))) {
                 Some(pixels) => {
@@ -94,6 +132,70 @@ fn show_stored_icons(ui: &CloudStream, images: &SharedImageStore, list: IconList
             },
         )
         .collect()
+}
+
+fn slot_in_keep(target: IconTarget, bounds: Option<WindowBounds>) -> bool {
+    match (target, bounds) {
+        (IconTarget::Header, _) | (_, None) => true,
+        (IconTarget::Row(index), Some(window)) => window.contains_keep(index),
+    }
+}
+
+fn slot_in_hydrate(target: IconTarget, bounds: Option<WindowBounds>) -> bool {
+    match (target, bounds) {
+        (IconTarget::Header, _) | (_, None) => true,
+        (IconTarget::Row(index), Some(window)) => window.contains_hydrate(index),
+    }
+}
+
+fn slot_already_loaded(ui: &CloudStream, slot: &IconSlot) -> bool {
+    let detail = ui.global::<RepoDetail>();
+    let IconTarget::Row(index) = slot.target else {
+        return detail.get_has_icon();
+    };
+    match slot.list {
+        IconList::Repositories => ui
+            .get_repositories()
+            .row_data(index)
+            .is_some_and(|r| r.has_icon()),
+        IconList::Catalog => ui
+            .get_available_plugins()
+            .row_data(index)
+            .is_some_and(|r| r.has_icon()),
+        IconList::Installed => ui
+            .get_plugins()
+            .row_data(index)
+            .is_some_and(|r| r.has_icon()),
+        IconList::RepositoryDetail => detail
+            .get_plugins()
+            .row_data(index)
+            .is_some_and(|r| r.has_icon()),
+    }
+}
+
+fn evict_icons_outside(ui: &CloudStream, list: IconList, bounds: WindowBounds) {
+    match list {
+        IconList::Repositories => evict_rows_outside(&ui.get_repositories(), bounds),
+        IconList::Catalog => evict_rows_outside(&ui.get_available_plugins(), bounds),
+        IconList::Installed => evict_rows_outside(&ui.get_plugins(), bounds),
+        IconList::RepositoryDetail => {
+            evict_rows_outside(&ui.global::<RepoDetail>().get_plugins(), bounds);
+        }
+    }
+}
+
+fn evict_rows_outside<T: IconRow + Clone + 'static>(model: &ModelRc<T>, bounds: WindowBounds) {
+    for index in 0..model.row_count() {
+        if bounds.contains_keep(index) {
+            continue;
+        }
+        if let Some(mut row) = model.row_data(index) {
+            if row.has_icon() {
+                row.clear_icon();
+                model.set_row_data(index, row);
+            }
+        }
+    }
 }
 
 /// Lets go of the icons `list` showed (it was closed); they stay only as the budget allows.
@@ -161,9 +263,13 @@ fn request_icon(ctx: &BridgeContext, slot: IconSlot) {
                 return; // the loader logged why; the row keeps its fallback glyph
             };
             let shown = weak.upgrade_in_event_loop(move |ui| {
-                if !ui.get_player_open() {
-                    show_loaded_icon(&ui, &images, &slot, &artwork);
+                if !is_icon_list_visible(&ui, slot.list) {
+                    return;
                 }
+                if !images.with(|store| store.is_pinned_by(slot.list, &store_key(&slot.url))) {
+                    return;
+                }
+                show_loaded_icon(&ui, &images, &slot, &artwork);
             });
             if let Err(error) = shown {
                 tracing::debug!(%error, "window closed before an icon arrived");

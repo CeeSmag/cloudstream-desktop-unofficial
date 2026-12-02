@@ -75,6 +75,7 @@ mod title_extras_view;
 mod title_search;
 mod trailer_playback;
 mod update_callbacks;
+mod viewport_hydration;
 mod webview_dialog;
 
 #[cfg(test)]
