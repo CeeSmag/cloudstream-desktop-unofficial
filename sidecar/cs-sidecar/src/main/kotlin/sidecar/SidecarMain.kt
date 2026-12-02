@@ -8,6 +8,7 @@ import com.lagradost.runtime.loader.stubs.URLStub
 import com.lagradost.runtime.security.PluginSecurityBlockedException
 import com.lagradost.runtime.security.PluginSecurityVerifier
 import com.lagradost.runtime.security.RequiresPermissionException
+import sidecar.settingsui.PluginSettingsUiHost
 import java.io.PrintStream
 import kotlin.system.exitProcess
 
@@ -31,11 +32,13 @@ fun main() {
     CloudflareSetup.install()
     val service = ProviderService()
     val settings = PluginSettingsHost()
-    val calls = CallRunner(SidecarRequests(service, settings), protocolOut::println)
+    val settingsUi = PluginSettingsUiHost()
+    val calls = CallRunner(SidecarRequests(service, settings, settingsUi), protocolOut::println)
     SidecarLog.info("ready")
     generateSequence(::readLine).forEach(calls::accept)
     // The app closed our input: it is gone. Plugin threads would keep this process alive for ever,
     // holding the plugin files open, so end it here.
+    settingsUi.shutdown()
     SidecarLog.info("input closed, exiting")
     exitProcess(0)
 }
@@ -45,6 +48,11 @@ internal fun loggedParams(method: String, params: JsonNode): String = when (meth
     "save_plugin_settings" -> {
         val keys = params["changes"]?.mapNotNull { it["key"]?.asText() }.orEmpty()
         "{path=${params["path"]?.asText()?.substringAfterLast('/')?.substringAfterLast('\\')}, keys=$keys}"
+    }
+    "input_plugin_settings_ui" -> {
+        val kind = params["kind"]?.asText().orEmpty()
+        val textLen = params["text"]?.takeUnless { it.isNull }?.asText()?.length ?: 0
+        "{sessionId=${params["sessionId"]?.asText()}, kind=$kind, textLen=$textLen}"
     }
     "open_video_interceptor", "start_verifier_job" ->
         "{source=${params["link"]?.get("source")?.asText()}}"
@@ -57,12 +65,17 @@ internal fun loggedParams(method: String, params: JsonNode): String = when (meth
 private class SidecarRequests(
     private val service: ProviderService,
     private val settings: PluginSettingsHost,
+    private val settingsUi: PluginSettingsUiHost,
 ) : RequestHandler {
     override fun handle(request: Request): Any? {
         val params = request.params
         return when (request.method) {
             "plugin_settings" -> settings.list(params["path"].asText())
             "save_plugin_settings" -> settings.save(params["path"].asText(), params["changes"]).let { null }
+            "open_plugin_settings_ui" -> settingsUi.open(params)
+            "input_plugin_settings_ui" -> settingsUi.input(params)
+            "poll_plugin_settings_ui" -> settingsUi.poll(params)
+            "close_plugin_settings_ui" -> settingsUi.close(params)
             else -> dispatch(service, request.method, params)
         }
     }
