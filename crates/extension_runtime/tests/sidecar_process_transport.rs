@@ -407,8 +407,10 @@ fn windows_worker_has_rpc_pipes_without_an_attached_console() {
         os_fs_sandbox: false,
         spawner: None,
     });
+    // `powershell.exe` + `Add-Type` (invoking `csc.exe` under Windows Defender) can exceed 20 s on
+    // busy CI runners; give it a generous timeout so the check stays deterministic.
     assert_eq!(
-        transport.call("console", Value::Null, Duration::from_secs(20)),
+        transport.call("console", Value::Null, Duration::from_secs(60)),
         Ok(json!(false))
     );
 }
