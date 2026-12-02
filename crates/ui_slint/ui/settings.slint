@@ -145,8 +145,10 @@ export component SettingsPage inherits Rectangle {
     accessible-role: AccessibleRole.main;
 
     HorizontalLayout {
-        padding: Theme.page-pad;
-        padding-top: Theme.space-3;
+        padding-left: Theme.page-left-pad;
+        padding-right: Theme.page-pad;
+        padding-top: Theme.top-controls-pad;
+        padding-bottom: Theme.page-pad;
         spacing: 28px;
 
         menu := SideNav {

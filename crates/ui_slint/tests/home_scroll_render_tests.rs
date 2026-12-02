@@ -134,14 +134,14 @@ fn render_settled(window: &MinimalSoftwareWindow) -> Vec<Rgb8Pixel> {
 
 /// Scrolls a row sideways and Home down; returns the frame showing that place.
 fn scroll_home(ui: &CloudStream, window: &MinimalSoftwareWindow) -> Vec<Rgb8Pixel> {
-    wheel(window, (640.0, 620.0), (-600.0, 0.0));
+    wheel(window, (640.0, 680.0), (-600.0, 0.0));
     render(window);
     assert!(
         row_offsets(ui).iter().any(|x| *x < 0.0),
         "a row scrolled sideways is remembered: {:?}",
         row_offsets(ui)
     );
-    wheel(window, (12.0, 500.0), (0.0, -700.0));
+    wheel(window, (120.0, 500.0), (0.0, -700.0));
     let frame = render_settled(window);
     assert!(
         ui.global::<HomeScroll>().get_page_y() < 0.0,
@@ -182,7 +182,7 @@ fn verify_expanded_shelf_round_trip(ui: &CloudStream, window: &MinimalSoftwareWi
     expanded.set_items(posters(42));
     expanded.set_shelf_index(1);
     render(window);
-    wheel(window, (12.0, 500.0), (0.0, -300.0));
+    wheel(window, (120.0, 500.0), (0.0, -300.0));
     let at = render_settled(window);
     ui.set_tab(4);
     render(window);

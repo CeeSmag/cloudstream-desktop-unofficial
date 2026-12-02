@@ -283,9 +283,9 @@ export component LiveGuidePage inherits Rectangle {
     changed shown-channel => { root.reveal-channel(); }
 
     HorizontalLayout {
-        padding-left: Theme.page-pad;
+        padding-left: Theme.page-left-pad;
         padding-right: Theme.page-pad;
-        padding-top: 18px;
+        padding-top: Theme.top-controls-pad;
         padding-bottom: 24px;
         spacing: 18px;
 
@@ -338,9 +338,9 @@ export component LiveGuidePage inherits Rectangle {
     }
 
     if root.loading || LiveGuide.channels.length == 0: Rectangle {
-        x: 230px + Theme.page-pad + 18px;
-        y: 120px;
-        width: root.width - 2 * Theme.page-pad - 230px - 380px - 36px;
+        x: 230px + Theme.page-left-pad + 18px;
+        y: 170px;
+        width: root.width - Theme.page-left-pad - Theme.page-pad - 230px - 380px - 36px;
         height: 80px;
         Text {
             text: root.loading ? "Loading channels…" : LiveGuide.empty-text;

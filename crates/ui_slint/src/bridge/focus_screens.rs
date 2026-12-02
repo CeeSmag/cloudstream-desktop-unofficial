@@ -21,8 +21,8 @@ pub(crate) enum FocusScreen {
     Details,
 }
 
-/// Page padding plus the grid's own padding and the scroll bar, in logical pixels.
-const GRID_CHROME: f32 = 2.0 * 36.0 + 16.0 + 14.0;
+/// Left nav rail inset + right page padding + grid padding + scroll bar, in logical pixels.
+const GRID_CHROME: f32 = 80.0 + 36.0 + 16.0 + 14.0;
 /// One tile and its gap.
 const TILE_STEP: f32 = 172.0;
 /// Below this the top bar drops the long logo and the provider chip.

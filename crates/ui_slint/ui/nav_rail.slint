@@ -1,0 +1,203 @@
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+
+/// One navigation entry inside the floating left rail.
+/// Icons stay anchored at a fixed x-offset while the pill and label expand smoothly on hover.
+component NavRailItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> selected;
+    in property <bool> focused;
+    in property <bool> expanded;
+    callback clicked();
+    callback hover-changed(bool);
+
+    height: 44px;
+    width: 100%;
+    background: transparent;
+
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.label;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    // Left edge active indicator bar (always visible on the active tab, matching modern TV rail).
+    if root.selected: Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 22px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    // Translucent glass highlight pill extending smoothly with the rail.
+    pill := Rectangle {
+        x: 10px;
+        y: 2px;
+        height: parent.height - 4px;
+        width: root.expanded ? (parent.width - 20px) : 44px;
+        border-radius: 10px;
+        clip: true;
+        background: root.selected
+            ? (root.expanded ? Theme.glass-pill-active : (touch.has-hover ? #ffffff18 : transparent))
+            : (touch.has-hover ? #ffffff14 : transparent);
+        border-width: root.focused ? 2px : (root.selected && root.expanded ? 1px : 0px);
+        border-color: root.focused ? Theme.focus-ring : #ffffff18;
+        drop-shadow-blur: root.focused ? 16px : 0px;
+        drop-shadow-color: Theme.focus-glow;
+        animate width { duration: 180ms; easing: ease-out; }
+        animate background, border-color { duration: 140ms; }
+
+        // Icon stays pinned at x = 13px inside the 44px collapsed pill so it never shifts horizontally.
+        TvIcon {
+            x: 13px;
+            y: (parent.height - self.height) / 2;
+            commands: root.icon;
+            size: 18px;
+            stroke-width: root.selected ? 2.1px : 1.7px;
+            color: root.selected
+                ? Theme.accent-hi
+                : (root.focused || touch.has-hover ? #ffffff : #d8e0efbb);
+        }
+
+        // Label fades in beside the icon as the rail extends.
+        Text {
+            x: 46px;
+            y: 0px;
+            height: parent.height;
+            width: max(0px, parent.width - 56px);
+            text: root.label;
+            color: root.selected
+                ? Theme.accent-hi
+                : (root.focused || touch.has-hover ? #ffffff : Theme.text-secondary);
+            font-size: 14.5px;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            opacity: root.expanded ? 1.0 : 0.0;
+            animate opacity { duration: 160ms; easing: ease-out; }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => { root.hover-changed(self.has-hover); }
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Transparent floating left navigation rail that extends smoothly on hover (or keyboard nav focus)
+/// with a soft horizontal shadow scrim over the page without reflowing underlying content.
+export component NavRail inherits Rectangle {
+    in property <int> tab;
+    in property <int> focused-tab: -1;
+    callback select-tab(int);
+
+    property <[string]> nav-icons: [Icons.home, Icons.compass, Icons.search, Icons.bookmark, Icons.settings];
+    private property <int> hovered-item: -1;
+    private property <bool> nav-focused: root.focused-tab >= 0 && root.focused-tab < 5;
+    out property <bool> expanded: rail-touch.has-hover || root.hovered-item >= 0 || root.nav-focused;
+
+    // Only occupy the interactive width so pointer events outside the rail pass through to the page.
+    width: root.expanded ? Theme.rail-expanded-width : Theme.rail-width;
+    height: 100%;
+    background: transparent;
+    accessible-role: AccessibleRole.navigation;
+
+    // Full-height gradient shadow scrim overlaying content behind the expanded rail (no TouchArea).
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: Theme.rail-scrim-width;
+        height: 100%;
+        opacity: root.expanded ? 1.0 : 0.0;
+        animate opacity { duration: 180ms; easing: ease-out; }
+        background: @linear-gradient(90deg, #03050afa 0%, #050810eb 48%, #060912a6 74%, transparent 100%);
+    }
+
+    // Rail background hover zone (narrow when collapsed, widened while expanded).
+    rail-touch := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        padding: 0px;
+        spacing: 0px;
+
+        Rectangle { vertical-stretch: 1; }
+
+        VerticalLayout {
+            spacing: 8px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+
+            for label[index] in ["Home", "Browse", "Search", "Library", "Settings"]: NavRailItem {
+                label: label;
+                icon: root.nav-icons[index];
+                selected: root.tab == index;
+                focused: root.focused-tab == index;
+                expanded: root.expanded;
+                hover-changed(on) => {
+                    if on {
+                        root.hovered-item = index;
+                    } else if root.hovered-item == index {
+                        root.hovered-item = -1;
+                    }
+                }
+                clicked => { root.select-tab(index); }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // Subtle bottom-left brand mark that reveals the wordmark when the rail extends.
+        Rectangle {
+            height: 54px;
+            width: parent.width;
+            clip: true;
+
+            Rectangle {
+                x: 16px;
+                y: (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: @linear-gradient(135deg, #6d9bff 0%, #3d6ee8 100%);
+                drop-shadow-blur: 14px;
+                drop-shadow-color: #5b8cff55;
+                TvIcon {
+                    x: (parent.width - self.width) / 2 + 1px;
+                    y: (parent.height - self.height) / 2;
+                    commands: Icons.play;
+                    filled: true;
+                    size: 14px;
+                    color: #ffffff;
+                }
+            }
+
+            Text {
+                x: 58px;
+                y: 0px;
+                height: parent.height;
+                width: max(0px, parent.width - 68px);
+                text: "CloudStream";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 800;
+                letter-spacing: -0.2px;
+                vertical-alignment: center;
+                overflow: elide;
+                opacity: root.expanded ? 1.0 : 0.0;
+                animate opacity { duration: 160ms; easing: ease-out; }
+            }
+        }
+    }
+}

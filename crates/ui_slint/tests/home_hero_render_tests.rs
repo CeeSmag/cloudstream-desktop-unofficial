@@ -6,10 +6,10 @@
 use std::rc::Rc;
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter};
+use slint::platform::{Platform, WindowAdapter, WindowEvent};
 use slint::{
-    ComponentHandle, Image, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, SharedPixelBuffer,
-    SharedString, VecModel,
+    ComponentHandle, Image, LogicalPosition, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel,
+    SharedPixelBuffer, SharedString, VecModel,
 };
 use ui_slint::{CloudStream, HomeActions, HomeLayout, HomePreview, SearchScope};
 
@@ -71,11 +71,14 @@ fn populate_featured_hero(ui: &CloudStream) {
     preview.set_has_item(true);
     preview.set_title("Example Starfarer".into());
     preview.set_rating_text("Rating: 6.3".into());
+    preview.set_rating_score("6.3".into());
     preview.set_rating_tone("mid".into());
     preview.set_year_text("2024".into());
+    preview.set_content_rating("TV-14".into());
     preview.set_duration_text("118m".into());
     preview.set_plot("A crisp featured description with cast and genre pills.".into());
     preview.set_cast_text("Cast: Sample Actor A, Sample Actor B".into());
+    preview.set_genres_text("Reality • Drama".into());
     preview.set_tags(ModelRc::new(VecModel::from(vec![
         SharedString::from("Reality"),
         SharedString::from("Drama"),
@@ -98,6 +101,19 @@ fn home_featured_hero_and_top_right_actions_render_cleanly() {
 
     let with_logo = render(&window, WIDTH, HEIGHT);
     assert_non_blank(&with_logo, "home-hero-with-logo");
+
+    // Hovering the transparent left nav rail expands labels and renders the gradient shadow scrim.
+    window.dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(24.0, 400.0),
+    });
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    let nav_expanded = render(&window, WIDTH, HEIGHT);
+    assert_ne!(
+        with_logo, nav_expanded,
+        "hovering the left nav rail must visibly expand nav tabs with shadow"
+    );
+    window.dispatch_event(WindowEvent::PointerExited);
+    std::thread::sleep(std::time::Duration::from_millis(220));
 
     ui.global::<HomePreview>().set_logo(Image::default());
     let without_logo = render(&window, WIDTH, HEIGHT);

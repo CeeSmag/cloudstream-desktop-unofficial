@@ -18,6 +18,7 @@ import { WebViewDialog, WebViewDialogOverlay } from "webview_dialog.slint";
 import { PluginSettingsDialog, PluginSettingsDialogOverlay } from "plugin_settings_dialog.slint";
 import { PluginSettingsSurface, PluginSettingsSurfaceOverlay } from "plugin_settings_surface.slint";
 import { TopBar } from "top_bar.slint";
+import { NavRail } from "nav_rail.slint";
 import { Toast } from "toast.slint";
 
 export { CloudflareBannerPhase, CloudflareBannerState } from "cloudflare_banner.slint";
@@ -382,45 +383,20 @@ export component CloudStream inherits Window {
             }
         }
 
-        // Main chrome
-        if !starting: VerticalLayout {
-            padding: 0;
-            spacing: 0;
-
-            TopBar {
-                tab: root.tab;
-                compact: root.narrow-window;
-                wide: root.wide-window;
-                focused-tab: root.focus-visible && root.focus-row == -1 ? root.focus-col : -1;
-                provider: root.selected-provider;
-                providers: root.providers;
-                busy: root.home-loading || root.search-loading || root.browse-loading || root.details-loading
-                    || root.open-busy || root.plugins-loading || root.extensions-busy != "";
-                status: root.open-busy ? root.status-line : "";
-                debug-logging: root.debug-logging;
-                debug-hovered <=> root.debug-indicator-hovered;
-                select-tab(i) => { select-tab(i); }
-                set-provider(name) => { set-provider(name); }
-                update: root.update-badge;
-                update-clicked => {
-                    root.settings-page-index = 0;
-                    root.pending-updates-scroll = true;
-                    root.updates-focus-request += 1;
-                    select-tab(4);
-                }
-                open-debug-settings => {
-                    root.debug-indicator-hovered = false;
-                    root.settings-page-index = 0;
-                    root.pending-diagnostics-scroll = true;
-                    root.diagnostics-focus-request += 1;
-                    select-tab(4);
-                }
-            }
-
-            if CloudflareBannerState.phase != CloudflareBannerPhase.hidden: CloudflareBanner { }
+        // Main full-bleed viewport: pages fill 100% edge-to-edge while the left rail and
+        // top-right controls float transparently above them.
+        if !starting: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: transparent;
 
             if details-title != "": DetailsOverlay {
-                vertical-stretch: 1;
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 title: details-title;
                 loading: details-loading;
                 poster: details-poster;
@@ -465,12 +441,20 @@ export component CloudStream inherits Window {
             }
 
             if details-title == "" && tab == 0 && home-layout == HomeLayout.live-guide: LiveGuidePage {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 provider-name: root.selected-provider;
                 loading: root.home-loading;
                 focus-visible: root.focus-visible && root.focus-row == 0;
             }
 
             if details-title == "" && tab == 0 && home-layout == HomeLayout.shelves: HomePage {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 continue-items: root.continue-items;
                 shelves: root.home-shelves;
                 provider-name: root.selected-provider;
@@ -491,6 +475,10 @@ export component CloudStream inherits Window {
             }
 
             if details-title == "" && tab == 1: BrowsePage {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 items: root.browse-items;
                 columns: root.grid-columns;
                 focused-index: root.focus-visible && root.focus-row >= 0 ? root.focus-row * root.grid-columns + root.focus-col : -1;
@@ -502,6 +490,10 @@ export component CloudStream inherits Window {
             }
 
             if details-title == "" && tab == 2: SearchPage {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 query <=> search-query;
                 items: root.search-items;
                 columns: root.grid-columns;
@@ -515,6 +507,10 @@ export component CloudStream inherits Window {
             }
 
             if details-title == "" && tab == 3: LibraryPage {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 items: root.library-items;
                 columns: root.grid-columns;
                 focused-index: root.focus-visible && root.focus-row >= 0 ? root.focus-row * root.grid-columns + root.focus-col : -1;
@@ -523,6 +519,10 @@ export component CloudStream inherits Window {
             }
 
             if details-title == "" && tab == 4: SettingsPage {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 page-index <=> settings-page-index;
                 menu-request: root.settings-menu-request;
                 cache-size-labels: root.cache-size-labels;
@@ -614,6 +614,55 @@ export component CloudStream inherits Window {
                 remove-repo(u) => { remove-repo(u); }
                 install-plugin(k) => { install-plugin(k); }
                 changed page-index => { settings-page-shown(self.page-index); }
+            }
+
+            // Floating transparent left navigation rail (expands with shadow scrim on hover).
+            NavRail {
+                x: 0px;
+                y: 0px;
+                tab: root.tab;
+                focused-tab: root.focus-visible && root.focus-row == -1 ? root.focus-col : -1;
+                select-tab(i) => { select-tab(i); }
+            }
+
+            // Floating transparent top-right glass controls (provider switcher, updates, fullscreen).
+            TopBar {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                compact: root.narrow-window;
+                wide: root.wide-window;
+                focused-tab: root.focus-visible && root.focus-row == -1 ? root.focus-col : -1;
+                provider: root.selected-provider;
+                providers: root.providers;
+                busy: root.home-loading || root.search-loading || root.browse-loading || root.details-loading
+                    || root.open-busy || root.plugins-loading || root.extensions-busy != "";
+                status: root.open-busy ? root.status-line : "";
+                debug-logging: root.debug-logging;
+                debug-hovered <=> root.debug-indicator-hovered;
+                fullscreen: root.fullscreen;
+                set-provider(name) => { set-provider(name); }
+                update: root.update-badge;
+                update-clicked => {
+                    root.settings-page-index = 0;
+                    root.pending-updates-scroll = true;
+                    root.updates-focus-request += 1;
+                    select-tab(4);
+                }
+                open-debug-settings => {
+                    root.debug-indicator-hovered = false;
+                    root.settings-page-index = 0;
+                    root.pending-diagnostics-scroll = true;
+                    root.diagnostics-focus-request += 1;
+                    select-tab(4);
+                }
+                toggle-fullscreen => { toggle-fullscreen(); }
+            }
+
+            if CloudflareBannerState.phase != CloudflareBannerPhase.hidden: CloudflareBanner {
+                x: Theme.page-left-pad;
+                y: 62px;
+                width: max(320px, parent.width - Theme.page-left-pad - 24px);
             }
         }
 
@@ -781,8 +830,8 @@ export component CloudStream inherits Window {
         if PluginSettingsSurface.open: PluginSettingsSurfaceOverlay { }
 
         if !starting && !player-open && root.debug-logging && root.debug-indicator-hovered: Rectangle {
-            x: max(16px, root.width - self.width - Theme.page-pad);
-            y: 78px;
+            x: max(16px, root.width - self.width - 24px);
+            y: 62px;
             width: min(360px, root.width - 32px);
             height: debug-tip-body.preferred-height;
             border-radius: Theme.radius;

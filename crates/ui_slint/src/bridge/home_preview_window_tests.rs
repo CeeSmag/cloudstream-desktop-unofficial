@@ -20,7 +20,7 @@ use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::home_callbacks::{
     open_active_provider_settings, refresh_home, search_active_provider,
 };
-use crate::bridge::home_preview::{format_rating, step_preview};
+use crate::bridge::home_preview::{format_rating, select_preview_slide, step_preview};
 use crate::bridge::test_bridge::TestBridge;
 use crate::{HomeActions, HomePreview, PluginSettingsDialog, SearchScope};
 
@@ -119,6 +119,7 @@ impl ProviderGateway for PreviewGateway {
             background_poster_url: Some(format!("https://img.test/{slug}-backdrop.jpg")),
             logo_url: Some(format!("https://img.test/{slug}-logo.png")),
             year: Some(2024),
+            content_rating: Some("TV-14".into()),
             duration: Some(125),
             rating: Some(8500),
             plot: Some("A thrilling sample plot for the hero banner.".to_owned()),
@@ -244,13 +245,27 @@ fn format_rating_assigns_official_color_tones() {
 fn assert_initial_preview_metadata(bridge: &TestBridge) {
     let preview = bridge.ui.global::<HomePreview>();
     assert_eq!(preview.get_slide_count(), 3);
-    assert_eq!(preview.get_rating_text().as_str(), "Rating: 8.5");
-    assert_eq!(preview.get_rating_tone().as_str(), "high");
-    assert_eq!(preview.get_year_text().as_str(), "2024");
-    assert_eq!(preview.get_duration_text().as_str(), "125m");
     assert_eq!(
-        preview.get_cast_text().as_str(),
-        "Cast: Sample Lead, Sample Co-Star"
+        (
+            preview.get_rating_text().as_str(),
+            preview.get_rating_score().as_str(),
+            preview.get_rating_tone().as_str(),
+            preview.get_year_text().as_str(),
+            preview.get_content_rating().as_str(),
+            preview.get_duration_text().as_str(),
+            preview.get_genres_text().as_str(),
+            preview.get_cast_text().as_str(),
+        ),
+        (
+            "Rating: 8.5",
+            "8.5",
+            "high",
+            "2024",
+            "TV-14",
+            "125m",
+            "Sci-Fi • Mystery",
+            "Cast: Sample Lead, Sample Co-Star",
+        )
     );
     assert!(bridge.ui.global::<HomeActions>().get_has_settings());
 }
@@ -272,6 +287,8 @@ fn home_load_populates_featured_preview_cycles_slides_and_lazy_loads_more() {
     });
     step_preview(&bridge.ctx, -1);
     assert_eq!(preview.get_slide_index(), 1);
+    select_preview_slide(&bridge.ctx, 0);
+    assert_eq!(preview.get_slide_index(), 0);
 }
 
 #[test]

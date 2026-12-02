@@ -290,11 +290,14 @@ fn populate_home_and_details(ui: &CloudStream) {
     preview.set_has_item(true);
     preview.set_title("Dune: Part Two".into());
     preview.set_rating_text("Rating: 8.6".into());
+    preview.set_rating_score("8.6".into());
     preview.set_rating_tone("high".into());
     preview.set_year_text("2024".into());
+    preview.set_content_rating("PG-13".into());
     preview.set_duration_text("166m".into());
     preview.set_plot("Paul Atreides unites with the Fremen on Arrakis.".into());
     preview.set_cast_text("Cast: Sample Actor A, Sample Actor B".into());
+    preview.set_genres_text("Sci-Fi • Adventure".into());
     preview.set_tags(strings(&["Sci-Fi", "Adventure"]));
     preview.set_backdrop(sample_artwork(44, 62, 118));
     preview.set_slide_index(0);
@@ -308,10 +311,23 @@ fn populate_home_and_details(ui: &CloudStream) {
 }
 
 fn verify_home_views(ui: &CloudStream, window: &MinimalSoftwareWindow) {
-    ui.set_focus_visible(true);
-    ui.set_focus_row(0);
-    ui.set_focus_col(0);
-    assert_non_blank(&render_frame(window, "02_home"), "home");
+    ui.set_focus_visible(false);
+    let resting = render_frame(window, "02_home");
+    assert_non_blank(&resting, "home");
+
+    // Hovering the transparent left nav rail expands the tabs with a gradient shadow scrim.
+    window.dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(24.0, 400.0),
+    });
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    let nav_expanded = render_frame(window, "02c_home_nav_expanded");
+    assert_non_blank(&nav_expanded, "home_nav_expanded");
+    assert_ne!(
+        resting, nav_expanded,
+        "hovering the left nav rail must visually expand tabs and shadow scrim"
+    );
+    window.dispatch_event(WindowEvent::PointerExited);
+    std::thread::sleep(std::time::Duration::from_millis(220));
 
     ui.global::<HomePreview>().set_has_item(false);
     ui.set_continue_items(ModelRc::new(VecModel::from(Vec::<PosterItem>::new())));
@@ -753,15 +769,15 @@ fn verify_subtitle_language_panel_full(ui: &CloudStream, window: &MinimalSoftwar
 
 fn verify_details_backdrop_bottom_seamless(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     // Bright backdrop on a movie details view (Cast sits right beneath the 420px backdrop).
-    // Regression guard: the bottom edge of the backdrop (TopBar 74px + 420px = y 494)
-    // must blend smoothly into Theme.bg (#080b12) with no bright 1px seam.
+    // Regression guard: with the full-bleed viewport starting at y = 0, the bottom edge of the
+    // 420px backdrop (y = 410..=424) must blend smoothly into Theme.bg (#080b12) with no bright 1px seam.
     ui.set_details_backdrop(sample_artwork(210, 210, 210));
     ui.set_episode_total_count(0);
     ui.set_episodes(ModelRc::new(VecModel::from(Vec::<EpisodeItem>::new())));
     let frame = render_frame(window, "08b_details_movie");
     let bg = Rgb8Pixel::new(0x08, 0x0b, 0x12);
-    // Sample far-right open area across the bottom of the 420px backdrop (y = 484..=498).
-    for y in 484..=498u32 {
+    // Sample far-right open area across the bottom of the 420px backdrop (y = 410..=424).
+    for y in 410..=424u32 {
         for x in [900u32, 1050, 1200] {
             let px = frame
                 .get((y * WIDTH + x) as usize)

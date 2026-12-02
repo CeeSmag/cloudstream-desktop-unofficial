@@ -28,11 +28,11 @@ export component PluginUpdatePill inherits Rectangle {
         : PluginUpdates.count + " plugin updates";
 
     height: 36px;
-    width: pill-row.preferred-width + 24px;
-    border-radius: 18px;
-    background: pill-touch.has-hover ? #f5b94240 : Theme.warn-soft;
+    width: pill-row.preferred-width + 22px;
+    border-radius: 10px;
+    background: pill-touch.has-hover ? #f5b94240 : #1d180db8;
     border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? Theme.focus-ring : #f5b94288;
+    border-color: root.focused ? Theme.focus-ring : #f5b94270;
     animate background, border-color { duration: 120ms; }
     accessible-role: AccessibleRole.button;
     accessible-label: root.label + " — open the installed plugins";

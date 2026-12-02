@@ -107,8 +107,8 @@ export component DetailsOverlay inherits Rectangle {
         background: Theme.bg;
 
         BackPill {
-            x: Theme.page-pad;
-            y: 16px;
+            x: Theme.page-left-pad;
+            y: 18px;
             text: "Back";
             focused: root.action-focused(0);
             clicked => { root.close(); }
@@ -147,7 +147,7 @@ export component DetailsOverlay inherits Rectangle {
         page-surface := Rectangle {
             property <length> viewport-w: max(page-scroll.visible-width, 640px);
             property <length> inner-w: min(self.viewport-w, 1520px);
-            property <length> content-w: max(320px, self.inner-w - 2 * Theme.page-pad);
+            property <length> content-w: max(320px, self.inner-w - Theme.page-left-pad - Theme.page-pad);
 
             x: 0px;
             y: 0px;
@@ -203,9 +203,9 @@ export component DetailsOverlay inherits Rectangle {
                 y: 0px;
                 width: parent.inner-w;
                 height: self.preferred-height;
-                padding-left: Theme.page-pad;
+                padding-left: Theme.page-left-pad;
                 padding-right: Theme.page-pad;
-                padding-top: 16px;
+                padding-top: 18px;
                 padding-bottom: 56px;
                 spacing: 0px;
                 alignment: start;

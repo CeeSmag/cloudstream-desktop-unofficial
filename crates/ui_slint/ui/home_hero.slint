@@ -11,11 +11,17 @@ export global HomePreview {
     in-out property <string> plot: "";
     /// e.g. `"Rating: 6.3"`, empty when absent.
     in-out property <string> rating-text: "";
+    /// Numeric score e.g. `"6.3"` for the inline star rating.
+    in-out property <string> rating-score: "";
     /// `"low"` (< 5.0 red), `"mid"` (< 8.0 amber), `"high"` (>= 8.0 green).
     in-out property <string> rating-tone: "mid";
     in-out property <string> year-text: "";
+    /// Optional content rating badge e.g. `"TV-MA"` or `"PG-13"`.
+    in-out property <string> content-rating: "";
     in-out property <string> duration-text: "";
     in-out property <string> cast-text: "";
+    /// Dot-separated genres line e.g. `"War & Politics • Drama"`.
+    in-out property <string> genres-text: "";
     in-out property <[string]> tags: [];
     in-out property <image> backdrop;
     in-out property <image> logo;
@@ -26,6 +32,7 @@ export global HomePreview {
     callback open-current();
     callback prev();
     callback next();
+    callback select-slide(int);
 }
 
 /// Port of official `PercentageCropImageView` (`cropYCenterOffsetPct = 0.20`): keeps faces framed
@@ -68,19 +75,18 @@ component PercentageCropBackdrop inherits Rectangle {
     }
 }
 
-component SlideNavButton inherits Rectangle {
+/// Compact chevron button inside the translucent paired `< | >` hero slide control.
+component SlideArrowButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <bool> enabled: true;
     callback clicked();
 
-    width: 34px;
-    height: 34px;
-    border-radius: 17px;
-    background: !root.enabled ? #090d1666 : (touch.has-hover ? #ffffff30 : #090d16b8);
-    border-width: 1px;
-    border-color: root.enabled && touch.has-hover ? #ffffff55 : #ffffff24;
-    animate background, border-color { duration: 120ms; }
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    background: root.enabled && touch.has-hover ? #ffffff22 : transparent;
+    animate background { duration: 110ms; }
     accessible-role: AccessibleRole.button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -90,8 +96,8 @@ component SlideNavButton inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         commands: root.icon;
-        size: 16px;
-        color: root.enabled ? #ffffff : #ffffff48;
+        size: 14px;
+        color: root.enabled ? (touch.has-hover ? #ffffff : #e2e8f0) : #ffffff40;
     }
 
     touch := TouchArea {
@@ -100,85 +106,175 @@ component SlideNavButton inherits Rectangle {
     }
 }
 
-component HeroGenreChip inherits Rectangle {
-    in property <string> text;
+/// Clickable horizontal slide indicator dash (wide bright bar for active slide, subtle dash for others).
+component SlideDot inherits Rectangle {
+    in property <bool> active;
+    in property <int> index;
+    callback picked(int);
 
-    height: 26px;
-    width: chip-text.preferred-width + 20px;
-    border-radius: 6px;
-    background: #141b2acc;
-    border-width: 1px;
-    border-color: #ffffff22;
+    width: root.active ? 26px : 8px;
+    height: 16px;
+    background: transparent;
+    animate width { duration: 180ms; easing: ease-out; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Featured slide " + (root.index + 1);
+    accessible-action-default => { root.picked(root.index); }
 
-    chip-text := Text {
-        text: root.text;
-        color: #e2e8f0;
-        font-size: 12px;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: root.active ? #ffffff : (dot-touch.has-hover ? #ffffff88 : #ffffff44);
+        animate background { duration: 140ms; }
+    }
+
+    dot-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(root.index); }
     }
 }
 
-/// Full-width featured title banner at the top of Home with HD backdrop, title logo, rating, plot,
-/// cast, genre tags, and slide navigation.
+/// Primary crisp white hero CTA button (`▶ Watch Now`) matching the cinema hero reference.
+component WatchNowButton inherits Rectangle {
+    in property <bool> focused: false;
+    callback clicked();
+
+    height: 44px;
+    width: cta-row.preferred-width + 36px;
+    border-radius: 10px;
+    background: cta-touch.has-hover ? #ffffff : #f4f6fb;
+    border-width: root.focused ? 2.5px : 0px;
+    border-color: Theme.focus-ring;
+    drop-shadow-blur: root.focused ? 24px : 14px;
+    drop-shadow-color: root.focused ? Theme.focus-glow : #00000066;
+    animate background { duration: 130ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Watch Now";
+    accessible-action-default => { root.clicked(); }
+
+    cta-row := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 9px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        TvIcon {
+            commands: Icons.play;
+            filled: true;
+            size: 14px;
+            color: #080b12;
+        }
+        Text {
+            text: "Watch Now";
+            color: #080b12;
+            font-size: 14.5px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+
+    cta-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Full-bleed, borderless featured title hero at the top of Home with HD backdrop, title logo,
+/// inline star rating & metadata, synopsis, primary Watch Now CTA, and bottom-right slide controls.
 export component HomeHero inherits Rectangle {
     in property <bool> focused: false;
 
-    border-radius: Theme.radius-lg;
+    property <string> rating-display: HomePreview.rating-score != ""
+        ? HomePreview.rating-score
+        : HomePreview.rating-text;
+    property <int> dot-count: min(HomePreview.slide-count, 8);
+
+    border-radius: 0px;
+    border-width: 0px;
     clip: true;
-    background: Theme.panel;
-    border-width: root.focused ? 2.5px : 1px;
-    border-color: root.focused ? Theme.focus-ring : Theme.border;
-    drop-shadow-blur: root.focused ? 32px : 24px;
-    drop-shadow-color: root.focused ? Theme.focus-glow : #00000080;
+    background: Theme.bg;
     accessible-role: AccessibleRole.button;
     accessible-label: HomePreview.has-item ? "Featured: " + HomePreview.title : "Loading featured titles";
     accessible-action-default => { if HomePreview.has-item { HomePreview.open-current(); } }
 
     if HomePreview.has-item: Rectangle {
+        x: 0px;
+        y: 0px;
         width: 100%;
         height: 100%;
+        background: Theme.bg;
 
+        // Keep backdrop 6px shorter than the container and seal the bottom with solid Theme.bg
+        // so fractional DPI scaling or GPU gradient AA cannot expose a 1px horizontal seam.
         PercentageCropBackdrop {
             x: 0px;
             y: 0px;
             width: 100%;
-            height: 100%;
+            height: parent.height - 6px;
             artwork: HomePreview.backdrop;
             y-offset-pct: 0.20;
         }
 
-        // Bottom cinema scrim so metadata pops while leaving the upper HD backdrop bright.
+        // Bottom cinema gradient fading smoothly into Theme.bg (#080b12).
         Rectangle {
+            x: 0px;
+            y: 0px;
             width: 100%;
-            height: 100%;
-            background: @linear-gradient(0deg, #070a11f5 0%, #070a11cc 34%, #070a1144 68%, transparent 100%);
+            height: parent.height - 4px;
+            background: @linear-gradient(0deg, #080b12ff 0%, #080b12f2 12%, #080b12b8 32%, #080b1240 62%, transparent 100%);
         }
-        // Subtle left scrim for logo & text contrast over bright scenes.
+        // Left horizontal scrim keeping floating nav icons and hero text legible over bright scenes.
         Rectangle {
+            x: 0px;
+            y: 0px;
             width: 100%;
-            height: 100%;
-            background: @linear-gradient(90deg, #070a11cc 0%, #070a1155 44%, transparent 78%);
+            height: parent.height - 4px;
+            background: @linear-gradient(90deg, #080b12e8 0%, #080b129e 26%, #080b1236 54%, transparent 78%);
+        }
+        // Subtle top vignette so floating top-right translucent controls stay readable.
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 120px;
+            background: @linear-gradient(180deg, #080b128c 0%, #080b122e 55%, transparent 100%);
+        }
+        // Solid bottom seal into Theme.bg.
+        Rectangle {
+            x: 0px;
+            y: parent.height - 8px;
+            width: 100%;
+            height: 8px;
+            background: Theme.bg;
         }
 
-        // Clicking anywhere on the hero card opens the featured title's Details page.
+        // Clicking anywhere on the hero backdrop opens the featured title's Details page.
         TouchArea {
             mouse-cursor: pointer;
             clicked => { HomePreview.open-current(); }
         }
 
         VerticalLayout {
-            padding: 28px;
-            spacing: 8px;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            padding-left: Theme.page-left-pad;
+            padding-right: Theme.page-pad;
+            padding-top: Theme.top-controls-pad;
+            padding-bottom: 42px;
+            spacing: 12px;
             alignment: end;
 
             if HomePreview.logo.width > 1: HorizontalLayout {
                 alignment: start;
                 Image {
                     source: HomePreview.logo;
-                    height: 72px;
-                    max-width: 280px;
+                    height: 86px;
+                    max-width: 440px;
                     image-fit: contain;
                     horizontal-alignment: left;
                 }
@@ -186,101 +282,158 @@ export component HomeHero inherits Rectangle {
             if HomePreview.logo.width <= 1: Text {
                 text: HomePreview.title;
                 color: #ffffff;
-                font-size: 30px;
+                font-size: 42px;
                 font-weight: 800;
+                letter-spacing: 0.4px;
                 overflow: elide;
-                max-width: 760px;
+                max-width: 720px;
             }
 
-            if HomePreview.rating-text != "" || HomePreview.year-text != "" || HomePreview.duration-text != "": HorizontalLayout {
+            // Clean inline metadata line: ★ 7.6   2026   [TV-MA]   37m   War & Politics • Drama
+            if root.rating-display != "" || HomePreview.year-text != ""
+                || HomePreview.content-rating != "" || HomePreview.duration-text != ""
+                || HomePreview.genres-text != "": HorizontalLayout {
                 alignment: start;
                 spacing: 12px;
                 cross-axis-alignment: center;
 
-                if HomePreview.rating-text != "": Rectangle {
-                    height: 24px;
-                    width: rating-lbl.preferred-width + 14px;
-                    border-radius: 5px;
-                    background: HomePreview.rating-tone == "high"
-                        ? #3bb33b
-                        : (HomePreview.rating-tone == "low" ? #eb2f2f : #eda009);
-                    rating-lbl := Text {
-                        text: HomePreview.rating-text;
+                if root.rating-display != "": HorizontalLayout {
+                    spacing: 5px;
+                    cross-axis-alignment: center;
+                    TvIcon {
+                        commands: Icons.star;
+                        filled: true;
+                        size: 14px;
+                        color: HomePreview.rating-tone == "high"
+                            ? #3ecf8e
+                            : (HomePreview.rating-tone == "low" ? #ef5f6d : #f5b942);
+                    }
+                    Text {
+                        text: root.rating-display;
                         color: #ffffff;
-                        font-size: 12.5px;
+                        font-size: 14px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if HomePreview.year-text != "": Text {
+                    text: HomePreview.year-text;
+                    color: #e2e8f0;
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                if HomePreview.content-rating != "": Rectangle {
+                    height: 22px;
+                    width: cert-lbl.preferred-width + 14px;
+                    border-radius: 4px;
+                    background: #0b101d99;
+                    border-width: 1px;
+                    border-color: #ffffff38;
+                    cert-lbl := Text {
+                        text: HomePreview.content-rating;
+                        color: #e2e8f0;
+                        font-size: 11.5px;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                 }
-                if HomePreview.year-text != "": Text {
-                    text: HomePreview.year-text;
-                    color: #e2e8f0;
-                    font-size: 13.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
+
                 if HomePreview.duration-text != "": Text {
                     text: HomePreview.duration-text;
                     color: #cbd5e1;
-                    font-size: 13.5px;
+                    font-size: 14px;
                     font-weight: 500;
+                    vertical-alignment: center;
+                }
+
+                if HomePreview.genres-text != "": Text {
+                    text: HomePreview.genres-text;
+                    color: #d8e0ef;
+                    font-size: 14px;
+                    font-weight: 500;
+                    overflow: elide;
+                    max-width: 420px;
                     vertical-alignment: center;
                 }
             }
 
             if HomePreview.plot != "": Text {
                 text: HomePreview.plot;
-                color: #f1f5f9;
+                color: #d8e0efe0;
                 font-size: 14.5px;
                 wrap: word-wrap;
-                max-height: 60px;
+                max-height: 62px;
                 overflow: elide;
-                max-width: 780px;
+                max-width: 560px;
             }
 
-            if HomePreview.cast-text != "": Text {
+            if HomePreview.plot == "" && HomePreview.cast-text != "": Text {
                 text: HomePreview.cast-text;
-                color: #94a3b8;
-                font-size: 13px;
+                color: #b8c4d9;
+                font-size: 13.5px;
                 overflow: elide;
-                max-width: 760px;
+                max-width: 560px;
             }
 
-            if HomePreview.tags.length > 0: HorizontalLayout {
+            HorizontalLayout {
                 alignment: start;
-                spacing: 8px;
-                for tag in HomePreview.tags: HeroGenreChip {
-                    text: tag;
+                padding-top: 6px;
+                WatchNowButton {
+                    focused: root.focused;
+                    clicked => { HomePreview.open-current(); }
                 }
             }
         }
 
-        // Slide controls (bottom-right) so users can browse featured titles with mouse or keyboard.
+        // Slide indicators + paired translucent `< | >` pill (bottom-right, matching Image 2).
         if HomePreview.slide-count > 1 || HomePreview.can-next: HorizontalLayout {
-            x: parent.width - self.preferred-width - 22px;
-            y: parent.height - self.preferred-height - 22px;
-            spacing: 8px;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            x: parent.width - self.width - 28px;
+            y: parent.height - self.height - 44px;
+            spacing: 14px;
             cross-axis-alignment: center;
 
-            SlideNavButton {
-                icon: Icons.chevron-left;
-                label: "Previous featured title";
-                enabled: HomePreview.can-prev;
-                clicked => { HomePreview.prev(); }
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+                for idx in root.dot-count: SlideDot {
+                    index: idx;
+                    active: idx == HomePreview.slide-index;
+                    picked(i) => { HomePreview.select-slide(i); }
+                }
             }
-            Text {
-                text: (HomePreview.slide-index + 1) + " / " + max(1, HomePreview.slide-count);
-                color: #e2e8f0;
-                font-size: 12.5px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-            SlideNavButton {
-                icon: Icons.chevron-right;
-                label: "Next featured title";
-                enabled: HomePreview.can-next;
-                clicked => { HomePreview.next(); }
+
+            Rectangle {
+                height: 32px;
+                width: arrow-pair.preferred-width;
+                border-radius: 8px;
+                background: Theme.glass-pill;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+
+                arrow-pair := HorizontalLayout {
+                    padding: 1px;
+                    spacing: 2px;
+                    cross-axis-alignment: center;
+
+                    SlideArrowButton {
+                        icon: Icons.chevron-left;
+                        label: "Previous featured title";
+                        enabled: HomePreview.can-prev;
+                        clicked => { HomePreview.prev(); }
+                    }
+                    SlideArrowButton {
+                        icon: Icons.chevron-right;
+                        label: "Next featured title";
+                        enabled: HomePreview.can-next;
+                        clicked => { HomePreview.next(); }
+                    }
+                }
             }
         }
     }

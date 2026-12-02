@@ -194,16 +194,23 @@ export component HomePage inherits ScrollView {
     animate content-y { duration: root.restore-done ? 220ms : 0ms; easing: ease-out; }
 
     VerticalLayout {
-        padding: Theme.page-pad;
-        padding-top: Theme.space-3;
-        spacing: 28px;
+        padding: 0px;
+        spacing: 0px;
 
         if HomePreview.has-item || HomePreview.loading: HomeHero {
-            height: clamp(root.visible-height * 0.48, 320px, 440px);
+            width: 100%;
+            height: clamp(root.visible-height * 0.68, 460px, 640px);
             focused: root.focus-in(root.hero-row) >= 0;
         }
 
-        if root.continue-items.length > 0: VerticalLayout {
+        VerticalLayout {
+            padding-left: Theme.page-left-pad;
+            padding-right: Theme.page-pad;
+            padding-top: (HomePreview.has-item || HomePreview.loading) ? 6px : Theme.top-controls-pad;
+            padding-bottom: Theme.page-pad;
+            spacing: 28px;
+
+            if root.continue-items.length > 0: VerticalLayout {
             spacing: 6px;
             ShelfHeader {
                 title: "Continue watching";
@@ -362,6 +369,7 @@ export component HomePage inherits ScrollView {
                     }
                 }
             }
+        }
         }
     }
 }

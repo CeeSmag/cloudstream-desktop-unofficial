@@ -104,9 +104,12 @@ export component BrowsePage inherits ScrollView {
     }
 
     VerticalLayout {
-        padding: Theme.page-pad;
-        padding-top: Theme.space-3;
+        padding-left: Theme.page-left-pad;
+        padding-right: Theme.page-pad;
+        padding-top: Theme.top-controls-pad;
+        padding-bottom: Theme.page-pad;
         spacing: 14px;
+        alignment: start;
 
         HorizontalLayout {
             spacing: 12px;
@@ -200,8 +203,10 @@ export component SearchPage inherits VerticalLayout {
     in property <int> focused-index: -1;
     callback open-at(int);
 
-    padding: Theme.page-pad;
-    padding-top: Theme.space-3;
+    padding-left: Theme.page-left-pad;
+    padding-right: Theme.page-pad;
+    padding-top: Theme.top-controls-pad;
+    padding-bottom: Theme.page-pad;
     spacing: 16px;
     accessible-role: AccessibleRole.search;
 
@@ -292,8 +297,10 @@ export component LibraryPage inherits VerticalLayout {
     callback open-at(int);
     callback remove-at(int);
 
-    padding: Theme.page-pad;
-    padding-top: Theme.space-3;
+    padding-left: Theme.page-left-pad;
+    padding-right: Theme.page-pad;
+    padding-top: Theme.top-controls-pad;
+    padding-bottom: Theme.page-pad;
     spacing: 12px;
     accessible-role: AccessibleRole.main;
 

@@ -38,14 +38,19 @@ export component CloudflareBanner inherits Rectangle {
     property <bool> is-verified: root.phase == CloudflareBannerPhase.verified;
     property <bool> is-failed: root.phase == CloudflareBannerPhase.failed;
 
-    height: 54px;
-    background: root.is-verified ? #122922 : (root.is-failed ? #2e161d : #151d30);
+    height: 52px;
+    border-radius: Theme.radius;
+    background: root.is-verified ? #0f261fd8 : (root.is-failed ? #2b141bd8 : #101729d8);
+    border-width: 1px;
+    border-color: root.is-verified ? #3ecf8e4d : (root.is-failed ? Theme.danger-border : Theme.glass-border);
+    drop-shadow-blur: 22px;
+    drop-shadow-color: #00000099;
     accessible-role: AccessibleRole.text;
     accessible-label: text.text;
 
     HorizontalLayout {
-        padding-left: Theme.page-pad;
-        padding-right: Theme.page-pad;
+        padding-left: 16px;
+        padding-right: 16px;
         spacing: 12px;
         cross-axis-alignment: center;
 

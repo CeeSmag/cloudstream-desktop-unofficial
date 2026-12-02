@@ -70,6 +70,8 @@ pub(crate) fn wire_home_preview(ctx: &BridgeContext, ui: &CloudStream) {
     preview.on_prev(move || step_preview(&c, -1));
     let c = ctx.clone();
     preview.on_next(move || step_preview(&c, 1));
+    let c = ctx.clone();
+    preview.on_select_slide(move |index| select_preview_slide(&c, index));
 }
 
 /// Cancels any in-flight preview load, forgets its artwork from memory, and hides the hero.
@@ -173,6 +175,29 @@ pub(crate) fn step_preview(ctx: &BridgeContext, delta: isize) {
             (state.current + 1).min(state.slides.len().saturating_sub(1))
         };
         if target == state.current {
+            return;
+        }
+        state.current = target;
+        take_next_candidate_if_near_end(state)
+    };
+    render_current_slide(ctx, &ui);
+    if let Some((provider, candidate)) = next_to_fetch {
+        spawn_preview_batch(ctx, provider, vec![candidate], true);
+    }
+}
+
+/// Jumps directly to a loaded featured slide by index (indicator bar click).
+pub(crate) fn select_preview_slide(ctx: &BridgeContext, index: i32) {
+    let Ok(target) = usize::try_from(index) else {
+        return;
+    };
+    let Some(ui) = ctx.window() else {
+        return;
+    };
+    let next_to_fetch = {
+        let mut session = ctx.session.borrow_mut();
+        let state = &mut session.home_preview;
+        if target >= state.slides.len() || target == state.current {
             return;
         }
         state.current = target;
@@ -302,37 +327,60 @@ fn apply_slide_text(ui: &CloudStream, item: &HomePreviewItem, pos: &SlidePositio
     } else {
         &details.name
     });
-    let (rating_text, rating_tone) = format_rating(details);
-    let year_text = details.year.map(|y| y.to_string()).unwrap_or_default();
-    let duration_text = details
-        .duration
-        .filter(|d| *d > 0)
-        .map(|d| format!("{d}m"))
-        .unwrap_or_default();
     let plot = details
         .plot
         .as_deref()
         .map(clean_display_text)
         .unwrap_or_default();
-    let tags = format_tags(details);
 
     let preview = ui.global::<HomePreview>();
     preview.set_loading(false);
     preview.set_has_item(true);
     preview.set_title(title.into());
     preview.set_plot(plot.into());
-    preview.set_rating_text(rating_text.into());
-    preview.set_rating_tone(rating_tone.into());
-    preview.set_year_text(year_text.into());
-    preview.set_duration_text(duration_text.into());
-    preview.set_cast_text(format_cast(details).into());
-    preview.set_tags(string_model(tags));
+    apply_slide_metadata(&preview, details);
     preview.set_backdrop(slint::Image::default());
     preview.set_logo(slint::Image::default());
     preview.set_slide_index(i32::try_from(pos.index).unwrap_or(0));
     preview.set_slide_count(i32::try_from(pos.count).unwrap_or(0));
     preview.set_can_prev(pos.index > 0);
     preview.set_can_next(pos.index + 1 < pos.count || pos.has_more);
+}
+
+fn apply_slide_metadata(preview: &HomePreview<'_>, details: &LoadDetails) {
+    let (rating_text, rating_tone) = format_rating(details);
+    let rating_score = format_rating_score(details);
+    let year_text = details.year.map(|y| y.to_string()).unwrap_or_default();
+    let duration_text = details
+        .duration
+        .filter(|d| *d > 0)
+        .map(|d| format!("{d}m"))
+        .unwrap_or_default();
+    let content_rating = details
+        .content_rating
+        .as_deref()
+        .map(clean_display_text)
+        .unwrap_or_default();
+    let tags = format_tags(details);
+    let genres_text = format_genres_line(&tags);
+
+    preview.set_rating_text(rating_text.into());
+    preview.set_rating_score(rating_score.into());
+    preview.set_rating_tone(rating_tone.into());
+    preview.set_year_text(year_text.into());
+    preview.set_content_rating(content_rating.into());
+    preview.set_duration_text(duration_text.into());
+    preview.set_cast_text(format_cast(details).into());
+    preview.set_genres_text(genres_text.into());
+    preview.set_tags(string_model(tags));
+}
+
+fn format_genres_line(tags: &[String]) -> String {
+    tags.iter()
+        .take(3)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" • ")
 }
 
 fn format_tags(details: &LoadDetails) -> Vec<String> {
@@ -433,10 +481,13 @@ fn reset_preview_global(ui: &CloudStream) {
     preview.set_title("".into());
     preview.set_plot("".into());
     preview.set_rating_text("".into());
+    preview.set_rating_score("".into());
     preview.set_rating_tone("mid".into());
     preview.set_year_text("".into());
+    preview.set_content_rating("".into());
     preview.set_duration_text("".into());
     preview.set_cast_text("".into());
+    preview.set_genres_text("".into());
     preview.set_tags(string_model(std::iter::empty()));
     preview.set_backdrop(slint::Image::default());
     preview.set_logo(slint::Image::default());
@@ -444,6 +495,17 @@ fn reset_preview_global(ui: &CloudStream) {
     preview.set_slide_count(0);
     preview.set_can_prev(false);
     preview.set_can_next(false);
+}
+
+/// Formats the numeric score (`"8.5"`) for the cinema hero star rating.
+pub(crate) fn format_rating_score(details: &LoadDetails) -> String {
+    details
+        .rating
+        .filter(|r| *r > 0)
+        .map(|r| f64::from(r) / 1000.0)
+        .filter(|score| *score >= 0.1)
+        .map(|score| format!("{score:.1}"))
+        .unwrap_or_default()
 }
 
 /// Formats rating and tone matching official `HomeParentItemAdapterPreview.kt:348-365`:
