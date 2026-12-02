@@ -1,0 +1,117 @@
+//! Headless render tests for the reworked Home Featured Hero Carousel and top-right provider
+//! action pill (`[Provider | Settings | Refresh | Search]`), plus Search provider-scope badge.
+//!
+//! One test per binary because Slint's software platform is installed once per process.
+
+use std::rc::Rc;
+
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter};
+use slint::{
+    ComponentHandle, Image, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, SharedPixelBuffer,
+    SharedString, VecModel,
+};
+use ui_slint::{CloudStream, HomeActions, HomeLayout, HomePreview, SearchScope};
+
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 800;
+
+struct HeadlessPlatform(Rc<MinimalSoftwareWindow>);
+
+impl Platform for HeadlessPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+fn render(window: &MinimalSoftwareWindow, width: u32, height: u32) -> Vec<Rgb8Pixel> {
+    window.set_size(PhysicalSize::new(width, height));
+    slint::platform::update_timers_and_animations();
+    window.request_redraw();
+    let mut buffer = vec![Rgb8Pixel::new(0, 0, 0); (width * height) as usize];
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut buffer, width as usize);
+    });
+    buffer
+}
+
+fn gradient_image(width: u32, height: u32, base: (u8, u8, u8)) -> Image {
+    let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
+    for (idx, px) in buf.make_mut_slice().iter_mut().enumerate() {
+        let x = (idx as u32 % width) as u8;
+        let y = (idx as u32 / width) as u8;
+        px.r = base.0.wrapping_add(x / 4);
+        px.g = base.1.wrapping_add(y / 4);
+        px.b = base.2;
+    }
+    Image::from_rgb8(buf)
+}
+
+fn assert_non_blank(frame: &[Rgb8Pixel], label: &str) {
+    let first = frame.first().copied().unwrap_or(Rgb8Pixel::new(0, 0, 0));
+    let distinct = frame.iter().filter(|px| **px != first).count();
+    assert!(
+        distinct > 2_000,
+        "screen '{label}' rendered nearly blank ({distinct} pixels)"
+    );
+}
+
+fn populate_featured_hero(ui: &CloudStream) {
+    ui.set_starting(false);
+    ui.set_tab(0);
+    ui.set_home_layout(HomeLayout::Shelves);
+    ui.set_has_installed_providers(true);
+    ui.set_providers(ModelRc::new(VecModel::from(vec![SharedString::from(
+        "SampleCine",
+    )])));
+    ui.set_selected_provider("SampleCine".into());
+    ui.global::<HomeActions>().set_has_settings(true);
+
+    let preview = ui.global::<HomePreview>();
+    preview.set_has_item(true);
+    preview.set_title("Example Starfarer".into());
+    preview.set_rating_text("Rating: 6.3".into());
+    preview.set_rating_tone("mid".into());
+    preview.set_year_text("2024".into());
+    preview.set_duration_text("118m".into());
+    preview.set_plot("A crisp featured description with cast and genre pills.".into());
+    preview.set_cast_text("Cast: Sample Actor A, Sample Actor B".into());
+    preview.set_tags(ModelRc::new(VecModel::from(vec![
+        SharedString::from("Reality"),
+        SharedString::from("Drama"),
+    ])));
+    preview.set_backdrop(gradient_image(1280, 720, (42, 68, 120)));
+    preview.set_logo(gradient_image(360, 100, (220, 180, 60)));
+    preview.set_slide_index(0);
+    preview.set_slide_count(3);
+    preview.set_can_next(true);
+}
+
+#[test]
+fn home_featured_hero_and_top_right_actions_render_cleanly() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    window.set_size(PhysicalSize::new(WIDTH, HEIGHT));
+    slint::platform::set_platform(Box::new(HeadlessPlatform(window.clone()))).expect("platform");
+
+    let ui = CloudStream::new().expect("window");
+    populate_featured_hero(&ui);
+
+    let with_logo = render(&window, WIDTH, HEIGHT);
+    assert_non_blank(&with_logo, "home-hero-with-logo");
+
+    ui.global::<HomePreview>().set_logo(Image::default());
+    let without_logo = render(&window, WIDTH, HEIGHT);
+    assert_non_blank(&without_logo, "home-hero-title-fallback");
+    assert_ne!(
+        with_logo, without_logo,
+        "logo image vs title text fallback must render visibly different frames"
+    );
+
+    let narrow = render(&window, 900, 640);
+    assert_non_blank(&narrow, "home-hero-narrow");
+
+    ui.set_tab(2);
+    ui.global::<SearchScope>().set_provider("SampleCine".into());
+    let scoped_search = render(&window, WIDTH, HEIGHT);
+    assert_non_blank(&scoped_search, "scoped-search");
+}

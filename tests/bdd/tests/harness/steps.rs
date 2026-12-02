@@ -115,6 +115,7 @@ async fn given_remote_repo(world: &mut AppWorld, repo: String, plugin: String, p
             data: "popular".into(),
             horizontal_images: false,
         }],
+        ..ProviderInfo::default()
     }];
 }
 

@@ -91,19 +91,18 @@ fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
         ui.set_settings_menu_request(ui.get_settings_menu_request() + 1);
         return;
     }
-    if screen == FocusScreen::Home
-        && matches!(direction, Direction::Left | Direction::Right)
-        && ui.get_hero_row() >= 0
-        && focus_of(ctx, screen).point().row == ui.get_hero_row()
-    {
-        let preview = ui.global::<HomePreview>();
-        if direction == Direction::Left && preview.get_can_prev() {
-            preview.invoke_prev();
-        } else if direction == Direction::Right && preview.get_can_next() {
-            preview.invoke_next();
-        }
+    if step_hero_slide(ctx, ui, screen, direction) {
         return;
     }
+    step_screen_focus(ctx, ui, screen, direction);
+}
+
+fn step_screen_focus(
+    ctx: &BridgeContext,
+    ui: &CloudStream,
+    screen: FocusScreen,
+    direction: Direction,
+) {
     let rows = screen_rows(ui, screen);
     let nav = if screen == FocusScreen::Details {
         0
@@ -112,6 +111,28 @@ fn handle_key(ctx: &BridgeContext, ui: &CloudStream, key: &str) {
     };
     let point = with_grid(ctx, screen, |grid| grid.step(direction, &rows, nav));
     show_point(ui, point);
+}
+
+fn step_hero_slide(
+    ctx: &BridgeContext,
+    ui: &CloudStream,
+    screen: FocusScreen,
+    direction: Direction,
+) -> bool {
+    if screen != FocusScreen::Home
+        || !matches!(direction, Direction::Left | Direction::Right)
+        || ui.get_hero_row() < 0
+        || focus_of(ctx, screen).point().row != ui.get_hero_row()
+    {
+        return false;
+    }
+    let preview = ui.global::<HomePreview>();
+    if direction == Direction::Left && preview.get_can_prev() {
+        preview.invoke_prev();
+    } else if direction == Direction::Right && preview.get_can_next() {
+        preview.invoke_next();
+    }
+    true
 }
 
 /// True when the keys belong to the live guide: Home shows it and the focus is on it, not on

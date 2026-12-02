@@ -7,7 +7,7 @@
 
 use app_services::{pick_preview_candidates, UiServices};
 use core_model::{HomePageSection, LoadDetails, SearchResult};
-use poster_artwork::ArtworkSize;
+use poster_artwork::{ArtworkRequest, ArtworkSize};
 use slint::ComponentHandle;
 
 use crate::background_work::spawn_work;
@@ -20,9 +20,7 @@ use crate::{CloudStream, HomePreview, PosterItem};
 use super::bridge_context::BridgeContext;
 use super::details_loading::load_details;
 use super::home_loading::HomeShelf;
-use super::poster_hydrate::{
-    artwork_headers, provider_referer, request_ephemeral_sized_with_headers,
-};
+use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_sized};
 
 /// Number of featured titles loaded initially (matches official `HomeViewModel.kt:382`).
 const INITIAL_PREVIEW_COUNT: usize = 3;
@@ -186,9 +184,7 @@ pub(crate) fn step_preview(ctx: &BridgeContext, delta: isize) {
     }
 }
 
-fn take_next_candidate_if_near_end(
-    state: &mut HomePreviewState,
-) -> Option<(String, SearchResult)> {
+fn take_next_candidate_if_near_end(state: &mut HomePreviewState) -> Option<(String, SearchResult)> {
     if state.loading_more || state.current + 1 < state.slides.len() {
         return None;
     }
@@ -405,7 +401,12 @@ fn hydrate_hero_image(
 ) {
     remember_preview_url(ctx, url);
     let size = target.size;
-    request_ephemeral_sized_with_headers(ctx, url, size, headers, move |ui, image| {
+    let request = ArtworkRequest {
+        raw_url: url,
+        size,
+        headers,
+    };
+    request_ephemeral_sized(ctx, request, move |ui, image| {
         let preview = ui.global::<HomePreview>();
         if preview.get_slide_index() == target.slide_index && preview.get_title() == target.title {
             if size == ArtworkSize::Logo {
@@ -480,3 +481,7 @@ fn format_cast(details: &LoadDetails) -> String {
         format!("Cast: {}", names.join(", "))
     }
 }
+
+#[cfg(test)]
+#[path = "home_preview_window_tests.rs"]
+mod window_tests;

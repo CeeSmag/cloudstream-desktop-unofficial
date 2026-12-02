@@ -1,7 +1,7 @@
 //! The provider's extras on the open title page: next airing, "Coming soon…", the logo and the
 //! recommended titles (Slint global `TitlePageExtras`).
 
-use poster_artwork::ArtworkSize;
+use poster_artwork::{ArtworkRequest, ArtworkSize};
 use slint::{ComponentHandle, Model};
 
 use crate::posters::{empty_posters, posters_from_search};
@@ -14,8 +14,7 @@ use super::details_artwork::remember_ephemeral;
 use super::details_loading::load_details;
 use super::home_callbacks::row;
 use super::poster_hydrate::{
-    artwork_headers, provider_referer, request_ephemeral_sized_with_headers,
-    request_ephemeral_with_headers,
+    artwork_headers, provider_referer, request_ephemeral_sized, request_ephemeral_with_headers,
 };
 use super::trailer_playback::{forget_trailers, look_for_trailers};
 
@@ -73,11 +72,13 @@ fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras, title: &str) {
     remember_ephemeral(ctx, &url);
     // Only for the page it was asked for: the viewer may have opened another title meanwhile.
     let expected = title.to_owned();
-    request_ephemeral_sized_with_headers(
+    request_ephemeral_sized(
         ctx,
-        &url,
-        ArtworkSize::Logo,
-        headers,
+        ArtworkRequest {
+            raw_url: &url,
+            size: ArtworkSize::Logo,
+            headers,
+        },
         move |ui, image| {
             if ui.get_details_title().as_str() == expected {
                 ui.global::<TitlePageExtras>().set_logo(image);

@@ -291,4 +291,16 @@ mod tests {
         tickets.issue(RequestKind::ChannelInfo);
         assert!(tickets.is_current(zap));
     }
+
+    #[test]
+    fn is_current_home_preview_burst_only_keeps_newest_batch() {
+        let (tickets, issued) = burst_of(RequestKind::HomePreview, 120);
+        let received = answers_in_scrambled_order(issued);
+        let kept: Vec<usize> = received
+            .try_iter()
+            .filter(|(ticket, _)| tickets.is_current(*ticket))
+            .map(|(_, batch)| batch)
+            .collect();
+        assert_eq!(kept, [119]);
+    }
 }

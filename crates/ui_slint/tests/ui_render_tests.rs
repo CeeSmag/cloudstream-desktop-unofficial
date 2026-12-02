@@ -14,9 +14,8 @@ use ui_slint::{
     AvailablePlugin, BrowseFilter, CastItem, CloudStream, CloudflareBannerPhase,
     CloudflareBannerState, DetailsMeta, DubChoice, EpisodeItem, FilterChip, HomeExpanded,
     HomePreview, PaginationItem, PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog,
-    PosterItem,
-    RepoDetail, RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview, ShelfSection,
-    SourceItem, SourceMenuInfo, TitlePageExtras, TrackChoice, WebViewDialog,
+    PosterItem, RepoDetail, RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview,
+    ShelfSection, SourceItem, SourceMenuInfo, TitlePageExtras, TrackChoice, WebViewDialog,
 };
 
 const WIDTH: u32 = 1280;

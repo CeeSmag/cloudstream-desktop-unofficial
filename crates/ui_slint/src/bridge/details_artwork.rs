@@ -1,14 +1,14 @@
 //! Ephemeral artwork hydration (poster, backdrop, visible episode stills, cast portraits) for Details.
 
-use poster_artwork::ArtworkSize;
+use poster_artwork::{ArtworkRequest, ArtworkSize};
 use slint::Model;
 
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::poster_hydrate::{
-    artwork_headers, provider_referer, request_ephemeral_sized_with_headers,
-    request_ephemeral_with_headers, request_ephemeral_with_referer,
+    artwork_headers, provider_referer, request_ephemeral_sized, request_ephemeral_with_headers,
+    request_ephemeral_with_referer,
 };
 
 /// Drops every ephemeral Details image from in-memory artwork cache when leaving or switching titles.
@@ -49,19 +49,27 @@ pub(crate) fn show_details_artwork(ctx: &BridgeContext, ui: &CloudStream) {
         .as_deref()
         .filter(|u| !u.is_empty() && Some(*u) != poster_url.as_deref())
     {
-        remember_ephemeral(ctx, url);
-        request_ephemeral_sized_with_headers(
-            ctx,
-            url,
-            ArtworkSize::Hero,
-            headers,
-            move |ui, image| {
-                if ui.get_details_title() == title {
-                    ui.set_details_backdrop(image);
-                }
-            },
-        );
+        hydrate_details_backdrop(ctx, url, headers, title);
     }
+}
+
+fn hydrate_details_backdrop(
+    ctx: &BridgeContext,
+    url: &str,
+    headers: Vec<(String, String)>,
+    title: slint::SharedString,
+) {
+    remember_ephemeral(ctx, url);
+    let request = ArtworkRequest {
+        raw_url: url,
+        size: ArtworkSize::Hero,
+        headers,
+    };
+    request_ephemeral_sized(ctx, request, move |ui, image| {
+        if ui.get_details_title() == title {
+            ui.set_details_backdrop(image);
+        }
+    });
 }
 
 /// Hydrates episode thumbnails for the currently visible episode chunk (at most 20 cards).
