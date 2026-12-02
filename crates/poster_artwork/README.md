@@ -5,11 +5,11 @@ gets decoded RGBA pixels back once; it never touches the network itself.
 
 | Part | Responsibility |
 |---|---|
-| `poster_address` / `poster_address_for` | cleans a provider's address: `//host` → `https://host`, spaces and non-ASCII percent-encoded, size-aware TMDB rewriting (`Hero` → `/t/p/w1280/`, `Logo` → `/t/p/w500/`, `Tile`/`Full`/`Icon` → `/t/p/w342/`) |
+| `poster_address` / `poster_address_for` | cleans a provider's address: `//host` → `https://host`, spaces and non-ASCII percent-encoded, size-aware TMDB rewriting (`Hero` → `w1280`, `Logo` → `w500`, `Tile`/`Full` → `w342`, `EpisodeThumb` → `w300`, `Avatar`/`Icon` → `w185`) |
 | `ArtworkFetcher` / `UreqArtworkFetcher` | one download: 10 s timeout, browser User-Agent, caller `ArtworkHeaders` (provider poster headers or site `Referer`), 12 MB cap |
-| `decode_artwork` / `ArtworkSize` | JPEG, PNG, WebP, GIF → RGBA, shrunk to at most 1280 px wide (`Hero`, Home hero & Details backdrops), 500 px (`Logo`, title logos), 360 px (`Full`, details poster & episode thumbs), 240 px (`Tile`, row tiles) or 96 px (`Icon`, repository and plugin icons); SVG and ICO are not decoded (the caller shows its own fallback) |
+| `decode_artwork_bounds` / `ArtworkSize` | JPEG, PNG, WebP, GIF → RGB8 (opaque) or RGBA8 (alpha), capped in both width and height (`Hero` 1280×720, `Logo` 500×250, `Full` 360×540, `Tile` 240×360, `EpisodeThumb` 224×144, `Avatar` 128×128, `Icon` 96×96) with 64 MiB decode allocation guard; SVG/ICO skipped |
 | `DiskCache` | downloaded files in `<data>/artwork/` named by address hash (`.img`), 14 days, at most 256 MB (`prune`) |
-| `ArtworkLoader` | 6 worker threads, newest request first, one download per address+size however many tiles ask, 144 MB default LRU memory (24 MiB in `app_shell`), one answer per request (also on shutdown); `request` / `request_sized` use disk, `request_ephemeral` / `request_ephemeral_sized` skip disk (hero/details backdrops and logos), `cached` / `cached_sized` / `forget_memory` for the memory cache |
+| `ArtworkLoader` | 6 worker threads, newest request first, one download per address+size, LRU memory (8 MiB in `app_shell`), one answer per request (also on `cancel_pending`/`shutdown`); `request_without_memory_cache` avoids double-caching tiles owned by UI `ImageStore`; `clear_memory` drops RAM cache without touching disk |
 
 Why the TMDB rewrite: TMDB-based providers hand out `original` images, often several megabytes.
 The old UI cut downloads at 2 MB, so those posters never decoded and Home showed no pictures.

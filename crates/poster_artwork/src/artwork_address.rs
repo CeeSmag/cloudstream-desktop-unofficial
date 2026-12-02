@@ -8,14 +8,22 @@ use crate::{ArtworkError, ArtworkSize};
 
 /// The TMDB width asked for poster tiles/full images instead of `original` (or anything wider).
 const TMDB_POSTER_SIZE: &str = "w342";
+/// The TMDB width asked for episode stills instead of `original` (or anything wider).
+const TMDB_THUMB_SIZE: &str = "w300";
+/// The TMDB width asked for avatars and small icons instead of `original` (or anything wider).
+const TMDB_SMALL_SIZE: &str = "w185";
 /// The TMDB width asked for wide hero/details backdrops instead of `original` (or anything wider).
 const TMDB_HERO_SIZE: &str = "w1280";
 /// The TMDB width asked for title logos instead of `original` (or anything wider).
 const TMDB_LOGO_SIZE: &str = "w500";
 /// The TMDB image host.
 const TMDB_IMAGE_HOST: &str = "image.tmdb.org";
-/// TMDB widths up to this are kept for tiles, icons, logos, and standard posters.
+/// TMDB widths up to this are kept for tiles, logos, and standard posters.
 const TMDB_MAX_KEPT_WIDTH: u32 = 500;
+/// TMDB widths up to this are kept for episode thumbnails.
+const TMDB_THUMB_MAX_KEPT_WIDTH: u32 = 300;
+/// TMDB widths up to this are kept for avatars and small icons.
+const TMDB_SMALL_MAX_KEPT_WIDTH: u32 = 185;
 /// TMDB widths up to this are kept for wide hero/details backdrops.
 const TMDB_HERO_MAX_KEPT_WIDTH: u32 = 1280;
 
@@ -73,9 +81,9 @@ fn tmdb_target(size: ArtworkSize) -> (u32, &'static str) {
     match size {
         ArtworkSize::Hero => (TMDB_HERO_MAX_KEPT_WIDTH, TMDB_HERO_SIZE),
         ArtworkSize::Logo => (TMDB_MAX_KEPT_WIDTH, TMDB_LOGO_SIZE),
-        ArtworkSize::Tile | ArtworkSize::Full | ArtworkSize::Icon => {
-            (TMDB_MAX_KEPT_WIDTH, TMDB_POSTER_SIZE)
-        }
+        ArtworkSize::EpisodeThumb => (TMDB_THUMB_MAX_KEPT_WIDTH, TMDB_THUMB_SIZE),
+        ArtworkSize::Avatar | ArtworkSize::Icon => (TMDB_SMALL_MAX_KEPT_WIDTH, TMDB_SMALL_SIZE),
+        ArtworkSize::Tile | ArtworkSize::Full => (TMDB_MAX_KEPT_WIDTH, TMDB_POSTER_SIZE),
     }
 }
 
@@ -193,6 +201,28 @@ mod tests {
                 ArtworkSize::Logo
             ),
             Ok("https://image.tmdb.org/t/p/w500/logo.png".to_owned())
+        );
+    }
+
+    #[test]
+    fn poster_address_for_small_sizes_uses_tighter_tmdb_widths() {
+        assert_eq!(
+            poster_address_for(
+                "https://image.tmdb.org/t/p/original/still.jpg",
+                ArtworkSize::EpisodeThumb
+            ),
+            Ok("https://image.tmdb.org/t/p/w300/still.jpg".to_owned())
+        );
+        assert_eq!(
+            poster_address_for(
+                "https://image.tmdb.org/t/p/original/face.jpg",
+                ArtworkSize::Avatar
+            ),
+            Ok("https://image.tmdb.org/t/p/w185/face.jpg".to_owned())
+        );
+        assert_eq!(
+            poster_address_for("https://image.tmdb.org/t/p/w500/ch.png", ArtworkSize::Icon),
+            Ok("https://image.tmdb.org/t/p/w185/ch.png".to_owned())
         );
     }
 }

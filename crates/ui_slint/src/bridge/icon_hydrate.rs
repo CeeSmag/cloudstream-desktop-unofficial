@@ -6,16 +6,16 @@
 //! answer may arrive for a row that now shows another plugin.
 
 use poster_artwork::{ArtworkRequest, ArtworkSize, DecodedArtwork};
-use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::ui_events::IconList;
 use crate::{AvailablePlugin, CloudStream, PluginItem, RepoDetail, RepositoryItem};
 
 use super::bridge_context::BridgeContext;
-use super::image_store::SharedImageStore;
-use super::poster_hydrate::pixel_buffer;
+use super::image_store::{SharedImageStore, StoredPixels};
+use super::poster_hydrate::stored_pixels;
 
-type Pixels = SharedPixelBuffer<Rgba8Pixel>;
+type Pixels = StoredPixels;
 
 /// Icons are filed apart from poster tiles of the same address, which are decoded larger.
 const STORE_KEY_PREFIX: &str = "icon|";
@@ -25,7 +25,7 @@ pub(crate) trait IconRow {
     /// The address it shows; empty when it has no icon.
     fn icon_url(&self) -> &str;
     /// Shows the loaded picture instead of the fallback glyph.
-    fn show_icon(&mut self, pixels: Pixels);
+    fn show_icon(&mut self, pixels: &Pixels);
 }
 
 macro_rules! icon_row {
@@ -34,8 +34,8 @@ macro_rules! icon_row {
             fn icon_url(&self) -> &str {
                 self.icon_url.as_str()
             }
-            fn show_icon(&mut self, pixels: Pixels) {
-                self.icon = slint::Image::from_rgba8(pixels);
+            fn show_icon(&mut self, pixels: &Pixels) {
+                self.icon = pixels.to_image();
                 self.has_icon = true;
             }
         }
@@ -84,7 +84,7 @@ fn show_stored_icons(ui: &CloudStream, images: &SharedImageStore, list: IconList
         .filter_map(
             |slot| match images.with(|store| store.get(&store_key(&slot.url))) {
                 Some(pixels) => {
-                    apply_icon(ui, &slot, pixels);
+                    apply_icon(ui, &slot, &pixels);
                     None
                 }
                 None => Some(slot),
@@ -151,7 +151,7 @@ fn request_icon(ctx: &BridgeContext, slot: IconSlot) {
         size: ArtworkSize::Icon,
         headers: Vec::new(),
     };
-    ctx.services.artwork.request_sized(
+    ctx.services.artwork.request_without_memory_cache(
         request,
         Box::new(move |result| {
             let Ok(artwork) = result else {
@@ -177,16 +177,16 @@ fn show_loaded_icon(
     let key = store_key(&slot.url);
     let pixels = images.with(|store| match store.get(&key) {
         Some(stored) => stored,
-        None => store.insert(&key, pixel_buffer(artwork)),
+        None => store.insert(&key, stored_pixels(artwork)),
     });
-    apply_icon(ui, slot, pixels);
+    apply_icon(ui, slot, &pixels);
 }
 
-fn apply_icon(ui: &CloudStream, slot: &IconSlot, pixels: Pixels) {
+fn apply_icon(ui: &CloudStream, slot: &IconSlot, pixels: &Pixels) {
     let detail = ui.global::<RepoDetail>();
     let IconTarget::Row(index) = slot.target else {
         if is_same_icon(&detail.get_icon_url(), &slot.url) {
-            detail.set_icon(slint::Image::from_rgba8(pixels));
+            detail.set_icon(pixels.to_image());
             detail.set_has_icon(true);
         }
         return;
@@ -204,7 +204,7 @@ fn apply_row<T: IconRow + Clone + 'static>(
     model: &ModelRc<T>,
     index: usize,
     loaded_for: &str,
-    pixels: Pixels,
+    pixels: &Pixels,
 ) -> bool {
     let Some(mut row) = model.row_data(index) else {
         return false;

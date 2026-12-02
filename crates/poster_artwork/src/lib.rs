@@ -14,8 +14,11 @@ mod artwork_memory_cache;
 
 pub use artwork_address::{poster_address, poster_address_for};
 pub use artwork_decode::{
-    decode_artwork, decode_artwork_to, ArtworkSize, DecodedArtwork, HERO_ARTWORK_WIDTH,
-    ICON_ARTWORK_WIDTH, LOGO_ARTWORK_WIDTH, MAX_ARTWORK_WIDTH, TILE_ARTWORK_WIDTH,
+    decode_artwork, decode_artwork_bounds, decode_artwork_to, ArtworkSize, DecodedArtwork,
+    PixelFormat, AVATAR_ARTWORK_HEIGHT, AVATAR_ARTWORK_WIDTH, EPISODE_THUMB_HEIGHT,
+    EPISODE_THUMB_WIDTH, HERO_ARTWORK_HEIGHT, HERO_ARTWORK_WIDTH, ICON_ARTWORK_HEIGHT,
+    ICON_ARTWORK_WIDTH, LOGO_ARTWORK_HEIGHT, LOGO_ARTWORK_WIDTH, MAX_ARTWORK_HEIGHT,
+    MAX_ARTWORK_WIDTH, MAX_DECODE_ALLOC_BYTES, TILE_ARTWORK_HEIGHT, TILE_ARTWORK_WIDTH,
 };
 pub use artwork_disk_cache::DiskCache;
 pub use artwork_error::ArtworkError;

@@ -13,9 +13,7 @@ use super::bridge_context::BridgeContext;
 use super::details_artwork::remember_ephemeral;
 use super::details_loading::load_details;
 use super::home_callbacks::row;
-use super::poster_hydrate::{
-    artwork_headers, provider_referer, request_ephemeral_sized, request_ephemeral_with_headers,
-};
+use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_sized};
 use super::trailer_playback::{forget_trailers, look_for_trailers};
 
 pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
@@ -103,7 +101,12 @@ fn hydrate_recommendations(ctx: &BridgeContext, ui: &CloudStream) {
             referer.as_deref(),
         );
         let expected = url.clone();
-        request_ephemeral_with_headers(ctx, &url, headers, move |ui, image| {
+        let request = ArtworkRequest {
+            raw_url: &url,
+            size: ArtworkSize::Tile,
+            headers,
+        };
+        request_ephemeral_sized(ctx, request, move |ui, image| {
             let rows = ui.global::<TitlePageExtras>().get_recommendations();
             if let Some(mut shown) = rows.row_data(index) {
                 if shown.poster.as_str() == expected {

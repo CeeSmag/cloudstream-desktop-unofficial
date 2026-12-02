@@ -2,13 +2,17 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use slint::VecModel;
+use slint::{Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use super::*;
 
 /// A 1x1 picture whose colour says which row and generation it was loaded for.
 fn tagged_pixels(row: u8, generation: u8) -> Pixels {
-    SharedPixelBuffer::clone_from_slice(&[generation, row, 7, 255], 1, 1)
+    StoredPixels::Rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &[generation, row, 7, 255],
+        1,
+        1,
+    ))
 }
 
 fn address(row: usize, generation: usize) -> String {
@@ -35,7 +39,7 @@ fn shown_tag(row: &AvailablePlugin) -> Option<(u8, u8)> {
 #[test]
 fn apply_row_shows_the_icon_of_an_unchanged_row() {
     let model = ModelRc::new(VecModel::from(vec![plugin_row(&address(0, 0))]));
-    assert!(apply_row(&model, 0, &address(0, 0), tagged_pixels(0, 0)));
+    assert!(apply_row(&model, 0, &address(0, 0), &tagged_pixels(0, 0)));
     let row = model.row_data(0).expect("row");
     assert_eq!(shown_tag(&row), Some((0, 0)));
 }
@@ -46,18 +50,18 @@ fn apply_row_answer_for_a_replaced_row_is_skipped() {
     // picture arrived: the late picture must not land on the new plugin.
     let model = ModelRc::new(VecModel::from(vec![plugin_row(&address(0, 0))]));
     model.set_row_data(0, plugin_row(&address(0, 1)));
-    assert!(!apply_row(&model, 0, &address(0, 0), tagged_pixels(0, 0)));
+    assert!(!apply_row(&model, 0, &address(0, 0), &tagged_pixels(0, 0)));
     let row = model.row_data(0).expect("row");
     assert!(!row.has_icon);
-    assert!(apply_row(&model, 0, &address(0, 1), tagged_pixels(0, 1)));
+    assert!(apply_row(&model, 0, &address(0, 1), &tagged_pixels(0, 1)));
     assert_eq!(shown_tag(&model.row_data(0).expect("row")), Some((0, 1)));
 }
 
 #[test]
 fn apply_row_row_without_icon_or_gone_is_skipped() {
     let model = ModelRc::new(VecModel::from(vec![plugin_row("")]));
-    assert!(!apply_row(&model, 0, "", tagged_pixels(0, 0)));
-    assert!(!apply_row(&model, 3, &address(3, 0), tagged_pixels(3, 0)));
+    assert!(!apply_row(&model, 0, "", &tagged_pixels(0, 0)));
+    assert!(!apply_row(&model, 3, &address(3, 0), &tagged_pixels(3, 0)));
 }
 
 #[test]
@@ -125,7 +129,7 @@ fn run_round(model: &ModelRc<AvailablePlugin>, current: &mut [usize]) -> usize {
     while let Ok((row, generation, pixels)) = answers.recv_timeout(Duration::from_secs(2)) {
         received += 1;
         rebuild_one_row(model, current, received);
-        let shown = apply_row(model, row, &address(row, generation), pixels);
+        let shown = apply_row(model, row, &address(row, generation), &pixels);
         assert_eq!(
             shown,
             current[row] == generation,

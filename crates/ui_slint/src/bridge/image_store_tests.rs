@@ -1,20 +1,20 @@
-use slint::{Rgba8Pixel, SharedPixelBuffer};
+use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
-use super::ImageStore;
+use super::{ImageStore, StoredPixels};
 use crate::ui_events::PosterKind;
 
 /// A buffer of `side * side * 4` bytes.
-fn buffer(side: u32) -> SharedPixelBuffer<Rgba8Pixel> {
-    SharedPixelBuffer::<Rgba8Pixel>::new(side, side)
+fn buffer(side: u32) -> StoredPixels {
+    StoredPixels::Rgba8(SharedPixelBuffer::<Rgba8Pixel>::new(side, side))
 }
 
-/// 5x5 pixels = 100 bytes.
-fn hundred() -> SharedPixelBuffer<Rgba8Pixel> {
+/// 5x5 RGBA pixels = 100 bytes.
+fn hundred() -> StoredPixels {
     buffer(5)
 }
 
-fn same_pixels(a: &SharedPixelBuffer<Rgba8Pixel>, b: &SharedPixelBuffer<Rgba8Pixel>) -> bool {
-    std::ptr::eq(a.as_bytes().as_ptr(), b.as_bytes().as_ptr())
+fn same_pixels(a: &StoredPixels, b: &StoredPixels) -> bool {
+    std::ptr::eq(a.as_ptr(), b.as_ptr())
 }
 
 #[test]
@@ -123,4 +123,24 @@ fn unpinned_pictures_inside_the_budget_are_kept_for_a_quick_return() {
         store.get("a").is_some(),
         "collapsed, but within budget: pressing expand again is instant"
     );
+}
+
+#[test]
+fn rgb8_buffers_account_for_three_bytes_per_pixel() {
+    let mut store = ImageStore::new(1_000);
+    let rgb = StoredPixels::Rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(10, 10));
+    store.insert("opaque", rgb);
+    assert_eq!(store.used_bytes(), 300);
+}
+
+#[test]
+fn clear_all_drops_pinned_and_unpinned_buffers() {
+    let mut store = ImageStore::new(1_000);
+    store.set_pins(PosterKind::Shelf, ["a".to_owned()]);
+    store.insert("a", hundred());
+    store.insert("b", hundred());
+    store.clear_all();
+    assert_eq!(store.len(), 0);
+    assert_eq!(store.used_bytes(), 0);
+    assert!(!store.is_pinned("a"));
 }

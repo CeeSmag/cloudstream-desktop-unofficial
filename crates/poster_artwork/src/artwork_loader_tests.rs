@@ -448,28 +448,22 @@ fn concurrent_tile_and_hero_requests_for_same_tmdb_url_stay_isolated() {
     let raw = "https://image.tmdb.org/t/p/original/hero.jpg";
     let (tx_tile, rx_tile) = mpsc::channel();
     let (tx_hero, rx_hero) = mpsc::channel();
-
+    let hero_req = ArtworkRequest {
+        raw_url: raw,
+        size: ArtworkSize::Hero,
+        headers: Vec::new(),
+    };
     loader.request_sized(tile(raw), reporter(&tx_tile));
-    loader.request_ephemeral_sized(
-        ArtworkRequest {
-            raw_url: raw,
-            size: ArtworkSize::Hero,
-            headers: Vec::new(),
-        },
-        reporter(&tx_hero),
-    );
+    loader.request_ephemeral_sized(hero_req, reporter(&tx_hero));
     fetcher.release();
 
-    let tile_art = rx_tile
-        .recv_timeout(Duration::from_secs(5))
-        .expect("tile")
-        .expect("ok");
-    let hero_art = rx_hero
-        .recv_timeout(Duration::from_secs(5))
-        .expect("hero")
-        .expect("ok");
+    let tile_art = recv_ok(&rx_tile);
+    let hero_art = recv_ok(&rx_hero);
     assert_eq!(tile_art.width, crate::TILE_ARTWORK_WIDTH);
-    assert_eq!(hero_art.width, 720, "hero keeps full 720px source width");
+    assert_eq!(
+        (hero_art.width, hero_art.height),
+        (480, crate::HERO_ARTWORK_HEIGHT)
+    );
     assert_eq!(
         fetcher.calls_for("https://image.tmdb.org/t/p/w342/hero.jpg"),
         1
@@ -482,4 +476,107 @@ fn concurrent_tile_and_hero_requests_for_same_tmdb_url_stay_isolated() {
     loader.forget_memory(raw);
     assert!(loader.cached_sized(raw, ArtworkSize::Hero).is_none());
     assert!(loader.cached_sized(raw, ArtworkSize::Tile).is_none());
+}
+
+fn recv_ok(rx: &mpsc::Receiver<ArtworkResult>) -> Arc<crate::DecodedArtwork> {
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("artwork answer")
+        .expect("decoded")
+}
+
+#[test]
+fn request_without_memory_cache_deduplicates_in_flight_and_skips_loader_memory() {
+    let fetcher = Arc::new(ScriptedFetcher::holding());
+    let loader = loader(&fetcher, 1);
+    let url = "https://img.test/no-mem.png";
+    let (tx, rx) = mpsc::channel();
+    loader.request_without_memory_cache(tile(url), reporter(&tx));
+    loader.request_without_memory_cache(tile(url), reporter(&tx));
+    fetcher.release();
+    for _ in 0..2 {
+        assert!(rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("ans")
+            .is_ok());
+    }
+    assert_eq!(fetcher.calls_for(url), 1);
+    assert!(
+        loader.cached_sized(url, ArtworkSize::Tile).is_none(),
+        "loader must not keep a second RAM copy when caller owns the buffer"
+    );
+}
+
+#[test]
+fn cancel_pending_cancels_queued_jobs_and_leaves_in_flight_alone() {
+    let fetcher = Arc::new(ScriptedFetcher::holding());
+    let loader = loader(&fetcher, 1);
+    let (tx_first, rx_first) = mpsc::channel();
+    let (tx_queued, rx_queued) = mpsc::channel();
+    loader.request_sized(tile("https://img.test/inflight.png"), reporter(&tx_first));
+    assert!(wait_until(Duration::from_secs(2), || {
+        fetcher.calls_for("https://img.test/inflight.png") == 1
+    }));
+    loader.request_sized(tile("https://img.test/queued1.png"), reporter(&tx_queued));
+    loader.request_sized(tile("https://img.test/queued2.png"), reporter(&tx_queued));
+
+    let cancelled = loader.cancel_pending();
+    assert_eq!(cancelled, 2);
+    for _ in 0..2 {
+        let result = rx_queued
+            .recv_timeout(Duration::from_secs(2))
+            .expect("cancel");
+        assert_eq!(result, Err(ArtworkError::Cancelled));
+    }
+    fetcher.release();
+    assert!(rx_first
+        .recv_timeout(Duration::from_secs(2))
+        .expect("inflight")
+        .is_ok());
+}
+
+fn drive_stress_worker(loader: &ArtworkLoader, answered: &Arc<AtomicUsize>, worker: usize) {
+    for idx in 0..200 {
+        let url = format!("https://img.test/stress-{}.png", (worker * 13 + idx) % 40);
+        let done = Arc::clone(answered);
+        let cb: crate::ArtworkCallback = Box::new(move |_| {
+            done.fetch_add(1, Ordering::SeqCst);
+        });
+        if idx % 2 == 0 {
+            loader.request_without_memory_cache(tile(&url), cb);
+        } else {
+            loader.request_sized(tile(&url), cb);
+        }
+        if idx % 17 == 0 {
+            loader.cancel_pending();
+        }
+        if idx % 23 == 0 {
+            loader.clear_memory();
+        }
+    }
+}
+
+#[test]
+fn stress_concurrent_requests_cancel_pending_and_clear_memory_answer_every_request_once() {
+    let fetcher = Arc::new(ScriptedFetcher::default());
+    let loader = Arc::new(loader(&fetcher, 4));
+    let total_requests = 4 * 200;
+    let answered = Arc::new(AtomicUsize::new(0));
+    let handles: Vec<_> = (0..4)
+        .map(|worker| {
+            let loader = Arc::clone(&loader);
+            let answered = Arc::clone(&answered);
+            std::thread::spawn(move || drive_stress_worker(&loader, &answered, worker))
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("thread finished");
+    }
+    loader.shutdown();
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            answered.load(Ordering::SeqCst) == total_requests
+        }),
+        "answered {} of {total_requests}",
+        answered.load(Ordering::SeqCst)
+    );
 }

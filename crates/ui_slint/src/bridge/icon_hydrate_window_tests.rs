@@ -4,9 +4,10 @@
 
 use std::rc::Rc;
 
+use poster_artwork::PixelFormat;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
-use slint::{PhysicalSize, PlatformError, VecModel};
+use slint::{PhysicalSize, PlatformError, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use super::*;
 
@@ -31,14 +32,19 @@ fn headless_ui() -> CloudStream {
 }
 
 fn pixels() -> Pixels {
-    SharedPixelBuffer::clone_from_slice(&[1_u8, 2, 3, 255], 1, 1)
+    StoredPixels::Rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &[1_u8, 2, 3, 255],
+        1,
+        1,
+    ))
 }
 
 fn artwork() -> DecodedArtwork {
     DecodedArtwork {
         width: 1,
         height: 1,
-        rgba: vec![9, 8, 7, 255],
+        format: PixelFormat::Rgba8,
+        pixels: vec![9, 8, 7, 255],
     }
 }
 

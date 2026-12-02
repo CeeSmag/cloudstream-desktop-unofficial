@@ -7,8 +7,8 @@ use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::poster_hydrate::{
-    artwork_headers, provider_referer, request_ephemeral_sized, request_ephemeral_with_headers,
-    request_ephemeral_with_referer,
+    artwork_headers, provider_referer, referer_headers, request_ephemeral_sized,
+    request_ephemeral_with_headers,
 };
 
 /// Drops every ephemeral Details image from in-memory artwork cache when leaving or switching titles.
@@ -76,6 +76,7 @@ fn hydrate_details_backdrop(
 pub(crate) fn hydrate_episode_thumbnails(ctx: &BridgeContext, ui: &CloudStream) {
     let provider = ctx.session.borrow().details.provider.clone();
     let referer = provider_referer(ctx, &provider);
+    let headers = referer_headers(referer.as_deref());
     let model = ui.get_episodes();
     for (index, item) in model.iter().enumerate() {
         let url = item.poster.to_string();
@@ -84,7 +85,12 @@ pub(crate) fn hydrate_episode_thumbnails(ctx: &BridgeContext, ui: &CloudStream) 
         }
         remember_ephemeral(ctx, &url);
         let expected = url.clone();
-        request_ephemeral_with_referer(ctx, &url, referer.as_deref(), move |ui, image| {
+        let request = ArtworkRequest {
+            raw_url: &url,
+            size: ArtworkSize::EpisodeThumb,
+            headers: headers.clone(),
+        };
+        request_ephemeral_sized(ctx, request, move |ui, image| {
             let episodes = ui.get_episodes();
             if let Some(mut row) = episodes.row_data(index) {
                 if row.poster.as_str() == expected {
@@ -100,6 +106,7 @@ pub(crate) fn hydrate_episode_thumbnails(ctx: &BridgeContext, ui: &CloudStream) 
 pub(crate) fn hydrate_cast_portraits(ctx: &BridgeContext, ui: &CloudStream) {
     let provider = ctx.session.borrow().details.provider.clone();
     let referer = provider_referer(ctx, &provider);
+    let headers = referer_headers(referer.as_deref());
     let model = ui.get_details_cast_items();
     for (index, item) in model.iter().enumerate() {
         let url = item.photo_url.to_string();
@@ -108,7 +115,12 @@ pub(crate) fn hydrate_cast_portraits(ctx: &BridgeContext, ui: &CloudStream) {
         }
         remember_ephemeral(ctx, &url);
         let expected = url.clone();
-        request_ephemeral_with_referer(ctx, &url, referer.as_deref(), move |ui, image| {
+        let request = ArtworkRequest {
+            raw_url: &url,
+            size: ArtworkSize::Avatar,
+            headers: headers.clone(),
+        };
+        request_ephemeral_sized(ctx, request, move |ui, image| {
             let cast = ui.get_details_cast_items();
             if let Some(mut row) = cast.row_data(index) {
                 if row.photo_url.as_str() == expected {

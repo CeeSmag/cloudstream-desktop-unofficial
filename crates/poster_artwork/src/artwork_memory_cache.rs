@@ -56,6 +56,13 @@ impl MemoryCache {
         }
     }
 
+    /// Drops every decoded poster held in memory.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.used_bytes = 0;
+    }
+
     fn drop_oldest(&mut self) {
         let oldest = self
             .entries
@@ -81,7 +88,8 @@ mod tests {
         Arc::new(DecodedArtwork {
             width: 1,
             height: 1,
-            rgba: vec![0; bytes],
+            format: crate::PixelFormat::Rgba8,
+            pixels: vec![0; bytes],
         })
     }
 
@@ -120,5 +128,16 @@ mod tests {
         assert!(cache.get("a").is_none());
         assert_eq!(cache.used_bytes(), 0);
         assert!(!cache.forget("a"));
+    }
+
+    #[test]
+    fn clear_drops_every_entry_and_resets_bytes() {
+        let mut cache = MemoryCache::new(1000);
+        cache.insert("a".into(), artwork(100));
+        cache.insert("b".into(), artwork(200));
+        cache.clear();
+        assert_eq!(cache.used_bytes(), 0);
+        assert!(cache.get("a").is_none());
+        assert!(cache.get("b").is_none());
     }
 }

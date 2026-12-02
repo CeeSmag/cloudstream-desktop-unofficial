@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 
 use poster_artwork::{ArtworkRequest, ArtworkSize, DecodedArtwork};
-use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::posters::decode_poster_headers;
 use crate::ui_events::PosterKind;
 use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 
 use super::bridge_context::BridgeContext;
+use super::image_store::StoredPixels;
 
 /// Where one poster sits: the model, the shelf (0 outside Home), the row and its address.
 #[derive(Debug, Clone)]
@@ -20,8 +21,25 @@ struct PosterSlot {
     url: String,
 }
 
+/// Which decode size `kind` uses: live-channel list rows are small 64x36 logos, other grids/rows
+/// are poster tiles.
+fn poster_size(kind: PosterKind) -> ArtworkSize {
+    match kind {
+        PosterKind::Channel => ArtworkSize::Icon,
+        _ => ArtworkSize::Tile,
+    }
+}
+
+/// Store key for `url` at `kind`'s size so channel icons do not collide with tile posters.
+fn poster_store_key(kind: PosterKind, url: &str) -> String {
+    match kind {
+        PosterKind::Channel => format!("icon|{url}"),
+        _ => url.to_owned(),
+    }
+}
+
 /// Shows the artwork of every poster in the `kind` model: from the picture store when the address
-/// is already there (shared with every other tile), else loaded at tile size off the UI thread.
+/// is already there (shared with every other tile), else loaded at `kind`'s size off the UI thread.
 /// The model's addresses are pinned for `kind`, so the pictures on screen are never evicted.
 pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
     let Some(ui) = ctx.window() else {
@@ -31,7 +49,8 @@ pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
     ctx.images.with(|store| {
         store.set_pins(
             kind,
-            rows.iter().map(|(_, _, item)| item.poster.to_string()),
+            rows.iter()
+                .map(|(_, _, item)| poster_store_key(kind, item.poster.as_str())),
         );
     });
     let referers = provider_referers(ctx);
@@ -42,8 +61,9 @@ pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
             index,
             url: item.poster.to_string(),
         };
-        if let Some(pixels) = ctx.images.with(|store| store.get(&slot.url)) {
-            apply_image(&ui, &slot, pixels);
+        let key = poster_store_key(kind, &slot.url);
+        if let Some(pixels) = ctx.images.with(|store| store.get(&key)) {
+            apply_image(&ui, &slot, &pixels);
             continue;
         }
         let referer = referers.get(item.provider.as_str()).map(String::as_str);
@@ -63,12 +83,13 @@ fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, refere
     let weak = ctx.ui.clone();
     let images = ctx.images.clone();
     let url = slot.url.clone();
+    let key = poster_store_key(slot.kind, &slot.url);
     let request = ArtworkRequest {
         raw_url: &url,
-        size: ArtworkSize::Tile,
+        size: poster_size(slot.kind),
         headers,
     };
-    ctx.services.artwork.request_sized(
+    ctx.services.artwork.request_without_memory_cache(
         request,
         Box::new(move |result| {
             let Ok(artwork) = result else {
@@ -76,11 +97,11 @@ fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, refere
             };
             let shown = weak.upgrade_in_event_loop(move |ui| {
                 // Every tile of this address ends up with the same buffer, filed once.
-                let pixels = images.with(|store| match store.get(&slot.url) {
+                let pixels = images.with(|store| match store.get(&key) {
                     Some(stored) => stored,
-                    None => store.insert(&slot.url, pixel_buffer(&artwork)),
+                    None => store.insert(&key, StoredPixels::from_artwork(&artwork)),
                 });
-                apply_image(&ui, &slot, pixels);
+                apply_image(&ui, &slot, &pixels);
             });
             if let Err(error) = shown {
                 tracing::debug!(%error, "window closed before a poster arrived");
@@ -110,18 +131,12 @@ pub(crate) fn artwork_headers(
     headers
 }
 
-/// Details artwork: memory only (never written to `artwork/` on disk), with optional `Referer`.
-pub(crate) fn request_ephemeral_with_referer(
-    ctx: &BridgeContext,
-    url: &str,
-    referer: Option<&str>,
-    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
-) {
-    let headers = referer
+/// Header list carrying `Referer` when `referer` is present and non-empty.
+pub(crate) fn referer_headers(referer: Option<&str>) -> Vec<(String, String)> {
+    referer
         .filter(|value| !value.is_empty())
         .map(|value| vec![("Referer".to_owned(), value.to_owned())])
-        .unwrap_or_default();
-    request_ephemeral_with_headers(ctx, url, headers, on_ready);
+        .unwrap_or_default()
 }
 
 /// Loads one picture of the open page (not kept in the tile store) with `headers`, and hands it
@@ -159,7 +174,7 @@ pub(crate) fn request_ephemeral_sized(
         .cached_sized(request.raw_url, request.size)
     {
         if let Some(ui) = ctx.window() {
-            on_ready(&ui, slint::Image::from_rgba8(pixel_buffer(&artwork)));
+            on_ready(&ui, StoredPixels::from_artwork(&artwork).to_image());
         }
         return;
     }
@@ -168,9 +183,8 @@ pub(crate) fn request_ephemeral_sized(
         let Ok(artwork) = result else {
             return;
         };
-        let buffer = pixel_buffer(&artwork);
-        let shown =
-            weak.upgrade_in_event_loop(move |ui| on_ready(&ui, slint::Image::from_rgba8(buffer)));
+        let pixels = StoredPixels::from_artwork(&artwork);
+        let shown = weak.upgrade_in_event_loop(move |ui| on_ready(&ui, pixels.to_image()));
         if shown.is_err() {
             tracing::debug!("window closed before an image arrived");
         }
@@ -201,8 +215,8 @@ fn provider_referers(ctx: &BridgeContext) -> HashMap<String, String> {
         .collect()
 }
 
-pub(crate) fn pixel_buffer(artwork: &DecodedArtwork) -> SharedPixelBuffer<Rgba8Pixel> {
-    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&artwork.rgba, artwork.width, artwork.height)
+pub(crate) fn stored_pixels(artwork: &DecodedArtwork) -> StoredPixels {
+    StoredPixels::from_artwork(artwork)
 }
 
 fn poster_rows(ui: &CloudStream, kind: PosterKind) -> Vec<(usize, usize, PosterItem)> {
@@ -249,7 +263,7 @@ fn model_of(ui: &CloudStream, slot: &PosterSlot) -> Option<ModelRc<PosterItem>> 
 }
 
 /// Shows the artwork, unless the row now holds another title (the model was replaced meanwhile).
-fn apply_image(ui: &CloudStream, slot: &PosterSlot, buffer: SharedPixelBuffer<Rgba8Pixel>) {
+fn apply_image(ui: &CloudStream, slot: &PosterSlot, pixels: &StoredPixels) {
     let Some(model) = model_of(ui, slot) else {
         return;
     };
@@ -259,7 +273,7 @@ fn apply_image(ui: &CloudStream, slot: &PosterSlot, buffer: SharedPixelBuffer<Rg
     if !is_same_poster(item.poster.as_str(), &slot.url) {
         return;
     }
-    item.image = slint::Image::from_rgba8(buffer);
+    item.image = pixels.to_image();
     model.set_row_data(slot.index, item);
 }
 

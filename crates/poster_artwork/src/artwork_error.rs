@@ -21,4 +21,7 @@ pub enum ArtworkError {
     /// The loader was shut down before this poster was loaded.
     #[error("the poster loader stopped")]
     ShutDown,
+    /// The request was cancelled before a worker started loading it.
+    #[error("the poster request was cancelled")]
+    Cancelled,
 }

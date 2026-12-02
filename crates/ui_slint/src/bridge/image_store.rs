@@ -8,14 +8,63 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use slint::{Rgba8Pixel, SharedPixelBuffer};
+use poster_artwork::{DecodedArtwork, PixelFormat};
+use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::ui_events::ImageOwner;
 
-type Pixels = SharedPixelBuffer<Rgba8Pixel>;
+/// Decoded image pixels kept in the UI store: 3-byte RGB8 for opaque artwork, 4-byte RGBA8 when
+/// transparency is present.
+#[derive(Clone)]
+pub(crate) enum StoredPixels {
+    Rgb8(SharedPixelBuffer<Rgb8Pixel>),
+    Rgba8(SharedPixelBuffer<Rgba8Pixel>),
+}
+
+impl StoredPixels {
+    /// Copies `artwork` into a Slint shared buffer matching its pixel format.
+    pub(crate) fn from_artwork(artwork: &DecodedArtwork) -> Self {
+        match artwork.format {
+            PixelFormat::Rgb8 => Self::Rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+                &artwork.pixels,
+                artwork.width,
+                artwork.height,
+            )),
+            PixelFormat::Rgba8 => Self::Rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                &artwork.pixels,
+                artwork.width,
+                artwork.height,
+            )),
+        }
+    }
+
+    /// Raw pixel memory held by this buffer.
+    pub(crate) fn byte_size(&self) -> usize {
+        match self {
+            Self::Rgb8(buffer) => buffer.as_bytes().len(),
+            Self::Rgba8(buffer) => buffer.as_bytes().len(),
+        }
+    }
+
+    /// Wraps the shared buffer in a Slint image without copying pixels.
+    pub(crate) fn to_image(&self) -> slint::Image {
+        match self {
+            Self::Rgb8(buffer) => slint::Image::from_rgb8(buffer.clone()),
+            Self::Rgba8(buffer) => slint::Image::from_rgba8(buffer.clone()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn as_ptr(&self) -> *const u8 {
+        match self {
+            Self::Rgb8(buffer) => buffer.as_bytes().as_ptr(),
+            Self::Rgba8(buffer) => buffer.as_bytes().as_ptr(),
+        }
+    }
+}
 
 struct Entry {
-    pixels: Pixels,
+    pixels: StoredPixels,
     bytes: usize,
     last_used: u64,
 }
@@ -41,7 +90,7 @@ impl ImageStore {
     }
 
     /// The picture for `url`, marked as just used.
-    pub(crate) fn get(&mut self, url: &str) -> Option<Pixels> {
+    pub(crate) fn get(&mut self, url: &str) -> Option<StoredPixels> {
         self.clock += 1;
         let now = self.clock;
         self.entries.get_mut(url).map(|entry| {
@@ -52,11 +101,11 @@ impl ImageStore {
 
     /// Files `pixels` under `url` and returns the buffer every tile of that address shares: the one
     /// already stored when there is one, else `pixels`.
-    pub(crate) fn insert(&mut self, url: &str, pixels: Pixels) -> Pixels {
+    pub(crate) fn insert(&mut self, url: &str, pixels: StoredPixels) -> StoredPixels {
         if let Some(stored) = self.get(url) {
             return stored;
         }
-        let bytes = pixels.as_bytes().len();
+        let bytes = pixels.byte_size();
         self.entries.insert(
             url.to_owned(),
             Entry {
@@ -79,6 +128,16 @@ impl ImageStore {
     ) {
         self.pins.insert(owner.into(), urls.into_iter().collect());
         self.evict_over_budget();
+    }
+
+    /// Drops every pin and every stored pixel buffer (used when suspending UI artwork during
+    /// fullscreen video playback).
+    #[allow(dead_code)] // Wired by Stage 2 playback suspension.
+    pub(crate) fn clear_all(&mut self) {
+        self.pins.clear();
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.used_bytes = 0;
     }
 
     /// Whether any screen shows `url`.
