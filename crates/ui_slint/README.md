@@ -10,7 +10,7 @@ worker thread (`background_work.rs`) and comes back as a `UiEvent` (`src/ui_even
 |---|---|
 | `bridge/app_start.rs` | window, wiring, plugin load, the UI tick and the 16 ms video frame timer |
 | `bridge/*_callbacks.rs` | screen and settings buttons (home, catalog, details, player, preferences…) |
-| `bridge/*_loading.rs`, `bridge/title_search.rs` | Home shelves, title pages, Browse (TMDB + provider match), search |
+| `bridge/*_loading.rs`, `bridge/title_search.rs` | Home shelves (only enabled `has_main_page == true` providers appear in Home drop-downs via `sync_home_providers` and load shelves; search-only plugins show a dedicated Home empty state while remaining active in Search and Browse), title pages, Browse (TMDB + provider match), search |
 | `bridge/stream_opening.rs`, `bridge/stream_events.rs`, `bridge/subtitle_delivery.rs` | open / refresh sources via `playback_session`; subtitle delivery (preferred languages only, 40 files split evenly, leftovers after discovery, failure refunds; none started without a language) & Sources/Subtitles Focus controls; `bridge/subtitle_language_change.rs` restarts it when the languages change |
 | `bridge/player_polling.rs` | playback status on the UI tick; frames on the 16 ms timer |
 | `bridge/event_dispatch.rs` + `*_events.rs` | show background results; answers of replaced requests are dropped |

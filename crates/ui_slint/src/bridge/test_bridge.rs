@@ -99,15 +99,29 @@ pub(crate) struct TestBridge {
 impl TestBridge {
     /// Builds everything; `label` names the scratch folder (one per test).
     pub(crate) fn new(label: &str) -> Self {
-        Self::build(label, None)
+        Self::build(label, None, Arc::new(NoPlugins))
     }
 
     /// Like [`TestBridge::new`], with `player` behind the playback service.
     pub(crate) fn with_player(label: &str, player: Arc<dyn VideoPlayer>) -> Self {
-        Self::build(label, Some(player))
+        Self::build(label, Some(player), Arc::new(NoPlugins))
     }
 
-    fn build(label: &str, player: Option<Arc<dyn VideoPlayer>>) -> Self {
+    /// Like [`TestBridge::new`], with a custom plugin gateway (for provider/Home tests).
+    pub(crate) fn with_gateway(label: &str, gateway: Arc<dyn ProviderGateway>) -> Self {
+        Self::build(label, None, gateway)
+    }
+
+    /// The extensions folder behind `services.extensions`.
+    pub(crate) fn extensions_dir(&self) -> PathBuf {
+        self.folder.join("extensions")
+    }
+
+    fn build(
+        label: &str,
+        player: Option<Arc<dyn VideoPlayer>>,
+        gateway: Arc<dyn ProviderGateway>,
+    ) -> Self {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         window.set_size(PhysicalSize::new(1280, 800));
         // Slint's platform is per thread, and each test runs on its own thread.
@@ -116,7 +130,7 @@ impl TestBridge {
         let folder =
             std::env::temp_dir().join(format!("cs_ui_bridge_{label}_{}", std::process::id()));
         let database = Arc::new(Database::open_in_memory().expect("database"));
-        let mut services = services_in(&folder, &database);
+        let mut services = services_in(&folder, &database, gateway);
         services.playback = player.map(|player| {
             Arc::new(PlaybackService::new(
                 player,
@@ -151,9 +165,12 @@ impl Drop for TestBridge {
     }
 }
 
-fn services_in(folder: &Path, database: &Arc<Database>) -> UiServices {
+fn services_in(
+    folder: &Path,
+    database: &Arc<Database>,
+    gateway: Arc<dyn ProviderGateway>,
+) -> UiServices {
     let database = Arc::clone(database);
-    let gateway: Arc<dyn ProviderGateway> = Arc::new(NoPlugins);
     let fetcher: Arc<dyn HttpFetcher> = Arc::new(UreqFetcher::default());
     let clock = Arc::new(SystemClock);
     let subtitles = Arc::new(SubtitleCache::new(

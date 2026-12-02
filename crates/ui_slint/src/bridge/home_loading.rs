@@ -140,3 +140,7 @@ fn entry_shelves(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "home_providers_window_tests.rs"]
+mod window_tests;

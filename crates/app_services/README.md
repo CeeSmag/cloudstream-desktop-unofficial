@@ -7,9 +7,9 @@ tested with fakes and wired to real implementations only in `app_shell`. The UI-
 | Piece | Responsibility |
 |---|---|
 | `RepositoryService` | Add/remove repositories, list plugins, build catalog index, import discovered repos |
-| `ExtensionService` | Install/uninstall/update `.cs3` (an update keeps the old file until the new one loads; `plugin_update` / `outdated_plugins` use the official newer-version rule, but the viewer presses Update instead of auto-update, an owner-approved deviation: docs/PLUGIN_UPDATES.md), load into the gateway, trust flag, resident worker cap, provider list |
+| `ExtensionService` | Install/uninstall/update `.cs3` (an update keeps the old file until the new one loads; `plugin_update` / `outdated_plugins` use the official newer-version rule, but the viewer presses Update instead of auto-update, an owner-approved deviation: docs/PLUGIN_UPDATES.md), load into the gateway, trust flag, resident worker cap, provider list (`providers()` for Search/Browse; `home_providers()` / `select_home_provider()` in `home_providers.rs` for enabled `has_main_page == true` Home providers) |
 | `PluginIndex` | In-memory searchable index of plugins across repositories |
-| `CatalogService` | Multi-provider search, home page shelves, title details (`is_live_provider` / `is_live_media`: live TV, docs/LIVE_TV.md) |
+| `CatalogService` | Multi-provider search, home page shelves (`home_for_provider` skips the gateway when `!provider.has_main_page`), title details (`is_live_provider` / `is_live_media`: live TV, docs/LIVE_TV.md) |
 | `BrowseService` (`BrowseClient`) | TMDB Discover browse (genre/year/rating filters) |
 | `TrailerService` | A title's trailers to streams (port of `getTrailers`: at most three, extractors first, a `raw` trailer's own address when they find nothing) |
 | `StreamResolver` | Title/episode → playable links (retry empty/timeout, extractor fallback, best-first sort) |
