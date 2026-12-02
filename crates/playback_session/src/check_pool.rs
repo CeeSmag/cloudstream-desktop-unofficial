@@ -56,6 +56,7 @@ struct SharedPool {
     state: OpenState,
     claimed: Vec<bool>,
     stopped: bool,
+    next_emit_seq: u64,
 }
 
 enum Claim {
@@ -65,9 +66,45 @@ enum Claim {
 }
 
 struct Emit {
-    progress: OpenProgress,
+    seq: u64,
+    progress: Option<OpenProgress>,
     snapshot: CheckedOpen,
     announce_index: Option<usize>,
+}
+
+#[derive(Default)]
+struct EmitWatermark {
+    progress: u64,
+    snapshot: u64,
+}
+
+/// Serializes hook delivery across the poller and check workers so stale snapshots never overwrite
+/// newer progress or source lists.
+#[derive(Default)]
+struct EmitGate {
+    watermark: Mutex<EmitWatermark>,
+}
+
+impl EmitGate {
+    fn emit(&self, emit: &Emit, hooks: &OpenHooks<'_>) {
+        let mut watermark = self
+            .watermark
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(progress) = emit.progress {
+            if emit.seq > watermark.progress {
+                watermark.progress = emit.seq;
+                (hooks.on_progress)(progress);
+            }
+        }
+        if emit.seq > watermark.snapshot {
+            watermark.snapshot = emit.seq;
+            (hooks.on_update)(&emit.snapshot);
+        }
+        if let Some(index) = emit.announce_index {
+            (hooks.on_ready)(index);
+        }
+    }
 }
 
 impl SharedPool {
@@ -81,7 +118,13 @@ impl SharedPool {
             state,
             claimed,
             stopped: false,
+            next_emit_seq: 0,
         }
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        self.next_emit_seq += 1;
+        self.next_emit_seq
     }
 
     fn absorb(&mut self, links: Vec<PlayableLink>, tracks: Vec<SubtitleTrack>) -> Option<Emit> {
@@ -109,10 +152,14 @@ impl SharedPool {
                 added = true;
             }
         }
-        added.then(|| Emit {
-            progress: self.state.progress(),
-            snapshot: self.state.snapshot(),
-            announce_index: None,
+        added.then(|| {
+            let seq = self.next_seq();
+            Emit {
+                seq,
+                progress: Some(self.state.progress()),
+                snapshot: self.state.snapshot(),
+                announce_index: None,
+            }
         })
     }
 
@@ -159,8 +206,10 @@ impl SharedPool {
             );
         }
         let announce_index = self.take_ready_if_due(skip);
+        let seq = self.next_seq();
         Emit {
-            progress: self.state.progress(),
+            seq,
+            progress: Some(self.state.progress()),
             snapshot: self.state.snapshot(),
             announce_index,
         }
@@ -201,11 +250,19 @@ fn pick_best_unclaimed(
         .map(|(index, _)| index)
 }
 
-fn emit_update(emit: &Emit, hooks: &OpenHooks<'_>) {
-    (hooks.on_progress)(emit.progress);
-    (hooks.on_update)(&emit.snapshot);
-    if let Some(index) = emit.announce_index {
-        (hooks.on_ready)(index);
+struct PoolSync {
+    shared: Mutex<SharedPool>,
+    wake: Condvar,
+    emitter: EmitGate,
+}
+
+impl PoolSync {
+    fn new(initial: OpenState) -> Self {
+        Self {
+            shared: Mutex::new(SharedPool::new(initial)),
+            wake: Condvar::new(),
+            emitter: EmitGate::default(),
+        }
     }
 }
 
@@ -215,27 +272,27 @@ pub(crate) fn run_search_pool(
     initial: OpenState,
     config: &PoolConfig<'_>,
 ) -> Result<CheckedOpen, OpenError> {
-    let shared = Mutex::new(SharedPool::new(initial));
-    let wake = Condvar::new();
+    let sync = PoolSync::new(initial);
     let poll_result = std::thread::scope(|scope| {
         for _ in 0..config.workers.max(1) {
-            scope.spawn(|| worker_loop(&shared, &wake, config));
+            scope.spawn(|| worker_loop(&sync, config));
         }
-        let result = poll_loop(&mut search, &shared, &wake, config);
+        let result = poll_loop(&mut search, &sync, config);
         {
-            let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = sync.shared.lock().unwrap_or_else(PoisonError::into_inner);
             guard.state.search_done = true;
             if result.is_err() || config.hooks.cancel.load(Ordering::SeqCst) {
                 guard.stopped = true;
             }
         }
         config.gate.mark_search_done();
-        wake.notify_all();
+        sync.wake.notify_all();
         result
     });
     search.cancel();
     poll_result?;
-    let mut final_state = shared
+    let mut final_state = sync
+        .shared
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner)
         .state;
@@ -255,20 +312,26 @@ fn should_stop_polling(guard: &SharedPool, hooks: &OpenHooks<'_>) -> bool {
 
 fn poll_loop(
     search: &mut LinkSearch,
-    shared: &Mutex<SharedPool>,
-    wake: &Condvar,
+    sync: &PoolSync,
     config: &PoolConfig<'_>,
 ) -> Result<(), OpenError> {
     loop {
         let stop = {
-            let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = sync.shared.lock().unwrap_or_else(PoisonError::into_inner);
             let ready = guard.take_ready_if_due(config.hooks.skip.load(Ordering::SeqCst));
             let stop = should_stop_polling(&guard, config.hooks);
-            let snap = ready.map(|idx| (guard.state.snapshot(), idx));
+            let emit = ready.map(|idx| {
+                let seq = guard.next_seq();
+                Emit {
+                    seq,
+                    progress: None,
+                    snapshot: guard.state.snapshot(),
+                    announce_index: Some(idx),
+                }
+            });
             drop(guard);
-            if let Some((snapshot, index)) = snap {
-                (config.hooks.on_update)(&snapshot);
-                (config.hooks.on_ready)(index);
+            if let Some(emit) = emit {
+                sync.emitter.emit(&emit, config.hooks);
             }
             stop
         };
@@ -278,16 +341,16 @@ fn poll_loop(
         let batch = search
             .poll(POLL_WAIT)
             .map_err(|error| OpenError::Search(error.to_string()))?;
-        if handle_batch(batch, shared, wake, config)? {
+        if handle_batch(batch, sync, config)? {
             break;
         }
     }
-    check_empty_timeout(shared)
+    check_empty_timeout(&sync.shared)
 }
 
 struct BatchActions {
     emitted: Option<Emit>,
-    ready_snap: Option<(CheckedOpen, usize)>,
+    ready_emit: Option<Emit>,
     done_emit: Option<Emit>,
 }
 
@@ -306,43 +369,54 @@ fn apply_batch_locked(
     if batch.done {
         guard.state.search_done = true;
     }
-    let done_emit = batch.done.then(|| Emit {
-        progress: guard.state.progress(),
-        snapshot: guard.state.snapshot(),
-        announce_index: ready_now.or_else(|| guard.take_ready_if_due(skip)),
+    let done_emit = batch.done.then(|| {
+        let seq = guard.next_seq();
+        Emit {
+            seq,
+            progress: Some(guard.state.progress()),
+            snapshot: guard.state.snapshot(),
+            announce_index: ready_now.or_else(|| guard.take_ready_if_due(skip)),
+        }
     });
-    let ready_snap = done_emit
-        .is_none()
-        .then(|| ready_now.map(|idx| (guard.state.snapshot(), idx)))
-        .flatten();
+    let ready_emit = if done_emit.is_none() {
+        ready_now.map(|idx| {
+            let seq = guard.next_seq();
+            Emit {
+                seq,
+                progress: None,
+                snapshot: guard.state.snapshot(),
+                announce_index: Some(idx),
+            }
+        })
+    } else {
+        None
+    };
     Ok(BatchActions {
         emitted,
-        ready_snap,
+        ready_emit,
         done_emit,
     })
 }
 
 fn handle_batch(
     batch: LinkBatch,
-    shared: &Mutex<SharedPool>,
-    wake: &Condvar,
+    sync: &PoolSync,
     config: &PoolConfig<'_>,
 ) -> Result<bool, OpenError> {
     let skip = config.hooks.skip.load(Ordering::SeqCst);
     let actions = {
-        let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = sync.shared.lock().unwrap_or_else(PoisonError::into_inner);
         apply_batch_locked(&mut guard, batch, skip)?
     };
-    wake.notify_all();
+    sync.wake.notify_all();
     if let Some(emit) = actions.emitted {
-        emit_update(&emit, config.hooks);
+        sync.emitter.emit(&emit, config.hooks);
     }
-    if let Some((snapshot, index)) = actions.ready_snap {
-        (config.hooks.on_update)(&snapshot);
-        (config.hooks.on_ready)(index);
+    if let Some(emit) = actions.ready_emit {
+        sync.emitter.emit(&emit, config.hooks);
     }
     if let Some(emit) = actions.done_emit {
-        emit_update(&emit, config.hooks);
+        sync.emitter.emit(&emit, config.hooks);
         config.gate.mark_search_done();
         return Ok(true);
     }
@@ -363,7 +437,7 @@ fn check_empty_timeout(shared: &Mutex<SharedPool>) -> Result<(), OpenError> {
     Ok(())
 }
 
-fn worker_loop(shared: &Mutex<SharedPool>, wake: &Condvar, config: &PoolConfig<'_>) {
+fn worker_loop(sync: &PoolSync, config: &PoolConfig<'_>) {
     loop {
         if config.hooks.cancel.load(Ordering::SeqCst) {
             break;
@@ -371,16 +445,16 @@ fn worker_loop(shared: &Mutex<SharedPool>, wake: &Condvar, config: &PoolConfig<'
         if !config.gate.wait_until_runnable(config.grace) {
             break;
         }
-        let Some((index, link)) = next_job(shared, wake, config.hooks) else {
+        let Some((index, link)) = next_job(&sync.shared, &sync.wake, config.hooks) else {
             break;
         };
         let health = config.checker.check(&link);
         let skip = config.hooks.skip.load(Ordering::SeqCst);
         let emit = {
-            let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = sync.shared.lock().unwrap_or_else(PoisonError::into_inner);
             guard.record_check(index, health, skip)
         };
-        emit_update(&emit, config.hooks);
+        sync.emitter.emit(&emit, config.hooks);
     }
 }
 

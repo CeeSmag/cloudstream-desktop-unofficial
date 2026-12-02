@@ -24,15 +24,56 @@ pub(crate) fn register_flag_font() {
     }
 }
 
-/// Registers the flag font in `collection` and appends it to the sans-serif family and to the
-/// fallback for common-script characters (where the regional-indicator letters belong).
-/// Returns its family, or `None` when the font could not be read.
+/// Registers the flag font in `collection`, placing it right after the primary font of each UI
+/// sans-serif generic family (preserving normal text metrics while beating symbol/emoji fallbacks
+/// such as `Segoe UI Symbol`, `Noto Sans Symbols 2`, and `Segoe UI Emoji`), and first in both
+/// `GenericFamily::Emoji` and the common-script fallback. Returns its family, or `None` when the
+/// font could not be read.
 pub(crate) fn add_flag_font(collection: &mut fontique::Collection) -> Option<FamilyId> {
     let registered = collection.register_fonts(Blob::new(Arc::new(FLAG_FONT)), None);
     let (family, _) = registered.into_iter().next()?;
-    collection.append_generic_families(GenericFamily::SansSerif, std::iter::once(family));
-    collection.append_fallbacks(common_script(), std::iter::once(family));
+    for generic in [
+        GenericFamily::SystemUi,
+        GenericFamily::UiSansSerif,
+        GenericFamily::SansSerif,
+    ] {
+        insert_after_primary(collection, generic, family);
+    }
+    let existing_emoji: Vec<FamilyId> = collection
+        .generic_families(GenericFamily::Emoji)
+        .filter(|&id| id != family)
+        .collect();
+    collection.set_generic_families(
+        GenericFamily::Emoji,
+        std::iter::once(family).chain(existing_emoji),
+    );
+    let existing_fallbacks: Vec<FamilyId> = collection
+        .fallback_families(common_script())
+        .filter(|&id| id != family)
+        .collect();
+    let updated_fallbacks = std::iter::once(family).chain(existing_fallbacks);
+    collection.set_fallbacks(common_script(), updated_fallbacks);
     Some(family)
+}
+
+fn insert_after_primary(
+    collection: &mut fontique::Collection,
+    generic: GenericFamily,
+    family: FamilyId,
+) {
+    let existing: Vec<FamilyId> = collection
+        .generic_families(generic)
+        .filter(|&id| id != family)
+        .collect();
+    let mut updated = Vec::with_capacity(existing.len() + 1);
+    if let Some((&primary, rest)) = existing.split_first() {
+        updated.push(primary);
+        updated.push(family);
+        updated.extend_from_slice(rest);
+    } else {
+        updated.push(family);
+    }
+    collection.set_generic_families(generic, updated.into_iter());
 }
 
 /// The fallback key of characters shared by every script, such as the regional indicators.

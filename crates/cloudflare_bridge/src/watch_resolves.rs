@@ -131,43 +131,5 @@ fn write_resolve_outcome(dir: &std::path::Path, id: &str, outcome: &ResolveOutco
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::mpsc;
-
-    use crate::{AllowedHosts, CloudflareEvent};
-
-    use super::super::watch::Watcher;
-    use super::*;
-
-    #[test]
-    fn route_resolve_without_helper_writes_gone_and_emits_runtime_missing_without_banner() {
-        let dir = std::env::temp_dir().join(format!("cs-resolve-nohelper-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
-        let (tx, rx) = mpsc::channel();
-        let mut watcher = Watcher::for_tests(dir.clone(), AllowedHosts::default(), &tx, None);
-
-        watcher.route_resolve(ResolveRequest {
-            id: "r-gone".into(),
-            url: "https://embed.example/v".into(),
-            method: "GET".into(),
-            referer: None,
-            headers: Vec::new(),
-            intercept_url: r"\.m3u8".into(),
-            additional_urls: Vec::new(),
-            user_agent: None,
-            script_base64: None,
-            timeout_ms: 5_000,
-        });
-
-        let result_text =
-            std::fs::read_to_string(dir.join("resolveresult-r-gone.txt")).expect("result written");
-        assert!(result_text.contains("gone=true"), "{result_text}");
-        let event = rx.try_recv().expect("event");
-        assert!(matches!(
-            event,
-            CloudflareEvent::ResolveRuntimeMissing { id, .. } if id == "r-gone"
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "watch_resolves_tests.rs"]
+mod tests;

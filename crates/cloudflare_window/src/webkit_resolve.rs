@@ -83,7 +83,17 @@ fn install_observers(
     source: ResolveBrowserSource,
 ) {
     observe_navigation(view, Arc::clone(&matcher), has_script, source.clone());
-    observe_resources(view, matcher, has_script, source);
+    observe_resources(view, matcher, has_script, source.clone());
+    observe_termination(view, source);
+}
+
+fn observe_termination(view: &WebView, source: ResolveBrowserSource) {
+    view.connect_web_process_terminated(move |_, reason| {
+        source.unavailable(
+            false,
+            format!("WebKit resolve web process terminated ({reason:?})"),
+        );
+    });
 }
 
 fn observe_navigation(

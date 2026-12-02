@@ -945,3 +945,52 @@ fn only_sources_that_cant_skip_ahead_play_when_allowed_and_never_when_turned_off
     assert_eq!(progress.working, 0);
     assert_eq!(progress.checked, 2);
 }
+
+#[test]
+fn emit_gate_drops_stale_or_duplicate_updates_while_delivering_ready() {
+    let gate = EmitGate::default();
+    let progresses = Mutex::new(Vec::new());
+    let updates = Mutex::new(Vec::new());
+    let readies = Mutex::new(Vec::new());
+    let (skip, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
+    let on_progress = |p: OpenProgress| progresses.lock().expect("progress").push(p.checked);
+    let on_update = |open: &CheckedOpen| updates.lock().expect("update").push(open.play_index);
+    let on_ready = |idx: usize| readies.lock().expect("ready").push(idx);
+    let hooks = OpenHooks {
+        on_progress: &on_progress,
+        on_update: &on_update,
+        on_ready: &on_ready,
+        skip: &skip,
+        cancel: &cancel,
+    };
+
+    let make =
+        |seq: u64, checked: Option<usize>, play_index: Option<usize>, ready: Option<usize>| Emit {
+            seq,
+            progress: checked.map(|c| OpenProgress {
+                found: 5,
+                checked: c,
+                working: c,
+                search_done: false,
+            }),
+            snapshot: CheckedOpen {
+                links: Vec::new(),
+                play_index,
+                subtitles: Vec::new(),
+            },
+            announce_index: ready,
+        };
+
+    // Newer seq arrives first, then an older seq carrying `announce_index`, then a duplicate seq.
+    gate.emit(&make(2, Some(2), Some(1), None), &hooks);
+    gate.emit(&make(1, Some(1), Some(0), Some(0)), &hooks);
+    gate.emit(&make(2, Some(2), Some(1), None), &hooks);
+    // Snapshot-only emit advances snapshot watermark without blocking a progress emit at seq 4,
+    // while seq 3 progress-only still emits because seq 3 > watermark.progress (2).
+    gate.emit(&make(4, None, Some(2), None), &hooks);
+    gate.emit(&make(3, Some(3), Some(0), None), &hooks);
+
+    assert_eq!(*progresses.lock().expect("progress"), vec![2, 3]);
+    assert_eq!(*updates.lock().expect("update"), vec![Some(1), Some(2)]);
+    assert_eq!(*readies.lock().expect("ready"), vec![0]);
+}

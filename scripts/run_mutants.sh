@@ -31,6 +31,8 @@ SIDECAR_MODULES=(
 
 OUT_ROOT="${REPO_ROOT}/target/mutants"
 SIDECAR_REPO="${REPO_ROOT}/target/bundle-cache/sidecar-repo"
+MUTANTS_JOBS="${MUTANTS_JOBS:-2}"
+MUTANTS_TIMEOUT="${MUTANTS_TIMEOUT:-60}"
 mkdir -p "${OUT_ROOT}"
 
 usage() {
@@ -203,7 +205,7 @@ run_rust_core() {
     echo "==> Running cargo-mutants across ${#CORE_CRATES[@]} core logic crates"
     for crate in "${CORE_CRATES[@]}"; do
         echo "--- Mutating ${crate} ---"
-        cargo mutants -p "${crate}" --timeout 120 --output "${OUT_ROOT}/${crate}" --no-shuffle "${EXTRA_ARGS[@]}" || true
+        cargo mutants -p "${crate}" --jobs "${MUTANTS_JOBS}" --timeout "${MUTANTS_TIMEOUT}" --output "${OUT_ROOT}/${crate}" --no-shuffle "${EXTRA_ARGS[@]}" || true
     done
     echo
     echo "==> Core Mutation Testing Summary (Rust)"
@@ -252,19 +254,19 @@ case "${MODE}" in
             exit 0
         fi
         echo "==> Running cargo-mutants on diff vs ${DIFF_REF}"
-        cargo mutants --in-diff "${TMP_DIFF}" --timeout 120 --output "${OUT_ROOT}/diff" --no-shuffle "${EXTRA_ARGS[@]}" || true
+        cargo mutants --in-diff "${TMP_DIFF}" --jobs "${MUTANTS_JOBS}" --timeout "${MUTANTS_TIMEOUT}" --output "${OUT_ROOT}/diff" --no-shuffle "${EXTRA_ARGS[@]}" || true
         summarize_dir "diff(${DIFF_REF})" "${OUT_ROOT}/diff"
         ;;
     in-diff)
         require_cargo_mutants
         echo "==> Running cargo-mutants on ${DIFF_FILE}"
-        cargo mutants --in-diff "${DIFF_FILE}" --timeout 120 --output "${OUT_ROOT}/diff" --no-shuffle "${EXTRA_ARGS[@]}" || true
+        cargo mutants --in-diff "${DIFF_FILE}" --jobs "${MUTANTS_JOBS}" --timeout "${MUTANTS_TIMEOUT}" --output "${OUT_ROOT}/diff" --no-shuffle "${EXTRA_ARGS[@]}" || true
         summarize_dir "diff" "${OUT_ROOT}/diff"
         ;;
     crate)
         require_cargo_mutants
         echo "==> Running cargo-mutants on crate ${SINGLE_CRATE}"
-        cargo mutants -p "${SINGLE_CRATE}" --timeout 120 --output "${OUT_ROOT}/${SINGLE_CRATE}" --no-shuffle "${EXTRA_ARGS[@]}" || true
+        cargo mutants -p "${SINGLE_CRATE}" --jobs "${MUTANTS_JOBS}" --timeout "${MUTANTS_TIMEOUT}" --output "${OUT_ROOT}/${SINGLE_CRATE}" --no-shuffle "${EXTRA_ARGS[@]}" || true
         summarize_dir "${SINGLE_CRATE}" "${OUT_ROOT}/${SINGLE_CRATE}"
         ;;
     core)

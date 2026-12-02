@@ -234,3 +234,7 @@ pub trait ProviderGateway: Send + Sync {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "provider_gateway_tests.rs"]
+mod tests;

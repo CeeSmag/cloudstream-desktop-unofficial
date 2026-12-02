@@ -47,6 +47,26 @@ impl Platform for HeadlessPlatform {
     }
 }
 
+fn insert_after_primary(
+    collection: &mut slint::fontique_012::fontique::Collection,
+    generic: GenericFamily,
+    family: slint::fontique_012::fontique::FamilyId,
+) {
+    let existing: Vec<_> = collection
+        .generic_families(generic)
+        .filter(|&id| id != family)
+        .collect();
+    let mut updated = Vec::with_capacity(existing.len() + 1);
+    if let Some((&primary, rest)) = existing.split_first() {
+        updated.push(primary);
+        updated.push(family);
+        updated.extend_from_slice(rest);
+    } else {
+        updated.push(family);
+    }
+    collection.set_generic_families(generic, updated.into_iter());
+}
+
 /// Registers the font the app bundles the way `flag_font::add_flag_font` does; false when the
 /// font cannot be read.
 fn register_bundled_flag_font() -> bool {
@@ -59,11 +79,27 @@ fn register_bundled_flag_font() -> bool {
     else {
         return false;
     };
-    collection.append_generic_families(GenericFamily::SansSerif, std::iter::once(family));
-    collection.append_fallbacks(
-        FallbackKey::new(Script::from_bytes(*b"Zyyy"), None),
-        std::iter::once(family),
+    for generic in [
+        GenericFamily::SystemUi,
+        GenericFamily::UiSansSerif,
+        GenericFamily::SansSerif,
+    ] {
+        insert_after_primary(&mut collection, generic, family);
+    }
+    let existing_emoji: Vec<_> = collection
+        .generic_families(GenericFamily::Emoji)
+        .filter(|&id| id != family)
+        .collect();
+    collection.set_generic_families(
+        GenericFamily::Emoji,
+        std::iter::once(family).chain(existing_emoji),
     );
+    let common = FallbackKey::new(Script::from_bytes(*b"Zyyy"), None);
+    let existing_fallbacks: Vec<_> = collection
+        .fallback_families(common)
+        .filter(|&id| id != family)
+        .collect();
+    collection.set_fallbacks(common, std::iter::once(family).chain(existing_fallbacks));
     true
 }
 
