@@ -1,6 +1,8 @@
 //! The plugin settings form: which of a plugin's preferences the viewer sees, how they are named,
 //! and what a save changes (see `docs/PLUGIN_SETTINGS.md`). Pure rules, no I/O.
 
+use std::collections::HashMap;
+
 use core_model::{PluginSetting, PluginSettingChange, PluginSettingKind};
 
 use crate::plugin_setting_hints::{hint_for, hint_order, SettingHint};
@@ -83,6 +85,9 @@ const HIDDEN_PARTS: &[&str] = &[
     "cache",
     "history",
     "stats",
+    "timestamp",
+    "domains_json",
+    "_domains",
     "last_",
     "_seen",
     "_order",
@@ -99,7 +104,7 @@ const SECRET_PARTS: &[&str] = &[
 #[must_use]
 pub fn settings_form(plugin: &str, settings: &[PluginSetting]) -> SettingsForm {
     let mut form = SettingsForm::default();
-    for setting in settings {
+    for setting in deduplicate_settings(settings) {
         let hint = hint_for(plugin, &setting.key);
         let hidden = hint.map_or_else(|| is_hidden_key(&setting.key), |hint| hint.hidden);
         if hidden {
@@ -111,6 +116,29 @@ pub fn settings_form(plugin: &str, settings: &[PluginSetting]) -> SettingsForm {
     form.fields
         .sort_by_key(|field| hint_order(plugin, &field.key).unwrap_or(usize::MAX));
     form
+}
+
+fn deduplicate_settings(settings: &[PluginSetting]) -> Vec<&PluginSetting> {
+    let mut kept: Vec<&PluginSetting> = Vec::with_capacity(settings.len());
+    let mut index_by_key: HashMap<String, usize> = HashMap::with_capacity(settings.len());
+    for setting in settings {
+        let norm_key = setting.key.to_ascii_lowercase();
+        if let Some(&idx) = index_by_key.get(&norm_key) {
+            if let Some(existing) = kept.get_mut(idx) {
+                if is_better_setting(setting, existing) {
+                    *existing = setting;
+                }
+            }
+        } else {
+            index_by_key.insert(norm_key, kept.len());
+            kept.push(setting);
+        }
+    }
+    kept
+}
+
+fn is_better_setting(candidate: &PluginSetting, existing: &PluginSetting) -> bool {
+    (candidate.seen, candidate.value.is_some()) > (existing.seen, existing.value.is_some())
 }
 
 /// Whether a key is state the plugin keeps for itself (hidden from the form).

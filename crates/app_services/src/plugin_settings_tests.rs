@@ -55,6 +55,9 @@ fn the_plugins_own_state_is_hidden() {
         "cached_api_base",
         "provider_stats_moviesitec",
         "example-a_donation_cached_amount_v3",
+        "cf_timestamp",
+        "example_domains_json",
+        "mirror_domains",
         "_internal",
     ] {
         assert!(is_hidden_key(key), "{key} should be hidden");
@@ -223,4 +226,17 @@ fn a_float_must_be_finite() {
     );
     assert!(form_changes(&form.fields, &["inf".to_owned()]).is_err());
     assert!(form_changes(&form.fields, &["1.5".to_owned()]).is_ok());
+}
+
+#[test]
+fn duplicate_keys_across_files_deduplicate_preferring_seen_and_stored() {
+    let mut first = setting("concurrency", PluginSettingKind::Int, None, Some("4"));
+    first.file = "First_".into();
+    let mut second = setting("Concurrency", PluginSettingKind::Int, Some("8"), Some("4"));
+    second.file = "Second_".into();
+    second.seen = true;
+    let form = settings_form("ExampleHub", &[first, second]);
+    assert_eq!(form.fields.len(), 1);
+    assert_eq!(form.fields[0].file, "Second_");
+    assert_eq!(form.fields[0].value, "8");
 }

@@ -14,8 +14,9 @@ remembered startup calls (`load_extension`, settings).
   `take_added_repositories` merges.
 - **Resident limit** (`plugin_worker_limit`, default 1 in `PluginWorkerPool::new`; `0` =
   unlimited): excess workers are parked (JVM stopped; providers stay listed) and revived
-  on first call. Workers with an open link search, video interceptor, intercepted body, or
-  extractor verifier job (`plugin_worker_interception.rs`) are pinned and not parked.
+  on first call. Workers with an open link search, video interceptor, intercepted body,
+  extractor verifier job (`plugin_worker_interception.rs`), or live plugin settings UI
+  session (`plugin_worker_settings_ui.rs`) are pinned and not parked.
 - Trusted plugins use `SidecarLaunchConfig::without_os_fs_sandbox` (skip AppContainer /
   Landlock; keep heap and Job/rlimit). Windows starts the worker JVM directly without a console. Untrusted workers keep the OS filesystem jail.
 - Forks every child on a long-lived `SidecarSpawner` thread so Linux

@@ -1,18 +1,19 @@
 # Plugin settings on the desktop
 
-Status: **design accepted; phase 1 (text, number and on/off settings) built and verified**, Nov 29 2026
-(Windows: real HomeMedia 10 plugin in the real sidecar, and in the dev app inside the untrusted
-AppContainer sandbox: Settings > Extensions > Plugins > Settings listed its 4 values, Save stored the
-address and reloaded the plugin). Phases 2 and 3 are not started.
+Status: **live plugin settings UI (`openSettings`) + preference fallback built and verified**, Dec 2 2026.
+When a plugin implements `Plugin.openSettings(context)`, the sidecar runs it inside an offscreen
+Compose Multiplatform (`ImageComposeScene`) host supporting both Jetpack Compose `ComposeView`
+dialogs (rendered edge-to-edge) and classic Android View / `AlertDialog` / `DialogFragment` trees
+(adapted `ShadowUiHost`), streaming zlib-compressed RGBA8888 frames to the native Slint
+`PluginSettingsSurface` overlay with full pointer, scroll, keyboard, clipboard-paste, and
+browser-consent handoff. Plugins without a live UI (or if headless rendering fails) seamlessly fall
+back to the generic preference editor (`PluginSettingsDialog`, which is also reachable via the
+**Raw settings** utility button).
 
 Some CloudStream plugins do nothing until the viewer sets them up: a server address, an account, an
-addon address. On Android they open their own settings screen (`Plugin.openSettings`, a
-`BottomSheetDialogFragment`, Compose UI). The desktop runtime has no Android UI: those calls are
-neutralised or reach ghost classes (`tools/extension_recorder/replies/api_gaps_example-a.md`: Compose
-and `AppCompatDialog` ghosts in 22 plugins of one repository). A full check of the example-owner-a
-repository (`replies/smoke_example-a.md`) found 8 of 88 video plugins that fail only for this reason.
-
-This page says how a plugin's settings are found, shown, stored and handed to the plugin.
+addon address, or provider toggles and speed tuning. On Android they open their own settings screen
+(`Plugin.openSettings`, a `BottomSheetDialogFragment`, `AlertDialog`, or Compose UI). This page
+documents both the live offscreen UI host and the fallback preference-scanning editor.
 
 ## What the plugins actually do (read from their bytecode)
 
@@ -47,23 +48,60 @@ stores each value as JSON under `<file>_<key>` in the `KeyValueStore` table of
 to `<plugin internal name>_` for the plugin that calls them. Every read also registers the key, its
 type and its default in `PluginSettingsSchemaRegistry`.
 
-## Options considered
+## Architecture: Live `openSettings` UI + Preference Fallback
 
-- **(a) A generic form fed by what the plugin reads.** Works for every plugin of kind 1 without
-  per-plugin code; labels are only as good as the key names (`apiKey`, `addonhub_addon`).
-- **(b) Render the plugin's own settings UI.** Its UI is Jetpack Compose (HomeMedia, AddonHubA,
-  AddonHubB, CartoonSiteB, AccountSiteA, CartoonSiteA all ship a `CsSettingsDialog` Compose kit) or Android Views.
-  We would need a Compose runtime on the JVM and a renderer that turns its tree into Slint, plus
-  WebView for kind 2. The pinned desktop client tried this for Views (`ShadowUi`, a Compose Desktop
-  app); it is large, fragile and gives the plugin a UI channel. **Rejected.**
-- **(c) Hand-written forms per plugin.** Best labels, but every plugin update can rename a key and
-  someone has to keep up; it does not scale past a handful.
+### Live Settings UI (`open_plugin_settings_ui` / `input` / `poll` / `close`)
 
-**Decision: (a), with an optional reviewed hints table from (c)** (labels, help text, which keys are
-secret or hidden), the way `content_policy`'s `REVIEWED` list refines a generic rule. A plugin without
-hints still gets a usable form. Kinds 2 and 3 get their own later phases (below), not a text field.
+1. **Android-Compose & View Bridges (sidecar):**
+   - `sidecar/cs-sidecar` bundles Compose Multiplatform Desktop (`org.jetbrains.compose` 1.11.1,
+     Material 3, Skiko; `-Dskiko.library.path=<data>/skiko` so Skiko extracts inside the OS sandbox
+     write-allowlist).
+   - Binary bridges resolve the Android-only Compose entry points that real `.cs3` plugins reference:
+     `androidx.compose.ui.platform.ComposeView` (+ `ViewCompositionStrategy`), `LocalContext`,
+     `androidx.compose.material3.AndroidAlertDialog_androidKt` (`AlertDialog-Oix01E0`), and
+     `androidx.compose.ui.viewinterop.AndroidView_androidKt` (shows a safe desktop notice when a
+     plugin embeds an Android `WebView` login screen).
+   - `android.content.ClipboardManager` + `ClipData` stay strictly in-memory inside the sandbox
+     (no silent host clipboard sniffing).
+   - `ShadowUiTransform.VERSION = "9"` ensures converted plugin jars rebuild with Compose bytecode
+     preserved instead of neutralised.
 
-## Design
+2. **Offscreen Renderer & Session (`sidecar/settingsui/`):**
+   - `PluginSettingsUiSession` invokes `plugin.openSettings(context)` on a dedicated single-thread
+     Skia executor and captures the dialog registered via `DialogHost` (`AlertDialog`, `Dialog`,
+     `DialogFragment`, or `BottomSheetDialogFragment`).
+   - If the dialog root is a `ComposeView`, `ShadowUiHost` renders its `@Composable` lambda
+     edge-to-edge inside an offscreen `ImageComposeScene`; otherwise it renders classic Android
+     Views (`LinearLayout`, `ScrollView`, `Switch`, `EditText`, `Spinner`, `RadioGroup`, `AlertDialog`,
+     etc.) via `ShadowUiHost` / `ShadowUiWidgets` with a dark Material 3 palette.
+   - `FrameEncoder` reads straight `RGBA_8888` (`UNPREMUL`) pixels, compresses them with
+     `Deflater(BEST_SPEED)`, and Base64-encodes the frame (clamped to `160..960` logical px /
+     `1920` physical px). `hasInvalidations()` drives adaptive animation polling.
+   - Closing or self-dismissing synchronously flushes any mutated `DesktopDataStore.rawKeyCache`
+     entries into SQLite (`KeyValueStore`) and returns `dirty: true` so the app reloads the plugin.
+   - Any `Context.startActivity(ACTION_VIEW)` URL is intercepted and returned as `external_url`
+     (never auto-opened by the JVM).
+
+3. **Rust Gateway & Worker Pinning (`core_model`, `extension_api`, `extension_runtime`, `app_services`):**
+   - `ProviderGateway::{open_settings_ui, input_settings_ui, poll_settings_ui, close_settings_ui}`
+     and `ExtensionService` equivalents.
+   - `PluginWorkerPool` pins workers with an active settings UI session (`settings_ui_to_path` inside
+     `has_open_hook`) so the resident-worker cap never parks a live settings session.
+   - `rpc_settings_ui.rs` inflates frames with a bounded 16 MiB cap (zip-bomb protection) and rejects
+     non-`http(s)` or oversized dimensions.
+
+4. **Native Slint Surface & Seamless Fallback (`ui_slint`):**
+   - `ui/plugin_settings_surface.slint` (`PluginSettingsSurface` global) +
+     `bridge/plugin_settings_surface.rs` display the live RGBA frame inside a modal overlay with
+     `TouchArea` pointer/scroll forwarding (coalesced pointer moves), `FocusScope` keyboard input,
+     adaptive 33 ms animation polling, toast pill, a slim utility bar (**Paste**, **Raw settings**,
+     **Close**), a cross-platform quick-paste bar (native Slint `TvTextInput` sending `PasteText`),
+     and a safe browser-consent bar (**Open in browser** / **Cancel**) for `external_url` handoffs
+     (Option A: strict sandbox, no embedded WebView login).
+   - If `open_plugin_settings_ui` returns `mode == None` or fails, the bridge automatically opens
+     the generic preference form (`PluginSettingsDialog`).
+
+## Fallback Preference Editor Design
 
 ### 1. Discovery (sidecar)
 
@@ -113,12 +151,14 @@ methods route by the plugin's path; a parked plugin is revived first (a settings
   `Unavailable` (fakes and other runtimes need nothing); `RpcProviderGateway` and `PluginWorkerPool`
   implement them.
 - `app_services::plugin_settings` (pure): `settings_form(internal_name, settings) -> SettingsForm`
-  makes the fields: label from the key (`apiKey` -> "API key", `addonhub_addon` -> "AddonHub addon"),
-  masked when the key looks secret (`password`, `secret`, `api_key`), hidden when it is state the
-  plugin keeps for itself (`cookie`, `token`, `user_agent`, `device_id`, `cache`, `_v<n>`, the
-  registry's own hidden list), then the reviewed hints (`plugin_setting_hints.rs`: HomeMedia and
-  AddonHubA today). `changes(form, edited)` turns what the viewer typed into the minimal list of
-  changes (an emptied text field means "back to the plugin's default").
+  deduplicates keys case-insensitively across preference files (preferring runtime-`seen` and
+  stored entries) and makes the fields: label from the key (`apiKey` -> "API key", `addonhub_addon`
+  -> "AddonHub addon"), masked when the key looks secret (`password`, `secret`, `api_key`), hidden
+  when it is state the plugin keeps for itself (`cookie`, `token`, `user_agent`, `device_id`,
+  `cache`, `timestamp`, `domains_json`, `_domains`, `_v<n>`, the registry's own hidden list), then
+  the reviewed hints (`plugin_setting_hints.rs`: HomeMedia and AddonHubA today). `form_changes`
+  turns what the viewer typed into the minimal list of changes (an emptied text field means "back
+  to the plugin's default").
 - `ExtensionService::plugin_settings(&InstalledExtension)` and `save_plugin_settings(..)` (refused for
   a plugin that is not a video plugin, like trust), which reloads the plugin afterwards.
 
@@ -161,16 +201,16 @@ Later, if many plugins need it: list editors for `addonhub_addon`, `addonhub_add
 
 ## Tests
 
-- Sidecar: `PluginSettingsScanTest` (the scan on compiled fixture classes: direct constants, a local
-  set from a constant, defaults, file attribution, a key built at run time is not listed),
-  `PluginSettingsTest` (list + save round trip, refuses unknown keys and wrong kinds, removes on null;
-  `CS_TEST_HOMEMEDIA_JAR=<HomeMedia_10-jvm.jar>` adds the real plugin), `SettingsLogTest` (a save's
-  values never reach the sidecar's debug log).
-- Rust: `plugin_settings_tests.rs` (labels, secret and hidden rules, hints, the change list),
-  `rpc_provider_gateway` reply decoding, `plugin_worker_pool_tests` (routing by path, reviving a
-  parked plugin, race test: a settings call is never parked), `ExtensionService` save + reload,
-  `ui_render_tests` (the dialog loading, filled, saving and empty; `CS_SCREENSHOT_DIR` writes frames).
+- Sidecar: `ComposeBridgeLinkageTest` (Compose Android-bridge JVM descriptors & linkage),
+  `PluginSettingsUiSessionTest` (Compose & Android View rendering, pointer/key/paste/resize,
+  self-dismiss toast/URL preservation, synchronous SQLDelight flush), `PluginSettingsUiRaceTest`
+  (8-thread concurrency), `PluginSettingsScanTest`, `PluginSettingsTest`, `SettingsLogTest` (secret
+  values and typed/pasted settings UI text never reach the debug log).
+- Rust: `plugin_settings_tests.rs` (labels, secret/hidden rules incl. timestamps & domain JSON,
+  cross-file deduplication, hints, change list), `t2_settings_ui_protocol.rs` (RPC framing &
+  bounded zlib inflate), `plugin_worker_settings_ui_tests.rs` (worker pinning under resident limit +
+  4-thread race test), `plugin_settings_input.rs` & `plugin_settings_surface_tests.rs` (live surface
+  lifecycle, URL consent, paste bar, automatic fallback to `PluginSettingsDialog`), `ExtensionService`
+  save + reload, `ui_render_tests`.
 - Live: `cargo test -p extension_runtime --test t4_plugin_settings -- --ignored` with
-  `CS_TEST_HOMEMEDIA_CS3=<HomeMedia.cs3>` loads the real plugin in the real sidecar, lists its settings,
-  saves a server address and checks that the plugin's error moves on from "server URL is not
-  configured".
+  `CS_TEST_HOMEMEDIA_CS3=<HomeMedia.cs3>`.
