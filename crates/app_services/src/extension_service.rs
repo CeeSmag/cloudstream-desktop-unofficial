@@ -26,7 +26,7 @@ pub struct ExtensionService {
     pub(crate) policy: ContentPolicy,
     providers: Arc<Mutex<Vec<ProviderInfo>>>,
     /// Provider names each extension file registered, so uninstalling can hide exactly those.
-    provided_by: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    pub(crate) provided_by: Arc<Mutex<HashMap<String, Vec<String>>>>,
     /// Held by every change to an installed plugin (install, update, uninstall, trust, settings
     /// reload, a refused plugin's unload), so two changes never interleave on one file: an update
     /// is never half-way when a launch backfill unloads or an uninstall deletes.

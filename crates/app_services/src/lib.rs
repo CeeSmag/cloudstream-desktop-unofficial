@@ -79,7 +79,7 @@ pub use deferred_player::{DeferredPlayer, PlayerFactory};
 pub use dub_setting::matches_dub_filter;
 pub use extension_load_report::{ExtensionLoadReport, LoadProgress};
 pub use extension_service::ExtensionService;
-pub use home_providers::{home_providers, select_home_provider};
+pub use home_providers::{home_providers, pick_preview_candidates, select_home_provider};
 pub use language_settings::MAX_PREFERRED_SUBTITLES;
 pub use library_service::LibraryService;
 pub use link_search::{LinkBatch, LinkSearch};

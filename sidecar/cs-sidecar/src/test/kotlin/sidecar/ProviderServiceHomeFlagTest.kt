@@ -7,6 +7,8 @@ import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.newHomePageResponse
+import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.runtime.loader.ExtensionLoader
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -74,6 +76,36 @@ class ProviderServiceHomeFlagTest {
             assertEquals("Popular", response.items.first().name)
         } finally {
             APIHolder.allProviders.remove(withHome)
+        }
+    }
+
+    @Test
+    fun `describe reports hasSettings matching plugin openSettings`() {
+        val withPath = "/plugins/SampleWithSettings.cs3"
+        val withoutPath = "/plugins/SampleWithoutSettings.cs3"
+        val pluginWith = object : Plugin() {}.apply {
+            filename = withPath
+            openSettings = { _ -> }
+        }
+        val pluginWithout = object : Plugin() {}.apply {
+            filename = withoutPath
+        }
+        val apiWith = object : MainAPI() {
+            override var name = "SampleWithSettings"
+        }.apply { sourcePlugin = withPath }
+        val apiWithout = object : MainAPI() {
+            override var name = "SampleWithoutSettings"
+        }.apply { sourcePlugin = withoutPath }
+
+        ExtensionLoader.plugins[withPath] = pluginWith
+        ExtensionLoader.plugins[withoutPath] = pluginWithout
+        try {
+            val service = ProviderService()
+            assertTrue(service.describe(apiWith).hasSettings)
+            assertFalse(service.describe(apiWithout).hasSettings)
+        } finally {
+            ExtensionLoader.plugins.remove(withPath)
+            ExtensionLoader.plugins.remove(withoutPath)
         }
     }
 }

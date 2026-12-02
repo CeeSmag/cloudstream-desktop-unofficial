@@ -35,6 +35,9 @@ pub struct ProviderInfo {
     /// Home page categories.
     #[serde(default)]
     pub main_page: Vec<MainPageEntry>,
+    /// Whether the provider's plugin declares custom settings (`Plugin.openSettings != null`).
+    #[serde(default)]
+    pub has_settings: bool,
 }
 
 #[cfg(test)]
@@ -50,5 +53,10 @@ mod tests {
         assert_eq!(info.name, "Sample Archive");
         assert!(info.has_main_page);
         assert_eq!(info.main_page.len(), 1);
+        assert!(!info.has_settings);
+
+        let with_settings = r#"{"name":"SampleCine","hasMainPage":true,"hasSettings":true}"#;
+        let info: ProviderInfo = serde_json::from_str(with_settings).expect("valid JSON");
+        assert!(info.has_settings);
     }
 }

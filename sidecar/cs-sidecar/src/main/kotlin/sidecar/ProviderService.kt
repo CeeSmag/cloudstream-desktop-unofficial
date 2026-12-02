@@ -25,6 +25,7 @@ data class ProviderInfo(
     val types: List<String>,
     val hasMainPage: Boolean,
     val mainPage: List<MainPageEntry>,
+    val hasSettings: Boolean = false,
 )
 
 data class PlayableLinks(
@@ -218,8 +219,10 @@ class ProviderService {
         } else {
             emptyList()
         }
+        val plugin = api.sourcePlugin?.let { ExtensionLoader.plugins[it] } as? com.lagradost.cloudstream3.plugins.Plugin
         return ProviderInfo(
             api.name, api.mainUrl, api.lang, api.supportedTypes.map { it.name }, api.hasMainPage, entries,
+            hasSettings = plugin?.openSettings != null,
         )
     }
 }
