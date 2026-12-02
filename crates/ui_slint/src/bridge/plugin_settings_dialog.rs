@@ -56,7 +56,7 @@ pub(crate) fn wire_plugin_settings_dialog(ctx: &BridgeContext, ui: &CloudStream)
     });
 }
 
-fn open_for(ctx: &BridgeContext, file: String) {
+pub(crate) fn open_for(ctx: &BridgeContext, file: String) {
     let Some(ui) = ctx.window() else {
         return;
     };

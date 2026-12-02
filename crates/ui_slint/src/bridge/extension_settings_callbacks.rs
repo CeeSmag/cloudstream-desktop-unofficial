@@ -9,7 +9,7 @@ use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
-use super::extension_catalog::load_extensions_catalog;
+use super::extension_catalog::{load_extensions_catalog, sync_provider_has_settings};
 use super::extension_changes::{
     add_repository, apply_set_trusted, install_plugin, remove_repository, uninstall,
 };
@@ -64,6 +64,7 @@ fn set_provider(ctx: &BridgeContext, name: SharedString) {
     close_expanded_shelf(ctx);
     if let Some(ui) = ctx.window() {
         ui.set_selected_provider(name.clone());
+        sync_provider_has_settings(ctx, &ui, name.as_str());
         show_continue_watching(ctx, &ui);
     }
     saved(

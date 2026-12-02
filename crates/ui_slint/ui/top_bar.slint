@@ -4,6 +4,47 @@ import { Icons, TvIcon } from "icons.slint";
 import { TvProgressBar } from "controls.slint";
 import { PluginUpdatePill, PluginUpdates } from "plugin_updates.slint";
 
+/// Top-right actions for the active Home provider: plugin settings, refresh Home, and
+/// provider-scoped search (port of official `HomeFragment.kt:704-731`).
+export global HomeActions {
+    in-out property <bool> has-settings: false;
+    in-out property <bool> refreshing: false;
+    callback open-settings();
+    callback refresh-home();
+    callback search-provider();
+}
+
+/// Compact icon button nested inside the top-right active-provider pill.
+component ProviderActionButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 34px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.enabled && touch.has-hover ? #ffffff22 : transparent;
+    animate background { duration: 110ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    TvIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.icon;
+        size: 15px;
+        color: !root.enabled ? #ffffff44 : (touch.has-hover ? #ffffff : Theme.text-secondary);
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { if root.enabled { root.clicked(); } }
+    }
+}
+
 /// One tab of the floating glass top navigation bar; `focused` draws the bright TV focus ring.
 component NavTab inherits Rectangle {
     in property <string> text;
@@ -288,51 +329,93 @@ export component TopBar inherits Rectangle {
             }
         }
 
-        if root.provider != "" && !root.compact: provider-chip := Rectangle {
+        if root.provider != "" && !root.compact: Rectangle {
             height: 38px;
-            width: chip-row.preferred-width + 26px;
+            width: provider-pill-row.preferred-width;
             border-radius: 19px;
-            background: chip-touch.has-hover || provider-menu.is-open ? Theme.panel-hi : #ffffff0e;
+            background: provider-menu.is-open ? Theme.panel-hi : #ffffff0e;
             border-width: 1px;
             border-color: provider-menu.is-open ? Theme.accent-border : Theme.border;
             animate background, border-color { duration: 120ms; }
-            accessible-role: AccessibleRole.button;
-            accessible-label: "Provider " + root.provider;
-            accessible-action-default => { provider-menu.show(); }
-            chip-row := HorizontalLayout {
-                padding-left: 13px;
-                padding-right: 11px;
-                spacing: 8px;
+
+            provider-pill-row := HorizontalLayout {
+                padding-left: 3px;
+                padding-right: 4px;
+                spacing: 2px;
                 alignment: center;
                 cross-axis-alignment: center;
+
+                provider-chip := Rectangle {
+                    height: 32px;
+                    width: chip-row.preferred-width + 20px;
+                    border-radius: 16px;
+                    background: chip-touch.has-hover ? #ffffff1a : transparent;
+                    animate background { duration: 110ms; }
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: "Provider " + root.provider;
+                    accessible-action-default => { provider-menu.show(); }
+                    chip-row := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 7px;
+                        alignment: center;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: Theme.ok;
+                        }
+                        Text {
+                            text: root.provider;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 132px;
+                        }
+                        TvIcon {
+                            commands: Icons.chevron-down;
+                            size: 13px;
+                            color: Theme.muted;
+                        }
+                    }
+                    chip-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { provider-menu.show(); }
+                    }
+                }
+
                 Rectangle {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 3.5px;
-                    background: Theme.ok;
+                    width: 1px;
+                    height: 18px;
+                    background: Theme.border;
                 }
-                Text {
-                    text: root.provider;
-                    color: Theme.text;
-                    font-size: 13px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    max-width: 144px;
+
+                if HomeActions.has-settings: ProviderActionButton {
+                    icon: Icons.settings;
+                    label: root.provider + " settings";
+                    clicked => { HomeActions.open-settings(); }
                 }
-                TvIcon {
-                    commands: Icons.chevron-down;
-                    size: 14px;
-                    color: Theme.muted;
+
+                ProviderActionButton {
+                    icon: Icons.refresh;
+                    label: "Refresh " + root.provider + " Home";
+                    enabled: !HomeActions.refreshing;
+                    clicked => { HomeActions.refresh-home(); }
+                }
+
+                ProviderActionButton {
+                    icon: Icons.search;
+                    label: "Search in " + root.provider;
+                    clicked => { HomeActions.search-provider(); }
                 }
             }
-            chip-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { provider-menu.show(); }
-            }
+
             provider-menu := PopupWindow {
                 x: min(0px, provider-chip.width - self.width);
-                y: provider-chip.height + 6px;
+                y: 44px;
                 width: 216px;
                 height: min(menu-body.preferred-height, 300px);
                 close-policy: close-on-click-outside;

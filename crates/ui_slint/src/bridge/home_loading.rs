@@ -2,11 +2,12 @@
 
 use app_services::{is_live_provider, select_home_provider, UiServices};
 use core_model::{MainPageEntry, ProviderInfo, SearchResult};
+use slint::ComponentHandle;
 
 use crate::background_work::spawn_work;
 use crate::request_tickets::RequestKind;
 use crate::ui_events::UiEvent;
-use crate::HomeLayout;
+use crate::{HomeActions, HomeLayout};
 
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_home;
@@ -49,6 +50,7 @@ pub(crate) fn load_home(ctx: &BridgeContext) {
     let layout = home_layout(&info);
     if let Some(ui) = ctx.window() {
         ui.set_home_loading(true);
+        ui.global::<HomeActions>().set_refreshing(true);
         ui.set_home_layout(layout);
     }
     spawn_work("home", move || {

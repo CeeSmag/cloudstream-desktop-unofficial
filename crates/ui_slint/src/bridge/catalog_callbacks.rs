@@ -1,11 +1,11 @@
 //! Search and Browse: run them and open their results.
 
-use slint::Model;
+use slint::{ComponentHandle, Model};
 
 use crate::background_work::spawn_work;
 use crate::request_tickets::RequestKind;
 use crate::ui_events::UiEvent;
-use crate::CloudStream;
+use crate::{CloudStream, SearchScope};
 
 use super::bridge_context::BridgeContext;
 use super::browse_loading::{load_browse, open_browse_title};
@@ -16,6 +16,12 @@ use super::title_search::{enabled_providers, search_providers};
 pub(crate) fn wire_catalog(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_search(move |query| search_titles(&c, query.trim().to_owned()));
+    let weak = ctx.ui.clone();
+    ui.global::<SearchScope>().on_clear(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<SearchScope>().set_provider("".into());
+        }
+    });
     let c = ctx.clone();
     ui.on_open_search_hit(move |index| {
         let item = c
@@ -41,14 +47,15 @@ pub(crate) fn load_browse_if_empty(ctx: &BridgeContext) {
     }
 }
 
-fn search_titles(ctx: &BridgeContext, query: String) {
+pub(crate) fn search_titles(ctx: &BridgeContext, query: String) {
     let Some(ui) = ctx.window() else {
         return;
     };
     if query.is_empty() {
         return;
     }
-    tracing::debug!(query_len = query.len(), "ui search submitted");
+    let scope = ui.global::<SearchScope>().get_provider().to_string();
+    tracing::debug!(query_len = query.len(), scope = %scope, "ui search submitted");
     ui.set_search_loading(true);
     ui.set_search_message("".into());
     let preferred = ui.get_selected_provider().to_string();
@@ -56,7 +63,10 @@ fn search_titles(ctx: &BridgeContext, query: String) {
     let services = ctx.owned_services();
     let sender = ctx.sender();
     spawn_work("search", move || {
-        let providers = enabled_providers(&services, &preferred);
+        let mut providers = enabled_providers(&services, &preferred);
+        if !scope.is_empty() {
+            providers.retain(|info| info.name == scope);
+        }
         let summary = search_providers(&services, &providers, &query);
         sender.send(UiEvent::SearchLoaded(ticket, summary));
     });

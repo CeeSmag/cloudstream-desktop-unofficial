@@ -14,7 +14,7 @@ use crate::plugin_rows::plugin_rows;
 use crate::posters::string_model;
 use crate::text_sanitize::clean_display_text;
 use crate::ui_events::{IconList, UiEvent};
-use crate::{AvailablePlugin, CloudStream, PluginUpdates};
+use crate::{AvailablePlugin, CloudStream, HomeActions, PluginUpdates};
 
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
@@ -245,14 +245,29 @@ pub(crate) fn sync_home_providers(ctx: &BridgeContext, ui: &CloudStream) -> Opti
     } else {
         ctx.services.settings.home_provider().ok().flatten()
     };
-    let chosen = select_home_provider(&eligible, preferred.as_deref()).map(|info| info.name);
+    let chosen = select_home_provider(&eligible, preferred.as_deref());
+    let chosen_name = chosen.as_ref().map(|info| info.name.clone());
+    let has_settings = chosen.as_ref().is_some_and(|info| info.has_settings);
     ui.set_has_installed_providers(!all.is_empty());
     ui.set_providers(string_model(names));
-    let next = chosen.clone().unwrap_or_default();
+    let next = chosen_name.clone().unwrap_or_default();
     if current != next {
         ui.set_selected_provider(next.into());
     }
-    chosen
+    ui.global::<HomeActions>().set_has_settings(has_settings);
+    chosen_name
+}
+
+/// Syncs the top-right provider settings icon for `provider_name` (shown when `has_settings`).
+pub(crate) fn sync_provider_has_settings(ctx: &BridgeContext, ui: &CloudStream, provider: &str) {
+    let has_settings = ctx
+        .services
+        .extensions
+        .providers()
+        .into_iter()
+        .find(|info| info.name == provider)
+        .is_some_and(|info| info.has_settings);
+    ui.global::<HomeActions>().set_has_settings(has_settings);
 }
 
 /// Refreshes the Home provider drop-downs after a plugin change; updates the hero banner if the

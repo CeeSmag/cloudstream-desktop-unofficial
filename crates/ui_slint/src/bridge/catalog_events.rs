@@ -13,7 +13,7 @@ use crate::posters::{
 };
 use crate::startup_progress::{home_loading_view, plugin_loading_view, StartupView};
 use crate::ui_events::{DetailsPage, PosterKind};
-use crate::{BrowseFilter, CloudStream, HomeLayout};
+use crate::{BrowseFilter, CloudStream, HomeActions, HomeLayout};
 use app_services::BrowsePage;
 use slint::ComponentHandle;
 
@@ -114,6 +114,7 @@ pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeCon
     reset_home_scroll(ui);
     ctx.session.borrow_mut().home_shelves = content.shelves.clone();
     ui.set_home_loading(false);
+    ui.global::<HomeActions>().set_refreshing(false);
     mark_home_arrived(ctx, ui);
     ui.set_home_layout(content.layout);
     tracing::debug!(provider = %content.provider, layout = ?content.layout, "home layout");

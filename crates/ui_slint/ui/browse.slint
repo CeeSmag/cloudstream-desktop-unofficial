@@ -1,6 +1,6 @@
 import { ScrollView, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icons, TvIcon } from "icons.slint";
 import { FilterChip, PaginationItem, PosterItem } from "types.slint";
 import { TvBadge, TvButton, TvSegmented, TvSelect, TvTextInput } from "controls.slint";
 import { InlinePosterGrid, PosterGrid } from "poster.slint";
@@ -178,6 +178,13 @@ export component BrowsePage inherits ScrollView {
     }
 }
 
+/// Optional single-provider scope for Search (set by the Home provider search button, matching
+/// official `QuickSearchFragment.pushSearch("", arrayOf(repo.name))`).
+export global SearchScope {
+    in-out property <string> provider: "";
+    callback clear();
+}
+
 export component SearchPage inherits VerticalLayout {
     in-out property <string> query: "";
     in property <[PosterItem]> items: [];
@@ -198,14 +205,56 @@ export component SearchPage inherits VerticalLayout {
     spacing: 16px;
     accessible-role: AccessibleRole.search;
 
-    SectionTitle { text: "Search"; }
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        cross-axis-alignment: center;
+        SectionTitle { text: "Search"; }
+        if SearchScope.provider != "": Rectangle {
+            height: 28px;
+            width: scope-row.preferred-width + 20px;
+            border-radius: 14px;
+            background: scope-touch.has-hover ? #5b8cff38 : Theme.accent-soft;
+            border-width: 1px;
+            border-color: Theme.accent-border;
+            accessible-role: AccessibleRole.button;
+            accessible-label: "Clear provider filter " + SearchScope.provider;
+            accessible-action-default => { SearchScope.clear(); }
+
+            scope-row := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 6px;
+                alignment: center;
+                cross-axis-alignment: center;
+                Text {
+                    text: "In " + SearchScope.provider;
+                    color: Theme.accent-hi;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                TvIcon {
+                    commands: Icons.close;
+                    size: 12px;
+                    color: Theme.accent-hi;
+                }
+            }
+            scope-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { SearchScope.clear(); }
+            }
+        }
+    }
 
     HorizontalLayout {
         spacing: 12px;
         cross-axis-alignment: center;
         search-box := TvTextInput {
             text <=> root.query;
-            placeholder-text: "Search movies, series, and anime across your providers…";
+            placeholder-text: SearchScope.provider != ""
+                ? "Search movies, series, and anime in " + SearchScope.provider + "…"
+                : "Search movies, series, and anime across your providers…";
             leading-icon: Icons.search;
             focused-ring: root.search-focused;
             horizontal-stretch: 1;
@@ -220,7 +269,11 @@ export component SearchPage inherits VerticalLayout {
         }
     }
 
-    if root.loading: LoadingLine { text: "Searching your providers for “" + root.query + "”…"; }
+    if root.loading: LoadingLine {
+        text: SearchScope.provider != ""
+            ? "Searching " + SearchScope.provider + " for “" + root.query + "”…"
+            : "Searching your providers for “" + root.query + "”…";
+    }
     if root.loading && root.items.length == 0: SkeletonRow { count: root.columns; }
     if !root.loading && root.message != "": MutedLabel { text: root.message; font-size: 13.5px; }
     PosterGrid {
