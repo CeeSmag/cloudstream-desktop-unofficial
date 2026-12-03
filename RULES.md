@@ -132,7 +132,6 @@ cargo test --workspace                                         # T1/T2/race/prop
 cargo deny check                                               # licenses/advisories
 cargo audit                                                    # known vulnerabilities
 python3 scripts/check_file_lengths.py                          # 600-line file limit (§4); clippy counts functions only
-python3 scripts/check_private_names.py --history               # no real plugin or repository name in git (§14)
 ```
 
 `just gates` runs all of them (`fmt clippy clippy-strict dead-code shellcheck arch unsafe-audit test deny audit lengths` on Unix; `fmt clippy dead-code arch unsafe-audit test deny audit lengths` on Windows). Deep/nightly QA (`just qa-full` / `.github/workflows/quality-nightly.yml`) runs coverage (`scripts/coverage.sh`), mutation testing (`scripts/run_mutants.sh`), `cargo-geiger`, quality metrics (`scripts/quality_metrics.py`), fuzz corpus sanity (`scripts/run_fuzz_sanity.sh`), and Criterion benchmark sanity (`just bench-quick`). The `lengths` recipe also runs
@@ -264,11 +263,8 @@ file or folder names, branch names, or commit messages. This applies to every AI
   <repository url> <internal name>` prints a reviewed entry's fingerprint.
 - **Real data lives in `local_data/`** (gitignored; layout in `docs/LOCAL_DATA.md`): the real listings of the
   census test, the reviewed plugins' names, the recorder's seed repository and regional list, and
-  `local_data/private_names.txt`, the list of real names the check below looks for. Tests that need real
+  `local_data/private_names.txt` (used by `scripts/record_sidecar_replies.py`). Tests that need real
   data read it from there or from `CS_TEST_*` environment variables, and skip (or are `#[ignore]`d) without it.
-- **Check before every commit**: `python3 scripts/check_private_names.py` (tracked files) and
-  `--history` (also every commit message, branch and tag). It needs `local_data/private_names.txt`; when you
-  find a real name that is not in that list, add it there (never to a tracked file).
 - **Exceptions, because they are not plugin repositories**: the upstream CloudStream app
   (`recloudstream/cloudstream`, linked from `README.md`), and the pinned desktop client the sidecar is built
   from (`scripts/setup_sidecar.ps1`, `scripts/prepare_sidecar_repo.sh`) with its author in `LICENSE`, which

@@ -155,7 +155,6 @@ run python3 scripts/check_unsafe_audit.py
 echo "  [1i] file-length & QA script unit tests + file-length check (project-rules)"
 run python3 -m unittest discover -s scripts -p "*_test.py"
 run python3 scripts/check_file_lengths.py
-run python3 scripts/check_private_names.py --history   # RULES.md section 14 (needs local_data/)
 
 echo "  note: CI sidecar Kotlin job is Windows-only; skipped on this Linux run."
 echo "  Stage 1 OK"

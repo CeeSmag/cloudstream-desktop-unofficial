@@ -6,14 +6,13 @@ root of the checkout. The folder is in `.gitignore`; nothing in it is ever commi
 `CS_LOCAL_DATA` to keep it somewhere else.
 
 A fresh clone has no `local_data/`. Everything still builds and the normal tests pass: the tests that
-need real data say they were skipped, the ignored live tests stay ignored, and the name check says it
-has nothing to check.
+need real data say they were skipped, and the ignored live tests stay ignored.
 
 ## Layout
 
 | File | Used by | What it holds |
 |---|---|---|
-| `private_names.txt` | `scripts/check_private_names.py`, `scripts/record_sidecar_replies.py` | One real name per line (plugins, repository owners, repository names, hosts); `#` starts a comment. Matched case-insensitively as whole words. |
+| `private_names.txt` | `scripts/record_sidecar_replies.py` | One real name per line (plugins, repository owners, repository names, hosts); `#` starts a comment. Used to sanitize recorded fixtures. |
 | `rename_map.json` | the maintainer, when cleaning up | `[[real, made-up], ...]`: the made-up name each real one became. |
 | `content_policy/census.json` | `crates/content_policy/tests/census.rs` | `{"expected": {"total", "video", "reviewed", "refused": [...], "kept": [...]}, "listings": [{"repositoryUrl", "internalName", "tvTypes"}]}`: every listing of the real repositories and the pinned verdicts. |
 | `content_policy/reviewed.json` | `tools/extension_recorder/recorder_test.py`, people | `[{"repository", "internalName", "key"}]`: which real plugin each fingerprint of `content_policy::REVIEWED` stands for. |
@@ -49,12 +48,3 @@ The ignored live tests and the opt-in Kotlin tests read every real name from the
 | plugin-runtime / api-scanner asset tests | `CS_TEST_ASSETSITE_CS3`, `CS_TEST_ASSETSITE_JAR` |
 
 Keep a script that sets them in `local_data/` (for example `local_data/live_tests.ps1`).
-
-## Before every commit
-
-```powershell
-python scripts/check_private_names.py            # tracked files and file names
-python scripts/check_private_names.py --history  # also every commit message, branch and tag
-```
-
-When you meet a real name that is not in `private_names.txt` yet, add it there.

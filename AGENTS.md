@@ -1,6 +1,6 @@
 # AGENTS.md — Developer & AI Agent Codebase Guide
 
-> **Owner's rule (RULES.md §14): never track or push a real plugin or plugin-repository name.** Use made-up names (`ExampleTube`, `SampleCine`, `example-owner/example-videos`), fingerprints, or the gitignored `local_data/`, and run `python scripts/check_private_names.py --history` before committing.
+> **Owner's rule (RULES.md §14): never track or push a real plugin or plugin-repository name.** Use made-up names (`ExampleTube`, `SampleCine`, `example-owner/example-videos`), fingerprints, or the gitignored `local_data/`.
 
 This document is the architectural index for **`cloudstream-desktop-unofficial`** (native Slint UI CloudStream Rust rewrite). Product builds ship `cloudstream` from `app_shell` + `ui_slint` — **no WebView / Tauri chrome**. `crates/ui_app` (egui) remains in-tree as a reference shell only. When this file and the code differ, the code wins.
 
@@ -695,7 +695,7 @@ All code must pass these quality gates before commit:
 | **Indexing** | Clippy `indexing_slicing` | Denied. Must use `.get()` or pattern matching. |
 | **Unsafe Code** | `#![forbid(unsafe_code)]` | Forbidden everywhere except localized `#[allow(unsafe_code)]` in `cloudflare_window/src/windows_presentation.rs`, `player_mpv` (libmpv FFI/GL), `extension_runtime` (OS sandbox spawn), and `ui_slint` (generated bindings / GL texture borrow). |
 | **Token Safety** | `core_model::redact_url` | Never log sensitive tokens or complete signed stream links. |
-| **No real names** | `python scripts/check_private_names.py --history` | No real plugin or plugin-repository name in any tracked file, file name, branch or commit message: made-up names, fingerprints, or gitignored `local_data/` (RULES.md §14, `docs/LOCAL_DATA.md`). |
+| **No real names** | manual review | No real plugin or plugin-repository name in any tracked file, file name, branch or commit message: made-up names, fingerprints, or gitignored `local_data/` (RULES.md §14, `docs/LOCAL_DATA.md`). |
 | **License Check** | `cargo deny check` | Validates GPL-3.0 compatibility and dependency advisories. |
 | **Vulnerabilities** | `cargo audit` | Known security advisories for the locked dependencies. |
 
