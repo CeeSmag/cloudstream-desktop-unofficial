@@ -1,4 +1,4 @@
-//! T4 (Windows, real WebView2): full saved-pass lifecycle (see `docs/CLOUDFLARE_PASS_PLAN.md`)
+//! T4 (Windows, real WebView2): full saved-pass lifecycle.
 //! using the real `cloudflare_bridge::spawn_watcher`, real `DiskPassBook`, real
 //! `cloudstream-verify.exe` (WebView2), and a local multi-subdomain HTTP fixture (`*.localhost`).
 //!

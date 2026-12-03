@@ -5,7 +5,7 @@ Repeatable QA procedures, regression matrix, failure-injection checks, and relea
 See also:
 - [RULES.md](../RULES.md) — coding standards, §8 gates, §9 test tiers & mandatory race tests
 - [docs/RELEASING.md](RELEASING.md) — build, minisign verification, and artifact packaging
-- [docs/LOW_END_RETEST.md](LOW_END_RETEST.md) — constrained-hardware (<= 8 GB RAM) retest checklist
+- [docs/MEMORY.md](MEMORY.md) — memory budgets and measurement tools (`just memwatch`, `just memory`)
 
 ---
 
@@ -45,7 +45,7 @@ Run on **both** Linux (`CloudStream-<ver>-x86_64.AppImage`) and Windows (`CloudS
 - [ ] **Playback & Resume**: Start movie/episode → playback opens best working stream → seek, pause/resume, adjust volume, switch audio & subtitle tracks → leave player → verify item appears in Continue Watching at saved position → reopen and resume.
 - [ ] **Skip & Next Episode**: Verify Skip Intro / Skip Credits / Next Episode prompt appears at expected timestamps and advances episode cleanly.
 - [ ] **Settings & Diagnostics**: Toggle **Write detailed debug logs** on → trigger Home + Player action → inspect `<data>/logs/debug/*.jsonl` for valid JSON Lines across categories → run **Clean up storage now** and confirm UI stays responsive.
-- [ ] **Low-End Hardware**: Complete `docs/LOW_END_RETEST.md` (Low-end performance profile: 1 resident plugin process, 128 MB video cache) and compare process-tree memory with the budgets in `docs/MEMORY.md`.
+- [ ] **Low-End Hardware**: Verify the Low-end performance profile (1 resident plugin process, 128 MB video cache) and compare process-tree memory with the budgets in `docs/MEMORY.md`.
 
 ---
 
