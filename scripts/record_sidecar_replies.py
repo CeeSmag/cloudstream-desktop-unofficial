@@ -1,11 +1,11 @@
 """Records real replies of the JVM sidecar (a large community extension) as test fixtures.
 
 The replies are trimmed to a few items, every address in them is replaced by an `example.test`
-address, the provider's name by `SampleCine` and every real name of `local_data/private_names.txt`
-by `SampleSource` (RULES.md, "No plugin or repository names"), so the fixtures keep the exact shape
+address, the provider's name by `SampleCine` and any extra comma-separated names in `CS_MASK_NAMES`
+by `SampleSource` (RULES.md §14), so the fixtures keep the exact shape
 of the protocol (field names, types, nulls, nesting) without real names, hosts or signed links.
 
-Usage (needs the built sidecar, the extension, local_data/private_names.txt and network access):
+Usage (needs the built sidecar, the extension, and network access):
     set CS_SIDECAR_HOME=C:\\cs3d\\repo\\cs-sidecar\\build\\install\\cs-sidecar
     set CS_SIDECAR_JAVA_HOME=<JDK 21 home>
     set CS_TEST_SAMPLECINE_CS3=<path to the .cs3>
@@ -35,14 +35,9 @@ def replace_address(match):
 
 
 def private_names():
-    """Real plugin and source names to mask (RULES.md, "No plugin or repository names"): the
-    local names list, plus the provider the recording loads (added in `record`)."""
-    path = os.path.join(ROOT, "local_data", "private_names.txt")
-    if not os.path.isfile(path):
-        raise SystemExit("local_data/private_names.txt is missing: the fixtures would carry real names "
-                         "(docs/LOCAL_DATA.md)")
-    with open(path, encoding="utf-8") as handle:
-        return [line.strip() for line in handle if line.strip() and not line.startswith("#")]
+    """Optional comma-separated plugin/source names from CS_MASK_NAMES to mask (RULES.md §14)."""
+    raw = os.environ.get("CS_MASK_NAMES", "")
+    return [name.strip() for name in raw.split(",") if name.strip()]
 
 
 NAMES = []

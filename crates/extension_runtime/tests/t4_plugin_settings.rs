@@ -3,7 +3,7 @@
 //! plugin's own (Compose) settings screen, which the desktop runtime cannot show.
 //!
 //! Needs the built sidecar and the real plugin, so it is ignored by default. Its names come from the
-//! environment, never from this file (RULES.md, "No plugin or repository names"; docs/LOCAL_DATA.md):
+//! environment, never from this file (RULES.md §14):
 //! `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... CS_TEST_HOMEMEDIA_CS3=...\HomeMedia_10.cs3
 //!  CS_TEST_HOMEMEDIA_PROVIDER=<its provider name> CS_TEST_HOMEMEDIA_PREFS=<its settings prefix>
 //!  cargo test -p extension_runtime --test t4_plugin_settings -- --ignored --nocapture`

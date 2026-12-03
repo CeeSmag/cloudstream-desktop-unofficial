@@ -18,7 +18,7 @@ use core_model::PlayableLink;
 use player_api::PlaybackState;
 
 /// The real repository, plugin and provider come from the environment, never from this file
-/// (RULES.md, "No plugin or repository names"; docs/LOCAL_DATA.md).
+/// (RULES.md §14).
 fn real(variable: &str) -> String {
     std::env::var(variable).unwrap_or_else(|_| panic!("{variable} must be set (see file header)"))
 }

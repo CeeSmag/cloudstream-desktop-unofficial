@@ -6,8 +6,7 @@
 //! `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... CS_TEST_SAMPLECINE_CS3=...\<plugin>.cs3
 //!  CS_TEST_SAMPLECINE_PROVIDER=<its provider name>
 //!  cargo test -p extension_runtime --test t3_samplecine_loads -- --ignored`
-//! Real plugin and repository names come from the environment, never from this file (RULES.md,
-//! "No plugin or repository names"; docs/LOCAL_DATA.md).
+//! Real plugin and repository names come from the environment, never from this file (RULES.md §14).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)] // test code: failing fast is the point
 
 use std::path::PathBuf;

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     CloudStream extension recorder: what the desktop runtime lacks for video plugins.
 
@@ -14,8 +14,7 @@
     failure into ours / the site's / expected: replies\smoke.md. Exit code 1 when one is ours.
 
 .PARAMETER RepoUrl
-    The URL of the repository to record. Defaults to CS_RECORDER_SEED_URL or
-    local_data\extension_recorder\seed_repository.txt (real repositories stay out of git: RULES.md).
+    The URL of the repository to record. Defaults to CS_RECORDER_SEED_URL (real repositories stay out of git: RULES.md §14).
 
 .PARAMETER OnlyRepo
     Read only RepoUrl's own plugin lists (a repository without an aggregator plugin).

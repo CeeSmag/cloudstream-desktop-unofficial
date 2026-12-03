@@ -248,28 +248,24 @@ Any file that shares state between threads (`Mutex`, `RwLock`, `Condvar`, atomic
 Releases are built by GitHub when a `v*` tag is pushed, or by the two scripts in `scripts/`. Steps, file names and the
 `vulkan-1.dll` requirement are in `docs/RELEASING.md`. Never publish without running the gates in §8 first.
 
-## 14. No plugin or repository names (owner's rule, 2026-11-29)
+## 14. No plugin or repository names (owner's rule)
 
 Real CloudStream plugin names and plugin-repository names (owners, repository names, hosts, `repo.json`
-addresses) are **never** tracked in git or pushed to GitHub: not in code, comments, tests, fixtures, docs,
-file or folder names, branch names, or commit messages. This applies to every AI session and every person.
+addresses) must **never** be mentioned in commits, code, comments, tests, fixtures, docs, file or
+folder names, or branch names.
 
-- **Write made-up names instead**: `example-owner/example-videos`, `ExampleTube`, `SampleCine`, `HomeMedia`,
-  `AddonHubA`, `ArabicSiteA`… Describe a plugin by what it is ("a media-server plugin", "an aggregator
-  plugin", "a plugin that reads its bundled assets"), not by its name. Reports, smoke results and catalogs
-  stay in gitignored folders (`tools/**/replies/`, `cache/`, `logs/`).
+- **Use made-up names instead**: `example-owner/example-videos`, `ExampleTube`, `SampleCine`,
+  `HomeMedia`, `AddonHubA`, `ArabicSiteA`… Describe a plugin by what it is ("a media-server plugin",
+  "an aggregator plugin"), never by its real name.
 - **When code must recognise a real plugin** (the content rule's reviewed list, settings hints), store
-  `content_policy::fingerprint` / `reviewed_key` values, never the names. `plugin-content-policy --key
-  <repository url> <internal name>` prints a reviewed entry's fingerprint.
-- **Real data lives in `local_data/`** (gitignored; layout in `docs/LOCAL_DATA.md`): the real listings of the
-  census test, the reviewed plugins' names, the recorder's seed repository and regional list, and
-  `local_data/private_names.txt` (used by `scripts/record_sidecar_replies.py`). Tests that need real
-  data read it from there or from `CS_TEST_*` environment variables, and skip (or are `#[ignore]`d) without it.
-- **Exceptions, because they are not plugin repositories**: the upstream CloudStream app
-  (`recloudstream/cloudstream`, linked from `README.md`), and the pinned desktop client the sidecar is built
-  from (`scripts/setup_sidecar.ps1`, `scripts/prepare_sidecar_repo.sh`) with its author in `LICENSE`, which
-  the GPL requires. Extractor hosts built into the CloudStream library (`voe.sx`…) and public sites a test
-  compares with (`archive.org`) are not plugin names either.
-- If a request would put a real name in git, say so and use a made-up name or `local_data/` instead.
+  `content_policy::fingerprint` / `reviewed_key` values, never the names.
+- **Pass real inputs via environment variables** (`CS_TEST_*`, `CS_RECORDER_*`) for local/ignored
+  tests and tools; never hard-code them in the repo.
+- **Exceptions (not plugin repositories)**: the upstream CloudStream app (`recloudstream/cloudstream`),
+  the pinned desktop client the sidecar is built from (`scripts/setup_sidecar.ps1`,
+  `scripts/prepare_sidecar_repo.sh`) with its author in `LICENSE`, built-in library extractors, and
+  public test sites (`archive.org`).
+- If a request would put a real plugin or repository name in code or a commit, say so and use a
+  made-up name instead.
 
 When uncertain about requirements (especially extension fidelity trade-offs), **ask** rather than guess.

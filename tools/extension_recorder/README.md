@@ -30,7 +30,7 @@ Linux and Windows.
      (`failure_kind.py`): `app` (ours: a missing stub, a reply the app cannot read, the sandbox, a
      crash; unknown errors count as ours), `timeout`, `site` (host gone, refused, HTTP errors, the
      site changed), `cloudflare` (the app passes it with its verify window), `empty` (answered with
-     nothing; lines in `failure_kind.HARMLESS_NOTICES`, each with why, never count as a cause). Plugins in `local_data/extension_recorder/known_regional.json` (repository, name, reason; edited by a person; form: `known_regional.example.json`) or
+     nothing; lines in `failure_kind.HARMLESS_NOTICES`, each with why, never count as a cause). Plugins in `CS_RECORDER_KNOWN_REGIONAL` (JSON file with repository, name, reason; form: `known_regional.example.json`) or
      with listing `status: 0` are `expected`: run and shown, never counted. Report:
      `replies/smoke.md` (ours to fix, grouped by error, then every plugin by step) and
      `replies/smoke.json`. Exit code 1 when a plugin that is not expected has an `app` failure.
@@ -67,8 +67,8 @@ Windows: `.\record_extensions.cmd [-Mode scan|load|smoke] [-OnlyRepo] [-Plugins 
 | Option | Default | |
 |---|---|---|
 | `--mode` | `scan` | `scan` (static report), `load` (load every plugin) or `smoke` (use every plugin) |
-| `--repo-url` | `CS_RECORDER_SEED_URL`, else `local_data/extension_recorder/seed_repository.txt` | seed repository (real repositories are not written in git: RULES.md, docs/LOCAL_DATA.md) |
-| `--aggregator` | `CS_RECORDER_AGGREGATOR`, else `local_data/extension_recorder/aggregator.txt`, else the one plugin that declares no content type | internal name of the seed's aggregator plugin |
+| `--repo-url` | `CS_RECORDER_SEED_URL` | seed repository (real repositories are never written in code or commits: RULES.md §14) |
+| `--aggregator` | `CS_RECORDER_AGGREGATOR`, else the one plugin that declares no content type | internal name of the seed's aggregator plugin |
 | `--only-repo` | off | read only `--repo-url`'s plugin lists; without it the seed must have an aggregator plugin (`--aggregator`), else the run stops |
 | `--plugins` | all | comma-separated internal names to work on |
 | `--workers` | `4` | sidecars (load, smoke) or scanner threads (scan) |

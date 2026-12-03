@@ -38,11 +38,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="scan: static API gap report (default); load: load every plugin in sidecars; "
                              "smoke: use every plugin like a viewer (home, search, details, links, playable)")
     parser.add_argument("--repo-url", default=catalog.DEFAULT_REPO_URL,
-                        help="seed repository (repo.json); default: CS_RECORDER_SEED_URL or "
-                             "local_data/extension_recorder/seed_repository.txt")
+                        help="seed repository (repo.json); default: CS_RECORDER_SEED_URL")
     parser.add_argument("--aggregator", default=catalog.DEFAULT_AGGREGATOR,
                         help="internal name of the seed's aggregator plugin; default: CS_RECORDER_AGGREGATOR, "
-                             "local_data/extension_recorder/aggregator.txt, else the one plugin with no content type")
+                             "else the one plugin with no content type")
     parser.add_argument("--only-repo", action="store_true",
                         help="read only --repo-url's own plugin lists (no aggregator, no discovery)")
     parser.add_argument("--plugins", default="",
@@ -67,8 +66,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="smoke mode: search words to try when the home page offers no title (repeatable)")
     args = parser.parse_args(argv)
     if not args.repo_url:
-        parser.error("no seed repository: pass --repo-url, set CS_RECORDER_SEED_URL or write it to "
-                     "local_data/extension_recorder/seed_repository.txt (docs/LOCAL_DATA.md)")
+        parser.error("no seed repository: pass --repo-url or set CS_RECORDER_SEED_URL")
     return args
 
 

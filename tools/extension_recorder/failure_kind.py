@@ -121,10 +121,9 @@ def worst(kinds: list[str]) -> str | None:
     return present[0] if present else None
 
 
-def load_known_regional(path: Path) -> list[dict]:
-    """The plugins a person marked as working only in some places (`known_regional.json` in
-    local_data; none when this PC has no such file)."""
-    if not path.is_file():
+def load_known_regional(path: Path | None) -> list[dict]:
+    """The plugins a person marked as working only in some places (empty when unset or absent)."""
+    if path is None or not path.is_file():
         return []
     entries = json.loads(path.read_text(encoding="utf-8"))
     for entry in entries:

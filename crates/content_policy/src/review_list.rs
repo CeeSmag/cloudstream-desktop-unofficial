@@ -7,8 +7,7 @@
 //!
 //! An entry matches one repository ([`RepositoryId`], however its address is written) and one
 //! internal name, so a same-named plugin elsewhere is not let in. Entries keep only a fingerprint
-//! of the two ([`reviewed_key`]), never the names (RULES.md, "No plugin or repository names"); the
-//! names live in the gitignored `local_data/content_policy/reviewed.json`, and
+//! of the two ([`reviewed_key`]), never the names (RULES.md §14);
 //! `plugin-content-policy --key <repository url> <internal name>` prints the fingerprint of a new
 //! entry. Add entries only after checking the plugin; each needs a reason.
 

@@ -3,8 +3,7 @@
 //! an entry still gets a form from the generic rules in `plugin_settings`.
 //!
 //! Entries recognise a plugin and its setting by fingerprint ([`content_policy::fingerprint`] of
-//! the plugin's internal name, and of the name and the key), never by name (RULES.md, "No plugin
-//! or repository names"). The names are kept on the reviewer's PC in the gitignored `local_data/`.
+//! the plugin's internal name, and of the name and the key), never by name (RULES.md §14).
 
 use content_policy::fingerprint;
 

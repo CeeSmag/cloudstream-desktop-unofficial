@@ -14,6 +14,7 @@ depend on the network the tool runs from.
 """
 
 import json
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,8 +34,8 @@ from tool_log import (BOLD, CACHE_DIR, GREEN, RED, RESET, YELLOW, log_excessive_
 
 # Matching EXTENSION_LOAD_TIMEOUT in crates/extension_runtime/src/call_timeouts.rs (DEX conversion).
 LOAD_TIMEOUT = 180.0
-# Real plugin names, so kept in local_data (RULES.md); `known_regional.example.json` shows the form.
-KNOWN_REGIONAL = Path(__file__).resolve().parents[2] / "local_data" / "extension_recorder" / "known_regional.json"
+# Optional path to a local JSON of region-locked plugins (RULES.md §14; see `known_regional.example.json`).
+KNOWN_REGIONAL = Path(os.environ["CS_RECORDER_KNOWN_REGIONAL"]) if os.environ.get("CS_RECORDER_KNOWN_REGIONAL") else None
 
 
 @dataclass
@@ -46,7 +47,7 @@ class SmokeRun:
     queries: list[str]
     cloudflare: str = "window"  # "window": open the verify window; "decline": answer no at once
     compare_with: Path | None = None  # an earlier smoke.json: report what got worse or better
-    regional_file: Path = KNOWN_REGIONAL
+    regional_file: Path | None = KNOWN_REGIONAL
 
 
 @dataclass

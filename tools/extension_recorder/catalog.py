@@ -2,9 +2,8 @@
 repositories in a sidecar, then read each repository's plugin lists.
 
 The seed and the aggregator's name are real repository and plugin names, so they are not in the
-repository (RULES.md, "No plugin or repository names"): `--repo-url` / `--aggregator`, or
-`CS_RECORDER_SEED_URL` / `CS_RECORDER_AGGREGATOR`, or the first line of
-`local_data/extension_recorder/seed_repository.txt` / `aggregator.txt` (docs/LOCAL_DATA.md).
+repository (RULES.md §14): pass `--repo-url` / `--aggregator`, or set `CS_RECORDER_SEED_URL` /
+`CS_RECORDER_AGGREGATOR`.
 
 Moved from recorder.py (steps 1-3); the logic is unchanged, split into functions that can be tested
 with a fake fetcher.
@@ -21,23 +20,14 @@ from sidecar_process import SidecarProcess
 from tool_log import (BOLD, CACHE_DIR, CYAN, GREEN, RED, REPLIES_DIR, RESET, log_excessive_error, log_info,
                       log_success, print_lock)
 
-LOCAL_DIR = Path(__file__).resolve().parents[2] / "local_data" / "extension_recorder"
-
-
-def local_setting(variable: str, file_name: str, local_dir: Path = LOCAL_DIR) -> str | None:
-    """A setting from the environment, else the first line of a local_data file, else None."""
+def env_setting(variable: str) -> str | None:
+    """A setting from the environment, else None."""
     value = os.environ.get(variable, "").strip()
-    if value:
-        return value
-    try:
-        lines = (local_dir / file_name).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    return next((line.strip() for line in lines if line.strip() and not line.startswith("#")), None)
+    return value or None
 
 
-DEFAULT_REPO_URL = local_setting("CS_RECORDER_SEED_URL", "seed_repository.txt")
-DEFAULT_AGGREGATOR = local_setting("CS_RECORDER_AGGREGATOR", "aggregator.txt")
+DEFAULT_REPO_URL = env_setting("CS_RECORDER_SEED_URL")
+DEFAULT_AGGREGATOR = env_setting("CS_RECORDER_AGGREGATOR")
 
 
 def plugin_lists(manifest_url: str, fetch=fetch_url, **fetch_options) -> list[dict]:

@@ -13,6 +13,3 @@ tools/**/cache*/
 tools/**/logs/
 tools/**/replies/
 tools/**/__pycache__/
-
-# Real plugin and repository names, listings and test inputs: kept on this PC only (RULES.md, "No plugin or repository names").
-local_data/

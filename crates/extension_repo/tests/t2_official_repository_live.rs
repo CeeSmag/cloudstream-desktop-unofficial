@@ -1,7 +1,6 @@
 //! T2 against the real official repository (network). Run with `-- --ignored` and
 //! `CS_TEST_OFFICIAL_REPO_URL=<repo.json> CS_TEST_OFFICIAL_PLUGIN=<an internal name it lists>`.
-//! Real repository and plugin names come from the environment, never from this file (RULES.md,
-//! "No plugin or repository names"; docs/LOCAL_DATA.md).
+//! Real repository and plugin names come from the environment, never from this file (RULES.md §14).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)] // test code: failing fast is the point
 
 use extension_repo::{RepositoryClient, UreqFetcher};

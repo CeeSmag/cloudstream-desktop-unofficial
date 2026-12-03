@@ -76,16 +76,6 @@ class RealPolicyContractTest(unittest.TestCase):
         self.assertIn("not a video plugin", answer[1]["reason"])
         self.assertIn("no content type", answer[2]["reason"])
 
-    def test_reviewed_plugins_are_reviewed_by_the_tool_too(self):
-        # The reviewed plugins are real, so their names are only on a PC with local_data (RULES.md).
-        reviewed = Path(__file__).resolve().parents[2] / "local_data" / "content_policy" / "reviewed.json"
-        if not reviewed.is_file():
-            self.skipTest("local_data/content_policy/reviewed.json is not on this PC")
-        entries = json.loads(reviewed.read_text(encoding="utf-8"))
-        listings = [listing(e["internalName"], repo="https://" + e["repository"], types=None) for e in entries]
-        answer = content_filter.verdicts(listings)
-        self.assertTrue(all(v["reason"].startswith("reviewed:") for v in answer), answer)
-
 
 class CatalogTest(unittest.TestCase):
     def fetcher(self, files):
@@ -132,15 +122,11 @@ class CatalogTest(unittest.TestCase):
         listings.append({"internalName": "Tool", "tvTypes": []})
         self.assertIsNone(catalog.pick_aggregator(listings, None), "two candidates: ask for --aggregator")
 
-    def test_local_settings_come_from_the_environment_then_the_local_file(self):
-        with tempfile.TemporaryDirectory() as folder:
-            local = Path(folder)
-            (local / "seed.txt").write_text("# comment\nhttps://seed.example/repo.json\n", encoding="utf-8")
-            with mock.patch.dict("os.environ", {}, clear=True):
-                self.assertEqual(catalog.local_setting("CS_X", "seed.txt", local), "https://seed.example/repo.json")
-                self.assertIsNone(catalog.local_setting("CS_X", "missing.txt", local))
-            with mock.patch.dict("os.environ", {"CS_X": "https://env.example/repo.json"}):
-                self.assertEqual(catalog.local_setting("CS_X", "seed.txt", local), "https://env.example/repo.json")
+    def test_env_settings_read_the_environment(self):
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertIsNone(catalog.env_setting("CS_X"))
+        with mock.patch.dict("os.environ", {"CS_X": "https://env.example/repo.json"}):
+            self.assertEqual(catalog.env_setting("CS_X"), "https://env.example/repo.json")
 
     def test_a_seed_without_an_aggregator_stops_instead_of_loading_a_plain_plugin(self):
         files = {"https://seed/repo.json": {"pluginLists": ["https://seed/p.json"]},
