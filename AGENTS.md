@@ -486,6 +486,7 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
   - Builds `CloudStream_<ver>_x64-setup.exe` (NSIS via `scripts/windows_installer.nsi`) and `CloudStream_<ver>_x64_portable.exe` into `dist/` (`-Kind installer|portable`).
   - Compiles `app_shell` (`cloudstream.exe`) and `cloudflare_window` (`cloudstream-verify.exe`); stages `libmpv-2.dll`, `vulkan-1.dll`, `WebView2Loader.dll` (pinned `Microsoft.Web.WebView2` NuGet, SHA-256 checked), the sidecar (start script repaired for the `cmd.exe` line limit) and a Java 21 runtime; stops if `vulkan-1.dll` or `WebView2Loader.dll` is missing, not x64, or absent from the installer payload or portable payload.
 - `scripts/check_file_lengths.py`: fails on a Rust file outside the tests over 600 lines (clippy only counts functions). Files that were already over are in `scripts/file_length_baseline.txt`: they may shrink, not grow, and their line must go once they are split. Tests: `scripts/check_file_lengths_test.py`.
+- `scripts/memwatch.py` (`just memwatch`, tests: `scripts/memwatch_test.py`, Linux `/proc`, zero external deps, zero app changes): lightweight standalone terminal memory monitor for both humans (live TUI with `q`/`f`/`r`/`s`/`c`) and fast AI/script reads (`--once`, `--json`, `--regions`, `--record FILE --duration S`). Classifies processes by ancestry only, measures `PSS + SwapPss`, deduplicated DRM GPU VRAM/GTT (`fdinfo`), stale AppImage mounts, and top `smaps` regions. See `docs/MEMORY.md`.
 - `scripts/sign_release.sh`: writes `SHA256SUMS` for the release files in a folder, signs it with minisign (`MINISIGN_SECRET_KEY`/`_FILE`, `MINISIGN_PASSWORD`) and checks it against `crates/app_updater/update_signing_key.pub`. The in-app updater refuses releases without it. Run by `release.yml` on tags; by hand see `docs/RELEASING.md`.
 - `scripts/build_release.sh` (Linux PC): builds `CloudStream-<ver>-<x86_64|aarch64>.AppImage` for the PC's CPU from `app_shell` (`cloudstream`); `--install-deps` installs Slint/GTK/X11/Wayland, libmpv, WebKitGTK 4.1 (Cloudflare helper), and JDK 21 tools on Debian/Ubuntu (no Node).
 - `scripts/ci_test_appimage_commit.sh` (Linux PC): runs local CI gates (`fmt`, `clippy`, `deny`, `audit`, file lengths), `cargo test --workspace`, builds the Linux AppImage, and commits.
@@ -727,6 +728,10 @@ powershell -File scripts/build_release.ps1
 scripts/build_release.sh
 
 # Low-end PC manual retest after launch/Home/player perf work: docs/LOW_END_RETEST.md
+
+# External memory monitor (Linux /proc, zero app changes): live TUI, --once, or --json for fast AI reads
+just memwatch
+just memwatch --json --regions
 
 # GitHub builds all of them: .github/workflows/release.yml (manual run, or a v* tag makes a draft release)
 ```

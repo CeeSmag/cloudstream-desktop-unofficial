@@ -14,12 +14,20 @@ Target: run the full process tree (`cloudstream` + plugin JVMs + `cloudstream-ve
 ## How to Measure
 
 ```bash
+# Live external monitor (Linux /proc, zero app changes, auto-finds CloudStream):
+just memwatch                                              # live TUI (q/f/r/s/c)
+just memwatch --once --regions                             # instant table + top smaps regions (~70 ms)
+just memwatch --json                                       # instant JSON snapshot for scripts/AI (~60 ms)
+just memwatch --record mem.jsonl --duration 60             # JSONL recording + peak summary
+
+# Timed budget benchmark (Linux PSS / Windows working set):
 # Always measure with a scratch data dir (never the real user profile)
 CS_DATA_DIR=$(mktemp -d) python3 scripts/measure_memory.py --launch --label S1 --duration 120 -- ./cloudstream
 python3 scripts/measure_memory.py --pid <pid> --label S3 --duration 600 --max-total-mib 700
 just memory --pid <pid> --label S1
 ```
 
+- **`scripts/memwatch.py`** (`just memwatch`, tests: `scripts/memwatch_test.py`) is a standalone, zero-dependency Python 3 tool (Linux `/proc` only; touches no app code). It classifies the process tree by ancestry only (excluding other apps' WebKit processes), reports exact kernel footprint (`PSS + SwapPss`), reads deduplicated DRM GPU VRAM/GTT via `/proc/<pid>/fdinfo/*` (kept separate from RAM footprint), flags stale AppImage FUSE mounts, and optionally groups top `/proc/<pid>/smaps` regions (`--regions` / `r`). Unreadable processes report `access denied` / `exited`, never `0`.
 - **Linux** reports PSS (`/proc/<pid>/smaps_rollup`, shared pages counted once); **Windows** reports working set (upper bound) — do not compare across OSes.
 - Pass env vars to `env` as separate words; verify `using JVM sidecar` in `cloudstream.log`.
 - Nightly CI (`.github/workflows/quality-nightly.yml` `player-memory`) runs `t4_memory_playback` with `CS_BENCH_MAX_PSS_MIB=400` on a generated 1080p clip.
