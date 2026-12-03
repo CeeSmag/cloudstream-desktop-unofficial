@@ -110,6 +110,10 @@ bench-quick:
 memory *args:
     python3 scripts/measure_memory.py {{args}}
 
+# Live external memory monitor (zero app changes). Examples: just memwatch · just memwatch --once · just memwatch --json
+memwatch *args:
+    python3 scripts/memwatch.py {{args}}
+
 # Full deep QA pass (coverage, core mutants, geiger, metrics, fuzz sanity, quick benches).
 qa-full:
     bash scripts/qa_full.sh
