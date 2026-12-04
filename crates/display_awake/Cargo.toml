@@ -1,0 +1,19 @@
+[package]
+name = "display_awake"
+description = "Keeps the OS display and system active during video playback on Windows and Linux."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Power"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "=0.13.2", default-features = false, features = ["screensaver"] }
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+
+[lints]
+workspace = true

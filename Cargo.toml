@@ -24,6 +24,7 @@ members = [
     "crates/portable_launcher",
     "crates/cloudflare_bridge",
     "crates/cloudflare_window",
+    "crates/display_awake",
     "crates/webview_runtime",
     "tests/bdd",
     "tools/plugin_reply_check",

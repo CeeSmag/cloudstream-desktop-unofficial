@@ -1668,6 +1668,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "display_awake"
+version = "0.6.0"
+dependencies = [
+ "tracing",
+ "windows-sys 0.61.2",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
