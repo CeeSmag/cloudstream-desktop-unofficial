@@ -35,6 +35,7 @@ mod home_preview;
 mod icon_hydrate;
 mod image_store;
 mod initial_settings;
+mod keep_awake_sync;
 mod library_actions;
 mod live_guide;
 mod live_guide_callbacks;
@@ -81,7 +82,7 @@ mod webview_dialog;
 #[cfg(test)]
 mod test_bridge;
 
-pub use app_extras::{AppExtras, DebugLogSwitch, WipeRequest};
+pub use app_extras::{AppExtras, DebugLogSwitch, KeepAwakeSwitch, WipeRequest};
 pub use app_start::run_desktop_app_with;
 pub(crate) use channel_playback::ChannelToOpen;
 pub(crate) use extension_catalog::ExtensionsCatalog;

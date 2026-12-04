@@ -300,6 +300,7 @@ dependencies = [
  "app_updater",
  "cloudflare_bridge",
  "core_model",
+ "display_awake",
  "extension_api",
  "extension_repo",
  "extension_runtime",

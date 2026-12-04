@@ -66,6 +66,7 @@ const ROUTES: &[(&str, LogCategory)] = &[
     ("app_services::playback", LogCategory::Player),
     ("subtitle_store", LogCategory::Player),
     ("ui_slint::bridge::player", LogCategory::Player),
+    ("ui_slint::bridge::keep_awake", LogCategory::Player),
     ("ui_slint::bridge::subtitle", LogCategory::Player),
     ("ui_slint::playback_watch", LogCategory::Player),
     ("extension_", LogCategory::Extensions),
@@ -229,6 +230,19 @@ mod tests {
             LogCategory::for_target("storage::database"),
             LogCategory::Storage
         );
+    }
+
+    #[test]
+    fn display_awake_modules_route_to_the_player_file() {
+        assert_eq!(
+            LogCategory::for_target("display_awake::linux_backend"),
+            LogCategory::Player
+        );
+        assert_eq!(
+            LogCategory::for_target("ui_slint::bridge::keep_awake_sync"),
+            LogCategory::Player
+        );
+        assert!(OWN_TARGETS.contains(&"display_awake"));
     }
 
     #[test]

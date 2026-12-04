@@ -17,6 +17,7 @@ use crate::CloudStream;
 use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
+use super::keep_awake_sync::release_keep_awake;
 use super::player_callbacks::report;
 use super::player_polling::{clear_video_frame, reset_tracks_ui};
 use super::source_persist::persist_playing_sources;
@@ -30,6 +31,7 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
         session.playback_plugin_parker.cancel();
     }
     persist_playing_sources(ctx);
+    release_keep_awake(ctx);
     if let Some(playback) = &ctx.services.playback {
         report("stop", playback.stop());
     }

@@ -11,7 +11,7 @@ use app_shell::{
     start_cloudflare_watch, start_logging, start_storage_cleanup, validate_wipe_target,
     wipe_if_requested, AppPaths, RetryPlan, ServiceOptions,
 };
-use ui_slint::{run_desktop_app_with, AppExtras, WipeRequest};
+use ui_slint::{run_desktop_app_with, AppExtras, KeepAwakeSwitch, WipeRequest};
 
 fn main() -> anyhow::Result<()> {
     let paths = AppPaths::from_environment()?;
@@ -27,6 +27,10 @@ fn main() -> anyhow::Result<()> {
     let wipe_on_exit = Arc::new(AtomicBool::new(false));
     // Verification windows open only for sites the viewer allowed (Verify in the app).
     let cloudflare = Some(start_cloudflare_watch(paths.data_dir(), &services.settings));
+    let display_awake = Arc::new(display_awake::DisplayAwake::start(
+        "CloudStream",
+        "Playing video",
+    ));
     let extras = AppExtras {
         cloudflare,
         data_dir: Some(paths.data_dir().to_path_buf()),
@@ -37,9 +41,12 @@ fn main() -> anyhow::Result<()> {
         debug_logs: Some(Box::new(move |enabled| debug_logs.set_enabled(enabled))),
         cleanup: Some(cleanup.handle()),
         webview: Some(build_webview(paths.data_dir())),
+        keep_awake: Some(keep_awake_switch(&display_awake)),
     };
     let result = run_desktop_app_with(services, extras)
         .map_err(|error| anyhow::anyhow!("window failed: {error}"));
+    // Release any active OS display/sleep wake lock before tearing down workers or wiping data.
+    drop(display_awake);
     // Stop the background cleanup worker before checking for a post-exit data wipe.
     drop(cleanup);
     // Services, sidecar JVMs, SQLite, and cloudstream-verify are dropped now; finish the wipe.
@@ -47,6 +54,12 @@ fn main() -> anyhow::Result<()> {
         run_post_exit_wipe(paths.data_dir());
     }
     result
+}
+
+/// Connects the UI's keep-awake policy to the dedicated OS wake-lock worker.
+fn keep_awake_switch(display_awake: &Arc<display_awake::DisplayAwake>) -> KeepAwakeSwitch {
+    let awake = Arc::clone(display_awake);
+    Box::new(move |active| awake.set_active(active))
 }
 
 /// "Delete all saved data": validates the folder, writes the fallback marker, and signals exit wipe.

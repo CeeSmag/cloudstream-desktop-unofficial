@@ -24,6 +24,7 @@ use super::focus_screens::follow_window_width;
 use super::gl_video::{install as install_gl_video, GlVideoState};
 use super::image_store::SharedImageStore;
 use super::initial_settings::apply_settings_to_ui;
+use super::keep_awake_sync::release_keep_awake;
 use super::player_exit::{tick_idle_player_reaper, tick_playback_plugin_parker};
 use super::player_polling::{poll_player, show_latest_frame};
 use super::session::Session;
@@ -70,6 +71,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         }
     });
     ui.run().map_err(|error| error.to_string())?;
+    release_keep_awake(&ctx);
     ctx.session.borrow().repository_discovery.stop();
     drop(frames);
     drop(timer);
@@ -83,6 +85,9 @@ fn ui_tick(ctx: &BridgeContext) {
     };
     drain_events(ctx, &ui);
     poll_player(ctx, &ui);
+    if !ui.get_player_open() {
+        release_keep_awake(ctx);
+    }
     tick_idle_player_reaper(ctx, &ui);
     tick_playback_plugin_parker(ctx, &ui);
     sync_cursor(ctx, &ui);

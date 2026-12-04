@@ -337,6 +337,13 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
 - **Product wiring**: `app_shell::build_webview` (`webview_wiring.rs`) → `ui_slint::AppExtras::webview` (`WebViewParts`). `CS_WEBVIEW2_PROBE=missing|unsupported|installed` pretends a status. Logs go to the Cloudflare debug file.
 - **UI** (`ui_slint`): the registry is read in the background on **every launch** (`bridge/webview_dialog.rs::start_webview_probe`); once Home is up (`mark_home_arrived`) and the runtime is `Missing`/`Unsupported`, the `WebViewDialog` modal (`ui/webview_dialog.slint`) opens: Install / Not now (Windows 8/8.1: explanation and Close only). Closing it is not remembered: the next launch asks again. Install shows download %, signature check and the running setup (Close is off while Microsoft's setup runs); afterwards the registry is read again and no restart is needed. The same dialog opens once per run when a Cloudflare check fails while the runtime is missing, and from Settings > General > Diagnostics ("Cloudflare checks (Microsoft Edge WebView2)" row). Texts and the "open by itself" rule are pure: `src/webview_prompt.rs`. The install worker opens the gate before the UI hears the end (race test `bridge/webview_dialog_tests.rs`).
 
+#### `crates/display_awake`
+- **Location**: `crates/display_awake/` (concrete OS leaf crate; wired only in `app_shell`)
+- **Dependencies**: `tracing`; Windows: `windows-sys = "=0.61.2"` (`Win32_System_Power`); Linux: `zbus = "=5.19.0"` (`async-io`, `blocking-api`), `x11rb = "=0.13.2"` (`screensaver`)
+- **Responsibility**: Prevents OS display dimming, blanking, screensaver activation, and idle sleep while embedded video playback is active (`vo=libmpv` has no native window). Runs all OS calls on a single dedicated coalescing background worker thread (`worker.rs`) so D-Bus/X11 IPC never blocks the Slint UI thread and Win32 `SetThreadExecutionState` keeps strict thread affinity.
+- **Backends**: Windows calls `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)` (localized `#[allow(unsafe_code)]` in `windows_backend.rs`); Linux uses 100% safe D-Bus (`org.freedesktop.ScreenSaver` -> `org.gnome.SessionManager` -> `org.freedesktop.portal.Inhibit`, plus `org.freedesktop.PowerManagement.Inhibit` -> `org.freedesktop.login1`) with an `x11rb` MIT-SCREEN-SAVER fallback when no D-Bus display inhibitor is available.
+- **UI & Wiring**: Pure policy in `ui_slint::keep_awake_policy` (active while `player_open` and `Playing`/`Loading`; released immediately on `Paused`/`Ended`/`Failed`/`Idle`, `exit_player`, closed-player ticks, and app exit), driven by `ui_slint::bridge::keep_awake_sync` through `AppExtras::keep_awake` injected in `app_shell/src/main.rs`. Logs route to `player-logs.jsonl`.
+
 ### Chunk 4: Video Player Engine (libmpv)
 
 #### `crates/player_mpv`
@@ -590,6 +597,7 @@ flowchart LR
 | **Plugin settings (live Compose/View + fallback)** | `docs/PLUGIN_SETTINGS.md`; sidecar `sidecar/settingsui/*`, `PluginSettings*.kt`; `core_model/src/plugin_settings_ui.rs`; `extension_runtime/src/{rpc_settings_ui,plugin_worker_settings_ui}.rs`; `app_services/src/plugin_settings*.rs`; Slint `ui/plugin_settings_{surface,dialog}.slint`, `bridge/plugin_settings_{surface,input,dialog}.rs` |
 | **Self-updater** | `crates/app_updater/`; Slint wiring `ui_slint/src/bridge/update_callbacks.rs` |
 | **WebView2 runtime check / install** | `crates/webview_runtime/`; Slint `ui/webview_dialog.slint`, `src/webview_prompt.rs`, `bridge/webview_dialog.rs`; wiring `app_shell/src/webview_wiring.rs` |
+| **OS display/sleep keep-awake** | `crates/display_awake/`; policy `ui_slint/src/keep_awake_policy.rs`, bridge `ui_slint/src/bridge/keep_awake_sync.rs`; wiring `app_shell/src/main.rs` |
 | **egui shell (reference only)** | `crates/ui_app/` (workspace `exclude`) |
 | **Service Construction Root** | `crates/app_shell/src/service_wiring.rs` |
 | **OS Data Folder & Logs Setup** | `crates/app_shell/src/app_paths.rs`, `logging_setup.rs`, `log_category.rs`, `debug_logs.rs` |
@@ -693,7 +701,7 @@ All code must pass these quality gates before commit:
 | **Complexity** | Clippy `cognitive_complexity` | ≤ 10 per function. |
 | **Panics / Unwraps**| Clippy restrictions | Deny `unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`. |
 | **Indexing** | Clippy `indexing_slicing` | Denied. Must use `.get()` or pattern matching. |
-| **Unsafe Code** | `#![forbid(unsafe_code)]` | Forbidden everywhere except localized `#[allow(unsafe_code)]` in `cloudflare_window/src/windows_presentation.rs`, `player_mpv` (libmpv FFI/GL), `extension_runtime` (OS sandbox spawn), and `ui_slint` (generated bindings / GL texture borrow). |
+| **Unsafe Code** | `#![forbid(unsafe_code)]` | Forbidden everywhere except localized `#[allow(unsafe_code)]` in `cloudflare_window/src/windows_presentation.rs`, `display_awake/src/windows_backend.rs`, `player_mpv` (libmpv FFI/GL), `extension_runtime` (OS sandbox spawn), and `ui_slint` (generated bindings / GL texture borrow). |
 | **Token Safety** | `core_model::redact_url` | Never log sensitive tokens or complete signed stream links. |
 | **No real names** | manual review | Never mention a real plugin or plugin-repository name in code, comments, file names, branches, or commits: use made-up names, fingerprints, or env vars (RULES.md §14). |
 | **License Check** | `cargo deny check` | Validates GPL-3.0 compatibility and dependency advisories. |

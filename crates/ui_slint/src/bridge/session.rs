@@ -7,6 +7,7 @@ use crate::browse_filters::BrowseFilters;
 use crate::click_sorter::ClickSorter;
 use crate::cursor_policy::CursorPolicy;
 use crate::focus_grid::FocusGrid;
+use crate::keep_awake_policy::KeepAwakePolicy;
 use crate::playback_watch::{PlaybackWatch, SourceCheck};
 use crate::repository_discovery::RepositoryDiscovery;
 use crate::seek_scheduler::SeekScheduler;
@@ -71,6 +72,8 @@ pub(crate) struct Session {
     pub(crate) clicks: ClickSorter,
     /// Whether the mouse pointer is hidden (while the player has hidden its controls).
     pub(crate) cursor: CursorPolicy,
+    /// Whether the OS display/system wake lock is currently held for active video playback.
+    pub(crate) keep_awake: KeepAwakePolicy,
     /// The size the player renders at (physical pixels).
     pub(crate) surface_size: (u32, u32),
     pub(crate) tickets: RequestTickets,

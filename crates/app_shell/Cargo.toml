@@ -24,6 +24,7 @@ app_services = { path = "../app_services" }
 app_updater = { path = "../app_updater" }
 cloudflare_bridge = { path = "../cloudflare_bridge" }
 core_model = { path = "../core_model" }
+display_awake = { path = "../display_awake" }
 extension_api = { path = "../extension_api" }
 extension_repo = { path = "../extension_repo" }
 extension_runtime = { path = "../extension_runtime" }

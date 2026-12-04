@@ -14,6 +14,7 @@ use crate::track_menu::{track_rows, TrackRow};
 use crate::{CloudStream, TrackChoice};
 
 use super::bridge_context::BridgeContext;
+use super::keep_awake_sync::sync_keep_awake;
 use super::playback_reactions::react_to_status;
 use super::player_callbacks::flush_single_click;
 use super::player_feedback::show_notices;
@@ -50,6 +51,7 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     show_notices(ui, &playback.take_notices());
     show_timeline(ctx, ui, &status);
     follow_window_size(ctx, ui);
+    sync_keep_awake(ctx, ui.get_player_open(), &status.state);
     react_to_status(ctx, ui, &status.state);
 }
 
