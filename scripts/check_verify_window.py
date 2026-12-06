@@ -54,6 +54,12 @@ class Page(BaseHTTPRequestHandler):
             <script>
             fetch('/resolve-subs/en.vtt').catch(() => {});
             setTimeout(() => { fetch('/resolve-stream/master.m3u8?token=ok').catch(() => {}); }, 120);
+            </script>""", headers=[("Set-Cookie", "resolve_isolated=1; Path=/")])
+        elif address.path == "/resolve-iso-check":
+            self.server.resolve_iso_cookie = self.headers.get("Cookie", "")
+            self.html("""<title>Resolve Isolation</title>
+            <script>
+            setTimeout(() => { fetch('/resolve-stream/master.m3u8?iso=1').catch(() => {}); }, 40);
             </script>""")
         elif address.path.startswith("/resolve-asset/"):
             self.server.resolve_blocked_hit.set()
@@ -448,6 +454,7 @@ def check_page_resolve(helper):
     lowered = {k.lower(): v for k, v in helper.server.resolve_headers.items()}
     assert lowered.get("x-resolve-custom") == "ticket-42", lowered
     assert lowered.get("referer") == "https://referer.example/watch", lowered
+    assert "cf_clearance" not in lowered.get("cookie", ""), f"Pass cookie leaked into resolve: {lowered}"
     if os.name == "nt":
         assert not helper.server.resolve_blocked_hit.is_set(), "Blacklisted .png/.css hit the server"
 
@@ -456,6 +463,40 @@ def check_page_resolve(helper):
     while profile_dir.exists() and time.monotonic() < cleanup_deadline:
         time.sleep(0.05)
     assert not profile_dir.exists(), f"Throwaway resolve profile was not deleted: {profile_dir}"
+
+    # A second resolve on the same host must never see cookies set by the first resolve or by passes.
+    req2 = "res2"
+    body2 = (
+        f"id={req2}\n"
+        f"url=http://{HOST}:{helper.server.server_port}/resolve-iso-check\n"
+        "method=GET\n"
+        "interceptUrl=\\.m3u8\n"
+        "timeoutMs=15000\n"
+    )
+    tmp2 = helper.folder / f"resolve-{req2}.tmp"
+    tmp2.write_text(body2, encoding="utf-8")
+    tmp2.rename(helper.folder / f"resolve-{req2}.txt")
+    helper.send("resolve", req2)
+    res2_path = helper.folder / f"resolveresult-{req2}.txt"
+    seq2 = 0
+    deadline2 = time.monotonic() + 20
+    while time.monotonic() < deadline2 and not res2_path.is_file():
+        event_path = helper.folder / f"resolveevent-{req2}-{seq2}.txt"
+        if event_path.is_file():
+            text = event_path.read_text(encoding="utf-8")
+            stop = "matched=intercept\n" in text
+            reply_tmp = helper.folder / f"resolvereply-{req2}-{seq2}.tmp"
+            reply_tmp.write_text("action=stop\n" if stop else "action=continue\n", encoding="utf-8")
+            reply_tmp.rename(helper.folder / f"resolvereply-{req2}-{seq2}.txt")
+            seq2 += 1
+            continue
+        time.sleep(0.025)
+    assert res2_path.is_file(), f"No resolveresult for {req2}"
+    helper.resolved.get(timeout=5)
+    iso_cookie = getattr(helper.server, "resolve_iso_cookie", "")
+    assert "resolve_isolated" not in iso_cookie, f"Cookie leaked between resolves: {iso_cookie!r}"
+    assert "cf_clearance" not in iso_cookie, f"Pass cookie leaked into second resolve: {iso_cookie!r}"
+    assert not (helper.resolve_profiles / req2).exists(), "Resolve profile dir should not exist"
 
 
 def main():

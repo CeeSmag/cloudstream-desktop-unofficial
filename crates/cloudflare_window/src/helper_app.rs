@@ -55,6 +55,8 @@ struct HelperState {
     proxy: EventLoopProxy<HelperEvent>,
     next_tick: Instant,
     limits: ContextLimits,
+    #[cfg(target_os = "linux")]
+    tick_wakeup: crate::webkit_environment::LinuxTickWakeup,
 }
 
 pub(crate) fn run(config: HelperConfig) -> ! {
@@ -80,11 +82,15 @@ pub(crate) fn run(config: HelperConfig) -> ! {
         proxy,
         next_tick: Instant::now() + TICK,
         limits: ContextLimits::new(config.max_windows, CONTEXT_IDLE_TTL, CONTEXT_GRACE),
+        #[cfg(target_os = "linux")]
+        tick_wakeup: crate::webkit_environment::LinuxTickWakeup::default(),
     };
     event_loop.run(move |event, target, flow| {
         state.handle(event, target, flow);
         if *flow != ControlFlow::Exit {
             state.tick_if_due(target);
+            #[cfg(target_os = "linux")]
+            state.tick_wakeup.schedule(state.next_tick);
             *flow = ControlFlow::WaitUntil(state.next_tick);
         }
     })
@@ -135,6 +141,7 @@ impl HelperState {
                 let host = ResolveHost {
                     site_windows: self.resolve_busy_sites(),
                     target,
+                    context: &self.context,
                     proxy: &self.proxy,
                     out: &self.outbox,
                 };
@@ -169,6 +176,7 @@ impl HelperState {
                 let host = ResolveHost {
                     site_windows: self.resolve_busy_sites(),
                     target,
+                    context: &self.context,
                     proxy: &self.proxy,
                     out: &self.outbox,
                 };
@@ -179,6 +187,7 @@ impl HelperState {
                 let host = ResolveHost {
                     site_windows: self.resolve_busy_sites(),
                     target,
+                    context: &self.context,
                     proxy: &self.proxy,
                     out: &self.outbox,
                 };
@@ -297,6 +306,7 @@ impl HelperState {
         let host = ResolveHost {
             site_windows: self.resolve_busy_sites(),
             target,
+            context: &self.context,
             proxy: &self.proxy,
             out: &self.outbox,
         };

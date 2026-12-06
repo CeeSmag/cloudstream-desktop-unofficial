@@ -48,6 +48,10 @@ impl BrowserContext {
     pub(crate) fn new(profile: &Path) -> Self {
         Self(build_persistent_context(profile))
     }
+
+    pub(crate) fn raw(&self) -> &WebContext {
+        &self.0
+    }
 }
 
 pub(crate) struct BrowserView {

@@ -8,6 +8,7 @@ use cloudflare_bridge::HelperStatus;
 use cloudflare_window::resolve_queue::{CancelState, ResolveQueue};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 
+use crate::browser_view::BrowserContext;
 use crate::helper_events::HelperEvent;
 use crate::outbox::Outbox;
 use crate::page_resolve::{PageResolve, ResolveOpenParts};
@@ -20,6 +21,7 @@ const CLEANUP_RETRY_WINDOW: Duration = Duration::from_secs(15);
 pub(crate) struct ResolveHost<'a> {
     pub(crate) site_windows: usize,
     pub(crate) target: &'a EventLoopWindowTarget<HelperEvent>,
+    pub(crate) context: &'a BrowserContext,
     pub(crate) proxy: &'a EventLoopProxy<HelperEvent>,
     pub(crate) out: &'a Outbox,
 }
@@ -111,6 +113,7 @@ impl ResolveManager {
         for id in ready {
             let parts = ResolveOpenParts {
                 target: host.target,
+                context: host.context,
                 proxy: host.proxy.clone(),
                 outbox: host.out,
                 profiles: &self.profiles,

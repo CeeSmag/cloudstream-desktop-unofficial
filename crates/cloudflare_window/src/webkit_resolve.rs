@@ -1,4 +1,5 @@
-//! Linux WebKitGTK hidden isolated resolver backed by direct `webkit2gtk`.
+//! Linux WebKitGTK hidden isolated resolver backed by an ephemeral `WebView` on the shared
+//! `WebContext` (in-memory only, zero disk folders, never sharing cookies with the pass profile).
 //!
 //! Uses `connect_resource_load_started` and `connect_decide_policy` to observe sub-resources and
 //! navigations, blocks non-`http`/`https` schemes, pop-ups, and downloads, and injects initial
@@ -15,23 +16,22 @@ use url::Url;
 use webkit2gtk::glib::prelude::*;
 use webkit2gtk::{
     NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType,
-    SettingsExt, URIRequest, URIRequestExt, WebContext, WebView, WebViewExt,
+    SettingsExt, URIRequest, URIRequestExt, WebView, WebViewExt,
 };
 
-use crate::webkit_environment::{
-    build_persistent_context, detach_view, eval_javascript, open_gtk_view,
-};
+use crate::browser_view::BrowserContext;
+use crate::webkit_environment::{detach_view, eval_javascript, open_ephemeral_gtk_view};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
 
 pub(crate) struct ResolveView {
     view: WebView,
     container: gtk::Box,
-    _context: WebContext,
 }
 
 impl ResolveView {
     pub(crate) fn open(
+        context: &BrowserContext,
         window: &Rc<Window>,
         spec: ResolveLaunchSpec,
         source: ResolveBrowserSource,
@@ -40,16 +40,11 @@ impl ResolveView {
             .default_vbox()
             .ok_or_else(|| (false, "resolve window has no GTK container".to_owned()))?
             .clone();
-        let context = build_persistent_context(&spec.profile_dir);
-        let view = open_gtk_view(&context, &container);
+        let view = open_ephemeral_gtk_view(context.raw(), &container);
         configure_user_agent(&view, spec.user_agent.as_deref(), &source);
         install_observers(&view, spec.matcher, spec.script.is_some(), source);
         load_initial_request(&view, &spec.url, spec.referer.as_deref(), &spec.headers);
-        Ok(Self {
-            view,
-            container,
-            _context: context,
-        })
+        Ok(Self { view, container })
     }
 
     pub(crate) fn evaluate(&self, script: &str, done: impl Fn(String) + Send + 'static) {

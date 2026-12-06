@@ -1,14 +1,50 @@
 //! Shared WebKitGTK 4.1 context and view helpers (Linux).
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::{BoxExt, ContainerExt, WidgetExt};
 use javascriptcore::ValueExt;
 use webkit2gtk::gio::Cancellable;
+use webkit2gtk::glib::SourceId;
 use webkit2gtk::{
     CookieManagerExt, CookiePersistentStorage, DownloadExt, UserContentManager, WebContext,
     WebContextExt, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
 };
+
+/// Schedules a one-shot GLib timer so `tao`'s Linux GTK loop wakes at `ControlFlow::WaitUntil`.
+///
+/// `tao`'s GTK backend blocks in `gtk_main_iteration_do(true)` without registering a timer for
+/// `WaitUntil`, so quiet windows waiting on reply files or timeouts would otherwise sleep until
+/// an unrelated GTK event arrived.
+#[derive(Default)]
+pub(crate) struct LinuxTickWakeup {
+    pending: Rc<RefCell<Option<(Instant, SourceId)>>>,
+}
+
+impl LinuxTickWakeup {
+    pub(crate) fn schedule(&self, deadline: Instant) {
+        let mut slot = self.pending.borrow_mut();
+        if let Some((current, _)) = *slot {
+            if current <= deadline {
+                return;
+            }
+            if let Some((_, id)) = slot.take() {
+                id.remove();
+            }
+        }
+        // Pad by 2 ms so GLib's 1 ms timer never wakes `tao` fractionally before `deadline`
+        // (which would cause `tao` to skip `ResumeTimeReached` and block again with no timer).
+        let delay = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(2);
+        let clear = Rc::clone(&self.pending);
+        let id = webkit2gtk::glib::timeout_add_local_once(delay, move || {
+            clear.borrow_mut().take();
+        });
+        *slot = Some((deadline, id));
+    }
+}
 
 /// Builds a persistent `WebContext` storing cookies and data under `profile`, with downloads denied.
 pub(crate) fn build_persistent_context(profile: &Path) -> WebContext {
@@ -37,6 +73,19 @@ pub(crate) fn open_gtk_view(context: &WebContext, container: &gtk::Box) -> WebVi
     let view = WebView::builder()
         .user_content_manager(&UserContentManager::new())
         .web_context(context)
+        .build();
+    attach_view(container, &view);
+    view
+}
+
+/// Builds a concealed, muted, ephemeral `WebView` inside the shared `context` (in-memory only,
+/// never writing to disk or sharing cookies with the persistent pass profile).
+pub(crate) fn open_ephemeral_gtk_view(context: &WebContext, container: &gtk::Box) -> WebView {
+    let view = WebView::builder()
+        .user_content_manager(&UserContentManager::new())
+        .web_context(context)
+        .is_ephemeral(true)
+        .is_muted(true)
         .build();
     attach_view(container, &view);
     view

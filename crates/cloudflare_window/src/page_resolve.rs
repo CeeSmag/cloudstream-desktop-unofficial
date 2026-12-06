@@ -15,6 +15,7 @@ use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::Window;
 use url::Url;
 
+use crate::browser_view::BrowserContext;
 use crate::helper_events::HelperEvent;
 use crate::outbox::Outbox;
 use crate::resolve_view::{
@@ -35,6 +36,7 @@ pub(crate) struct PageResolve {
 
 pub(crate) struct ResolveOpenParts<'a> {
     pub(crate) target: &'a EventLoopWindowTarget<HelperEvent>,
+    pub(crate) context: &'a BrowserContext,
     pub(crate) proxy: EventLoopProxy<HelperEvent>,
     pub(crate) outbox: &'a Outbox,
     pub(crate) profiles: &'a ResolveProfiles,
@@ -65,7 +67,7 @@ impl PageResolve {
             return None;
         }
         let source = ResolveBrowserSource::new(id.to_owned(), parts.proxy);
-        match open_resolve_view(parts.target, spec, source.clone()) {
+        match open_resolve_view(parts.target, parts.context, spec, source.clone()) {
             Ok((view, window)) => Some(Self {
                 id: id.to_owned(),
                 profile_dir,

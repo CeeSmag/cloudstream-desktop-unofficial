@@ -20,6 +20,7 @@ use tao::window::Window;
 use url::Url;
 use windows_webview::{ControllerOptions, WebViewHost};
 
+use crate::browser_view::BrowserContext;
 use crate::webview2_environment::{set_memory_use, shared_options};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
@@ -30,6 +31,7 @@ pub(crate) struct ResolveView {
 
 impl ResolveView {
     pub(crate) fn open(
+        _context: &BrowserContext,
         window: &Rc<Window>,
         spec: ResolveLaunchSpec,
         source: ResolveBrowserSource,

@@ -1,9 +1,9 @@
 //! Platform-neutral hidden browser view for `WebViewResolver` jobs.
 //!
 //! Each resolve opens a fresh hidden `tao` window whose cookies and storage are never shared with
-//! the Cloudflare pass profile or other resolves: on Linux through a throwaway profile directory of
-//! its own; on Windows through a private named profile in the helper's one WebView2 browser (a
-//! folder of its own would start a whole browser process tree per resolve).
+//! the Cloudflare pass profile or other resolves: on Linux through an ephemeral in-memory `WebView`
+//! in the helper's shared `WebKitWebContext`; on Windows through a private named profile in the
+//! helper's one WebView2 browser.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Window, WindowBuilder};
 use url::Url;
 
+use crate::browser_view::BrowserContext;
 use crate::helper_events::HelperEvent;
 
 #[cfg(target_os = "linux")]
@@ -27,8 +28,9 @@ mod platform;
 
 pub(crate) use platform::ResolveView;
 
-/// Whether a resolve gets a throwaway profile folder of its own (not on Windows: see the module).
-pub(crate) const RESOLVE_PROFILE_FOLDERS: bool = !cfg!(windows);
+/// Whether a resolve gets a throwaway profile folder of its own (neither Windows nor Linux uses
+/// one: both isolate resolves in memory inside the helper's shared browser context).
+pub(crate) const RESOLVE_PROFILE_FOLDERS: bool = !cfg!(any(windows, target_os = "linux"));
 
 /// Where resolves keep their browser data.
 pub(crate) struct ResolveProfiles {
@@ -116,6 +118,7 @@ impl ResolveBrowserSource {
 /// Creates an always-hidden `tao` window and attaches the platform resolver WebView to it.
 pub(crate) fn open_resolve_view(
     target: &EventLoopWindowTarget<HelperEvent>,
+    context: &BrowserContext,
     spec: ResolveLaunchSpec,
     source: ResolveBrowserSource,
 ) -> Result<(ResolveView, Rc<Window>), (bool, String)> {
@@ -128,7 +131,7 @@ pub(crate) fn open_resolve_view(
             .build(target)
             .map_err(|error| (false, format!("cannot open hidden resolve window: {error}")))?,
     );
-    let view = ResolveView::open(&window, spec, source)?;
+    let view = ResolveView::open(context, &window, spec, source)?;
     Ok((view, window))
 }
 
@@ -154,6 +157,7 @@ mod platform {
 
     impl ResolveView {
         pub(crate) fn open(
+            _context: &BrowserContext,
             _window: &Rc<Window>,
             _spec: ResolveLaunchSpec,
             _source: ResolveBrowserSource,
