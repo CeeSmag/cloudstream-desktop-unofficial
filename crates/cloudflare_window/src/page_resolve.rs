@@ -218,6 +218,7 @@ fn build_launch_spec(
         script: script.clone(),
         matcher,
         profile_dir,
+        #[cfg(windows)]
         browser_profile: profiles.browser.clone(),
     };
     Ok((spec, script, timeout))

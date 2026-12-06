@@ -69,6 +69,7 @@ pub(crate) fn run(config: HelperConfig) -> ! {
         resolves: ResolveManager::new(
             ResolveProfiles {
                 root: config.resolve_profiles,
+                #[cfg(windows)]
                 browser: config.profile.clone(),
             },
             config.max_windows,

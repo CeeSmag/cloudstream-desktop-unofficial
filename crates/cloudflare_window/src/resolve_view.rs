@@ -35,6 +35,7 @@ pub(crate) struct ResolveProfiles {
     /// Root of the per-resolve throwaway folders (`--resolve-profiles`).
     pub(crate) root: PathBuf,
     /// The helper's browser folder (`--profile`), shared by every window on Windows.
+    #[cfg(windows)]
     pub(crate) browser: PathBuf,
 }
 
@@ -48,6 +49,7 @@ pub(crate) struct ResolveLaunchSpec {
     pub(crate) script: Option<String>,
     pub(crate) matcher: Arc<ResolveMatcher>,
     pub(crate) profile_dir: PathBuf,
+    #[cfg(windows)]
     pub(crate) browser_profile: PathBuf,
 }
 
