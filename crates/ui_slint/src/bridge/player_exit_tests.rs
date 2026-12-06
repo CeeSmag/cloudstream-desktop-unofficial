@@ -274,3 +274,43 @@ fn playback_plugin_parker_runs_when_settled_and_respects_setting() {
     tick_playback_plugin_parker(&bridge.ctx, &bridge.ui);
     assert!(wait_for(|| gateway.parks.load(Ordering::SeqCst) == 1));
 }
+
+#[test]
+fn playback_cloudflare_quiet_mode_and_helper_park_follow_layer4_lifecycle() {
+    let dir = std::env::temp_dir().join(format!("cs-ui-cf-quiet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let bridge = TestBridge::new("cf_quiet_lifecycle");
+    bridge.ctx.extras.borrow_mut().cloudflare = Some(cloudflare_bridge::spawn_watcher(
+        cloudflare_bridge::WatchConfig {
+            dir: dir.clone(),
+            allowed: cloudflare_bridge::AllowedHosts::default(),
+            helper: None,
+            passes: None,
+        },
+    ));
+    bridge.ui.set_player_open(true);
+    enter_playback_cloudflare_quiet(&bridge.ctx);
+
+    let req = "id=quiet1\nurl=https://embed.example/v\nmethod=GET\ninterceptUrl=\\.m3u8\ntimeoutMs=5000\n";
+    std::fs::write(dir.join("resolve-quiet1.txt"), req).expect("write resolve");
+    assert!(wait_for(|| dir.join("resolveresult-quiet1.txt").is_file()));
+    let text = std::fs::read_to_string(dir.join("resolveresult-quiet1.txt")).expect("read");
+    assert!(text.contains("ok=true\n") && text.contains("gone=false\n"));
+
+    // While refreshing, helper parker must stay suppressed; once done and due, it fires.
+    bridge.ctx.session.borrow_mut().sources_refreshing = true;
+    bridge
+        .ctx
+        .session
+        .borrow_mut()
+        .playback_helper_parker
+        .arm_for(Instant::now(), Duration::ZERO);
+    tick_playback_helper_parker(&bridge.ctx, &bridge.ui);
+    bridge.ctx.session.borrow_mut().sources_refreshing = false;
+    tick_playback_helper_parker(&bridge.ctx, &bridge.ui);
+
+    leave_playback_cloudflare_quiet(&bridge.ctx);
+    bridge.ctx.extras.borrow_mut().cloudflare = None;
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 /// Grace period after playback starts and source discovery settles before parking idle plugins.
 pub(crate) const PLAYBACK_PARK_GRACE: Duration = Duration::from_secs(20);
+/// Grace period after entering Layer 4 playback before stopping the idle Cloudflare helper.
+pub(crate) const HELPER_PARK_GRACE: Duration = Duration::from_secs(5);
 
 /// Deterministic state machine tracking a single pending idle-plugin park deadline.
 #[derive(Debug, Default)]
@@ -21,7 +23,7 @@ impl PlaybackPluginParker {
         self.deadline = Some(now + PLAYBACK_PARK_GRACE);
     }
 
-    #[cfg(test)]
+    /// Schedules parking `grace` from `now`.
     pub(crate) fn arm_for(&mut self, now: Instant, grace: Duration) {
         self.deadline = Some(now + grace);
     }

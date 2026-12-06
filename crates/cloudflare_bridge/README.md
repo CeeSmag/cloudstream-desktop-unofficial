@@ -28,13 +28,13 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   requests silently to `cloudstream-verify` without showing the Cloudflare permission banner, cancelling
   on withdrawal and emitting `CloudflareEvent::ResolveRuntimeMissing` if the browser runtime is absent.
 
-- `WatchHandle::set_helper_windows` sets how many verified browser windows the helper keeps; `VerifyHelper`
-  passes it as `--max-windows <n>` when it starts the helper.
+- `WatchHandle::set_helper_windows` sets how many verified browser windows the helper keeps (`--max-windows`).
+- **Playback Quiet Mode** (`playback_gate.rs`, `watch_playback.rs`): during Layer 4 playback (`set_playback_quiet(true)`),
+  saved passes still answer in 0 s, hidden checks defer without poisoning decline memory, hidden resolves finish empty,
+  visible interactive checks stay intact, and `park_helper_if_idle()` stops `cloudstream-verify` once idle.
 - **Saved passes** (`WatchConfig::passes`, `SavedPasses::on_disk(<data>/cloudflare_passes)`): the helper reports
-  each pass on its stdout (`passed\t…\t<json>`); the watcher keeps it (`SavedPass`, governed by its earliest
-  applying `cf_clearance`: its `Expires` and its `Domain`) in a `PassBook` (`DiskPassBook`: one JSON file per
-  cookie scope, outside every plugin sandbox, locked writes). A later request is answered at once
-  (`source=saved`, `pass=<id>`) when `pass_policy` allows it; `rejected=<id>` retires a refused pass for good;
-  `reask_guard` stops a loop. Cookie values never reach a log or a `Debug` (`CookieValue`).
+  each pass on stdout (`passed\t…\t<json>`); the watcher keeps it (`SavedPass`, governed by its earliest
+  applying `cf_clearance`) in a `PassBook` (`DiskPassBook`: one JSON file per scope, locked writes). Later
+  requests answer at once (`source=saved`); `rejected=<id>` retires a refused pass; `reask_guard` stops loops.
 
-Run `cargo test -p cloudflare_bridge` for exchange, protocol, prompt-owner, watcher and saved-pass tests.
+Run `cargo test -p cloudflare_bridge` for exchange, protocol, prompt-owner, watcher, quiet-mode and pass tests.

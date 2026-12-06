@@ -25,7 +25,7 @@ use super::gl_video::{install as install_gl_video, GlVideoState};
 use super::image_store::SharedImageStore;
 use super::initial_settings::apply_settings_to_ui;
 use super::keep_awake_sync::release_keep_awake;
-use super::player_exit::tick_playback_plugin_parker;
+use super::player_exit::{tick_playback_helper_parker, tick_playback_plugin_parker};
 use super::player_polling::{poll_player, show_latest_frame};
 use super::session::Session;
 use crate::poster_limits::IMAGE_STORE_BYTES;
@@ -89,6 +89,7 @@ fn ui_tick(ctx: &BridgeContext) {
         release_keep_awake(ctx);
     }
     tick_playback_plugin_parker(ctx, &ui);
+    tick_playback_helper_parker(ctx, &ui);
     sync_cursor(ctx, &ui);
     drain_cloudflare(ctx, &ui);
     follow_window_width(&ui);

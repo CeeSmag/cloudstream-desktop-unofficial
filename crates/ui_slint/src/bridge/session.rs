@@ -136,6 +136,8 @@ pub(crate) struct Session {
     pub(crate) player_release: crate::player_release_guard::PlayerReleaseGuard,
     /// Counts down 20 s after playback settles before parking idle plugin JVMs.
     pub(crate) playback_plugin_parker: crate::playback_plugin_parker::PlaybackPluginParker,
+    /// Counts down 5 s after entering Layer 4 playback before parking the Cloudflare helper.
+    pub(crate) playback_helper_parker: crate::playback_plugin_parker::PlaybackPluginParker,
     /// Scroll viewports and active hydration windows across every scrollable screen.
     pub(crate) viewports: super::viewport_hydration::ViewportState,
     /// Scoped artwork cancellation handle for the open Details page (poster, backdrop, logo, cast, recs).

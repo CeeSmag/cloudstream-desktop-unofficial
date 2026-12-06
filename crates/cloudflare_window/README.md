@@ -23,13 +23,13 @@ and talks to it over stdin and stdout.
 - Both platforms share **one** browser context across checks and resolves (`webview2_environment.rs` on
   Windows; direct `webkit2gtk::WebContext` in `webkit_environment.rs` on Linux with `DocumentViewer` cache
   and BFCache off). Active Linux checks stay in separate `WebKitWebProcess`es so slimming frees heavy heaps.
-- `context_reaper.rs` (pure) releases windows unused for 2 minutes and, above `--max-windows <n>`, the least
-  recently used; never one being checked, fetching, or used in the last 30 seconds.
+- `context_reaper.rs` (pure) releases `browserOnly`/fetched windows after 2 minutes, unused cookie-passed
+  windows after 20 s, and excess windows LRU above `--max-windows <n>` (30 s grace); active checks/fetches stay.
 - A passed window quiet for 10 s shrinks (`context_slimming.rs`): Linux replaces it with a tiny same-origin
   stub pooled in one `WebKitWebProcess` (`related_view`); Windows navigates to `robots.txt` at low memory.
 - Hidden `WebViewResolver` windows (`resolve_manager.rs`, `page_resolve.rs`, `webview2_resolve.rs`,
-  `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) never share cookies or write disk folders:
-  Linux uses ephemeral `WebView`s (`is_ephemeral(true)`); Windows private named profiles (`webview_memory`)
+  `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) cap concurrency to 1 (low-end) / 2 (default)
+  and never share cookies or write disk folders: Linux uses ephemeral `WebView`s; Windows private named profiles
   at low memory. *Approved deviation:* `useOkhttp` uses the browser's network stack directly.
 - Both platforms draw without the GPU by default (`CS_VERIFY_GPU=on` or `CS_WEBVIEW2_GPU=on` turns it back
   on: Windows `GPU_OFF_SWITCHES`, Linux `HardwareAccelerationPolicy::Never` + `WEBKIT_DISABLE_DMABUF_RENDERER=1`

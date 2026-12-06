@@ -11,7 +11,7 @@ use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::layer_lifecycle::on_layer4_enter;
-use super::player_exit::arm_playback_plugin_parker;
+use super::player_exit::{arm_playback_plugin_parker, enter_playback_cloudflare_quiet};
 use super::player_polling::sync_subtitles_indicator;
 use super::session::resolve_selected_index;
 use super::source_picker::show_sources;
@@ -44,11 +44,14 @@ pub(crate) fn start_ready_stream(ctx: &BridgeContext, ui: &CloudStream, index: u
     ui.set_open_busy(false);
     on_layer4_enter(ctx, ui);
     start_selected(ctx, ui, index);
-    let settled = {
+    let (settled, refreshing) = {
         let session = ctx.session.borrow();
         session.on_stream_ready_focus();
-        !session.sources_loading
+        (!session.sources_loading, session.sources_refreshing)
     };
+    if !refreshing {
+        enter_playback_cloudflare_quiet(ctx);
+    }
     if settled {
         arm_playback_plugin_parker(ctx);
     }
@@ -134,6 +137,7 @@ pub(crate) fn on_open_finished(ctx: &BridgeContext, ui: &CloudStream) {
     sync_focus_ui(ui, LoadFocus::Auto);
     sync_subtitles_indicator(ctx, ui);
     if ui.get_player_open() {
+        enter_playback_cloudflare_quiet(ctx);
         arm_playback_plugin_parker(ctx);
     }
 }

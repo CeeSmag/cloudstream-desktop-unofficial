@@ -13,6 +13,7 @@ use std::time::Instant;
 use slint::{ComponentHandle, ModelRc};
 
 use crate::background_work::spawn_work;
+use crate::playback_plugin_parker::HELPER_PARK_GRACE;
 use crate::{CloudStream, SourceMenuInfo, StartOverConfirm};
 
 use super::bridge_context::BridgeContext;
@@ -28,8 +29,10 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
         let mut session = ctx.session.borrow_mut();
         session.abandon_open();
         session.playback_plugin_parker.cancel();
+        session.playback_helper_parker.cancel();
         session.player_release.begin_release()
     };
+    leave_playback_cloudflare_quiet(ctx);
     let source_clear = ctx.services.title_cache.begin_clear();
     let subtitle_clear = ctx.services.subtitles.begin_clear();
     release_keep_awake(ctx);
@@ -54,8 +57,51 @@ pub(crate) fn cancel_player_release(ctx: &BridgeContext) {
     let mut session = ctx.session.borrow_mut();
     session.player_release.cancel();
     session.playback_plugin_parker.cancel();
+    session.playback_helper_parker.cancel();
     drop(session);
+    leave_playback_cloudflare_quiet(ctx);
     ctx.gl.cancel_detach();
+}
+
+/// Enters Cloudflare Playback Quiet Mode (saved passes stay active, hidden background resolves/checks
+/// pause) and arms the 5 s timer to stop `cloudstream-verify` once idle.
+pub(crate) fn enter_playback_cloudflare_quiet(ctx: &BridgeContext) {
+    if let Some(watch) = ctx.extras.borrow().cloudflare.as_ref() {
+        watch.set_playback_quiet(true);
+    }
+    ctx.session
+        .borrow_mut()
+        .playback_helper_parker
+        .arm_for(Instant::now(), HELPER_PARK_GRACE);
+}
+
+/// Leaves Cloudflare Playback Quiet Mode and disarms any pending helper park timer.
+pub(crate) fn leave_playback_cloudflare_quiet(ctx: &BridgeContext) {
+    ctx.session.borrow_mut().playback_helper_parker.cancel();
+    if let Some(watch) = ctx.extras.borrow().cloudflare.as_ref() {
+        watch.set_playback_quiet(false);
+    }
+}
+
+/// Checks the 5-second Layer 4 helper park timer and asks the Cloudflare watcher to stop
+/// `cloudstream-verify` once no interactive check or resolve remains.
+pub(crate) fn tick_playback_helper_parker(ctx: &BridgeContext, ui: &CloudStream) {
+    if !ui.get_player_open() {
+        return;
+    }
+    let due = {
+        let mut session = ctx.session.borrow_mut();
+        if session.sources_refreshing {
+            false
+        } else {
+            session.playback_helper_parker.take_due(Instant::now())
+        }
+    };
+    if due {
+        if let Some(watch) = ctx.extras.borrow().cloudflare.as_ref() {
+            watch.park_helper_if_idle();
+        }
+    }
 }
 
 /// Arms the 20-second playback grace timer to park idle plugin JVMs once playback is settled.
