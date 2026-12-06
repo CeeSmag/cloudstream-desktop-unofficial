@@ -46,6 +46,13 @@ impl TrailerService {
             .into_iter()
             .flat_map(playable_links_best_first)
             .collect();
+        if streams.is_empty() && !trailers.is_empty() {
+            // The page shows no Trailer button then; say why, so a broken extractor is seen.
+            tracing::warn!(
+                trailers = trailers.len(),
+                "the title has trailers but none gave a stream; no Trailer button"
+            );
+        }
         tracing::debug!(streams = streams.len(), "trailer streams found");
         streams
     }

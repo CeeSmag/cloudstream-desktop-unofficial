@@ -276,6 +276,7 @@ dependencies = [
  "criterion",
  "extension_api",
  "extension_repo",
+ "log_capture",
  "memory_budget",
  "page_cache",
  "player_api",

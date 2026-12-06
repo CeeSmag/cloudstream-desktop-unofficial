@@ -201,7 +201,36 @@ fn streams_tries_the_next_three_when_some_failed() {
 #[test]
 fn streams_without_trailers_is_empty() {
     let (service, _) = over(Vec::new());
-    assert!(service.streams(&[]).is_empty());
+    let (streams, log) = log_capture::captured(|| service.streams(&[]));
+    assert!(streams.is_empty());
+    assert!(log.nothing_above(tracing::Level::INFO), "{}", log.text);
+}
+
+/// Trailers that all gave nothing (a broken extractor: YouTube once failed this way on every
+/// title) leave the page without a button; that must show in the log, once.
+#[test]
+fn trailers_that_give_no_stream_are_warned_about_once() {
+    let (service, _) = over(vec![
+        ("https://yt.test/1", failed()),
+        ("https://yt.test/2", matched_empty()),
+    ]);
+    let trailers = [
+        trailer("https://yt.test/1", false),
+        trailer("https://yt.test/2", false),
+    ];
+    let (streams, log) = log_capture::captured(|| service.streams(&trailers));
+    assert!(streams.is_empty());
+    assert_eq!(log.count(tracing::Level::WARN), 1, "{}", log.text);
+    assert!(log.text.contains("none gave a stream"), "{}", log.text);
+}
+
+#[test]
+fn trailers_that_play_are_not_warned_about() {
+    let (service, _) = over(vec![("https://yt.test/a", found(&[("https://v/a", 720)]))]);
+    let (streams, log) =
+        log_capture::captured(|| service.streams(&[trailer("https://yt.test/a", false)]));
+    assert_eq!(urls(&streams), ["https://v/a"]);
+    assert!(log.nothing_above(tracing::Level::INFO), "{}", log.text);
 }
 
 #[test]
