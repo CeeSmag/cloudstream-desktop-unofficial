@@ -18,9 +18,8 @@ use app_services::BrowsePage;
 use slint::ComponentHandle;
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::{
-    forget_details_artwork, hydrate_cast_portraits, show_details_artwork,
-};
+use super::details_artwork::{hydrate_cast_portraits, show_details_artwork};
+use super::details_lifecycle::cancel_details_artwork;
 use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
 use super::dub_picker::{remember_shown_group, show_dub_picker};
@@ -221,7 +220,7 @@ pub(crate) fn show_browse(
 const MAX_TAGS: usize = 8;
 
 pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsPage) {
-    forget_details_artwork(ctx);
+    cancel_details_artwork(ctx);
     let bookmarked = ctx
         .services
         .library
@@ -286,7 +285,6 @@ fn store_details_session(
         media_type: page.media_type.clone(),
         episodes_descending: false,
         episode_chunk,
-        ephemeral_urls: Vec::new(),
         trailer_streams: Vec::new(),
         dub: page.dub,
         extras: page.extras.clone(),

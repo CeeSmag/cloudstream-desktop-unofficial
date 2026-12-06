@@ -17,6 +17,7 @@ mod cursor_sync;
 mod debug_logging;
 mod details_artwork;
 mod details_callbacks;
+mod details_lifecycle;
 mod details_loading;
 mod details_page;
 mod details_view;

@@ -7,7 +7,7 @@ use crate::bridge::HomeShelf;
 use crate::poster_badges::poster_dub_sub_badges;
 use crate::shelf_pager::collapsed_items;
 use crate::text_sanitize::clean_display_text;
-use crate::{CastItem, EpisodeItem, PosterItem, ShelfSection};
+use crate::{EpisodeItem, PosterItem, ShelfSection};
 
 fn empty_image() -> Image {
     Image::default()
@@ -170,10 +170,6 @@ pub(crate) fn empty_shelves() -> ModelRc<ShelfSection> {
 
 pub(crate) fn empty_episodes() -> ModelRc<EpisodeItem> {
     ModelRc::new(VecModel::from(Vec::<EpisodeItem>::new()))
-}
-
-pub(crate) fn empty_cast() -> ModelRc<CastItem> {
-    ModelRc::new(VecModel::from(Vec::<CastItem>::new()))
 }
 
 #[cfg(test)]
@@ -383,7 +379,6 @@ mod tests {
         assert_eq!(empty_posters().row_count(), 0);
         assert_eq!(empty_shelves().row_count(), 0);
         assert_eq!(empty_episodes().row_count(), 0);
-        assert_eq!(empty_cast().row_count(), 0);
         assert_eq!(rows(&posters_from_search(&[found("A", "u")])).len(), 1);
         let labels = rows(&string_model(["a".to_owned(), "b".to_owned()]));
         assert_eq!(labels, ["a", "b"]);

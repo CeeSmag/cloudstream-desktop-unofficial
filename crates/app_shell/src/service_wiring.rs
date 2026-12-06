@@ -157,10 +157,11 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
     }
 }
 
-/// Decoded posters the loader itself keeps (HD hero/details backdrops and logos, repeated asks
-/// while one loads). Tiles and icons live only in the UI's picture store (`request_without_memory_cache`),
-/// and opaque HD backdrops are RGB8 (~2.7 MiB each), so 8 MiB avoids thrashing without double caching.
-const ARTWORK_LOADER_MEMORY_BYTES: usize = 8 * 1024 * 1024;
+/// Decoded posters retained inside `ArtworkLoader` RAM: 0 bytes in production.
+/// Tiles and icons live solely in the UI's `ImageStore`, ephemeral Details/HomePreview images are
+/// owned directly by Slint while mounted and dropped on exit, and `DiskCache` serves fast reloads
+/// without network refetches or double-buffering.
+const ARTWORK_LOADER_MEMORY_BYTES: usize = 0;
 
 /// The poster loader, with downloaded files kept in `dir` (trimmed by the post-Home cleanup worker).
 fn build_artwork(dir: &Path) -> Arc<ArtworkLoader> {

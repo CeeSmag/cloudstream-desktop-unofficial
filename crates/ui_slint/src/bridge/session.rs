@@ -13,6 +13,7 @@ use crate::repository_discovery::RepositoryDiscovery;
 use crate::seek_scheduler::SeekScheduler;
 use crate::source_menu::SourceFilter;
 
+use super::details_lifecycle::{ArtworkScopeSlot, ClearedDetailsCounts};
 use super::focus_screens::FocusScreen;
 use super::home_expanded::ExpandedShelfState;
 use super::home_loading::HomeShelf;
@@ -139,6 +140,10 @@ pub(crate) struct Session {
     pub(crate) playback_plugin_parker: crate::playback_plugin_parker::PlaybackPluginParker,
     /// Scroll viewports and active hydration windows across every scrollable screen.
     pub(crate) viewports: super::viewport_hydration::ViewportState,
+    /// Scoped artwork cancellation handle for the open Details page (poster, backdrop, logo, cast, recs).
+    pub(crate) details_artwork: ArtworkScopeSlot,
+    /// Scoped artwork cancellation handle for the currently shown 20-episode chunk's thumbnails.
+    pub(crate) episode_chunk_artwork: ArtworkScopeSlot,
 }
 
 /// Which title the details page shows.
@@ -159,8 +164,6 @@ pub(crate) struct DetailsTarget {
     pub(crate) episodes_descending: bool,
     /// Active 20-episode chunk index within the selected season.
     pub(crate) episode_chunk: usize,
-    /// Ephemeral artwork URLs hydrated for this title page (forgotten on close).
-    pub(crate) ephemeral_urls: Vec<String>,
     /// The language group shown (`None` for a title without episodes).
     pub(crate) dub: Option<core_model::DubStatus>,
     /// The provider's extras of the page (season names, logo, trailers…).
@@ -186,6 +189,20 @@ impl Session {
         self.tickets.cancel(RequestKind::Skips);
         self.seeks.cancel();
         self.clicks = ClickSorter::default();
+    }
+
+    /// Drops all per-title Details vectors, extras, and metadata immediately so nothing from a
+    /// closed or replaced Details page lingers in RAM.
+    pub(crate) fn clear_details_state(&mut self) -> ClearedDetailsCounts {
+        let counts = ClearedDetailsCounts {
+            episodes: self.episodes.len(),
+            all_episodes: self.all_episodes.len(),
+            recommendations: self.details.extras.recommendations.len(),
+        };
+        self.details = DetailsTarget::default();
+        self.episodes = Vec::new();
+        self.all_episodes = Vec::new();
+        counts
     }
 
     /// Drops all per-video playback vectors, caches, and track state immediately when exiting the

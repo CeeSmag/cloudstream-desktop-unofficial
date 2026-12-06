@@ -4,17 +4,17 @@
 use poster_artwork::{ArtworkRequest, ArtworkSize};
 use slint::{ComponentHandle, Model};
 
-use crate::posters::{empty_posters, posters_from_search};
+use crate::posters::posters_from_search;
 use crate::title_facts::next_airing_text;
 use crate::ui_events::TitleExtras;
 use crate::{CloudStream, TitlePageExtras};
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::remember_ephemeral;
+use super::details_lifecycle::details_artwork_guard;
 use super::details_loading::load_details;
 use super::home_callbacks::row;
-use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_sized};
-use super::trailer_playback::{forget_trailers, look_for_trailers};
+use super::poster_hydrate::{artwork_headers, provider_referer, request_scoped_ephemeral};
+use super::trailer_playback::look_for_trailers;
 
 pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -24,9 +24,8 @@ pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
 
 /// Shows the extras of the page that was just loaded (`Session::details`).
 ///
-/// It reads them itself, under a borrow that ends at once: the work below borrows the session
-/// mutably (`remember_ephemeral`). A caller passing `&ctx.session.borrow()...` kept its borrow
-/// alive for the whole call, and every title with a logo or recommended titles crashed the app.
+/// It reads them itself, under a borrow that ends at once, so downstream calls that borrow
+/// `Session` mutably (such as allocating artwork scopes) never collide with a live borrow.
 pub(crate) fn show_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
     let extras = ctx.session.borrow().details.extras.clone();
     show_extras(ctx, ui, &extras);
@@ -45,7 +44,7 @@ fn show_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &TitleExtras) {
     global.set_logo(slint::Image::default());
     global.set_recommendations(posters_from_search(&extras.recommendations));
     look_for_trailers(ctx, ui, &extras.trailers);
-    hydrate_logo(ctx, extras, ui.get_details_title().as_str());
+    hydrate_logo(ctx, extras);
     hydrate_recommendations(ctx, ui);
 }
 
@@ -53,57 +52,43 @@ fn show_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &TitleExtras) {
 /// trailer lookups (used when returning from fullscreen playback).
 pub(crate) fn rehydrate_title_extras_artwork(ctx: &BridgeContext, ui: &CloudStream) {
     let extras = ctx.session.borrow().details.extras.clone();
-    hydrate_logo(ctx, &extras, ui.get_details_title().as_str());
+    hydrate_logo(ctx, &extras);
     hydrate_recommendations(ctx, ui);
 }
 
-/// Empties every extra (the page closed, or another title is loading).
-pub(crate) fn clear_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
-    let global = ui.global::<TitlePageExtras>();
-    global.set_next_airing_what("".into());
-    global.set_next_airing_when("".into());
-    global.set_coming_soon(false);
-    global.set_logo(slint::Image::default());
-    global.set_recommendations(empty_posters());
-    forget_trailers(ctx, ui);
-}
-
-fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras, title: &str) {
+fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras) {
     let Some(url) = extras.logo_url.clone() else {
         return;
     };
     let provider = ctx.session.borrow().details.provider.clone();
     let referer = provider_referer(ctx, &provider);
     let headers = artwork_headers(&extras.poster_headers, referer.as_deref());
-    remember_ephemeral(ctx, &url);
-    // Only for the page it was asked for: the viewer may have opened another title meanwhile.
-    let expected = title.to_owned();
-    request_ephemeral_sized(
+    let guard = details_artwork_guard(ctx);
+    request_scoped_ephemeral(
         ctx,
         ArtworkRequest {
             raw_url: &url,
             size: ArtworkSize::Logo,
             headers,
         },
+        guard,
         move |ui, image| {
-            if ui.get_details_title().as_str() == expected {
-                ui.global::<TitlePageExtras>().set_logo(image);
-            }
+            ui.global::<TitlePageExtras>().set_logo(image);
         },
     );
 }
 
 /// Loads the recommended titles' posters with each one's own headers and the provider's site.
-fn hydrate_recommendations(ctx: &BridgeContext, ui: &CloudStream) {
+pub(crate) fn hydrate_recommendations(ctx: &BridgeContext, ui: &CloudStream) {
     let provider = ctx.session.borrow().details.provider.clone();
     let referer = provider_referer(ctx, &provider);
+    let guard = details_artwork_guard(ctx);
     let model = ui.global::<TitlePageExtras>().get_recommendations();
     for (index, item) in model.iter().enumerate() {
         let url = item.poster.to_string();
-        if url.is_empty() {
+        if url.is_empty() || item.image.size().width > 0 {
             continue;
         }
-        remember_ephemeral(ctx, &url);
         let headers = artwork_headers(
             &crate::posters::decode_poster_headers(&item.poster_headers),
             referer.as_deref(),
@@ -114,7 +99,7 @@ fn hydrate_recommendations(ctx: &BridgeContext, ui: &CloudStream) {
             size: ArtworkSize::Tile,
             headers,
         };
-        request_ephemeral_sized(ctx, request, move |ui, image| {
+        request_scoped_ephemeral(ctx, request, guard.clone(), move |ui, image| {
             let rows = ui.global::<TitlePageExtras>().get_recommendations();
             if let Some(mut shown) = rows.row_data(index) {
                 if shown.poster.as_str() == expected {

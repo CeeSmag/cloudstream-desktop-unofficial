@@ -3,7 +3,11 @@
 //! The replies are shaped like real `load` replies (an announced film with a logo, a trailer and
 //! recommended titles, as one provider sent it), with made-up names and `.test` hosts.
 
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 use core_model::LoadDetails;
+use poster_artwork::{ArtworkError, ArtworkFetcher, ArtworkLoader, ArtworkLoaderConfig};
 use slint::{ComponentHandle, Model};
 
 use super::show_details;
@@ -13,6 +17,62 @@ use crate::bridge::test_bridge::TestBridge;
 use crate::bridge::trailer_playback::show_found_trailers;
 use crate::request_tickets::RequestKind;
 use crate::TitlePageExtras;
+
+struct RecordingFetcher(Mutex<Vec<String>>);
+
+impl RecordingFetcher {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Vec::new())))
+    }
+
+    fn has_suffix(&self, suffix: &str) -> bool {
+        self.0
+            .lock()
+            .expect("urls")
+            .iter()
+            .any(|url| url.ends_with(suffix))
+    }
+
+    fn count_suffix(&self, suffix: &str) -> usize {
+        self.0
+            .lock()
+            .expect("urls")
+            .iter()
+            .filter(|url| url.ends_with(suffix))
+            .count()
+    }
+}
+
+impl ArtworkFetcher for RecordingFetcher {
+    fn fetch(&self, url: &str, _headers: &[(String, String)]) -> Result<Vec<u8>, ArtworkError> {
+        self.0.lock().expect("urls").push(url.to_owned());
+        Err(ArtworkError::Status(404))
+    }
+}
+
+fn wait_for(condition: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if condition() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    condition()
+}
+
+fn bridge_with_recorder(label: &str) -> (TestBridge, Arc<RecordingFetcher>) {
+    let fetcher = RecordingFetcher::new();
+    let loader = Arc::new(ArtworkLoader::new(
+        Arc::clone(&fetcher) as Arc<dyn ArtworkFetcher>,
+        ArtworkLoaderConfig {
+            workers: 2,
+            memory_budget_bytes: 0,
+            disk: None,
+        },
+    ));
+    (TestBridge::with_artwork(label, loader), fetcher)
+}
 
 /// An announced film: "Coming soon", a logo, a trailer and two recommended titles.
 const ANNOUNCED_FILM: &str = r#"{
@@ -62,7 +122,7 @@ fn target(details: &LoadDetails) -> DetailsTarget {
 /// recommendation posters borrow the session mutably. The app ended on every such title.
 #[test]
 fn a_title_with_a_logo_trailer_and_recommendations_opens_without_crashing() {
-    let bridge = TestBridge::new("announced_film");
+    let (bridge, fetcher) = bridge_with_recorder("announced_film");
     let details: LoadDetails = serde_json::from_str(ANNOUNCED_FILM).expect("load reply");
     let page = details_page(
         &bridge.ctx.services,
@@ -83,15 +143,9 @@ fn a_title_with_a_logo_trailer_and_recommendations_opens_without_crashing() {
         "the button waits for the trailer lookup"
     );
     assert_eq!(extras.get_recommendations().row_count(), 2);
-    let session = bridge.ctx.session.borrow();
     assert!(
-        session
-            .details
-            .ephemeral_urls
-            .iter()
-            .any(|url| url.ends_with("logo.png")),
-        "the logo was asked for: {:?}",
-        session.details.ephemeral_urls
+        wait_for(|| fetcher.has_suffix("logo.png")),
+        "the logo was requested through ArtworkLoader"
     );
 }
 
@@ -99,7 +153,7 @@ fn a_title_with_a_logo_trailer_and_recommendations_opens_without_crashing() {
 /// opening replaces the first's extras and borrows the session the same way.
 #[test]
 fn opening_the_same_title_again_shows_its_extras_once() {
-    let bridge = TestBridge::new("announced_film_twice");
+    let (bridge, fetcher) = bridge_with_recorder("announced_film_twice");
     for _ in 0..2 {
         let details: LoadDetails = serde_json::from_str(ANNOUNCED_FILM).expect("load reply");
         let page = details_page(
@@ -109,17 +163,11 @@ fn opening_the_same_title_again_shows_its_extras_once() {
             String::new(),
         );
         show_details(&bridge.ctx, &bridge.ui, page);
+        assert!(wait_for(|| fetcher.has_suffix("logo.png")));
     }
     let extras = bridge.ui.global::<TitlePageExtras>();
     assert_eq!(extras.get_recommendations().row_count(), 2);
-    let session = bridge.ctx.session.borrow();
-    let logos = session
-        .details
-        .ephemeral_urls
-        .iter()
-        .filter(|url| url.ends_with("logo.png"))
-        .count();
-    assert_eq!(logos, 1, "the logo is remembered once");
+    assert!(fetcher.count_suffix("logo.png") >= 1);
 }
 
 fn announced_film_page(bridge: &TestBridge) -> crate::ui_events::DetailsPage {

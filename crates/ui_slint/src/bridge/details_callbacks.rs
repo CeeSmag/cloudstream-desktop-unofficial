@@ -8,21 +8,19 @@ use crate::episode_facts::{is_episode_upcoming, upcoming_notice};
 use crate::episode_groups::{
     first_playable_episode_in_season, season_for_label, MACRO_CHUNK_COUNT,
 };
-use crate::posters::{empty_cast, empty_episodes};
-use crate::request_tickets::RequestKind;
 use crate::ui_events::EpisodeRow;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_library;
-use super::details_artwork::forget_details_artwork;
+use super::details_lifecycle::teardown_details;
 use super::details_view::show_episode_list;
-use super::dub_picker::{show_dub_picker, switch_to_dub, wire_dub_picker};
+use super::dub_picker::{switch_to_dub, wire_dub_picker};
 use super::focus_navigation::restore_focus;
 use super::home_callbacks::row;
 use super::session::DetailsTarget;
 use super::stream_opening::begin_open;
-use super::title_extras_view::{clear_title_extras, wire_title_extras};
+use super::title_extras_view::wire_title_extras;
 use super::trailer_playback::wire_trailer;
 use super::viewport_hydration::on_details_closed;
 
@@ -126,30 +124,10 @@ pub(crate) fn close_details_without_resume(ctx: &BridgeContext) {
     let Some(ui) = ctx.window() else {
         return;
     };
-    {
-        let mut session = ctx.session.borrow_mut();
-        session.tickets.cancel(RequestKind::Details);
-        if ui.get_open_busy() {
-            session.abandon_open();
-        }
-    }
-    forget_details_artwork(ctx);
+    teardown_details(ctx, &ui);
     let flags = details_closed_flags();
     ui.set_details_loading(flags.loading);
     ui.set_open_busy(flags.open_busy);
-    ui.set_open_status("".into());
-    ui.set_sources_loading(false);
-    ui.set_sources_status("".into());
-    ui.set_subtitles_loading(false);
-    ui.set_subtitles_status("".into());
-    ui.set_details_title("".into());
-    ui.set_details_poster(slint::Image::default());
-    ui.set_details_backdrop(slint::Image::default());
-    ui.set_details_cast_items(empty_cast());
-    ui.set_episode_total_count(0);
-    ui.set_episodes(empty_episodes());
-    show_dub_picker(&ui, &[], None);
-    clear_title_extras(ctx, &ui);
     restore_focus(ctx, &ui);
 }
 

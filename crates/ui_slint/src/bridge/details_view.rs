@@ -16,9 +16,11 @@ use crate::{CloudStream, EpisodeItem};
 
 use super::bridge_context::BridgeContext;
 use super::details_artwork::hydrate_episode_thumbnails;
+use super::details_lifecycle::cancel_episode_chunk_artwork;
 
 /// Rebuilds the visible episode cards, range pills, and Play/Resume button visibility.
 pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
+    cancel_episode_chunk_artwork(ctx);
     let season = ui.get_season_filter();
     let (ascending, chunk, resume_key, episodes) = {
         let session = ctx.session.borrow();
@@ -47,10 +49,7 @@ pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_episodes_ascending(ascending);
     let names = ctx.session.borrow().details.extras.season_names.clone();
     ui.set_active_season_label(season_label(season, &names).into());
-    ui.set_episode_macro_labels(string_model(macro_labels(&sorted)));
-    ui.set_episode_active_macro(i32::try_from(active_macro).unwrap_or(0));
-    ui.set_episode_range_labels(string_model(range_labels_for_macro(&sorted, active_macro)));
-    ui.set_episode_active_range(i32::try_from(active_range).unwrap_or(0));
+    apply_episode_range_pills(ui, &sorted, active_macro, active_range);
     update_play_buttons(
         ui,
         PlayButtonState {
@@ -61,6 +60,18 @@ pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
         },
     );
     hydrate_episode_thumbnails(ctx, ui);
+}
+
+fn apply_episode_range_pills(
+    ui: &CloudStream,
+    sorted: &[(usize, &EpisodeRow)],
+    active_macro: usize,
+    active_range: usize,
+) {
+    ui.set_episode_macro_labels(string_model(macro_labels(sorted)));
+    ui.set_episode_active_macro(i32::try_from(active_macro).unwrap_or(0));
+    ui.set_episode_range_labels(string_model(range_labels_for_macro(sorted, active_macro)));
+    ui.set_episode_active_range(i32::try_from(active_range).unwrap_or(0));
 }
 
 fn to_episode_item(index: usize, row: &EpisodeRow, now: Now) -> EpisodeItem {

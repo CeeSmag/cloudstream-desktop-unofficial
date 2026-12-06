@@ -20,7 +20,7 @@ use super::artwork_suspend::{
     resume_active_screen_artwork, resume_extensions,
 };
 use super::bridge_context::BridgeContext;
-use super::home_preview::rehydrate_current_slide_artwork;
+use super::home_preview::{cancel_home_preview_artwork, rehydrate_current_slide_artwork};
 use super::icon_hydrate::{hydrate_icons, release_icons};
 use super::poster_hydrate::{hydrate_poster_images, release_poster_images};
 
@@ -251,6 +251,7 @@ pub(crate) fn sync_home_hero_visibility(ctx: &BridgeContext, ui: &CloudStream) {
             rehydrate_current_slide_artwork(ctx, ui);
         }
     } else {
+        cancel_home_preview_artwork(ctx);
         ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
         let preview = ui.global::<HomePreview>();
         if preview.get_backdrop().size().width > 0 {
@@ -440,6 +441,7 @@ fn release_home_artwork(ctx: &BridgeContext, ui: &CloudStream) {
         PosterKind::Channel,
         &ui.global::<LiveGuide>().get_channels(),
     );
+    cancel_home_preview_artwork(ctx);
     let preview = ui.global::<HomePreview>();
     preview.set_backdrop(Image::default());
     preview.set_logo(Image::default());

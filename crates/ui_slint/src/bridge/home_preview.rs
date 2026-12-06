@@ -18,9 +18,10 @@ use crate::ui_events::UiEvent;
 use crate::{CloudStream, HomePreview, PosterItem};
 
 use super::bridge_context::BridgeContext;
+use super::details_lifecycle::{ArtworkScopeSlot, ScopedArtworkGuard};
 use super::details_loading::load_details;
 use super::home_loading::HomeShelf;
-use super::poster_hydrate::{artwork_headers, provider_referer, request_ephemeral_sized};
+use super::poster_hydrate::{artwork_headers, provider_referer, request_scoped_ephemeral};
 use super::viewport_hydration::is_home_hero_in_view;
 
 /// Number of featured titles loaded initially (matches official `HomeViewModel.kt:382`).
@@ -59,7 +60,15 @@ pub(crate) struct HomePreviewState {
     slides: Vec<HomePreviewItem>,
     current: usize,
     loading_more: bool,
-    ephemeral_urls: Vec<String>,
+    artwork_scope: ArtworkScopeSlot,
+}
+
+/// Cancels any queued or in-flight Home hero backdrop/logo downloads.
+pub(crate) fn cancel_home_preview_artwork(ctx: &BridgeContext) {
+    let old_scope = ctx.session.borrow_mut().home_preview.artwork_scope.rotate();
+    if let Some(scope) = old_scope {
+        let _ = ctx.services.artwork.cancel_scope(scope);
+    }
 }
 
 /// Wires the `HomePreview` global's callbacks.
@@ -75,17 +84,17 @@ pub(crate) fn wire_home_preview(ctx: &BridgeContext, ui: &CloudStream) {
     preview.on_select_slide(move |index| select_preview_slide(&c, index));
 }
 
-/// Cancels any in-flight preview load, forgets its artwork from memory, and hides the hero.
+/// Cancels any in-flight preview load and artwork downloads, and hides the hero.
 pub(crate) fn clear_home_preview(ctx: &BridgeContext, ui: &CloudStream) {
-    let urls = {
+    let old_scope = {
         let mut session = ctx.session.borrow_mut();
         session.tickets.cancel(RequestKind::HomePreview);
-        let urls = std::mem::take(&mut session.home_preview.ephemeral_urls);
+        let scope = session.home_preview.artwork_scope.rotate();
         session.home_preview = HomePreviewState::default();
-        urls
+        scope
     };
-    for url in urls {
-        ctx.services.artwork.forget_memory(&url);
+    if let Some(scope) = old_scope {
+        let _ = ctx.services.artwork.cancel_scope(scope);
     }
     reset_preview_global(ui);
 }
@@ -129,7 +138,7 @@ pub(crate) fn start_home_preview(
             slides: Vec::new(),
             current: 0,
             loading_more: false,
-            ephemeral_urls: Vec::new(),
+            artwork_scope: ArtworkScopeSlot::default(),
         };
     }
     ui.global::<HomePreview>().set_loading(true);
@@ -427,6 +436,28 @@ struct HeroImageTarget {
     size: ArtworkSize,
     slide_index: i32,
     title: slint::SharedString,
+    guard: ScopedArtworkGuard,
+}
+
+fn slide_backdrop_url(item: &HomePreviewItem) -> Option<&str> {
+    item.details
+        .background_poster_url
+        .as_deref()
+        .filter(|u| !u.is_empty())
+        .or_else(|| item.details.poster_url.as_deref().filter(|u| !u.is_empty()))
+        .or_else(|| (!item.fallback_poster.is_empty()).then_some(item.fallback_poster.as_str()))
+}
+
+fn slide_artwork_headers(ctx: &BridgeContext, item: &HomePreviewItem) -> Vec<(String, String)> {
+    let own: Vec<(String, String)> = item
+        .details
+        .poster_headers
+        .iter()
+        .flatten()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let referer = provider_referer(ctx, &item.provider);
+    artwork_headers(&own, referer.as_deref())
 }
 
 fn hydrate_slide_artwork(
@@ -439,37 +470,32 @@ fn hydrate_slide_artwork(
         ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
         return;
     }
+    cancel_home_preview_artwork(ctx);
+    let guard = ctx
+        .session
+        .borrow_mut()
+        .home_preview
+        .artwork_scope
+        .guard(&ctx.services.artwork);
     ctx.session.borrow_mut().viewports.home_hero_hydrated = true;
-    let details = &item.details;
-    let backdrop_url = details
-        .background_poster_url
-        .as_deref()
-        .filter(|u| !u.is_empty())
-        .or_else(|| details.poster_url.as_deref().filter(|u| !u.is_empty()))
-        .or_else(|| (!item.fallback_poster.is_empty()).then_some(item.fallback_poster.as_str()));
-    let own_headers: Vec<(String, String)> = details
-        .poster_headers
-        .iter()
-        .flatten()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let referer = provider_referer(ctx, &item.provider);
-    let headers = artwork_headers(&own_headers, referer.as_deref());
+    let headers = slide_artwork_headers(ctx, item);
     let title = ui.global::<HomePreview>().get_title();
     let idx = i32::try_from(slide_index).unwrap_or(0);
-    if let Some(url) = backdrop_url {
+    if let Some(url) = slide_backdrop_url(item) {
         let target = HeroImageTarget {
             size: ArtworkSize::Hero,
             slide_index: idx,
             title: title.clone(),
+            guard: guard.clone(),
         };
         hydrate_hero_image(ctx, url, headers.clone(), target);
     }
-    if let Some(logo_url) = details.logo_url.as_deref().filter(|u| !u.is_empty()) {
+    if let Some(logo_url) = item.details.logo_url.as_deref().filter(|u| !u.is_empty()) {
         let target = HeroImageTarget {
             size: ArtworkSize::Logo,
             slide_index: idx,
             title,
+            guard,
         };
         hydrate_hero_image(ctx, logo_url, headers, target);
     }
@@ -481,14 +507,13 @@ fn hydrate_hero_image(
     headers: Vec<(String, String)>,
     target: HeroImageTarget,
 ) {
-    remember_preview_url(ctx, url);
     let size = target.size;
     let request = ArtworkRequest {
         raw_url: url,
         size,
         headers,
     };
-    request_ephemeral_sized(ctx, request, move |ui, image| {
+    request_scoped_ephemeral(ctx, request, target.guard, move |ui, image| {
         let preview = ui.global::<HomePreview>();
         if preview.get_slide_index() == target.slide_index && preview.get_title() == target.title {
             if size == ArtworkSize::Logo {
@@ -498,14 +523,6 @@ fn hydrate_hero_image(
             }
         }
     });
-}
-
-fn remember_preview_url(ctx: &BridgeContext, url: &str) {
-    let mut session = ctx.session.borrow_mut();
-    let urls = &mut session.home_preview.ephemeral_urls;
-    if !urls.iter().any(|existing| existing == url) {
-        urls.push(url.to_owned());
-    }
 }
 
 fn reset_preview_global(ui: &CloudStream) {

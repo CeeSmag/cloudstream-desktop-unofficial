@@ -12,6 +12,7 @@ use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 
 use super::artwork_suspend::clear_poster_model;
 use super::bridge_context::BridgeContext;
+use super::details_lifecycle::ScopedArtworkGuard;
 use super::image_store::StoredPixels;
 use super::viewport_hydration::{is_poster_kind_visible, poster_window};
 
@@ -160,56 +161,33 @@ pub(crate) fn referer_headers(referer: Option<&str>) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// Loads one picture of the open page (not kept in the tile store) with `headers`, and hands it
-/// to `on_ready` on the UI thread.
-pub(crate) fn request_ephemeral_with_headers(
-    ctx: &BridgeContext,
-    url: &str,
-    headers: Vec<(String, String)>,
-    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
-) {
-    request_ephemeral_sized(
-        ctx,
-        ArtworkRequest {
-            raw_url: url,
-            size: ArtworkSize::Full,
-            headers,
-        },
-        on_ready,
-    );
-}
-
-/// Loads one picture of the open page (details poster/backdrop/episodes/cast or hero slide),
-/// backed by disk cache so returning from fullscreen playback never refetches over the network.
-pub(crate) fn request_ephemeral_sized(
+/// Loads one ephemeral image (Details or Home hero) backed by disk cache without caching pixels in
+/// `ArtworkLoader` RAM, cancellable via `guard.scope` and guarded by an atomic generation check
+/// before pixel copying and before UI mutation.
+pub(crate) fn request_scoped_ephemeral(
     ctx: &BridgeContext,
     request: ArtworkRequest<'_>,
+    guard: ScopedArtworkGuard,
     on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
 ) {
-    if request.raw_url.is_empty() {
+    if request.raw_url.is_empty() || !guard.is_current() {
         return;
     }
     if ctx.window().is_some_and(|ui| ui.get_player_open()) {
         return;
     }
-    if let Some(artwork) = ctx
-        .services
-        .artwork
-        .cached_sized(request.raw_url, request.size)
-    {
-        if let Some(ui) = ctx.window() {
-            on_ready(&ui, StoredPixels::from_artwork(&artwork).to_image());
-        }
-        return;
-    }
     let weak = ctx.ui.clone();
+    let scope = guard.scope;
     let callback: poster_artwork::ArtworkCallback = Box::new(move |result| {
         let Ok(artwork) = result else {
             return;
         };
+        if !guard.is_current() {
+            return;
+        }
         let pixels = StoredPixels::from_artwork(&artwork);
         let shown = weak.upgrade_in_event_loop(move |ui| {
-            if !ui.get_player_open() {
+            if !ui.get_player_open() && guard.is_current() {
                 on_ready(&ui, pixels.to_image());
             }
         });
@@ -217,7 +195,9 @@ pub(crate) fn request_ephemeral_sized(
             tracing::debug!("window closed before an image arrived");
         }
     });
-    ctx.services.artwork.request_sized(request, callback);
+    ctx.services
+        .artwork
+        .request_scoped_without_memory_cache(request, scope, callback);
 }
 
 /// Site `Referer` for a single provider, if known.
