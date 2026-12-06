@@ -5,13 +5,15 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use cloudflare_window::webview_memory::{webkit_cache_mode, WebKitCacheMode};
 use gtk::prelude::{BoxExt, ContainerExt, WidgetExt};
 use javascriptcore::ValueExt;
 use webkit2gtk::gio::Cancellable;
 use webkit2gtk::glib::SourceId;
 use webkit2gtk::{
-    CookieManagerExt, CookiePersistentStorage, DownloadExt, UserContentManager, WebContext,
-    WebContextExt, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
+    CacheModel, CookieManagerExt, CookiePersistentStorage, DownloadExt, SettingsExt,
+    UserContentManager, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManager,
+    WebsiteDataManagerExt,
 };
 
 /// Schedules a one-shot GLib timer so `tao`'s Linux GTK loop wakes at `ControlFlow::WaitUntil`.
@@ -62,6 +64,12 @@ pub(crate) fn build_persistent_context(profile: &Path) -> WebContext {
     let context = WebContext::builder()
         .website_data_manager(&data_manager)
         .build();
+    context.set_cache_model(match webkit_cache_mode() {
+        WebKitCacheMode::DocumentViewer => CacheModel::DocumentViewer,
+        WebKitCacheMode::WebBrowser => CacheModel::WebBrowser,
+    });
+    context.set_spell_checking_enabled(false);
+    context.set_favicon_database_directory(None);
     context.set_automation_allowed(false);
     context.set_use_system_appearance_for_scrollbars(false);
     context.connect_download_started(|_, download| download.cancel());
@@ -91,17 +99,24 @@ pub(crate) fn open_ephemeral_gtk_view(context: &WebContext, container: &gtk::Box
     view
 }
 
-/// Packs `view` into `container` concealed and refuses popup windows.
+/// Packs `view` into `container` concealed, disables BFCache, and refuses popup windows.
 pub(crate) fn attach_view(container: &gtk::Box, view: &WebView) {
+    if let Some(settings) = WebViewExt::settings(view) {
+        settings.set_enable_page_cache(false);
+    }
     container.pack_start(view, true, true, 0);
     view.set_visible(false);
     view.connect_create(|_, _| None);
 }
 
-/// Stops `view` and removes it from `container` so GTK disposes its widget and web processes.
+/// Stops `view`, clears transient context caches, and removes it from `container` so GTK disposes
+/// its widget and web processes.
 pub(crate) fn detach_view(container: &gtk::Box, view: &WebView) {
     view.stop_loading();
     view.set_visible(false);
+    if let Some(context) = view.context() {
+        context.clear_cache();
+    }
     container.remove(view);
 }
 
