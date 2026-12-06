@@ -50,6 +50,8 @@ pub struct WatchHandle {
     helper_idle_secs: Arc<AtomicU64>,
     /// Verified browser windows the helper may keep, read when it starts; 0 = its own default.
     helper_windows: Arc<AtomicUsize>,
+    /// True while Layer 4 playback is in Playback Quiet Mode (updated synchronously on toggle).
+    playback_quiet: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
     commands: Sender<ViewerAction>,
     next_retry: AtomicU64,
@@ -100,6 +102,7 @@ impl WatchHandle {
     /// new non-saved checks defer without poisoning decline memory, and background resolves finish
     /// cleanly without spawning browser windows (visible interactive checks are preserved).
     pub fn set_playback_quiet(&self, quiet: bool) {
+        self.playback_quiet.store(quiet, Ordering::SeqCst);
         self.viewer_action(ViewerAction::SetPlaybackQuiet(quiet), "playback-quiet");
     }
 
@@ -156,6 +159,7 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
     // Until `set_helper_idle` says otherwise the helper stays open until the app closes.
     let helper_idle_secs = Arc::new(AtomicU64::new(0));
     let helper_windows = Arc::new(AtomicUsize::new(0));
+    let playback_quiet = Arc::new(AtomicBool::new(false));
     let (events_tx, events) = mpsc::channel();
     let (commands, commands_rx) = mpsc::channel();
     let loop_flags = WatcherFlags {
@@ -163,6 +167,7 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
         debug_logging: Arc::clone(&debug_logging),
         helper_idle_secs: Arc::clone(&helper_idle_secs),
         helper_windows: Arc::clone(&helper_windows),
+        playback_quiet: Arc::clone(&playback_quiet),
     };
     let join = thread::Builder::new()
         .name("cloudflare-watch".into())
@@ -174,6 +179,7 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
         debug_logging,
         helper_idle_secs,
         helper_windows,
+        playback_quiet,
         join,
         commands,
         next_retry: AtomicU64::new(1),
@@ -186,6 +192,7 @@ struct WatcherFlags {
     debug_logging: Arc<AtomicBool>,
     helper_idle_secs: Arc<AtomicU64>,
     helper_windows: Arc<AtomicUsize>,
+    playback_quiet: Arc<AtomicBool>,
 }
 
 pub(super) struct Watcher<'a> {
@@ -201,7 +208,7 @@ pub(super) struct Watcher<'a> {
     pub(super) owners: PromptOwners,
     pub(super) promotions: Vec<String>,
     pub(super) passes: Option<PassDesk>,
-    pub(super) playback_quiet: bool,
+    pub(super) playback_quiet: Arc<AtomicBool>,
     pub(super) park_requested: bool,
     helper_idle_secs: Arc<AtomicU64>,
 }
@@ -233,7 +240,7 @@ fn run_loop(
         owners: PromptOwners::default(),
         promotions: Vec::new(),
         passes: config.passes.map(PassDesk::new),
-        playback_quiet: false,
+        playback_quiet: Arc::clone(&flags.playback_quiet),
         park_requested: false,
         helper_idle_secs: Arc::clone(&flags.helper_idle_secs),
     };
@@ -265,7 +272,7 @@ impl<'a> Watcher<'a> {
             owners: PromptOwners::default(),
             promotions: Vec::new(),
             passes: passes.map(PassDesk::new),
-            playback_quiet: false,
+            playback_quiet: Arc::new(AtomicBool::new(false)),
             park_requested: false,
             helper_idle_secs: Arc::new(AtomicU64::new(0)),
         }

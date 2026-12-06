@@ -29,7 +29,8 @@ impl Watcher<'_> {
     pub(super) fn route_resolve(&mut self, request: ResolveRequest) {
         let id = request.id.clone();
         tracing::debug!(%id, timeout_ms = request.timeout_ms, "webview resolve request arrived");
-        if decide_incoming_resolve(self.playback_quiet) == IncomingResolveDecision::FinishEmpty {
+        if decide_incoming_resolve(self.is_playback_quiet()) == IncomingResolveDecision::FinishEmpty
+        {
             tracing::debug!(%id, "finishing webview resolve empty during playback quiet mode");
             self.write_quiet_resolve_done(&id);
             return;

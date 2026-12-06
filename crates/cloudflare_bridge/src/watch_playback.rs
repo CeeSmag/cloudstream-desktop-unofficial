@@ -1,5 +1,7 @@
 //! Watcher-thread handling of Playback Quiet Mode and settled-playback helper parking.
 
+use std::sync::atomic::Ordering;
+
 use crate::playback_gate::{
     decide_in_flight_verify, should_park_helper, InFlightVerifyDecision, PLAYBACK_QUIET_REASON,
 };
@@ -10,17 +12,16 @@ use super::watch::{answer, Watcher};
 use super::watch_requests::RequestStage;
 
 impl Watcher<'_> {
+    /// True while Layer 4 Playback Quiet Mode is active.
+    pub(super) fn is_playback_quiet(&self) -> bool {
+        self.playback_quiet.load(Ordering::SeqCst)
+    }
+
     /// Toggles Playback Quiet Mode on the watcher thread. Entering Quiet Mode withdraws hidden
     /// background checks and cancels active `WebViewResolver` jobs while preserving visible
     /// viewer-initiated checks.
     pub(super) fn set_playback_quiet(&mut self, quiet: bool) {
-        if self.playback_quiet == quiet {
-            if !quiet {
-                self.park_requested = false;
-            }
-            return;
-        }
-        self.playback_quiet = quiet;
+        self.playback_quiet.store(quiet, Ordering::SeqCst);
         if quiet {
             tracing::debug!("entering Cloudflare playback quiet mode");
             self.withdraw_quiet_requests();

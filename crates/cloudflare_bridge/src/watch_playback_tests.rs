@@ -243,7 +243,10 @@ fn wait_for_resolve_answers(dir: &std::path::Path, count: usize) -> usize {
     let mut answered = 0;
     while SystemTime::now() < deadline {
         answered = (0..count)
-            .filter(|idx| dir.join(format!("resolveresult-race-res-{idx}.txt")).is_file())
+            .filter(|idx| {
+                dir.join(format!("resolveresult-race-res-{idx}.txt"))
+                    .is_file()
+            })
             .count();
         if answered == count {
             break;

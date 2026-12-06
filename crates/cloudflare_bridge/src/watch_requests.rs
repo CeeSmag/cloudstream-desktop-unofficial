@@ -76,7 +76,7 @@ impl Watcher<'_> {
         if self.answer_from_saved_pass(&request, &origin) {
             return;
         }
-        if decide_incoming_verify(self.playback_quiet) == IncomingVerifyDecision::DeferQuiet {
+        if decide_incoming_verify(self.is_playback_quiet()) == IncomingVerifyDecision::DeferQuiet {
             tracing::debug!(host = %request.host, id = %request.id, "deferring verification request during playback quiet mode");
             self.write_quiet_waiting(&request.id);
             return;
