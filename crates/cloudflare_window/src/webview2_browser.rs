@@ -9,11 +9,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Weak;
 
 use cloudflare_window::runtime_errors::missing_runtime_reason;
+use cloudflare_window::webview_memory::WindowUse;
 use tao::platform::windows::WindowExtWindows;
 use windows_webview::{EnvironmentOptions, WebViewHost};
 
 use super::*;
 use crate::verification::DocumentId;
+use crate::webview2_environment::set_memory_use;
 use cookies::read_cookies;
 
 pub(crate) struct BrowserContext(EnvironmentOptions);
@@ -33,7 +35,7 @@ impl RecycleParts {
 
 impl BrowserContext {
     pub(crate) fn new(profile: &Path) -> Self {
-        Self(EnvironmentOptions::new().user_data_folder(profile.to_string_lossy()))
+        Self(crate::webview2_environment::shared_options(profile))
     }
 }
 
@@ -85,8 +87,12 @@ impl BrowserView {
 
     /// WebView2's browser is created asynchronously and this build cannot test replacing it, so
     /// the window only navigates to the small page: the old page is left for the browser to trim.
+    /// The quiet window also asks WebView2 to trim the page's memory: nobody looks at it.
     pub(crate) fn recycle(&mut self, _parts: RecycleParts, url: &Url) {
         self.navigate(url);
+        if let Some(host) = self.host() {
+            set_memory_use(host.webview(), WindowUse::Quiet);
+        }
     }
 
     pub(crate) fn identify(&self) {
@@ -108,8 +114,10 @@ impl BrowserView {
         }
     }
 
+    /// A page being checked again gets the usual memory level back (a quiet window had it lowered).
     pub(crate) fn navigate(&self, url: &Url) {
         if let Some(host) = self.host() {
+            set_memory_use(host.webview(), WindowUse::Working);
             if let Err(error) = host.webview().navigate(url.as_str()) {
                 self.source
                     .unavailable("could not navigate to the challenge", error);
@@ -120,8 +128,12 @@ impl BrowserView {
     pub(crate) fn reveal(&self, document: DocumentId) -> bool {
         let slot = self.slot.borrow();
         slot.as_ref().is_some_and(|host| {
-            host.observer.committed.get() == Some(document)
-                && host.native.controller().set_visible(true).is_ok()
+            let shown = host.observer.committed.get() == Some(document)
+                && host.native.controller().set_visible(true).is_ok();
+            if shown {
+                set_memory_use(host.native.webview(), WindowUse::Working);
+            }
+            shown
         })
     }
 

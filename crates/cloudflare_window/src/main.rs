@@ -22,6 +22,8 @@ mod site_window;
 mod verification;
 mod waiters;
 #[cfg(windows)]
+mod webview2_environment;
+#[cfg(windows)]
 mod windows_presentation;
 
 use std::path::PathBuf;

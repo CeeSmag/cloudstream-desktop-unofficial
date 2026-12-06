@@ -9,6 +9,7 @@ pub mod resolve_base64;
 pub mod resolve_blacklist;
 pub mod resolve_queue;
 pub mod runtime_errors;
+pub mod webview_memory;
 
 /// Captures `navigator.userAgent`, `Accept-Language`, and (on Chromium/WebView2) `Sec-CH-UA*`.
 pub const IDENTITY_SCRIPT: &str = "(function(){\

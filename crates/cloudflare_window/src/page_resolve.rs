@@ -18,7 +18,8 @@ use url::Url;
 use crate::helper_events::HelperEvent;
 use crate::outbox::Outbox;
 use crate::resolve_view::{
-    open_resolve_view, ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec, ResolveView,
+    open_resolve_view, ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec,
+    ResolveProfiles, ResolveView, RESOLVE_PROFILE_FOLDERS,
 };
 
 pub(crate) struct PageResolve {
@@ -36,7 +37,7 @@ pub(crate) struct ResolveOpenParts<'a> {
     pub(crate) target: &'a EventLoopWindowTarget<HelperEvent>,
     pub(crate) proxy: EventLoopProxy<HelperEvent>,
     pub(crate) outbox: &'a Outbox,
-    pub(crate) profiles_root: &'a std::path::Path,
+    pub(crate) profiles: &'a ResolveProfiles,
 }
 
 impl PageResolve {
@@ -46,7 +47,7 @@ impl PageResolve {
             finish_early(parts.outbox, id, false, "resolve request file unavailable");
             return None;
         };
-        let (spec, script, timeout) = match build_launch_spec(request, parts.profiles_root) {
+        let (spec, script, timeout) = match build_launch_spec(request, parts.profiles) {
             Ok(built) => built,
             Err(reason) => {
                 finish_early(parts.outbox, id, false, &reason);
@@ -54,7 +55,7 @@ impl PageResolve {
             }
         };
         let profile_dir = spec.profile_dir.clone();
-        if let Err(error) = std::fs::create_dir_all(&profile_dir) {
+        if let Err(error) = make_profile_folder(&profile_dir) {
             finish_early(
                 parts.outbox,
                 id,
@@ -193,7 +194,7 @@ impl PageResolve {
 
 fn build_launch_spec(
     request: ResolveRequest,
-    profiles_root: &std::path::Path,
+    profiles: &ResolveProfiles,
 ) -> Result<(ResolveLaunchSpec, Option<String>, Duration), String> {
     let url = Url::parse(&request.url).map_err(|_| "invalid resolve URL".to_owned())?;
     let matcher = Arc::new(ResolveMatcher::compile(
@@ -207,7 +208,7 @@ fn build_launch_spec(
         None => None,
     };
     let timeout = Duration::from_millis(request.timeout_ms);
-    let profile_dir = profiles_root.join(&request.id);
+    let profile_dir = profiles.root.join(&request.id);
     let spec = ResolveLaunchSpec {
         id: request.id,
         url,
@@ -217,8 +218,18 @@ fn build_launch_spec(
         script: script.clone(),
         matcher,
         profile_dir,
+        browser_profile: profiles.browser.clone(),
     };
     Ok((spec, script, timeout))
+}
+
+/// The resolve's throwaway folder, where the platform uses one (see `RESOLVE_PROFILE_FOLDERS`).
+fn make_profile_folder(path: &std::path::Path) -> std::io::Result<()> {
+    if RESOLVE_PROFILE_FOLDERS {
+        std::fs::create_dir_all(path)
+    } else {
+        Ok(())
+    }
 }
 
 fn finish_early(out: &Outbox, id: &str, gone: bool, reason: &str) {

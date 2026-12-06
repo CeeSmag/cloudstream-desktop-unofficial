@@ -17,6 +17,7 @@ use crate::helper_events::HelperEvent;
 use crate::input_threads::start_input_threads;
 use crate::outbox::Outbox;
 use crate::resolve_manager::{ResolveHost, ResolveManager};
+use crate::resolve_view::ResolveProfiles;
 use crate::site_window::{SiteWindow, WindowParts};
 
 const TICK: Duration = Duration::from_millis(400);
@@ -65,7 +66,13 @@ pub(crate) fn run(config: HelperConfig) -> ! {
         windows: HashMap::new(),
         known: HashSet::new(),
         context: BrowserContext::new(&config.profile),
-        resolves: ResolveManager::new(config.resolve_profiles, config.max_windows),
+        resolves: ResolveManager::new(
+            ResolveProfiles {
+                root: config.resolve_profiles,
+                browser: config.profile.clone(),
+            },
+            config.max_windows,
+        ),
         outbox: Outbox {
             exchange: config.exchange,
         },

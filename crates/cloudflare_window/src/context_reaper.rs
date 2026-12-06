@@ -1,7 +1,8 @@
 //! Which verified browser windows to release (plan step H1, `docs/MEMORY.md`).
 //!
-//! Every window is a browser process of its own (about 150 MiB each, measured), and a window that
-//! passed used to stay until the helper quit. Only a site whose requests go through the browser
+//! On Linux every window is a browser process of its own (about 150 MiB each, measured); on Windows
+//! the windows share one WebView2 browser and each costs a renderer. A window that passed used to
+//! stay until the helper quit. Only a site whose requests go through the browser
 //! (`fetch-<id>.txt`) needs its window; the others keep one only as a fallback. A released window
 //! costs the sidecar one re-check the next time it is needed, a path it already handles.
 //!

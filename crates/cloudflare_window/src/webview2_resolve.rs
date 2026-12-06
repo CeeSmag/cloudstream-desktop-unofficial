@@ -1,6 +1,8 @@
 //! Windows WebView2 hidden isolated resolver powered by CDP `Fetch.enable`.
 //!
-//! Uses a fresh throwaway `user_data_folder` per resolve, blocks blacklisted sub-resources via
+//! Opens in the helper's one WebView2 browser (`webview2_environment`) with a private named profile
+//! per resolve (own cookies and storage, nothing on disk), at the low memory level since nobody
+//! sees the page. Blocks blacklisted sub-resources via
 //! `Fetch.fulfillRequest`, injects initial request headers on the first document navigation, and
 //! reports `interceptUrl` / `additionalUrls` matches plus optional `script` results.
 
@@ -11,11 +13,14 @@ use std::sync::Arc;
 use cloudflare_bridge::MatchedUrl;
 use cloudflare_window::resolve_blacklist::{is_blacklisted, ResolveMatcher, UrlDisposition};
 use cloudflare_window::runtime_errors::missing_runtime_reason;
+use cloudflare_window::webview_memory::{resolve_profile_name, WindowUse};
 use serde_json::{json, Value};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use url::Url;
-use windows_webview::{EnvironmentOptions, WebViewHost};
+use windows_webview::{ControllerOptions, WebViewHost};
+
+use crate::webview2_environment::{set_memory_use, shared_options};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
 
@@ -31,12 +36,15 @@ impl ResolveView {
     ) -> Result<Self, (bool, String)> {
         let slot = Rc::new(RefCell::new(None));
         let weak_slot = Rc::downgrade(&slot);
-        let env = EnvironmentOptions::new()
-            .user_data_folder(spec.profile_dir.to_string_lossy().into_owned());
+        let env = shared_options(&spec.browser_profile);
+        let private = ControllerOptions::new()
+            .profile_name(resolve_profile_name(&spec.id))
+            .in_private_mode(true);
         let window_ref = Rc::clone(window);
         let err_source = source.clone();
         WebViewHost::builder()
             .environment_options(env)
+            .controller_options(private)
             .create_for_hwnd(window.hwnd() as *mut _, move |result| {
                 let Some(slot) = weak_slot.upgrade() else {
                     return;
@@ -321,6 +329,7 @@ fn install_host(
     native
         .controller()
         .set_bounds(0, 0, size.width, size.height)?;
+    set_memory_use(native.webview(), WindowUse::Resolve);
     let native = Rc::new(native);
     let observer = Rc::new(ResolveObserver::new(Rc::downgrade(&native), source, spec));
     subscribe_handlers(&native, &observer)?;

@@ -8,7 +8,9 @@
 //! - blacklisted static assets (`.png`, `.css`) are fulfilled locally and never hit the server;
 //! - `additionalUrl` (`.vtt`) and `interceptUrl` (`.m3u8`) events arrive in strict `0, 1, 2...`
 //!   order and respect `continue` / `stop` replies;
-//! - the throwaway profile folder is deleted when the resolve finishes.
+//! - no profile folder is left for the resolve: on Windows it runs in a private named profile of
+//!   the helper's one browser and never creates `--resolve-profiles/<id>` (a folder per resolve
+//!   started a whole WebView2 browser process tree each).
 //!
 //! Run with:
 //!   `cargo build -p cloudflare_window`

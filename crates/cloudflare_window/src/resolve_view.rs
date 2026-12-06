@@ -1,7 +1,9 @@
 //! Platform-neutral hidden browser view for `WebViewResolver` jobs.
 //!
-//! Each resolve opens a fresh hidden `tao` window backed by its own throwaway profile directory so
-//! cookies and storage are never shared with the Cloudflare pass profile or other resolves.
+//! Each resolve opens a fresh hidden `tao` window whose cookies and storage are never shared with
+//! the Cloudflare pass profile or other resolves: on Linux through a throwaway profile directory of
+//! its own; on Windows through a private named profile in the helper's one WebView2 browser (a
+//! folder of its own would start a whole browser process tree per resolve).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,17 @@ mod platform;
 
 pub(crate) use platform::ResolveView;
 
+/// Whether a resolve gets a throwaway profile folder of its own (not on Windows: see the module).
+pub(crate) const RESOLVE_PROFILE_FOLDERS: bool = !cfg!(windows);
+
+/// Where resolves keep their browser data.
+pub(crate) struct ResolveProfiles {
+    /// Root of the per-resolve throwaway folders (`--resolve-profiles`).
+    pub(crate) root: PathBuf,
+    /// The helper's browser folder (`--profile`), shared by every window on Windows.
+    pub(crate) browser: PathBuf,
+}
+
 /// Parameters needed to open one isolated hidden resolver browser.
 pub(crate) struct ResolveLaunchSpec {
     pub(crate) id: String,
@@ -35,6 +48,7 @@ pub(crate) struct ResolveLaunchSpec {
     pub(crate) script: Option<String>,
     pub(crate) matcher: Arc<ResolveMatcher>,
     pub(crate) profile_dir: PathBuf,
+    pub(crate) browser_profile: PathBuf,
 }
 
 /// Events produced by a platform resolver browser and drained on the helper's event loop.

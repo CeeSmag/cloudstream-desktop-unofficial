@@ -11,7 +11,7 @@ use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use crate::helper_events::HelperEvent;
 use crate::outbox::Outbox;
 use crate::page_resolve::{PageResolve, ResolveOpenParts};
-use crate::resolve_view::try_remove_profile_dir;
+use crate::resolve_view::{try_remove_profile_dir, ResolveProfiles};
 
 /// How long to retry removing a locked throwaway profile folder (WebView2 subprocess shutdown).
 const CLEANUP_RETRY_WINDOW: Duration = Duration::from_secs(15);
@@ -25,7 +25,7 @@ pub(crate) struct ResolveHost<'a> {
 }
 
 pub(crate) struct ResolveManager {
-    profiles_root: PathBuf,
+    profiles: ResolveProfiles,
     max_windows: usize,
     queue: ResolveQueue,
     active: HashMap<String, PageResolve>,
@@ -33,10 +33,10 @@ pub(crate) struct ResolveManager {
 }
 
 impl ResolveManager {
-    pub(crate) fn new(profiles_root: PathBuf, max_windows: usize) -> Self {
-        sweep_stale_profiles(&profiles_root);
+    pub(crate) fn new(profiles: ResolveProfiles, max_windows: usize) -> Self {
+        sweep_stale_profiles(&profiles.root);
         Self {
-            profiles_root,
+            profiles,
             max_windows: max_windows.max(1),
             queue: ResolveQueue::default(),
             active: HashMap::new(),
@@ -113,7 +113,7 @@ impl ResolveManager {
                 target: host.target,
                 proxy: host.proxy.clone(),
                 outbox: host.out,
-                profiles_root: &self.profiles_root,
+                profiles: &self.profiles,
             };
             match PageResolve::open(&id, parts) {
                 Some(resolve) => {
