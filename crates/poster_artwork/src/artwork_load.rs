@@ -2,27 +2,39 @@
 
 use std::sync::Arc;
 
-use crate::artwork_loader::{ArtworkResult, Job, Shared};
-use crate::{decode_artwork_bounds, DecodedArtwork};
+use crate::artwork_loader::{ArtworkResult, Shared};
+use crate::artwork_queue::Job;
+use crate::{decode_artwork_bounds, ArtworkError, DecodedArtwork};
 
 pub(crate) fn load(shared: &Shared, job: &Job) -> ArtworkResult {
-    if let Some(artwork) = from_disk(shared, job) {
-        return Ok(artwork);
+    if !shared.is_job_live(&job.key, job.id) {
+        return Err(ArtworkError::Cancelled);
+    }
+    match from_disk(shared, job) {
+        Ok(Some(artwork)) => return Ok(artwork),
+        Err(ArtworkError::Cancelled) => return Err(ArtworkError::Cancelled),
+        Ok(None) | Err(_) => {}
     }
     from_network(shared, job)
 }
 
-fn from_disk(shared: &Shared, job: &Job) -> Option<Arc<DecodedArtwork>> {
+fn from_disk(shared: &Shared, job: &Job) -> Result<Option<Arc<DecodedArtwork>>, ArtworkError> {
     if !job.persist {
-        return None;
+        return Ok(None);
     }
-    let bytes = shared.disk.as_ref().and_then(|disk| disk.load(&job.url))?;
+    let Some(bytes) = shared.disk.as_ref().and_then(|disk| disk.load(&job.url)) else {
+        return Ok(None);
+    };
+    if !shared.is_job_live(&job.key, job.id) {
+        return Err(ArtworkError::Cancelled);
+    }
     let (max_w, max_h) = job.size.max_bounds();
+    shared.record_decode();
     match decode_artwork_bounds(&bytes, max_w, max_h) {
-        Ok(artwork) => Some(Arc::new(artwork)),
+        Ok(artwork) => Ok(Some(Arc::new(artwork))),
         Err(error) => {
             tracing::debug!(%error, "a saved poster was unreadable; downloading it again");
-            None
+            Ok(None)
         }
     }
 }
@@ -35,7 +47,11 @@ fn from_network(shared: &Shared, job: &Job) -> ArtworkResult {
 }
 
 fn decode_fetched(shared: &Shared, job: &Job, bytes: Vec<u8>) -> ArtworkResult {
+    if !shared.is_job_live(&job.key, job.id) {
+        return Err(ArtworkError::Cancelled);
+    }
     let (max_w, max_h) = job.size.max_bounds();
+    shared.record_decode();
     match decode_artwork_bounds(&bytes, max_w, max_h) {
         Ok(artwork) => {
             if job.persist {
@@ -49,7 +65,7 @@ fn decode_fetched(shared: &Shared, job: &Job, bytes: Vec<u8>) -> ArtworkResult {
     }
 }
 
-fn fail(job: &Job, error: crate::ArtworkError) -> ArtworkResult {
+fn fail(job: &Job, error: ArtworkError) -> ArtworkResult {
     let host = core_model::redact_url(&job.url);
     tracing::warn!(%host, %error, "a poster could not be loaded; the tile shows a placeholder");
     Err(error)

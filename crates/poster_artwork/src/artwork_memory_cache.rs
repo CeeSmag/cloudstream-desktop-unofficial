@@ -34,7 +34,11 @@ impl MemoryCache {
     }
 
     /// Keeps `artwork` for `url`, dropping the least recently used posters to stay in budget.
+    /// A zero budget disables in-memory caching completely.
     pub(crate) fn insert(&mut self, url: String, artwork: Arc<DecodedArtwork>) {
+        if self.budget_bytes == 0 {
+            return;
+        }
         self.clock += 1;
         let size = artwork.byte_size();
         if let Some((old, _)) = self.entries.insert(url, (artwork, self.clock)) {
@@ -118,6 +122,14 @@ mod tests {
         let mut cache = MemoryCache::new(10);
         cache.insert("big".into(), artwork(100));
         assert!(cache.get("big").is_some());
+    }
+
+    #[test]
+    fn zero_budget_never_retains_entries() {
+        let mut cache = MemoryCache::new(0);
+        cache.insert("a".into(), artwork(100));
+        assert!(cache.get("a").is_none());
+        assert_eq!(cache.used_bytes(), 0);
     }
 
     #[test]

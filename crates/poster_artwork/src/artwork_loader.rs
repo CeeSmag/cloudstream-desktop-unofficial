@@ -1,15 +1,15 @@
 //! Loads posters on a few worker threads: one download per address however many tiles ask.
 //!
 //! The newest request is served first (the screen the viewer just opened), every request gets
-//! exactly one answer (also when the loader stops), and an address loaded once is answered from
-//! memory, then from disk, before the network.
+//! exactly one answer (also when cancelled or stopped), and an address loaded once is answered
+//! from memory, then from disk, before the network.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::artwork_load;
 use crate::artwork_memory_cache::MemoryCache;
+use crate::artwork_queue::{ArtworkScope, Job, QueueState, Waiter};
 use crate::{
     poster_address_for, ArtworkError, ArtworkFetcher, ArtworkHeaders, ArtworkSize, DecodedArtwork,
     DiskCache,
@@ -56,36 +56,14 @@ impl Default for ArtworkLoaderConfig {
     }
 }
 
-pub(crate) struct Job {
-    pub(crate) url: String,
-    /// What the answer is filed under (the address, plus the size when it is a tile).
-    pub(crate) key: String,
-    pub(crate) size: ArtworkSize,
-    pub(crate) headers: ArtworkHeaders,
-    /// When false, skip disk load/save (details poster); memory cache still used.
-    pub(crate) persist: bool,
-}
-
 struct JobSpec<'a> {
     raw_url: &'a str,
     size: ArtworkSize,
     headers: ArtworkHeaders,
     persist: bool,
     cache_in_memory: bool,
+    scope: Option<ArtworkScope>,
     on_done: ArtworkCallback,
-}
-
-struct WaitingEntry {
-    callbacks: Vec<ArtworkCallback>,
-    cache_in_memory: bool,
-}
-
-struct QueueState {
-    /// Waiting downloads, newest last (served first).
-    jobs: Vec<Job>,
-    /// Everyone waiting for an address that is queued or loading.
-    waiting: HashMap<String, WaitingEntry>,
-    closed: bool,
 }
 
 pub(crate) struct Shared {
@@ -95,6 +73,8 @@ pub(crate) struct Shared {
     pub(crate) disk: Option<DiskCache>,
     pub(crate) fetcher: Arc<dyn ArtworkFetcher>,
     live_workers: AtomicUsize,
+    next_scope_id: AtomicU64,
+    decode_count: AtomicUsize,
 }
 
 impl Shared {
@@ -104,6 +84,14 @@ impl Shared {
 
     fn lock_memory(&self) -> MutexGuard<'_, MemoryCache> {
         self.memory.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn is_job_live(&self, key: &str, job_id: u64) -> bool {
+        self.lock_state().is_job_live(key, job_id)
+    }
+
+    pub(crate) fn record_decode(&self) {
+        self.decode_count.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -116,21 +104,24 @@ impl ArtworkLoader {
     /// Starts the worker threads.
     pub fn new(fetcher: Arc<dyn ArtworkFetcher>, config: ArtworkLoaderConfig) -> Self {
         let shared = Arc::new(Shared {
-            state: Mutex::new(QueueState {
-                jobs: Vec::new(),
-                waiting: HashMap::new(),
-                closed: false,
-            }),
+            state: Mutex::new(QueueState::new()),
             work_ready: Condvar::new(),
             memory: Mutex::new(MemoryCache::new(config.memory_budget_bytes)),
             disk: config.disk,
             fetcher,
             live_workers: AtomicUsize::new(0),
+            next_scope_id: AtomicU64::new(1),
+            decode_count: AtomicUsize::new(0),
         });
         for index in 0..config.workers.max(1) {
             start_worker(&shared, index);
         }
         Self { shared }
+    }
+
+    /// Allocates a fresh opaque [`ArtworkScope`] for cancelling a group of requests together.
+    pub fn next_scope(&self) -> ArtworkScope {
+        ArtworkScope(self.shared.next_scope_id.fetch_add(1, Ordering::Relaxed))
     }
 
     /// The full-size poster for `raw_url` when it is already in memory.
@@ -164,6 +155,7 @@ impl ArtworkLoader {
             headers: request.headers,
             persist: true,
             cache_in_memory: true,
+            scope: None,
             on_done,
         });
     }
@@ -181,6 +173,26 @@ impl ArtworkLoader {
             headers: request.headers,
             persist: true,
             cache_in_memory: false,
+            scope: None,
+            on_done,
+        });
+    }
+
+    /// Like [`Self::request_without_memory_cache`], tagged with `scope` so leaving or replacing a
+    /// screen can cancel its queued and in-flight requests via [`Self::cancel_scope`].
+    pub fn request_scoped_without_memory_cache(
+        &self,
+        request: ArtworkRequest<'_>,
+        scope: ArtworkScope,
+        on_done: ArtworkCallback,
+    ) {
+        self.enqueue(JobSpec {
+            raw_url: request.raw_url,
+            size: request.size,
+            headers: request.headers,
+            persist: true,
+            cache_in_memory: false,
+            scope: Some(scope),
             on_done,
         });
     }
@@ -210,6 +222,7 @@ impl ArtworkLoader {
             headers: request.headers,
             persist: false,
             cache_in_memory: true,
+            scope: None,
             on_done,
         });
     }
@@ -233,20 +246,21 @@ impl ArtworkLoader {
     /// Cancels all queued requests that no worker has started yet, answering each cancelled caller
     /// with [`ArtworkError::Cancelled`]. In-flight requests still finish and answer their waiters.
     pub fn cancel_pending(&self) -> usize {
-        let cancelled = {
-            let mut state = self.shared.lock_state();
-            let jobs = std::mem::take(&mut state.jobs);
-            let mut callbacks = Vec::new();
-            for job in jobs {
-                if let Some(entry) = state.waiting.remove(&job.key) {
-                    callbacks.extend(entry.callbacks);
-                }
-            }
-            callbacks
-        };
-        let count = cancelled.len();
-        for on_done in cancelled {
-            on_done(Err(ArtworkError::Cancelled));
+        let cancelled = self.shared.lock_state().cancel_all_pending();
+        answer_cancelled(cancelled)
+    }
+
+    /// Cancels every queued or in-flight waiter tagged with `scope`, answering each once with
+    /// [`ArtworkError::Cancelled`] while leaving other scopes and unscoped requests untouched.
+    pub fn cancel_scope(&self, scope: ArtworkScope) -> usize {
+        let cancelled = self.shared.lock_state().cancel_scope(scope);
+        let count = answer_cancelled(cancelled);
+        if count > 0 {
+            tracing::debug!(
+                scope = scope.id(),
+                cancelled = count,
+                "cancelled scoped artwork requests"
+            );
         }
         count
     }
@@ -266,8 +280,21 @@ impl ArtworkLoader {
             drop(state);
             return (spec.on_done)(Ok(artwork));
         }
-        if let Err(spec) = coalesce_waiter(&mut state, &key, spec) {
-            queue_job(&mut state, url, key, spec);
+        let waiter = Waiter {
+            scope: spec.scope,
+            cache_in_memory: spec.cache_in_memory,
+            on_done: spec.on_done,
+        };
+        if let Err(waiter) = state.coalesce_waiter(&key, waiter, spec.persist) {
+            let job = Job {
+                id: 0,
+                url,
+                key,
+                size: spec.size,
+                headers: spec.headers,
+                persist: spec.persist,
+            };
+            state.queue_job(job, waiter);
             drop(state);
             self.shared.work_ready.notify_one();
         }
@@ -275,14 +302,9 @@ impl ArtworkLoader {
 
     /// Stops the workers; every request still waiting is answered with [`ArtworkError::ShutDown`].
     pub fn shutdown(&self) {
-        let waiting = {
-            let mut state = self.shared.lock_state();
-            state.closed = true;
-            state.jobs.clear();
-            std::mem::take(&mut state.waiting)
-        };
+        let waiting = self.shared.lock_state().close_and_drain();
         self.shared.work_ready.notify_all();
-        for on_done in waiting.into_values().flat_map(|entry| entry.callbacks) {
+        for on_done in waiting {
             on_done(Err(ArtworkError::ShutDown));
         }
     }
@@ -291,12 +313,38 @@ impl ArtworkLoader {
     pub fn live_workers(&self) -> usize {
         self.shared.live_workers.load(Ordering::SeqCst)
     }
+
+    /// Queued jobs and active waiter entries (test diagnostics).
+    #[cfg(test)]
+    pub(crate) fn pending_counts(&self) -> (usize, usize) {
+        self.shared.lock_state().pending_counts()
+    }
+
+    /// Number of image decodes executed by workers (test diagnostics).
+    #[cfg(test)]
+    pub(crate) fn decode_count(&self) -> usize {
+        self.shared.decode_count.load(Ordering::Relaxed)
+    }
+
+    /// Decoded bytes currently retained in `MemoryCache` (test diagnostics).
+    #[cfg(test)]
+    pub(crate) fn memory_used_bytes(&self) -> usize {
+        self.shared.lock_memory().used_bytes()
+    }
 }
 
 impl Drop for ArtworkLoader {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn answer_cancelled(callbacks: Vec<ArtworkCallback>) -> usize {
+    let count = callbacks.len();
+    for on_done in callbacks {
+        on_done(Err(ArtworkError::Cancelled));
+    }
+    count
 }
 
 fn start_worker(shared: &Arc<Shared>, index: usize) {
@@ -317,48 +365,14 @@ fn start_worker(shared: &Arc<Shared>, index: usize) {
     }
 }
 
-fn coalesce_waiter<'a>(
-    state: &mut QueueState,
-    key: &str,
-    spec: JobSpec<'a>,
-) -> Result<(), JobSpec<'a>> {
-    let Some(entry) = state.waiting.get_mut(key) else {
-        return Err(spec);
-    };
-    entry.callbacks.push(spec.on_done);
-    entry.cache_in_memory |= spec.cache_in_memory;
-    if spec.persist {
-        if let Some(job) = state.jobs.iter_mut().rev().find(|job| job.key == key) {
-            job.persist = true;
-        }
-    }
-    Ok(())
-}
-
-fn queue_job(state: &mut QueueState, url: String, key: String, spec: JobSpec<'_>) {
-    state.waiting.insert(
-        key.clone(),
-        WaitingEntry {
-            callbacks: vec![spec.on_done],
-            cache_in_memory: spec.cache_in_memory,
-        },
-    );
-    state.jobs.push(Job {
-        url,
-        key,
-        size: spec.size,
-        headers: spec.headers,
-        persist: spec.persist,
-    });
-}
-
 fn run_worker(shared: &Shared) {
     while let Some(job) = next_job(shared) {
         let result = artwork_load::load(shared, &job);
         let waiters = {
             let mut state = shared.lock_state();
-            let entry = state.waiting.remove(&job.key);
-            let should_cache = entry.as_ref().is_some_and(|e| e.cache_in_memory);
+            let Some((callbacks, should_cache)) = state.take_finished(&job.key, job.id) else {
+                continue;
+            };
             if should_cache {
                 if let Ok(artwork) = &result {
                     shared
@@ -366,7 +380,7 @@ fn run_worker(shared: &Shared) {
                         .insert(job.key.clone(), Arc::clone(artwork));
                 }
             }
-            entry.map_or_else(Vec::new, |e| e.callbacks)
+            callbacks
         };
         for on_done in waiters {
             on_done(result.clone());

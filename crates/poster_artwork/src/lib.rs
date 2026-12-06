@@ -11,6 +11,9 @@ mod artwork_loader;
 #[cfg(test)]
 mod artwork_loader_tests;
 mod artwork_memory_cache;
+mod artwork_queue;
+#[cfg(test)]
+mod artwork_scope_tests;
 
 pub use artwork_address::{poster_address, poster_address_for};
 pub use artwork_decode::{
@@ -27,3 +30,4 @@ pub use artwork_loader::{
     ArtworkCallback, ArtworkLoader, ArtworkLoaderConfig, ArtworkRequest, ArtworkResult,
     DEFAULT_MEMORY_BUDGET_BYTES, DEFAULT_WORKERS,
 };
+pub use artwork_queue::ArtworkScope;
