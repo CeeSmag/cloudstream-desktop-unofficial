@@ -130,6 +130,29 @@ impl ImageStore {
         self.evict_over_budget();
     }
 
+    /// Drops every entry not currently pinned by any active screen, freeing inactive-tab pixel
+    /// buffers from RAM immediately while leaving active viewport pins intact. Returns how many
+    /// entries were evicted.
+    pub(crate) fn evict_unpinned(&mut self) -> usize {
+        let victims: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|url| !self.is_pinned(url))
+            .cloned()
+            .collect();
+        let mut removed = 0;
+        for url in victims {
+            if let Some(entry) = self.entries.remove(&url) {
+                self.used_bytes = self.used_bytes.saturating_sub(entry.bytes);
+                removed += 1;
+            }
+        }
+        if self.entries.is_empty() {
+            self.entries.shrink_to_fit();
+        }
+        removed
+    }
+
     /// Drops every pin and every stored pixel buffer (used when suspending UI artwork during
     /// fullscreen video playback).
     pub(crate) fn clear_all(&mut self) {

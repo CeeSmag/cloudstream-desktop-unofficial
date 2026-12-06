@@ -144,3 +144,27 @@ fn clear_all_drops_pinned_and_unpinned_buffers() {
     assert_eq!(store.used_bytes(), 0);
     assert!(!store.is_pinned("a"));
 }
+
+#[test]
+fn evict_unpinned_drops_only_inactive_buffers_and_keeps_active_pins() {
+    let mut store = ImageStore::new(10_000);
+    store.set_pins(PosterKind::Shelf, ["home-1".to_owned()]);
+    store.set_pins(PosterKind::Browse, ["browse-1".to_owned()]);
+    store.insert("home-1", hundred());
+    store.insert("browse-1", hundred());
+    assert_eq!(store.used_bytes(), 200);
+
+    // Leaving Home unpins Shelf; evict_unpinned drops home-1 immediately even within budget.
+    store.set_pins(PosterKind::Shelf, []);
+    assert_eq!(store.evict_unpinned(), 1);
+    assert!(store.get("home-1").is_none());
+    assert!(store.get("browse-1").is_some());
+    assert_eq!(store.used_bytes(), 100);
+    assert_eq!(store.len(), 1);
+
+    // Unpinning Browse too leaves zero bytes in RAM.
+    store.set_pins(PosterKind::Browse, []);
+    assert_eq!(store.evict_unpinned(), 1);
+    assert_eq!(store.used_bytes(), 0);
+    assert_eq!(store.len(), 0);
+}

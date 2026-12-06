@@ -37,6 +37,7 @@ LEAF_CRATES = {
     "skip_times",
     "stream_proxy",
     "title_cache",
+    "page_cache",
     "poster_artwork",
     "memory_budget",
     "content_policy",

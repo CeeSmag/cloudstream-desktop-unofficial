@@ -3,11 +3,12 @@
 use std::path::Path;
 
 /// The folders the Storage card lists, with their names for people, in the card's order.
-pub const MEASURED_FOLDERS: [(&str, &str); 6] = [
+pub const MEASURED_FOLDERS: [(&str, &str); 7] = [
     ("Plugins", "extensions"),
     ("Saved sources", "sources"),
     ("Subtitles", "subtitles"),
     ("Posters", "artwork"),
+    ("Page cache", "cache/pages"),
     ("Logs", "logs"),
     ("Updates", "updates"),
 ];

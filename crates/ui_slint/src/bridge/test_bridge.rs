@@ -204,13 +204,11 @@ fn services_in(
         library: library_over(&database),
         settings: SettingsService::new(SettingsStore::new(database)),
         clock,
-        title_cache: Arc::new(TitleCache::new(
-            folder.join("sources"),
-            title_cache::CacheLimits::default(),
-        )),
+        title_cache: Arc::new(TitleCache::new(folder.join("sources"), Default::default())),
         subtitle_loader: subtitle_loader(&subtitles),
         subtitles,
         artwork,
+        page_cache: Arc::new(page_cache::PageCache::new(folder.join("cache/pages"))),
         skips: Arc::new(skip_times::SkipLookup::new(Arc::new(
             skip_times::UreqSkipFetcher::default(),
         ))),

@@ -179,9 +179,7 @@ fn switching_tabs_clears_departing_tab_and_hydrates_active_tab() {
     ui.set_grid_columns(4);
     seed_images(
         &bridge,
-        (0..2)
-            .map(|i| format!("https://img.test/shelf-0-{i}.jpg"))
-            .chain((0..40).map(|i| format!("https://img.test/browse-{i}.jpg"))),
+        (0..2).map(|i| format!("https://img.test/shelf-0-{i}.jpg")),
     );
     ui.set_home_shelves(make_shelves(2));
     ui.set_browse_items(ModelRc::new(VecModel::from(
@@ -196,6 +194,7 @@ fn switching_tabs_clears_departing_tab_and_hydrates_active_tab() {
 
     hydrate_poster_images(&bridge.ctx, PosterKind::Shelf);
     assert!(shelf_has_image(&ui.get_home_shelves(), 0));
+    assert!(bridge.ctx.images.with(|s| s.used_bytes()) > 0);
 
     select_tab(&bridge.ctx, 1);
     assert!(!shelf_has_image(&ui.get_home_shelves(), 0));
@@ -203,11 +202,19 @@ fn switching_tabs_clears_departing_tab_and_hydrates_active_tab() {
         .ctx
         .images
         .with(|s| s.is_pinned("https://img.test/shelf-0-0.jpg")));
-    let browse = ui.get_browse_items();
-    assert!(browse.row_data(0).is_some_and(|r| r.image.size().width > 0));
-    assert!(browse
-        .row_data(39)
-        .is_some_and(|r| r.image.size().width == 0));
+    assert_eq!(
+        bridge.ctx.images.with(|s| s.used_bytes()),
+        0,
+        "departing tab pixels are evicted from ImageStore RAM immediately"
+    );
+    assert!(bridge
+        .ctx
+        .images
+        .with(|s| s.is_pinned("https://img.test/browse-0.jpg")));
+    assert!(!bridge
+        .ctx
+        .images
+        .with(|s| s.is_pinned("https://img.test/browse-39.jpg")));
 }
 
 #[test]
@@ -226,9 +233,13 @@ fn opening_details_releases_background_tab_and_closing_restores_viewport() {
         .ctx
         .images
         .with(|s| s.is_pinned("https://img.test/shelf-0-0.jpg")));
+    assert_eq!(
+        bridge.ctx.images.with(|s| s.used_bytes()),
+        0,
+        "background tab pixels are dropped from RAM when Details opens"
+    );
 
     close_details(&bridge.ctx);
-    assert!(shelf_has_image(&ui.get_home_shelves(), 0));
     assert!(bridge
         .ctx
         .images

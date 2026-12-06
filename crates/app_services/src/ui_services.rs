@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use page_cache::PageCache;
 use poster_artwork::ArtworkLoader;
 use subtitle_store::{SubtitleCache, SubtitleLoader};
 use title_cache::TitleCache;
@@ -42,6 +43,8 @@ pub struct UiServices {
     pub subtitle_loader: Arc<SubtitleLoader>,
     /// Poster and artwork images, downloaded and decoded off the UI thread.
     pub artwork: Arc<ArtworkLoader>,
+    /// Session-scoped atomic disk cache for suspended Layer 2 Main-page snapshots.
+    pub page_cache: Arc<PageCache>,
     /// Intro / recap / credits times from online databases (setting `skip_lookup`).
     pub skips: Arc<skip_times::SkipLookup>,
     /// Whether the player draws straight into the window's OpenGL context (zero-copy video). The

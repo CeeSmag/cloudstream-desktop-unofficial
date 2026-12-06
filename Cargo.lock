@@ -277,6 +277,7 @@ dependencies = [
  "extension_api",
  "extension_repo",
  "memory_budget",
+ "page_cache",
  "player_api",
  "poster_artwork",
  "proptest",
@@ -306,6 +307,7 @@ dependencies = [
  "extension_runtime",
  "log_capture",
  "memory_budget",
+ "page_cache",
  "player_api",
  "player_mpv",
  "poster_artwork",
@@ -4701,6 +4703,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "page_cache"
+version = "0.6.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "pango"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7128,6 +7140,7 @@ dependencies = [
  "extension_repo",
  "memory_budget",
  "open",
+ "page_cache",
  "playback_session",
  "player_api",
  "poster_artwork",

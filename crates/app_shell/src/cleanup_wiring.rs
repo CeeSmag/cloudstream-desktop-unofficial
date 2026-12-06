@@ -55,17 +55,20 @@ pub fn start_storage_cleanup(
 }
 
 /// Removes leftover ephemeral Layer 3/4 caches (`sources/`, `subtitles/`,
-/// `cache/details_artwork/`) on startup in case a previous run crashed mid-screen.
+/// `cache/details_artwork/`) and previous-session Layer 2 page snapshots (`cache/pages/`) on
+/// startup so every launch starts clean with fresh catalogs.
 pub fn purge_ephemeral_caches_on_startup(services: &UiServices) {
     let sources = services.title_cache.clear_all();
     let subtitles = services.subtitles.clear_all();
     let details_artwork = services.artwork.clear_ephemeral_cache();
-    if sources + subtitles + details_artwork > 0 {
+    let pages = services.page_cache.clear_all();
+    if sources + subtitles + details_artwork + pages > 0 {
         tracing::info!(
             sources,
             subtitles,
             details_artwork,
-            "purged leftover ephemeral caches on startup"
+            pages,
+            "purged leftover ephemeral and prior-session caches on startup"
         );
     }
 }

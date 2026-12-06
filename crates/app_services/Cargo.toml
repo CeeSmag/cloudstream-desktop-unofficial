@@ -11,6 +11,7 @@ core_model = { path = "../core_model" }
 extension_api = { path = "../extension_api" }
 extension_repo = { path = "../extension_repo" }
 memory_budget = { path = "../memory_budget" }
+page_cache = { path = "../page_cache" }
 player_api = { path = "../player_api" }
 poster_artwork = { path = "../poster_artwork" }
 serde.workspace = true

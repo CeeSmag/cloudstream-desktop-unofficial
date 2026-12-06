@@ -28,6 +28,7 @@ cloudflare_bridge = { path = "../cloudflare_bridge" }
 core_model = { path = "../core_model" }
 memory_budget = { path = "../memory_budget" }
 open = "5"
+page_cache = { path = "../page_cache" }
 playback_session = { path = "../playback_session" }
 poster_artwork = { path = "../poster_artwork" }
 player_api = { path = "../player_api" }

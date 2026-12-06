@@ -152,6 +152,7 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
         subtitles,
         subtitle_loader,
         artwork: build_artwork(data),
+        page_cache: Arc::new(page_cache::PageCache::new(data.join("cache").join("pages"))),
         skips: Arc::new(SkipLookup::new(Arc::new(UreqSkipFetcher::default()))),
         gl_video: parts.gl_video,
     }

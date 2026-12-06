@@ -3,8 +3,13 @@
 use std::path::Path;
 
 /// Folders under the data folder that only hold copies the app downloads or saves again.
-pub const REGENERABLE_FOLDERS: [&str; 4] =
-    ["sources", "subtitles", "artwork", "cache/details_artwork"];
+pub const REGENERABLE_FOLDERS: [&str; 5] = [
+    "sources",
+    "subtitles",
+    "artwork",
+    "cache/details_artwork",
+    "cache/pages",
+];
 
 /// What a cleanup removed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
