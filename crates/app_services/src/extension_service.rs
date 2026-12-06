@@ -462,7 +462,12 @@ impl ExtensionService {
             .map(|provider| provider.name.as_str())
             .collect();
         if names.is_empty() {
-            tracing::warn!(%extension, "extension loaded but registered no providers");
+            // Normal for a plugin that only adds repositories or link extractors; a plugin that
+            // fails to start reports an error instead.
+            tracing::info!(
+                %extension,
+                "extension registered no providers (it may only add repositories or extractors)"
+            );
         }
         tracing::info!(
             %extension,

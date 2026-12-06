@@ -162,7 +162,8 @@ fn probe_broken_gpu_disjoint(loader: GlLoader<'_>) -> bool {
 fn make_resolve_context(loader: GlLoader<'_>) -> ResolveContext<'_> {
     let guard_gpu_disjoint = probe_broken_gpu_disjoint(loader);
     if guard_gpu_disjoint {
-        tracing::warn!(
+        // A known driver quirk that is fully handled here: worth knowing, not a problem.
+        tracing::info!(
             pname = format_args!("{GL_GPU_DISJOINT_EXT:#x}"),
             "OpenGL ES driver rejects GL_GPU_DISJOINT_EXT; shielding libmpv's glGetIntegerv from GL_INVALID_ENUM"
         );
