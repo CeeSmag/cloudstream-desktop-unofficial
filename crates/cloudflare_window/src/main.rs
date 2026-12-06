@@ -21,6 +21,8 @@ mod resolve_view;
 mod site_window;
 mod verification;
 mod waiters;
+#[cfg(target_os = "linux")]
+mod webkit_environment;
 #[cfg(windows)]
 mod webview2_environment;
 #[cfg(windows)]

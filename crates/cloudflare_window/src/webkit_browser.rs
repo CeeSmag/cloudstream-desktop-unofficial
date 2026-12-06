@@ -5,19 +5,22 @@ mod cookies;
 #[path = "webkit_navigation.rs"]
 mod navigation;
 
+use gtk::prelude::WidgetExt;
 use tao::platform::unix::WindowExtUnix;
-use webkit2gtk::{SettingsExt, WebContextExt, WebViewExt};
-use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
+use webkit2gtk::{SettingsExt, WebContext, WebContextExt, WebView, WebViewExt};
 
 use super::*;
 use crate::verification::DocumentId;
+use crate::webkit_environment::{
+    build_persistent_context, detach_view, eval_javascript, open_gtk_view,
+};
 use cookies::read_cookies;
 use navigation::Observer;
 
 /// A page with nothing in it.
 const TINY_PAGE: &str = "<!doctype html><title>.</title>";
 
-pub(crate) struct BrowserContext(wry::WebContext);
+pub(crate) struct BrowserContext(WebContext);
 
 /// What replacing a window's browser needs: a new browser is opened in the same window, from the
 /// same context, reporting to the same source.
@@ -43,13 +46,20 @@ impl<'a> RecycleParts<'a> {
 
 impl BrowserContext {
     pub(crate) fn new(profile: &Path) -> Self {
-        Self(wry::WebContext::new(Some(profile.to_owned())))
+        Self(build_persistent_context(profile))
     }
 }
 
 pub(crate) struct BrowserView {
-    view: wry::WebView,
+    view: WebView,
+    container: gtk::Box,
     observer: Rc<Observer>,
+}
+
+impl Drop for BrowserView {
+    fn drop(&mut self) {
+        detach_view(&self.container, &self.view);
+    }
 }
 
 impl BrowserView {
@@ -60,28 +70,25 @@ impl BrowserView {
     ) -> Result<Self, String> {
         let container = window
             .default_vbox()
-            .ok_or("the window has no GTK container")?;
-        let view = WebViewBuilder::new_with_web_context(&mut context.0)
-            .with_focused(false)
-            .with_visible(false)
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .with_download_started_handler(|_, _| false)
-            .build_gtk(container)
-            .map_err(|error| format!("cannot open the WebKit browser: {error}"))?;
-        let gtk_view = view.webview();
-        let cookies = gtk_view
+            .ok_or("the window has no GTK container")?
+            .clone();
+        let view = open_gtk_view(&context.0, &container);
+        let cookies = view
             .context()
-            .and_then(|context| context.cookie_manager())
+            .and_then(|ctx| ctx.cookie_manager())
             .ok_or("WebKit did not provide a cookie store")?;
-        let observer = Observer::install(&gtk_view, source, cookies);
+        let observer = Observer::install(&view, source, cookies);
         observer.source.send(BrowserEvent::Ready);
-        Ok(Self { view, observer })
+        Ok(Self {
+            view,
+            container,
+            observer,
+        })
     }
 
     pub(crate) fn identify(&self) {
         let source = self.observer.source.clone();
-        let agent =
-            WebViewExt::settings(&self.view.webview()).and_then(|settings| settings.user_agent());
+        let agent = WebViewExt::settings(&self.view).and_then(|settings| settings.user_agent());
         let Some(agent) = agent else {
             source.unavailable(
                 "could not read the browser identity",
@@ -100,15 +107,11 @@ impl BrowserView {
     }
 
     pub(crate) fn navigate(&self, url: &Url) {
-        if let Err(error) = self.view.load_url(url.as_str()) {
-            self.observer
-                .source
-                .unavailable("could not navigate to the challenge", error);
-        }
+        self.view.load_uri(url.as_str());
     }
 
     /// Replaces the window's browser with a new one that holds a tiny page of our own. Dropping
-    /// the old one destroys its widget, which ends every process the page had (a challenge page
+    /// the old one detaches its widget, which ends every process the page had (a challenge page
     /// keeps others besides the main one: ending only the main process, or navigating away, left
     /// a heavy one behind). The tiny page is given the site's origin as its base address, so it is
     /// a document of that origin and can still run the sidecar's fetches; it does not depend on
@@ -123,12 +126,16 @@ impl BrowserView {
             }
         };
         let base = url.join("/").map(String::from).unwrap_or_default();
-        fresh.view.webview().load_html(TINY_PAGE, Some(&base));
+        fresh.view.load_html(TINY_PAGE, Some(&base));
         *self = fresh;
     }
 
     pub(crate) fn reveal(&self, document: DocumentId) -> bool {
-        self.is_current(document) && self.view.set_visible(true).is_ok()
+        if !self.is_current(document) {
+            return false;
+        }
+        self.view.set_visible(true);
+        true
     }
 
     pub(crate) fn is_current(&self, document: DocumentId) -> bool {
@@ -140,9 +147,8 @@ impl BrowserView {
         script: &str,
         done: impl Fn(String) + Send + 'static,
     ) -> Result<(), String> {
-        self.view
-            .evaluate_script_with_callback(script, done)
-            .map_err(|error| error.to_string())
+        eval_javascript(&self.view, script, done);
+        Ok(())
     }
 
     pub(crate) fn resize(&self, _width: u32, _height: u32) {}

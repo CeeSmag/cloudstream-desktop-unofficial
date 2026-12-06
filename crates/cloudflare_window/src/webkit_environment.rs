@@ -1,0 +1,73 @@
+//! Shared WebKitGTK 4.1 context and view helpers (Linux).
+
+use std::path::Path;
+
+use gtk::prelude::{BoxExt, ContainerExt, WidgetExt};
+use javascriptcore::ValueExt;
+use webkit2gtk::gio::Cancellable;
+use webkit2gtk::{
+    CookieManagerExt, CookiePersistentStorage, DownloadExt, UserContentManager, WebContext,
+    WebContextExt, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
+};
+
+/// Builds a persistent `WebContext` storing cookies and data under `profile`, with downloads denied.
+pub(crate) fn build_persistent_context(profile: &Path) -> WebContext {
+    let dir = profile.to_string_lossy();
+    let data_manager = WebsiteDataManager::builder()
+        .base_cache_directory(dir.as_ref())
+        .base_data_directory(dir.as_ref())
+        .build();
+    if let Some(cookie_manager) = data_manager.cookie_manager() {
+        cookie_manager.set_persistent_storage(
+            &profile.join("cookies").to_string_lossy(),
+            CookiePersistentStorage::Text,
+        );
+    }
+    let context = WebContext::builder()
+        .website_data_manager(&data_manager)
+        .build();
+    context.set_automation_allowed(false);
+    context.set_use_system_appearance_for_scrollbars(false);
+    context.connect_download_started(|_, download| download.cancel());
+    context
+}
+
+/// Builds a new concealed `WebView` attached to `context` inside `container`, denying popups.
+pub(crate) fn open_gtk_view(context: &WebContext, container: &gtk::Box) -> WebView {
+    let view = WebView::builder()
+        .user_content_manager(&UserContentManager::new())
+        .web_context(context)
+        .build();
+    attach_view(container, &view);
+    view
+}
+
+/// Packs `view` into `container` concealed and refuses popup windows.
+pub(crate) fn attach_view(container: &gtk::Box, view: &WebView) {
+    container.pack_start(view, true, true, 0);
+    view.set_visible(false);
+    view.connect_create(|_, _| None);
+}
+
+/// Stops `view` and removes it from `container` so GTK disposes its widget and web processes.
+pub(crate) fn detach_view(container: &gtk::Box, view: &WebView) {
+    view.stop_loading();
+    view.set_visible(false);
+    container.remove(view);
+}
+
+/// Runs `script` in `view` and returns its JSON-encoded result (or empty string on failure).
+pub(crate) fn eval_javascript(
+    view: &WebView,
+    script: &str,
+    done: impl Fn(String) + Send + 'static,
+) {
+    view.evaluate_javascript(script, None, None, None::<&Cancellable>, move |result| {
+        let raw = result
+            .ok()
+            .and_then(|value| value.to_json(0))
+            .map(|text| text.to_string())
+            .unwrap_or_default();
+        done(raw);
+    });
+}

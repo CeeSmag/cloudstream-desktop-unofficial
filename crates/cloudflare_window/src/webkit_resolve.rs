@@ -1,4 +1,4 @@
-//! Linux WebKitGTK hidden isolated resolver backed by a throwaway `wry::WebContext`.
+//! Linux WebKitGTK hidden isolated resolver backed by direct `webkit2gtk`.
 //!
 //! Uses `connect_resource_load_started` and `connect_decide_policy` to observe sub-resources and
 //! navigations, blocks non-`http`/`https` schemes, pop-ups, and downloads, and injects initial
@@ -15,15 +15,19 @@ use url::Url;
 use webkit2gtk::glib::prelude::*;
 use webkit2gtk::{
     NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType,
-    SettingsExt, URIRequest, URIRequestExt, WebView, WebViewExt,
+    SettingsExt, URIRequest, URIRequestExt, WebContext, WebView, WebViewExt,
 };
-use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
+
+use crate::webkit_environment::{
+    build_persistent_context, detach_view, eval_javascript, open_gtk_view,
+};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
 
 pub(crate) struct ResolveView {
-    view: wry::WebView,
-    _context: wry::WebContext,
+    view: WebView,
+    container: gtk::Box,
+    _context: WebContext,
 }
 
 impl ResolveView {
@@ -34,33 +38,28 @@ impl ResolveView {
     ) -> Result<Self, (bool, String)> {
         let container = window
             .default_vbox()
-            .ok_or_else(|| (false, "resolve window has no GTK container".to_owned()))?;
-        let mut context = wry::WebContext::new(Some(spec.profile_dir.clone()));
-        let view = WebViewBuilder::new_with_web_context(&mut context)
-            .with_focused(false)
-            .with_visible(false)
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .with_download_started_handler(|_, _| false)
-            .build_gtk(container)
-            .map_err(|error| (true, format!("cannot open WebKit resolve browser: {error}")))?;
-        let gtk_view = view.webview();
-        configure_user_agent(&gtk_view, spec.user_agent.as_deref(), &source);
-        install_observers(&gtk_view, spec.matcher, spec.script.is_some(), source);
-        load_initial_request(&gtk_view, &spec.url, spec.referer.as_deref(), &spec.headers);
+            .ok_or_else(|| (false, "resolve window has no GTK container".to_owned()))?
+            .clone();
+        let context = build_persistent_context(&spec.profile_dir);
+        let view = open_gtk_view(&context, &container);
+        configure_user_agent(&view, spec.user_agent.as_deref(), &source);
+        install_observers(&view, spec.matcher, spec.script.is_some(), source);
+        load_initial_request(&view, &spec.url, spec.referer.as_deref(), &spec.headers);
         Ok(Self {
             view,
+            container,
             _context: context,
         })
     }
 
     pub(crate) fn evaluate(&self, script: &str, done: impl Fn(String) + Send + 'static) {
-        let _ = self.view.evaluate_script_with_callback(script, done);
+        eval_javascript(&self.view, script, done);
     }
 }
 
 impl Drop for ResolveView {
     fn drop(&mut self) {
-        self.view.webview().stop_loading();
+        detach_view(&self.container, &self.view);
     }
 }
 
