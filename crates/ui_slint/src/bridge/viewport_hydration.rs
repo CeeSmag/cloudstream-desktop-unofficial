@@ -321,13 +321,13 @@ pub(crate) fn on_extensions_tab_changed(ctx: &BridgeContext, ui: &CloudStream, e
     resume_extensions(ctx, ui);
 }
 
-/// Suspends the hidden Layer 2 tab to `page_cache` and drops its RAM when Details opens over it.
+/// Notifies the layer lifecycle when Details (`Layer 3`) opens over the current Layer 2 tab
+/// (keeping Layer 2 warm as `N-1`).
 pub(crate) fn on_details_opened(ctx: &BridgeContext, ui: &CloudStream) {
     super::layer_lifecycle::on_layer3_enter(ctx, ui);
 }
 
-/// Restores the underlying Layer 2 tab from `page_cache` (or SQLite) and hydrates its viewport
-/// when Details closes.
+/// Restores or resumes the underlying Layer 2 tab when Details (`Layer 3`) closes.
 pub(crate) fn on_details_closed(ctx: &BridgeContext, ui: &CloudStream) {
     super::layer_lifecycle::on_layer3_exit_to_main(ctx, ui);
 }

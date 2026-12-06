@@ -85,8 +85,16 @@ impl LiveGuideState {
 /// when the provider is the same (coming back from the player), else it starts on the first
 /// country with channels.
 pub(crate) fn show_guide(ctx: &BridgeContext, ui: &CloudStream, provider: &str) {
+    populate_guide_data(ctx, ui, provider);
+    hydrate_poster_images(ctx, PosterKind::Channel);
+    show_channel(ctx, ui);
+}
+
+/// Populates `LiveGuide` groups and channel rows into RAM without hydrating channel logos or
+/// scheduling channel-description fetches (used for data-only Layer 2 preloading).
+pub(crate) fn populate_guide_data(ctx: &BridgeContext, ui: &CloudStream, provider: &str) {
     let groups = build_groups(ctx, provider);
-    {
+    let (titles, rows, title, empty) = {
         let mut session = ctx.session.borrow_mut();
         let state = &mut session.live_guide;
         if state.provider != provider {
@@ -101,18 +109,19 @@ pub(crate) fn show_guide(ctx: &BridgeContext, ui: &CloudStream, provider: &str) 
         state.groups = groups;
         state.refresh_found();
         keep_focus_inside(state);
-    }
-    let titles: Vec<slint::SharedString> = ctx
-        .session
-        .borrow()
-        .live_guide
-        .groups
-        .iter()
-        .map(|group| group.title.clone().into())
-        .collect();
-    ui.global::<LiveGuide>()
-        .set_groups(ModelRc::new(VecModel::from(titles)));
-    show_group(ctx, ui);
+        let titles: Vec<slint::SharedString> = state
+            .groups
+            .iter()
+            .map(|group| group.title.clone().into())
+            .collect();
+        let rows: Vec<PosterItem> = state.shown_channels().iter().map(channel_row).collect();
+        (titles, rows, state.list_title(), state.empty_text())
+    };
+    let guide = ui.global::<LiveGuide>();
+    guide.set_groups(ModelRc::new(VecModel::from(titles)));
+    guide.set_empty_text(empty.into());
+    guide.set_list_title(title.into());
+    guide.set_channels(ModelRc::new(VecModel::from(rows)));
 }
 
 /// Leaves the guide (another provider's shelves are shown): its pictures may go.

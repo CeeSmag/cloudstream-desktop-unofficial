@@ -1,7 +1,8 @@
 //! Results of background work, handed to the Slint event loop.
 
 use crate::bridge::{
-    ChannelToOpen, ExtensionsCatalog, HomeContent, HomePreviewBatch, SearchSummary,
+    ChannelToOpen, ExtensionsCatalog, HomeContent, HomePreviewBatch, PreloadedMainTab,
+    SearchSummary,
 };
 use crate::request_tickets::Ticket;
 
@@ -73,6 +74,8 @@ pub(crate) enum UiEvent {
     PluginSettingsUiUpdated(Ticket, Result<core_model::SettingsUiUpdate, String>),
     /// The streams of the open title page's trailers (empty when none plays).
     TrailersFound(Ticket, Vec<core_model::PlayableLink>),
+    /// Background data-only warm-up of Layer 2 (`N-1`) after returning from Layer 4 to Layer 3.
+    PagePreloaded(Ticket, Box<PreloadedMainTab>),
 }
 
 impl UiEvent {
@@ -99,6 +102,7 @@ impl UiEvent {
             | Self::PluginSettingsUiOpened(ticket, _)
             | Self::PluginSettingsUiUpdated(ticket, _)
             | Self::TrailersFound(ticket, _)
+            | Self::PagePreloaded(ticket, _)
             | Self::Live(ticket, _) => Some(*ticket),
             _ => None,
         }

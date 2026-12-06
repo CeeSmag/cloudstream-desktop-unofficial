@@ -5,7 +5,7 @@ use app_services::BrowsePage;
 use page_cache::PageId;
 use slint::{ComponentHandle, ModelRc};
 
-use crate::layer_stack::MainTab;
+use crate::layer_stack::{Layer2Residency, MainTab};
 use crate::{CloudStream, HomeLayout, RepoDetail, SearchScope};
 
 use super::bridge_context::BridgeContext;
@@ -32,6 +32,65 @@ pub(crate) fn suspend_main_tab(ctx: &BridgeContext, ui: &CloudStream, tab: MainT
         MainTab::Settings => suspend_settings(ctx, ui),
     }
     release_tab_artwork(ctx, ui, tab.index());
+    let mut session = ctx.session.borrow_mut();
+    if session.layer2_residency.holds(tab) {
+        session.layer2_residency = Layer2Residency::Suspended;
+    }
+}
+
+/// Drops `tab`'s RAM vectors, Slint models, and decoded pixels without overwriting `page_cache`
+/// (used when a warm `N-1` tab is invalidated or superseded by a fresher background arrival).
+pub(crate) fn drop_tab_ram_without_saving(ctx: &BridgeContext, ui: &CloudStream, tab: MainTab) {
+    match tab {
+        MainTab::Home => {
+            close_expanded_shelf(ctx);
+            clear_home_preview(ctx, ui);
+            clear_guide_state(ctx, ui);
+            ctx.session.borrow_mut().home_shelves = Vec::new();
+            ui.set_home_shelves(ModelRc::default());
+            ui.set_continue_items(ModelRc::default());
+        }
+        MainTab::Browse => {
+            ctx.session.borrow_mut().browse_items = Vec::new();
+            ui.set_browse_items(ModelRc::default());
+        }
+        MainTab::Search => {
+            ctx.session.borrow_mut().last_search = None;
+            ui.set_search_items(ModelRc::default());
+        }
+        MainTab::Library => suspend_library(ctx, ui),
+        MainTab::Settings => {
+            let mut session = ctx.session.borrow_mut();
+            session.repositories = Vec::new();
+            session.available = Vec::new();
+            session.installed_times = std::collections::HashMap::new();
+            drop(session);
+            clear_settings_ui(ui);
+        }
+    }
+    release_tab_artwork(ctx, ui, tab.index());
+    let mut session = ctx.session.borrow_mut();
+    if session.layer2_residency.holds(tab) {
+        session.layer2_residency = Layer2Residency::Suspended;
+    }
+}
+
+fn clear_settings_ui(ui: &CloudStream) {
+    ui.set_plugins(ModelRc::default());
+    ui.set_repositories(ModelRc::default());
+    ui.set_available_plugins(ModelRc::default());
+    ui.global::<RepoDetail>().set_plugins(ModelRc::default());
+}
+
+fn drop_stale_warm_tab(ctx: &BridgeContext, tab: MainTab) {
+    if !ctx.session.borrow().layer2_residency.holds(tab) {
+        return;
+    }
+    if let Some(ui) = ctx.window() {
+        drop_tab_ram_without_saving(ctx, &ui, tab);
+    } else {
+        ctx.session.borrow_mut().layer2_residency = Layer2Residency::Suspended;
+    }
 }
 
 fn suspend_home(ctx: &BridgeContext, ui: &CloudStream) {
@@ -137,10 +196,7 @@ fn suspend_settings(ctx: &BridgeContext, ui: &CloudStream) {
             "suspended Settings to page_cache"
         );
     }
-    ui.set_plugins(ModelRc::default());
-    ui.set_repositories(ModelRc::default());
-    ui.set_available_plugins(ModelRc::default());
-    ui.global::<RepoDetail>().set_plugins(ModelRc::default());
+    clear_settings_ui(ui);
 }
 
 /// Caches a `HomeLoaded` reply directly to `page_cache` when Home is no longer foreground.
@@ -155,6 +211,7 @@ pub(crate) fn cache_home_in_background(ctx: &BridgeContext, content: &HomeConten
         live_guide_search: String::new(),
     };
     save_snapshot(ctx, PageId::Home, &snap);
+    drop_stale_warm_tab(ctx, MainTab::Home);
     tracing::debug!(provider = %content.provider, "cached background HomeLoaded without holding RAM");
 }
 
@@ -173,6 +230,7 @@ pub(crate) fn cache_browse_in_background(ctx: &BridgeContext, ui: &CloudStream, 
         message,
     };
     save_snapshot(ctx, PageId::Browse, &snap);
+    drop_stale_warm_tab(ctx, MainTab::Browse);
     tracing::debug!(
         page = snap.page,
         "cached background BrowseLoaded without holding RAM"
@@ -192,6 +250,7 @@ pub(crate) fn cache_search_in_background(
         message: String::new(),
     };
     save_snapshot(ctx, PageId::Search, &snap);
+    drop_stale_warm_tab(ctx, MainTab::Search);
     tracing::debug!("cached background SearchLoaded without holding RAM");
 }
 
@@ -204,6 +263,7 @@ pub(crate) fn cache_settings_in_background(ctx: &BridgeContext, catalog: Extensi
         not_video_hidden: catalog.not_video,
     };
     save_snapshot(ctx, PageId::Settings, &snap);
+    drop_stale_warm_tab(ctx, MainTab::Settings);
     tracing::debug!(
         repos = snap.repositories.len(),
         plugins = snap.available.len(),

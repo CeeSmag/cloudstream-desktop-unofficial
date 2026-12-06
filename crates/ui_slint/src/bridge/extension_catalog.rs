@@ -20,7 +20,7 @@ use crate::{AvailablePlugin, CloudStream, HomeActions, PluginUpdates};
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
 use super::icon_hydrate::hydrate_icons;
-use super::layer_lifecycle::is_tab_foreground;
+use super::layer_lifecycle::{is_tab_foreground, mark_tab_resident_full};
 use super::layer_suspend::cache_settings_in_background;
 use super::plugin_list::show_new_catalog;
 use super::repo_list::{show_repositories, sync_open_repo_detail};
@@ -156,6 +156,7 @@ pub(crate) fn show_catalog(ctx: &BridgeContext, ui: &CloudStream, catalog: Exten
     // Reading the catalog can settle the support of plugins installed before it was recorded.
     let outdated = refresh_plugins(ctx, ui);
     refresh_providers(ctx, ui);
+    mark_tab_resident_full(ctx, MainTab::Settings);
     if reason == CatalogLoad::Launch {
         tracing::info!(outdated, elapsed_ms, "plugin update check done");
     }

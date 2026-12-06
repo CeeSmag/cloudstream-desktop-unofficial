@@ -218,7 +218,7 @@ fn switching_tabs_clears_departing_tab_and_hydrates_active_tab() {
 }
 
 #[test]
-fn opening_details_releases_background_tab_and_closing_restores_viewport() {
+fn opening_details_keeps_parent_tab_warm_and_entering_player_drops_all_pixels() {
     let bridge = TestBridge::new("viewport_details_toggle");
     let ui = &bridge.ui;
     ui.set_tab(0);
@@ -227,18 +227,21 @@ fn opening_details_releases_background_tab_and_closing_restores_viewport() {
     hydrate_poster_images(&bridge.ctx, PosterKind::Shelf);
     assert!(shelf_has_image(&ui.get_home_shelves(), 0));
 
+    // Layer 2 -> Layer 3: parent Home (`N-1`) stays warm in RAM for instant Back.
     show_details_pending(&bridge.ctx, "Sample Film", "");
-    assert!(!shelf_has_image(&ui.get_home_shelves(), 0));
-    assert!(!bridge
+    assert!(shelf_has_image(&ui.get_home_shelves(), 0));
+    assert!(bridge
         .ctx
         .images
         .with(|s| s.is_pinned("https://img.test/shelf-0-0.jpg")));
-    assert_eq!(
-        bridge.ctx.images.with(|s| s.used_bytes()),
-        0,
-        "background tab pixels are dropped from RAM when Details opens"
-    );
 
+    // Layer 3 -> Layer 4: Layer 2 (`N-2`) suspends and all decoded pixels drop to 0 for libmpv.
+    ui.set_player_open(true);
+    crate::bridge::layer_lifecycle::on_layer4_enter(&bridge.ctx, ui);
+    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+
+    // Exiting Layer 4 -> Layer 3 -> Layer 2 restores viewport pins cleanly.
+    ui.set_player_open(false);
     close_details(&bridge.ctx);
     assert!(bridge
         .ctx

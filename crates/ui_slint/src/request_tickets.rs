@@ -26,6 +26,8 @@ pub(crate) enum RequestKind {
     ChannelOpen,
     /// Finding the streams of the open title page's trailers.
     Trailers,
+    /// Background data-only warm-up of Layer 2 (`N-1`) after returning from Layer 4 to Layer 3.
+    PagePreload,
 }
 
 /// Names one request; answers carry it back.
@@ -57,6 +59,7 @@ pub(crate) struct RequestTickets {
     channel_info: u64,
     channel_open: u64,
     trailers: u64,
+    page_preload: u64,
 }
 
 impl RequestTickets {
@@ -74,6 +77,7 @@ impl RequestTickets {
             RequestKind::ChannelInfo => &mut self.channel_info,
             RequestKind::ChannelOpen => &mut self.channel_open,
             RequestKind::Trailers => &mut self.trailers,
+            RequestKind::PagePreload => &mut self.page_preload,
         }
     }
 
@@ -91,6 +95,7 @@ impl RequestTickets {
             RequestKind::ChannelInfo => self.channel_info,
             RequestKind::ChannelOpen => self.channel_open,
             RequestKind::Trailers => self.trailers,
+            RequestKind::PagePreload => self.page_preload,
         }
     }
 

@@ -30,7 +30,7 @@ use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
 use super::home_loading::{load_home, HomeContent};
 use super::home_preview::{clear_home_preview, start_home_preview};
-use super::layer_lifecycle::is_tab_foreground;
+use super::layer_lifecycle::{is_tab_foreground, mark_tab_resident_full};
 use super::layer_suspend::{
     cache_browse_in_background, cache_home_in_background, cache_search_in_background,
 };
@@ -92,6 +92,9 @@ pub(crate) fn show_library(ctx: &BridgeContext, ui: &CloudStream) {
         Ok(bookmarks) => {
             ui.set_library_items(posters_from_bookmarks(&bookmarks));
             hydrate_poster_images(ctx, PosterKind::Library);
+            if is_tab_foreground(ui, MainTab::Library) {
+                mark_tab_resident_full(ctx, MainTab::Library);
+            }
         }
         Err(error) => tracing::warn!(%error, "could not read the library"),
     }
@@ -138,6 +141,7 @@ pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeCon
         hydrate_poster_images(ctx, PosterKind::Shelf);
         start_home_preview(ctx, ui, &content.provider, &content.shelves);
     }
+    mark_tab_resident_full(ctx, MainTab::Home);
 }
 
 fn mark_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {
@@ -157,6 +161,7 @@ pub(crate) fn show_search(ctx: &BridgeContext, ui: &CloudStream, summary: &Searc
     }
     ctx.session.borrow_mut().last_search = Some(summary.clone());
     render_filtered_search(ctx, ui, summary);
+    mark_tab_resident_full(ctx, MainTab::Search);
 }
 
 /// Re-applies the active Sub/Dub search filter to the last completed search, if any.
@@ -167,7 +172,12 @@ pub(crate) fn refresh_search_results(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-fn render_filtered_search(ctx: &BridgeContext, ui: &CloudStream, summary: &SearchSummary) {
+/// Populates filtered Search items and message into Slint without hydrating poster images.
+pub(crate) fn render_filtered_search_data(
+    ctx: &BridgeContext,
+    ui: &CloudStream,
+    summary: &SearchSummary,
+) {
     let active = ctx
         .services
         .settings
@@ -184,6 +194,10 @@ fn render_filtered_search(ctx: &BridgeContext, ui: &CloudStream, summary: &Searc
     ui.set_search_loading(false);
     ui.set_search_message(search_message(&filtered).into());
     ui.set_search_items(posters_from_search(&filtered.items));
+}
+
+fn render_filtered_search(ctx: &BridgeContext, ui: &CloudStream, summary: &SearchSummary) {
+    render_filtered_search_data(ctx, ui, summary);
     hydrate_poster_images(ctx, PosterKind::Search);
 }
 
@@ -224,14 +238,24 @@ pub(crate) fn show_browse(
     } else {
         ""
     };
-    ui.set_browse_message(message.into());
-    ui.set_browse_items(posters_from_browse(&items));
-    let filter = ui.global::<BrowseFilter>();
-    filter.set_current_page(i32::try_from(page.page).unwrap_or(1));
-    filter.set_total_pages(i32::try_from(page.total_pages).unwrap_or(1));
-    filter.set_pages(pagination_model(page.page, page.total_pages));
-    filter.set_scroll_reset(filter.get_scroll_reset().wrapping_add(1));
+    apply_browse_ui(ui, &items, (page.page, page.total_pages), message);
     hydrate_poster_images(ctx, PosterKind::Browse);
+    mark_tab_resident_full(ctx, MainTab::Browse);
+}
+
+fn apply_browse_ui(
+    ui: &CloudStream,
+    items: &[app_services::BrowseItem],
+    (page, total_pages): (u32, u32),
+    message: &str,
+) {
+    ui.set_browse_message(message.into());
+    ui.set_browse_items(posters_from_browse(items));
+    let filter = ui.global::<BrowseFilter>();
+    filter.set_current_page(i32::try_from(page).unwrap_or(1));
+    filter.set_total_pages(i32::try_from(total_pages).unwrap_or(1));
+    filter.set_pages(pagination_model(page, total_pages));
+    filter.set_scroll_reset(filter.get_scroll_reset().wrapping_add(1));
 }
 
 /// Tags shown on a title page (providers can send dozens).

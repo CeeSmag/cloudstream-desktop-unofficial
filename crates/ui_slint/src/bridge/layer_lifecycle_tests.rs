@@ -1,22 +1,28 @@
-//! End-to-end T2 tests proving the 4-layer RAM and disk-cache residency invariants across
-//! Main-pages (`Home`, `Browse`, `Search`, `Library`, `Settings`), `Details`, and `Video-player`.
+//! End-to-end T2 tests proving the 4-layer sliding-window (`N + N-1`) RAM and disk-cache
+//! residency invariants across Main-pages (`Home`, `Browse`, `Search`, `Library`, `Settings`),
+//! `Details`, `Video-player`, Live TV, and concurrent async `PagePreload` cancellation.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use app_services::{BrowseItem, BrowsePage, PluginHit};
 use core_model::{MainPageEntry, PluginListing, RepositoryEntry, SearchResult};
 use page_cache::PageId;
-use slint::{ComponentHandle, Model};
+use slint::{ComponentHandle, Model, Rgb8Pixel, SharedPixelBuffer};
 
+use crate::layer_stack::{Layer2Residency, MainTab};
 use crate::{HomeLayout, LiveGuide};
 
 use super::on_layer4_enter;
 use crate::bridge::catalog_events::{show_browse, show_home, show_search};
 use crate::bridge::details_callbacks::close_details;
 use crate::bridge::details_loading::show_details_pending;
+use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::extension_catalog::{show_catalog, CatalogLoad, ExtensionsCatalog};
 use crate::bridge::home_callbacks::select_tab;
+use crate::bridge::home_expanded::open_expanded_shelf;
 use crate::bridge::home_loading::{HomeContent, HomeShelf};
+use crate::bridge::image_store::StoredPixels;
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::test_bridge::TestBridge;
 use crate::bridge::title_search::SearchSummary;
@@ -116,6 +122,27 @@ fn sample_extensions_catalog() -> ExtensionsCatalog {
     }
 }
 
+fn seed_home_image(bridge: &TestBridge, key: &str) {
+    let pixel = StoredPixels::Rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+        &[10, 20, 30],
+        1,
+        1,
+    ));
+    bridge.ctx.images.with(|store| store.insert(key, pixel));
+}
+
+fn wait_until_residency(bridge: &TestBridge, expected: Layer2Residency) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        drain_events(&bridge.ctx, &bridge.ui);
+        if bridge.ctx.session.borrow().layer2_residency == expected {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(bridge.ctx.session.borrow().layer2_residency, expected);
+}
+
 fn assert_home_ram_empty(bridge: &TestBridge) {
     let session = bridge.ctx.session.borrow();
     assert!(session.home_shelves.is_empty());
@@ -141,13 +168,11 @@ fn home_and_browse_suspend_to_disk_and_restore_cleanly_across_cycles() {
     );
     assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
 
-    // Home -> Browse: Home drops RAM and persists to page_cache.
     select_tab(&bridge.ctx, 1);
     assert_home_ram_empty(&bridge);
     show_browse(&bridge.ctx, &bridge.ui, Ok(sample_browse_page()));
     assert_eq!(bridge.ui.get_browse_items().row_count(), 5);
 
-    // 10 round-trips keep only the single active tab resident in RAM.
     for _ in 0..10 {
         select_tab(&bridge.ctx, 0);
         assert_browse_ram_empty(&bridge);
@@ -162,8 +187,89 @@ fn home_and_browse_suspend_to_disk_and_restore_cleanly_across_cycles() {
 }
 
 #[test]
-fn opening_details_suspends_home_to_disk_and_closing_restores_home() {
-    let bridge = TestBridge::new("layer3_home_suspend");
+fn opening_details_keeps_home_warm_and_closing_purges_details_without_disk_read() {
+    let bridge = TestBridge::new("layer3_home_warm");
+    bridge.ui.set_selected_provider("SampleCine".into());
+    bridge.ui.set_tab(0);
+    seed_home_image(&bridge, "https://img.test/h0.jpg");
+    show_home(
+        &bridge.ctx,
+        &bridge.ui,
+        &sample_home_content("SampleCine", HomeLayout::Shelves),
+    );
+    open_expanded_shelf(&bridge.ctx, 0);
+    assert!(bridge.ctx.session.borrow().home_expanded.is_some());
+
+    // 2 -> 3: Home stays Full in RAM (shelves, expanded state, and visible pins preserved).
+    show_details_pending(&bridge.ctx, "Sample Title", "");
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Full(MainTab::Home)
+    );
+    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
+    assert!(bridge.ctx.session.borrow().home_expanded.is_some());
+    assert!(bridge
+        .ctx
+        .images
+        .with(|s| s.is_pinned("https://img.test/h0.jpg")));
+
+    // 3 -> 2: Details is purged; Home resumes immediately from RAM without touching page_cache.
+    close_details(&bridge.ctx);
+    assert!(bridge.ui.get_details_title().is_empty());
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+    assert!(bridge.ctx.session.borrow().home_expanded.is_some());
+    assert!(bridge
+        .ctx
+        .images
+        .with(|s| s.is_pinned("https://img.test/h0.jpg")));
+}
+
+#[test]
+fn entering_player_suspends_layer2_and_exit_to_details_warms_layer2_data_only() {
+    let bridge = TestBridge::new("layer4_sliding_window");
+    bridge.ctx.session.borrow_mut().plugin_check_started = true;
+    bridge.ui.set_selected_provider("SampleCine".into());
+    bridge.ui.set_tab(0);
+    seed_home_image(&bridge, "https://img.test/h0.jpg");
+    show_home(
+        &bridge.ctx,
+        &bridge.ui,
+        &sample_home_content("SampleCine", HomeLayout::Shelves),
+    );
+    show_details_pending(&bridge.ctx, "Sample Title", "");
+
+    // 3 -> 4: Home (N-2) suspends to page_cache (0 RAM, 0 pixels); Details (N-1) stays open.
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    assert_home_ram_empty(&bridge);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Suspended
+    );
+    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert!(!bridge.ui.get_details_title().is_empty());
+
+    // 4 -> 3: Layer 4 purges; background worker warms Home DataOnly (0 Home pixels in ImageStore).
+    exit_player(&bridge.ctx, &bridge.ui, None);
+    assert!(!bridge.ui.get_player_open());
+    wait_until_residency(&bridge, Layer2Residency::DataOnly(MainTab::Home));
+    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+
+    // 3 -> 2: Details purges; Home promotes DataOnly -> Full without disk read.
+    bridge.ctx.services.page_cache.invalidate(PageId::Home);
+    close_details(&bridge.ctx);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Full(MainTab::Home)
+    );
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+}
+
+#[test]
+fn binge_loop_reentering_player_discards_late_layer2_preload() {
+    let bridge = TestBridge::new("layer4_binge_cancel");
     bridge.ui.set_selected_provider("SampleCine".into());
     bridge.ui.set_tab(0);
     show_home(
@@ -171,40 +277,112 @@ fn opening_details_suspends_home_to_disk_and_closing_restores_home() {
         &bridge.ui,
         &sample_home_content("SampleCine", HomeLayout::Shelves),
     );
-    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+    show_details_pending(&bridge.ctx, "Episode 1", "");
 
-    show_details_pending(&bridge.ctx, "Sample Title", "");
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    exit_player(&bridge.ctx, &bridge.ui, None);
+
+    // Immediately re-enter Layer 4 (Episode 2) before preload applies.
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    std::thread::sleep(Duration::from_millis(40));
+    drain_events(&bridge.ctx, &bridge.ui);
+
     assert_home_ram_empty(&bridge);
-
-    close_details(&bridge.ctx);
-    assert!(bridge.ui.get_details_title().is_empty());
-    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
-    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Suspended
+    );
 }
 
 #[test]
-fn live_tv_direct_layer2_to_layer4_suspends_home_and_restores_on_exit() {
+fn fast_back_before_async_preload_falls_back_synchronously_to_page_cache() {
+    let bridge = TestBridge::new("layer4_fast_back");
+    bridge.ui.set_selected_provider("SampleCine".into());
+    bridge.ui.set_tab(0);
+    show_home(
+        &bridge.ctx,
+        &bridge.ui,
+        &sample_home_content("SampleCine", HomeLayout::Shelves),
+    );
+    show_details_pending(&bridge.ctx, "Sample Film", "");
+
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    exit_player(&bridge.ctx, &bridge.ui, None);
+    // Do NOT drain async preload first: press Back immediately.
+    close_details(&bridge.ctx);
+
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Full(MainTab::Home)
+    );
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+    std::thread::sleep(Duration::from_millis(30));
+    drain_events(&bridge.ctx, &bridge.ui);
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+}
+
+#[test]
+fn switching_tabs_directly_from_details_suspends_warm_parent_to_disk() {
+    let bridge = TestBridge::new("layer3_tab_switch");
+    bridge.ui.set_selected_provider("SampleCine".into());
+    bridge.ui.set_tab(0);
+    show_home(
+        &bridge.ctx,
+        &bridge.ui,
+        &sample_home_content("SampleCine", HomeLayout::Shelves),
+    );
+    show_details_pending(&bridge.ctx, "Sample Film", "");
+    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
+
+    // Click Browse tab directly while Details is open over warm Home.
+    select_tab(&bridge.ctx, 1);
+    assert!(bridge.ui.get_details_title().is_empty());
+    assert_home_ram_empty(&bridge);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Full(MainTab::Browse)
+    );
+
+    // Returning to Home restores cleanly from page_cache.
+    select_tab(&bridge.ctx, 0);
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+}
+
+#[test]
+fn live_tv_direct_layer2_to_layer4_keeps_guide_metadata_and_drops_pixels() {
     let bridge = TestBridge::new("layer4_live_guide");
     bridge.ui.set_selected_provider("SampleLive".into());
     bridge.ui.set_tab(0);
+    seed_home_image(&bridge, "icon|https://img.test/h0.jpg");
     show_home(
         &bridge.ctx,
         &bridge.ui,
         &sample_home_content("SampleLive", HomeLayout::LiveGuide),
     );
     assert!(bridge.ui.global::<LiveGuide>().get_channels().row_count() > 0);
+    assert!(bridge.ctx.images.with(|s| s.used_bytes()) > 0);
 
+    // 2 -> 4 (Live TV): LiveGuide metadata (N-1) stays warm DataOnly; pixels drop to 0.
     bridge.ui.set_player_open(true);
     on_layer4_enter(&bridge.ctx, &bridge.ui);
-    assert_home_ram_empty(&bridge);
     assert_eq!(
-        bridge.ui.global::<LiveGuide>().get_channels().row_count(),
-        0
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::DataOnly(MainTab::Home)
     );
+    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
+    assert!(bridge.ui.global::<LiveGuide>().get_channels().row_count() > 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
 
+    // 4 -> 2: promotes DataOnly -> Full without disk read and re-pins channel logos.
     exit_player(&bridge.ctx, &bridge.ui, None);
     assert!(!bridge.ui.get_player_open());
-    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Full(MainTab::Home)
+    );
     assert!(bridge.ui.global::<LiveGuide>().get_channels().row_count() > 0);
 }
 
@@ -219,7 +397,6 @@ fn inactive_tab_async_arrivals_cache_to_disk_without_allocating_ram() {
         &sample_home_content("SampleCine", HomeLayout::Shelves),
     );
 
-    // Settings, Browse, and Search answers arrive while user stays on Home.
     show_catalog(&bridge.ctx, &bridge.ui, sample_extensions_catalog());
     show_browse(&bridge.ctx, &bridge.ui, Ok(sample_browse_page()));
     show_search(&bridge.ctx, &bridge.ui, &sample_search_summary());
@@ -231,7 +408,6 @@ fn inactive_tab_async_arrivals_cache_to_disk_without_allocating_ram() {
     assert!(bridge.ctx.session.borrow().available.is_empty());
     assert_eq!(bridge.ui.get_repositories().row_count(), 0);
 
-    // Switching to each tab restores directly from page_cache.
     select_tab(&bridge.ctx, 2);
     assert_eq!(bridge.ui.get_search_items().row_count(), 1);
     select_tab(&bridge.ctx, 4);
@@ -240,4 +416,41 @@ fn inactive_tab_async_arrivals_cache_to_disk_without_allocating_ram() {
     assert_eq!(bridge.ui.get_search_items().row_count(), 0);
 
     bridge.ctx.services.page_cache.invalidate(PageId::Home);
+}
+
+#[test]
+fn rapid_concurrent_preload_and_invalidation_burst_leaves_consistent_residency() {
+    let bridge = TestBridge::new("layer4_preload_race");
+    bridge.ctx.session.borrow_mut().plugin_check_started = true;
+    bridge.ui.set_selected_provider("SampleCine".into());
+    bridge.ui.set_tab(0);
+    show_home(
+        &bridge.ctx,
+        &bridge.ui,
+        &sample_home_content("SampleCine", HomeLayout::Shelves),
+    );
+    show_details_pending(&bridge.ctx, "Stress Title", "");
+
+    for round in 0..12 {
+        bridge.ui.set_player_open(true);
+        on_layer4_enter(&bridge.ctx, &bridge.ui);
+        exit_player(&bridge.ctx, &bridge.ui, None);
+        if round % 3 == 0 {
+            super::invalidate_page(&bridge.ctx, PageId::Home);
+            drain_events(&bridge.ctx, &bridge.ui);
+            assert_eq!(
+                bridge.ctx.session.borrow().layer2_residency,
+                Layer2Residency::Suspended
+            );
+            // Re-seed cache for next iteration.
+            let snap = crate::bridge::layer_snapshots::HomePageSnapshot {
+                provider: "SampleCine".into(),
+                shelves: sample_home_content("SampleCine", HomeLayout::Shelves).shelves,
+                ..Default::default()
+            };
+            let _ = bridge.ctx.services.page_cache.save(PageId::Home, &snap);
+        }
+    }
+    wait_until_residency(&bridge, Layer2Residency::DataOnly(MainTab::Home));
+    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
 }

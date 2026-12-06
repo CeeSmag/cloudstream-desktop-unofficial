@@ -14,6 +14,7 @@ use super::extension_catalog::{load_extensions_catalog, show_catalog};
 use super::extension_changes::{show_change_done, show_security_blocked};
 use super::home_expanded::show_home_section_page;
 use super::home_preview::show_home_preview_loaded;
+use super::layer_preload::apply_preloaded_page;
 use super::live_guide::show_channel_info;
 use super::player_timeline::show_online_parts;
 use super::plugin_settings_dialog::{show_listed, show_saved};
@@ -103,6 +104,7 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::PluginSettingsUiOpened(_, opened) => show_surface_opened(ctx, ui, *opened),
         UiEvent::PluginSettingsUiUpdated(_, outcome) => show_surface_update(ctx, ui, outcome),
         UiEvent::TrailersFound(_, streams) => show_found_trailers(ctx, ui, streams),
+        UiEvent::PagePreloaded(_, preloaded) => apply_preloaded_page(ctx, ui, *preloaded),
         _ => {}
     }
 }
