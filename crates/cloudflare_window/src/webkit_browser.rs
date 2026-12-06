@@ -5,15 +5,19 @@ mod cookies;
 #[path = "webkit_navigation.rs"]
 mod navigation;
 
+use std::cell::RefCell;
+
 use cloudflare_window::webview_memory::WindowUse;
 use gtk::prelude::WidgetExt;
 use tao::platform::unix::WindowExtUnix;
+use webkit2gtk::glib::prelude::ObjectExt;
+use webkit2gtk::glib::WeakRef;
 use webkit2gtk::{SettingsExt, WebContext, WebContextExt, WebView, WebViewExt};
 
 use super::*;
 use crate::verification::DocumentId;
 use crate::webkit_environment::{
-    build_persistent_context, detach_view, eval_javascript, open_gtk_view,
+    build_persistent_context, detach_view, eval_javascript, open_gtk_view, open_slim_gtk_view,
 };
 use cookies::read_cookies;
 use navigation::Observer;
@@ -21,7 +25,12 @@ use navigation::Observer;
 /// A page with nothing in it.
 const TINY_PAGE: &str = "<!doctype html><title>.</title>";
 
-pub(crate) struct BrowserContext(WebContext);
+pub(crate) struct BrowserContext {
+    web: WebContext,
+    /// Weak refs to live slimmed tiny-page views so quiet fetch stubs share one `WebKitWebProcess`
+    /// while active challenge checks stay isolated in processes of their own.
+    slim_views: RefCell<Vec<WeakRef<WebView>>>,
+}
 
 /// What replacing a window's browser needs: a new browser is opened in the same window, from the
 /// same context, reporting to the same source.
@@ -47,11 +56,26 @@ impl<'a> RecycleParts<'a> {
 
 impl BrowserContext {
     pub(crate) fn new(profile: &Path) -> Self {
-        Self(build_persistent_context(profile))
+        Self {
+            web: build_persistent_context(profile),
+            slim_views: RefCell::default(),
+        }
     }
 
     pub(crate) fn raw(&self) -> &WebContext {
-        &self.0
+        &self.web
+    }
+
+    fn slim_anchor(&self) -> Option<WebView> {
+        let mut live = self.slim_views.borrow_mut();
+        live.retain(|weak| weak.upgrade().is_some());
+        live.iter().find_map(WeakRef::upgrade)
+    }
+
+    fn remember_slim(&self, view: &WebView) {
+        let mut live = self.slim_views.borrow_mut();
+        live.retain(|weak| weak.upgrade().is_some());
+        live.push(view.downgrade());
     }
 }
 
@@ -73,20 +97,34 @@ impl BrowserView {
         window: &Rc<Window>,
         source: BrowserSource,
     ) -> Result<Self, String> {
-        Self::open_with_use(context, window, source, WindowUse::Working)
+        let container = window
+            .default_vbox()
+            .ok_or("the window has no GTK container")?
+            .clone();
+        let view = open_gtk_view(&context.web, &container, WindowUse::Working);
+        Self::finish_open(view, container, source)
     }
 
-    fn open_with_use(
-        context: &mut BrowserContext,
+    fn open_slim(
+        context: &BrowserContext,
         window: &Rc<Window>,
         source: BrowserSource,
-        use_: WindowUse,
     ) -> Result<Self, String> {
         let container = window
             .default_vbox()
             .ok_or("the window has no GTK container")?
             .clone();
-        let view = open_gtk_view(&context.0, &container, use_);
+        let anchor = context.slim_anchor();
+        let view = open_slim_gtk_view(&context.web, anchor.as_ref(), &container);
+        context.remember_slim(&view);
+        Self::finish_open(view, container, source)
+    }
+
+    fn finish_open(
+        view: WebView,
+        container: gtk::Box,
+        source: BrowserSource,
+    ) -> Result<Self, String> {
         let cookies = view
             .context()
             .and_then(|ctx| ctx.cookie_manager())
@@ -132,12 +170,7 @@ impl BrowserView {
     /// what the site serves (a site's own 404 page can be a heavy app). Cookies live in the
     /// network process and are kept.
     pub(crate) fn recycle(&mut self, parts: RecycleParts<'_>, url: &Url) {
-        let fresh = match Self::open_with_use(
-            parts.context,
-            parts.window,
-            parts.source.clone(),
-            WindowUse::Quiet,
-        ) {
+        let fresh = match Self::open_slim(parts.context, parts.window, parts.source.clone()) {
             Ok(fresh) => fresh,
             Err(error) => {
                 tracing::warn!(%error, "could not replace a verified window's browser; keeping it");

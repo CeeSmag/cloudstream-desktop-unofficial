@@ -104,6 +104,23 @@ pub(crate) fn open_gtk_view(
     view
 }
 
+/// Builds a concealed `WebView` for a slimmed tiny-page fetch stub, sharing one `WebKitWebProcess`
+/// with `related` when another slimmed view is already open.
+pub(crate) fn open_slim_gtk_view(
+    context: &WebContext,
+    related: Option<&WebView>,
+    container: &gtk::Box,
+) -> WebView {
+    let mut builder = WebView::builder().user_content_manager(&UserContentManager::new());
+    builder = match related {
+        Some(anchor) => builder.related_view(anchor),
+        None => builder.web_context(context),
+    };
+    let view = builder.build();
+    attach_view(container, &view, WindowUse::Quiet);
+    view
+}
+
 /// Builds a concealed, muted, ephemeral `WebView` inside the shared `context` (in-memory only,
 /// never writing to disk or sharing cookies with the persistent pass profile).
 pub(crate) fn open_ephemeral_gtk_view(context: &WebContext, container: &gtk::Box) -> WebView {
