@@ -220,10 +220,16 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
 - **Only the open video keeps its sources**: `TitleCache::keep_only(key)` removes every other title's file and hands out a `KeptTitle`; `save_kept` refuses once a newer `keep_only` was called (same write lock), so the background checks of a replaced video cannot bring its file back. In the Slint product, `ui_slint::bridge::stream_opening` calls `TitleCache::keep_only` and `SubtitleCache::keep_only_title` when a video is opened; `playback_session` persists through the kept title. (Archived Tauri used `SourceManager` / `LinkLedger`.)
 - **Atomic File Operations**: Writes to temporary `.tmp` files and renames into place, preventing corruption on app crash.
 - **Types & Methods**:
-  - `TitleCache`: `load(key) -> Lookup`, `save(key, title) -> Result<SaveReport, TitleCacheError>`, `keep_only(key) -> KeptTitle`, `save_kept(kept, title) -> Result<KeptSave, TitleCacheError>`, `invalidate_now()`, `set_valid_from(secs)`, `forget(key)`, `prune() -> PruneReport`.
+  - `TitleCache`: `load(key) -> Lookup`, `save(key, title) -> Result<SaveReport, TitleCacheError>`, `keep_only(key) -> KeptTitle`, `save_kept(kept, title) -> Result<KeptSave, TitleCacheError>`, `begin_clear() -> u64`, `finish_clear(ticket) -> usize`, `clear_all() -> usize`, `invalidate_now()`, `set_valid_from(secs)`, `forget(key)`, `prune() -> PruneReport`.
   - `Lookup`: `Hit(CacheHit)` or `Miss(Miss)`. `CacheHit` carries `CachedTitle`, `Freshness` (`Fresh`, `Stale`), and `age`.
   - `CachedTitle`: `complete: bool`, `links: Vec<CachedLink>`, `last_good: Option<String>`. `playing_order() -> Vec<&CachedLink>`.
   - `CachedLink`: `link: PlayableLink`, `health: LinkHealth` (`Working`, `Broken`, `Unchecked`).
+
+#### `crates/page_cache`
+- **Location**: `crates/page_cache/` (`README.md` documents its modules and invariants)
+- **Dependencies**: `serde`, `serde_json`, `thiserror`, `tracing`
+- **Storage Location**: `<data_dir>/cache/pages/{home,browse,search,settings}.json` (wiped on startup by `app_shell::purge_ephemeral_caches_on_startup` so snapshots are session-scoped).
+- **Responsibility**: Non-blocking, ordered atomic disk cache for suspended Layer 2 Main-pages (`PageId::{Home, Browse, Search, Settings}`; `Library` persists in SQLite `BookmarkStore`). `save` and `invalidate` enqueue generation-tagged ops for a single background writer thread (zero UI-thread disk I/O), and `load` checks the pending slot first before reading disk so rapid `Home <-> Browse` tab switches are race-free and never stall the UI thread. Enforces `DEFAULT_MAX_SNAPSHOT_BYTES` (8 MiB), schema versioning, and self-cleaning recovery on corrupt files.
 
 #### `crates/skip_times`
 - **Location**: `crates/skip_times/`
