@@ -421,7 +421,10 @@ fn manual_rollback_restores_previous_version_and_uninstall_clears_archive() {
     assert_eq!(setup.provider_names(), ["SampleLive"]);
 
     let v7_now = setup.record().expect("record");
-    setup.service.update(&v7_now, &hit(8)).expect("updates again");
+    setup
+        .service
+        .update(&v7_now, &hit(8))
+        .expect("updates again");
     assert_eq!(
         setup.service.rollback_versions().get("SampleLive.cs3"),
         Some(&7)

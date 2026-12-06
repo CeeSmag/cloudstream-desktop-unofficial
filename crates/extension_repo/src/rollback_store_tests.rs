@@ -7,10 +7,8 @@ use super::*;
 use crate::plugin_replacement::StagedPlugin;
 
 fn temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "cs_rollback_store_{label}_{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("cs_rollback_store_{label}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("dir");
     dir

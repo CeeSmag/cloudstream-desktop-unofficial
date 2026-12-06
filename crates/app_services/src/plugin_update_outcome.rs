@@ -107,13 +107,11 @@ mod tests {
             format_update_failure("DemoPlugin", &ok),
             "DemoPlugin update v7 → v8 failed (bad archive); returned to v7"
         );
-        assert_eq!(
-            format_update_row_note(&ok),
-            "Update to v8 failed — kept v7"
-        );
+        assert_eq!(format_update_row_note(&ok), "Update to v8 failed — kept v7");
 
         let broken = sample(false, Some("file locked"));
-        assert!(format_update_failure("DemoPlugin", &broken).contains("could not restore v7 (file locked)"));
+        assert!(format_update_failure("DemoPlugin", &broken)
+            .contains("could not restore v7 (file locked)"));
         assert_eq!(
             format_update_row_note(&broken),
             "Update to v8 failed — reload of v7 failed"

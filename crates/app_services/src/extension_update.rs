@@ -187,11 +187,9 @@ impl ExtensionService {
         };
         match self.load_and_commit_update(plan, prev_providers) {
             Ok(providers) => Ok(self.finish_update(plan, backup, providers)),
-            Err(error) => Err(self.roll_back_update(
-                &plan.previous,
-                backup,
-                (plan.updated.version, error),
-            )),
+            Err(error) => {
+                Err(self.roll_back_update(&plan.previous, backup, (plan.updated.version, error)))
+            }
         }
     }
 
@@ -260,8 +258,7 @@ impl ExtensionService {
         plan: &ReplacementPlan<'_>,
         previous_providers: usize,
     ) -> Result<Vec<ProviderInfo>, ServiceError> {
-        let providers =
-            self.load_judged(plan.previous.path, plan.updated.trusted, plan.verdict)?;
+        let providers = self.load_judged(plan.previous.path, plan.updated.trusted, plan.verdict)?;
         if let Err(reason) = validate_updated_providers(previous_providers, providers.len()) {
             return Err(ServiceError::Gateway(GatewayError::Unavailable(
                 reason.to_owned(),
