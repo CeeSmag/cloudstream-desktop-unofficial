@@ -69,6 +69,7 @@ fn bridge_with_recorder(label: &str) -> (TestBridge, Arc<RecordingFetcher>) {
             workers: 2,
             memory_budget_bytes: 0,
             disk: None,
+            ephemeral_disk: None,
         },
     ));
     (TestBridge::with_artwork(label, loader), fetcher)

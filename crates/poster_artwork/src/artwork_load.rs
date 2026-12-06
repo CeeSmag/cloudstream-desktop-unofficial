@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::artwork_ephemeral_cache::DiskCacheTier;
 use crate::artwork_loader::{ArtworkResult, Shared};
 use crate::artwork_queue::Job;
 use crate::{decode_artwork_bounds, ArtworkError, DecodedArtwork};
@@ -19,10 +20,14 @@ pub(crate) fn load(shared: &Shared, job: &Job) -> ArtworkResult {
 }
 
 fn from_disk(shared: &Shared, job: &Job) -> Result<Option<Arc<DecodedArtwork>>, ArtworkError> {
-    if !job.persist {
-        return Ok(None);
-    }
-    let Some(bytes) = shared.disk.as_ref().and_then(|disk| disk.load(&job.url)) else {
+    let bytes = match job.disk_tier {
+        DiskCacheTier::None => None,
+        DiskCacheTier::Persistent => shared.disk.as_ref().and_then(|disk| disk.load(&job.url)),
+        DiskCacheTier::Ephemeral => job
+            .ephemeral_epoch
+            .and_then(|epoch| shared.ephemeral.load(epoch, &job.url)),
+    };
+    let Some(bytes) = bytes else {
         return Ok(None);
     };
     if !shared.is_job_live(&job.key, job.id) {
@@ -54,14 +59,26 @@ fn decode_fetched(shared: &Shared, job: &Job, bytes: Vec<u8>) -> ArtworkResult {
     shared.record_decode();
     match decode_artwork_bounds(&bytes, max_w, max_h) {
         Ok(artwork) => {
-            if job.persist {
-                if let Some(disk) = &shared.disk {
-                    disk.save(&job.url, &bytes);
-                }
-            }
+            save_to_tier(shared, job, &bytes);
             Ok(Arc::new(artwork))
         }
         Err(error) => fail(job, error),
+    }
+}
+
+fn save_to_tier(shared: &Shared, job: &Job, bytes: &[u8]) {
+    match job.disk_tier {
+        DiskCacheTier::None => {}
+        DiskCacheTier::Persistent => {
+            if let Some(disk) = &shared.disk {
+                disk.save(&job.url, bytes);
+            }
+        }
+        DiskCacheTier::Ephemeral => {
+            if let Some(epoch) = job.ephemeral_epoch {
+                let _ = shared.ephemeral.save_if_current(epoch, &job.url, bytes);
+            }
+        }
     }
 }
 

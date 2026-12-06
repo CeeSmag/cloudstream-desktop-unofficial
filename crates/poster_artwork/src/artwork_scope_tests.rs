@@ -144,6 +144,7 @@ fn loader_with(fetcher: &Arc<GatedFetcher>, workers: usize) -> ArtworkLoader {
             workers,
             memory_budget_bytes: 0,
             disk: None,
+            ephemeral_disk: None,
         },
     )
 }

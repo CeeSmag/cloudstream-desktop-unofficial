@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use crate::artwork_ephemeral_cache::{DiskCacheTier, EphemeralDiskStore};
 use crate::artwork_load;
 use crate::artwork_memory_cache::MemoryCache;
 use crate::artwork_queue::{ArtworkScope, Job, QueueState, Waiter};
@@ -42,8 +43,10 @@ pub struct ArtworkLoaderConfig {
     pub workers: usize,
     /// Bytes of decoded posters kept in memory.
     pub memory_budget_bytes: usize,
-    /// Folder for downloaded files, if any.
+    /// Folder for persistent Layer 2 Main-page poster files, if any.
     pub disk: Option<DiskCache>,
+    /// Folder for ephemeral Layer 3 Details artwork files, wiped on Details exit.
+    pub ephemeral_disk: Option<DiskCache>,
 }
 
 impl Default for ArtworkLoaderConfig {
@@ -52,6 +55,7 @@ impl Default for ArtworkLoaderConfig {
             workers: DEFAULT_WORKERS,
             memory_budget_bytes: DEFAULT_MEMORY_BUDGET_BYTES,
             disk: None,
+            ephemeral_disk: None,
         }
     }
 }
@@ -60,7 +64,7 @@ struct JobSpec<'a> {
     raw_url: &'a str,
     size: ArtworkSize,
     headers: ArtworkHeaders,
-    persist: bool,
+    disk_tier: DiskCacheTier,
     cache_in_memory: bool,
     scope: Option<ArtworkScope>,
     on_done: ArtworkCallback,
@@ -71,6 +75,7 @@ pub(crate) struct Shared {
     work_ready: Condvar,
     memory: Mutex<MemoryCache>,
     pub(crate) disk: Option<DiskCache>,
+    pub(crate) ephemeral: EphemeralDiskStore,
     pub(crate) fetcher: Arc<dyn ArtworkFetcher>,
     live_workers: AtomicUsize,
     next_scope_id: AtomicU64,
@@ -103,11 +108,16 @@ pub struct ArtworkLoader {
 impl ArtworkLoader {
     /// Starts the worker threads.
     pub fn new(fetcher: Arc<dyn ArtworkFetcher>, config: ArtworkLoaderConfig) -> Self {
+        let ephemeral_dir = config
+            .ephemeral_disk
+            .as_ref()
+            .map(|cache| cache.dir().to_path_buf());
         let shared = Arc::new(Shared {
             state: Mutex::new(QueueState::new()),
             work_ready: Condvar::new(),
             memory: Mutex::new(MemoryCache::new(config.memory_budget_bytes)),
             disk: config.disk,
+            ephemeral: EphemeralDiskStore::new(ephemeral_dir),
             fetcher,
             live_workers: AtomicUsize::new(0),
             next_scope_id: AtomicU64::new(1),
@@ -153,15 +163,15 @@ impl ArtworkLoader {
             raw_url: request.raw_url,
             size: request.size,
             headers: request.headers,
-            persist: true,
+            disk_tier: DiskCacheTier::Persistent,
             cache_in_memory: true,
             scope: None,
             on_done,
         });
     }
 
-    /// Like [`Self::request_sized`], using the disk cache and in-flight deduplication without
-    /// retaining a duplicate copy in the loader's memory cache (used when the UI owns the buffer).
+    /// Like [`Self::request_sized`], using the persistent disk cache and in-flight deduplication
+    /// without retaining a duplicate copy in the loader's memory cache (Layer 2 tiles/icons).
     pub fn request_without_memory_cache(
         &self,
         request: ArtworkRequest<'_>,
@@ -171,15 +181,15 @@ impl ArtworkLoader {
             raw_url: request.raw_url,
             size: request.size,
             headers: request.headers,
-            persist: true,
+            disk_tier: DiskCacheTier::Persistent,
             cache_in_memory: false,
             scope: None,
             on_done,
         });
     }
 
-    /// Like [`Self::request_without_memory_cache`], tagged with `scope` so leaving or replacing a
-    /// screen can cancel its queued and in-flight requests via [`Self::cancel_scope`].
+    /// Like [`Self::request_without_memory_cache`], tagged with `scope` for Layer 2 persistent
+    /// scoped surfaces (such as the Home hero preview).
     pub fn request_scoped_without_memory_cache(
         &self,
         request: ArtworkRequest<'_>,
@@ -190,14 +200,55 @@ impl ArtworkLoader {
             raw_url: request.raw_url,
             size: request.size,
             headers: request.headers,
-            persist: true,
+            disk_tier: DiskCacheTier::Persistent,
             cache_in_memory: false,
             scope: Some(scope),
             on_done,
         });
     }
 
-    /// Like [`Self::request`], but never reads or writes the disk cache (details poster).
+    /// Scoped request backed exclusively by the Layer 3 ephemeral disk tier (`details_artwork/`),
+    /// never writing to Layer 2's persistent `<data>/artwork/` cache and never caching in RAM.
+    pub fn request_scoped_ephemeral_disk(
+        &self,
+        request: ArtworkRequest<'_>,
+        scope: ArtworkScope,
+        on_done: ArtworkCallback,
+    ) {
+        self.enqueue(JobSpec {
+            raw_url: request.raw_url,
+            size: request.size,
+            headers: request.headers,
+            disk_tier: DiskCacheTier::Ephemeral,
+            cache_in_memory: false,
+            scope: Some(scope),
+            on_done,
+        });
+    }
+
+    /// Activates a fresh Layer 3 ephemeral disk epoch (called when opening a new Details page).
+    pub fn begin_ephemeral_session(&self) -> u64 {
+        self.shared.ephemeral.open_session()
+    }
+
+    /// Marks the Layer 3 ephemeral disk tier inactive synchronously (zero disk I/O), preventing
+    /// any in-flight Details worker from writing files back after Details closes.
+    pub fn begin_ephemeral_clear(&self) -> u64 {
+        self.shared.ephemeral.begin_clear()
+    }
+
+    /// Deletes every ephemeral disk file outside the currently active epoch (or all files when
+    /// inactive). Safe to run on a background thread concurrently with a new Details session.
+    pub fn finish_ephemeral_clear(&self) -> usize {
+        self.shared.ephemeral.finish_clear()
+    }
+
+    /// Synchronously invalidates and removes every file in the Layer 3 ephemeral disk tier.
+    pub fn clear_ephemeral_cache(&self) -> usize {
+        self.shared.ephemeral.clear_all()
+    }
+
+    /// Like [`Self::request`], but never reads or writes any disk cache.
     pub fn request_ephemeral(
         &self,
         raw_url: &str,
@@ -214,13 +265,13 @@ impl ArtworkLoader {
         );
     }
 
-    /// Like [`Self::request_sized`], without touching the disk cache (hero backdrops and logos).
+    /// Like [`Self::request_sized`], without touching any disk cache.
     pub fn request_ephemeral_sized(&self, request: ArtworkRequest<'_>, on_done: ArtworkCallback) {
         self.enqueue(JobSpec {
             raw_url: request.raw_url,
             size: request.size,
             headers: request.headers,
-            persist: false,
+            disk_tier: DiskCacheTier::None,
             cache_in_memory: true,
             scope: None,
             on_done,
@@ -285,14 +336,18 @@ impl ArtworkLoader {
             cache_in_memory: spec.cache_in_memory,
             on_done: spec.on_done,
         };
-        if let Err(waiter) = state.coalesce_waiter(&key, waiter, spec.persist) {
+        if let Err(waiter) = state.coalesce_waiter(&key, waiter, spec.disk_tier) {
+            let ephemeral_epoch = (spec.disk_tier == DiskCacheTier::Ephemeral)
+                .then(|| self.shared.ephemeral.current_epoch())
+                .flatten();
             let job = Job {
                 id: 0,
                 url,
                 key,
                 size: spec.size,
                 headers: spec.headers,
-                persist: spec.persist,
+                disk_tier: spec.disk_tier,
+                ephemeral_epoch,
             };
             state.queue_job(job, waiter);
             drop(state);

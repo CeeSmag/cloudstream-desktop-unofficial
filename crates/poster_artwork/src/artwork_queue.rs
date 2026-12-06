@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::artwork_ephemeral_cache::DiskCacheTier;
 use crate::{ArtworkCallback, ArtworkHeaders, ArtworkSize};
 
 /// Reclaim backing storage of the queue/waiter table once completely empty past this capacity.
@@ -30,8 +31,10 @@ pub(crate) struct Job {
     pub(crate) key: String,
     pub(crate) size: ArtworkSize,
     pub(crate) headers: ArtworkHeaders,
-    /// When false, skip disk load/save; memory cache still obeys waiter flags.
-    pub(crate) persist: bool,
+    /// Which disk cache tier this job reads from and writes to.
+    pub(crate) disk_tier: DiskCacheTier,
+    /// Ephemeral session epoch captured at enqueue time (used when `disk_tier == Ephemeral`).
+    pub(crate) ephemeral_epoch: Option<u64>,
 }
 
 pub(crate) struct Waiter {
@@ -76,16 +79,14 @@ impl QueueState {
         &mut self,
         key: &str,
         waiter: Waiter,
-        persist: bool,
+        disk_tier: DiskCacheTier,
     ) -> Result<(), Waiter> {
         let Some(entry) = self.waiting.get_mut(key) else {
             return Err(waiter);
         };
         entry.waiters.push(waiter);
-        if persist {
-            if let Some(job) = self.jobs.iter_mut().rev().find(|job| job.key == key) {
-                job.persist = true;
-            }
+        if let Some(job) = self.jobs.iter_mut().rev().find(|job| job.key == key) {
+            job.disk_tier = job.disk_tier.merge(disk_tier);
         }
         Ok(())
     }

@@ -54,15 +54,17 @@ pub fn start_storage_cleanup(
     )
 }
 
-/// Removes leftover ephemeral Layer 4 caches (`sources/`, `subtitles/`) on startup in case a
-/// previous run crashed during playback. Safe to call before the UI opens.
+/// Removes leftover ephemeral Layer 3/4 caches (`sources/`, `subtitles/`,
+/// `cache/details_artwork/`) on startup in case a previous run crashed mid-screen.
 pub fn purge_ephemeral_caches_on_startup(services: &UiServices) {
     let sources = services.title_cache.clear_all();
     let subtitles = services.subtitles.clear_all();
-    if sources + subtitles > 0 {
+    let details_artwork = services.artwork.clear_ephemeral_cache();
+    if sources + subtitles + details_artwork > 0 {
         tracing::info!(
             sources,
             subtitles,
+            details_artwork,
             "purged leftover ephemeral caches on startup"
         );
     }

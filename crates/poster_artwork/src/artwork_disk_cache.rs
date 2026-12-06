@@ -22,6 +22,11 @@ impl DiskCache {
         Self { dir: dir.into() }
     }
 
+    /// Directory backing this disk cache.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn file_for(&self, url: &str) -> PathBuf {
         self.dir.join(format!("{}.img", stable_key(url)))
     }

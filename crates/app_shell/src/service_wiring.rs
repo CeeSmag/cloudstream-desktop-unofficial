@@ -151,7 +151,7 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
         title_cache: Arc::new(title_cache),
         subtitles,
         subtitle_loader,
-        artwork: build_artwork(&data.join("artwork")),
+        artwork: build_artwork(data),
         skips: Arc::new(SkipLookup::new(Arc::new(UreqSkipFetcher::default()))),
         gl_video: parts.gl_video,
     }
@@ -163,10 +163,14 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
 /// without network refetches or double-buffering.
 const ARTWORK_LOADER_MEMORY_BYTES: usize = 0;
 
-/// The poster loader, with downloaded files kept in `dir` (trimmed by the post-Home cleanup worker).
-fn build_artwork(dir: &Path) -> Arc<ArtworkLoader> {
+/// The poster loader, with Layer 2 persistent artwork in `artwork/` and Layer 3 ephemeral Details
+/// artwork in `cache/details_artwork/`.
+fn build_artwork(data_dir: &Path) -> Arc<ArtworkLoader> {
     let config = ArtworkLoaderConfig {
-        disk: Some(DiskCache::new(dir)),
+        disk: Some(DiskCache::new(data_dir.join("artwork"))),
+        ephemeral_disk: Some(DiskCache::new(
+            data_dir.join("cache").join("details_artwork"),
+        )),
         memory_budget_bytes: ARTWORK_LOADER_MEMORY_BYTES,
         ..ArtworkLoaderConfig::default()
     };

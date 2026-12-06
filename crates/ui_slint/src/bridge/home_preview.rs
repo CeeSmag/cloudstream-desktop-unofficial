@@ -21,7 +21,7 @@ use super::bridge_context::BridgeContext;
 use super::details_lifecycle::{ArtworkScopeSlot, ScopedArtworkGuard};
 use super::details_loading::load_details;
 use super::home_loading::HomeShelf;
-use super::poster_hydrate::{artwork_headers, provider_referer, request_scoped_ephemeral};
+use super::poster_hydrate::{artwork_headers, provider_referer, request_scoped_persistent};
 use super::viewport_hydration::is_home_hero_in_view;
 
 /// Number of featured titles loaded initially (matches official `HomeViewModel.kt:382`).
@@ -513,7 +513,7 @@ fn hydrate_hero_image(
         size,
         headers,
     };
-    request_scoped_ephemeral(ctx, request, target.guard, move |ui, image| {
+    request_scoped_persistent(ctx, request, target.guard, move |ui, image| {
         let preview = ui.global::<HomePreview>();
         if preview.get_slide_index() == target.slide_index && preview.get_title() == target.title {
             if size == ArtworkSize::Logo {

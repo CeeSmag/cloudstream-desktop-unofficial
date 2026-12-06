@@ -93,6 +93,7 @@ fn bridge_with_fetcher(label: &str, fetcher: Arc<ControlledFetcher>) -> TestBrid
             workers: 2,
             memory_budget_bytes: 0,
             disk: None,
+            ephemeral_disk: None,
         },
     ));
     TestBridge::with_artwork(label, loader)
@@ -375,4 +376,41 @@ fn stale_details_artwork_guard_rejects_callbacks_after_close() {
 
     fetcher.release();
     assert_details_completely_empty(&bridge);
+}
+
+#[test]
+fn details_uses_ephemeral_disk_only_and_wipes_it_on_close() {
+    let dir = std::env::temp_dir().join(format!("cs_details_tier_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let persistent = dir.join("artwork");
+    let ephemeral = dir.join("details_artwork");
+    let fetcher = ControlledFetcher::instant();
+    let loader = Arc::new(ArtworkLoader::new(
+        fetcher as Arc<dyn ArtworkFetcher>,
+        ArtworkLoaderConfig {
+            workers: 2,
+            memory_budget_bytes: 0,
+            disk: Some(poster_artwork::DiskCache::new(&persistent)),
+            ephemeral_disk: Some(poster_artwork::DiskCache::new(&ephemeral)),
+        },
+    ));
+    let bridge = TestBridge::with_artwork("details_tier", loader);
+    open_heavy(&bridge, 7, 4, 2);
+    let files_in = |p: &std::path::Path| {
+        std::fs::read_dir(p).map_or(0, |e| e.flatten().filter(|f| f.path().is_file()).count())
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while files_in(&ephemeral) == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(files_in(&ephemeral) > 0, "Details writes ephemeral cache");
+    assert_eq!(files_in(&persistent), 0, "persistent cache stays clean");
+
+    close_details(&bridge.ctx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while files_in(&ephemeral) > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(files_in(&ephemeral), 0, "ephemeral cache wiped on exit");
+    let _ = std::fs::remove_dir_all(&dir);
 }

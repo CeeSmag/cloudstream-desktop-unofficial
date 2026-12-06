@@ -51,6 +51,7 @@ fn artwork_loader_delivers_exactly_one_answer_per_concurrent_request() {
             workers: 4,
             memory_budget_bytes: 2 * 1024 * 1024,
             disk,
+            ephemeral_disk: None,
         },
     ));
 

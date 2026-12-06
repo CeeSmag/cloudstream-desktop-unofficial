@@ -4,6 +4,9 @@
 mod artwork_address;
 mod artwork_decode;
 mod artwork_disk_cache;
+mod artwork_ephemeral_cache;
+#[cfg(test)]
+mod artwork_ephemeral_cache_tests;
 mod artwork_error;
 mod artwork_fetcher;
 mod artwork_load;
@@ -24,6 +27,7 @@ pub use artwork_decode::{
     MAX_ARTWORK_WIDTH, MAX_DECODE_ALLOC_BYTES, TILE_ARTWORK_HEIGHT, TILE_ARTWORK_WIDTH,
 };
 pub use artwork_disk_cache::DiskCache;
+pub use artwork_ephemeral_cache::DiskCacheTier;
 pub use artwork_error::ArtworkError;
 pub use artwork_fetcher::{ArtworkFetcher, ArtworkHeaders, UreqArtworkFetcher, MAX_IMAGE_BYTES};
 pub use artwork_loader::{

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use poster_artwork::{ArtworkLoader, ArtworkScope};
 use slint::{ComponentHandle, Image, ModelRc};
 
+use crate::background_work::spawn_work;
 use crate::request_tickets::RequestKind;
 use crate::{CloudStream, DetailsMeta, DubChoice, TitlePageExtras};
 
@@ -125,6 +126,8 @@ pub(crate) fn cancel_episode_chunk_artwork(ctx: &BridgeContext) -> usize {
 /// starting a new Details load (including recommendation-to-recommendation navigation).
 pub(crate) fn prepare_details_load(ctx: &BridgeContext, target: DetailsTarget) {
     let cancelled_artwork = cancel_details_artwork(ctx);
+    ctx.services.artwork.begin_ephemeral_session();
+    purge_ephemeral_details_artwork(ctx);
     let cleared = {
         let mut session = ctx.session.borrow_mut();
         session.tickets.cancel(RequestKind::Trailers);
@@ -142,7 +145,8 @@ pub(crate) fn prepare_details_load(ctx: &BridgeContext, target: DetailsTarget) {
 }
 
 /// Tears down the Details page completely across `Session`, `ArtworkLoader`, request tickets,
-/// Slint root/global properties, and schedules a redraw so FemtoVG drains GPU textures.
+/// Slint root/global properties, wipes the Layer 3 ephemeral disk cache, and schedules a redraw so
+/// FemtoVG drains GPU textures.
 pub(crate) fn teardown_details(ctx: &BridgeContext, ui: &CloudStream) {
     let open_busy = ui.get_open_busy();
     let cleared = {
@@ -156,6 +160,8 @@ pub(crate) fn teardown_details(ctx: &BridgeContext, ui: &CloudStream) {
         session.clear_details_state()
     };
     let cancelled_artwork = cancel_details_artwork(ctx);
+    ctx.services.artwork.begin_ephemeral_clear();
+    purge_ephemeral_details_artwork(ctx);
     reset_details_ui(ui);
     ui.window().request_redraw();
     tracing::debug!(
@@ -165,6 +171,16 @@ pub(crate) fn teardown_details(ctx: &BridgeContext, ui: &CloudStream) {
         dropped_recommendations = cleared.recommendations,
         "details page torn down and allocations released"
     );
+}
+
+fn purge_ephemeral_details_artwork(ctx: &BridgeContext) {
+    let artwork = Arc::clone(&ctx.services.artwork);
+    spawn_work("purge-details-artwork", move || {
+        let removed = artwork.finish_ephemeral_clear();
+        if removed > 0 {
+            tracing::debug!(removed, "purged Layer 3 ephemeral details artwork cache");
+        }
+    });
 }
 
 /// Resets every Details property on `CloudStream`, `TitlePageExtras`, and `DubChoice` to empty
