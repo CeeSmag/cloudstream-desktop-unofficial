@@ -199,7 +199,7 @@ impl HelperState {
     }
 
     fn resolve_busy_sites(&self) -> usize {
-        self.sites.values().filter(|site| site.fetching()).count()
+        self.sites.values().filter(|site| site.busy()).count()
     }
 
     fn show(&mut self, id: &str, activate: bool) {

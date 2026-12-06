@@ -421,6 +421,11 @@ impl SiteWindow {
         matches!(self.phase, Phase::Loading | Phase::Checking(_))
     }
 
+    /// True while this verification window is actively checking a challenge or serving a fetch.
+    pub(crate) fn busy(&self) -> bool {
+        self.is_pending() || self.fetching()
+    }
+
     pub(crate) fn take_deferred(&mut self) -> Vec<VerifyRequest> {
         std::mem::take(&mut self.deferred)
     }

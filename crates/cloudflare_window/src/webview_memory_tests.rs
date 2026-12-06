@@ -206,3 +206,13 @@ fn webkit_page_settings_trim_unused_features_and_mute_non_interactive_views() {
         expected_hidden
     );
 }
+
+#[test]
+fn concurrent_resolves_are_capped_by_window_budget() {
+    assert_eq!(max_concurrent_resolves(0), 1);
+    assert_eq!(max_concurrent_resolves(1), 1);
+    assert_eq!(max_concurrent_resolves(2), 1);
+    assert_eq!(max_concurrent_resolves(3), MAX_CONCURRENT_RESOLVES);
+    assert_eq!(max_concurrent_resolves(4), MAX_CONCURRENT_RESOLVES);
+    assert_eq!(max_concurrent_resolves(8), MAX_CONCURRENT_RESOLVES);
+}

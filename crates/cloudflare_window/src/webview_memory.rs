@@ -253,6 +253,21 @@ pub fn webkit_page_settings(use_: WindowUse, gpu: Gpu) -> WebKitPageSettings {
     }
 }
 
+/// Hard ceiling on simultaneous hidden `WebViewResolver` windows even on high-end budgets.
+/// Each concurrent resolve spawns its own renderer process on Linux WebKitGTK (100-250 MiB on
+/// heavy embed pages), so capping parallelism avoids multi-hundred-MiB opening bursts.
+pub const MAX_CONCURRENT_RESOLVES: usize = 2;
+
+/// Maximum concurrent hidden `WebViewResolver` windows for a helper budget of `max_windows`:
+/// 1 on low-end budgets (`<= 2`) and [`MAX_CONCURRENT_RESOLVES`] on larger budgets.
+pub fn max_concurrent_resolves(max_windows: usize) -> usize {
+    if max_windows <= 2 {
+        1
+    } else {
+        MAX_CONCURRENT_RESOLVES
+    }
+}
+
 #[cfg(test)]
 #[path = "webview_memory_tests.rs"]
 mod tests;

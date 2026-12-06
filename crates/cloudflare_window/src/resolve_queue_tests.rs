@@ -31,6 +31,27 @@ fn queue_shares_window_budget_fifo() {
 }
 
 #[test]
+fn queue_caps_concurrent_resolves_even_on_large_window_budgets() {
+    let mut queue = ResolveQueue::default();
+    for id in ["r1", "r2", "r3", "r4"] {
+        assert!(queue.enqueue(id.into()));
+    }
+    // High-end budget (8 windows), 0 active site windows -> still capped at 2 concurrent resolves.
+    assert_eq!(
+        queue.take_ready(0, 8),
+        vec!["r1".to_owned(), "r2".to_owned()]
+    );
+    assert!(queue.take_ready(0, 8).is_empty());
+
+    // Low-end budget (2 windows), 0 active site windows -> capped at 1 concurrent resolve.
+    let mut low = ResolveQueue::default();
+    low.enqueue("a".into());
+    low.enqueue("b".into());
+    assert_eq!(low.take_ready(0, 2), vec!["a".to_owned()]);
+    assert!(low.take_ready(0, 2).is_empty());
+}
+
+#[test]
 fn queue_cancel_handles_queued_active_and_unknown_ids() {
     let mut queue = ResolveQueue::default();
     assert!(queue.enqueue("r1".into()));

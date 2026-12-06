@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{MatchedUrl, ResolveEvent, ResolveOutcome, ResolveReply};
 
+use crate::webview_memory::max_concurrent_resolves;
+
 /// Upper bound on script callback events queued per resolve so chatty pages stay bounded.
 const MAX_SCRIPT_EVENTS: usize = 200;
 /// Grace window waiting for the sidecar's `resolvereply-<id>-<seq>.txt` after an `interceptUrl`
@@ -44,12 +46,14 @@ impl ResolveQueue {
         true
     }
 
-    /// Promotes as many queued resolves as fit under `max_windows.max(1)` given `live_site_windows`
-    /// currently open Cloudflare verification windows.
+    /// Promotes as many queued resolves as fit under both `max_windows.max(1)` (sharing slots with
+    /// `live_site_windows`) and [`max_concurrent_resolves`].
     pub fn take_ready(&mut self, live_site_windows: usize, max_windows: usize) -> Vec<String> {
         let budget = max_windows.max(1);
         let used = live_site_windows.saturating_add(self.active.len());
-        let free = budget.saturating_sub(used);
+        let by_budget = budget.saturating_sub(used);
+        let by_cap = max_concurrent_resolves(budget).saturating_sub(self.active.len());
+        let free = by_budget.min(by_cap);
         let mut ready = Vec::with_capacity(free.min(self.queued.len()));
         for _ in 0..free {
             let Some(id) = self.queued.pop_front() else {
