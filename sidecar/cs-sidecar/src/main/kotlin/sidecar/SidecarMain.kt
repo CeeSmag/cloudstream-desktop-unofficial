@@ -27,9 +27,7 @@ fun main() {
     // Debug output of plugins is dropped here unless the app switched debug logging on.
     System.setErr(PrintStream(DebugLineFilter(System.err), true, "UTF-8"))
     System.setOut(System.err) // plugins may println; keep stdout clean for the protocol
-    CloudflareSetup.installTlsProvider()
-    URLStub.installNetworkGuard()
-    CloudflareSetup.install()
+    installRuntime()
     val service = ProviderService()
     val settings = PluginSettingsHost()
     val settingsUi = PluginSettingsUiHost()
@@ -41,6 +39,17 @@ fun main() {
     settingsUi.shutdown()
     SidecarLog.info("input closed, exiting")
     exitProcess(0)
+}
+
+/**
+ * What plugins and the library need before the first call: TLS, the network guard, Cloudflare
+ * checks, and NewPipe's downloader for the YouTube extractor. Runs before any call thread starts.
+ */
+internal fun installRuntime() {
+    CloudflareSetup.installTlsProvider()
+    URLStub.installNetworkGuard()
+    CloudflareSetup.install()
+    NewPipeSetup.install()
 }
 
 /** A request's parameters for the debug log; secrets and stream addresses are left out. */

@@ -44,6 +44,9 @@ dependencies {
     implementation(project(":android-stubs"))
     implementation(project(":common"))
     implementation(libs.nicehttp)
+    // NewPipe's downloader (DownloaderTestImpl) for the library's YouTube extractor; the library
+    // keeps NewPipe internal, so the sidecar names the same pinned version to set it up.
+    implementation(libs.newpipeextractor)
     // BoringSSL-backed TLS provider (same 2.5.2 pin as official CloudStream) so OkHttp's TLS
     // handshake matches Chromium/Android much more closely than stock JVM JSSE.
     implementation("org.conscrypt:conscrypt-openjdk-uber:2.5.2")
