@@ -135,3 +135,71 @@ fn only_a_verification_page_at_work_keeps_the_usual_memory_level() {
     assert_eq!(memory_level(WindowUse::Resolve), MemoryLevel::Low);
     assert_eq!(memory_level(WindowUse::Quiet), MemoryLevel::Low);
 }
+
+#[test]
+fn gpu_from_env_values_prefers_primary_and_falls_back_to_legacy_variable() {
+    assert_eq!(Gpu::from_env_values(Some("on"), None), Gpu::On);
+    assert_eq!(Gpu::from_env_values(Some("ON"), Some("off")), Gpu::On);
+    assert_eq!(Gpu::from_env_values(Some("off"), Some("on")), Gpu::Off);
+    assert_eq!(Gpu::from_env_values(None, Some("on")), Gpu::On);
+    assert_eq!(Gpu::from_env_values(Some("  "), Some("on")), Gpu::On);
+    assert_eq!(Gpu::from_env_values(None, None), Gpu::Off);
+    assert_eq!(Gpu::from_env_values(Some("true"), Some("1")), Gpu::Off);
+}
+
+#[test]
+fn webkit_cache_mode_disables_resource_caches_for_the_helper() {
+    assert_eq!(webkit_cache_mode(), WebKitCacheMode::DocumentViewer);
+}
+
+#[test]
+fn webkit_gpu_policy_and_env_follow_the_gpu_setting() {
+    assert_eq!(webkit_gpu_policy(Gpu::Off), WebKitGpuPolicy::Never);
+    assert_eq!(webkit_gpu_policy(Gpu::On), WebKitGpuPolicy::OnDemand);
+    assert!(!webkit_gpu_env(Gpu::Off).is_empty());
+    assert!(webkit_gpu_env(Gpu::Off)
+        .iter()
+        .any(|(name, value)| *name == "WEBKIT_DISABLE_DMABUF_RENDERER" && *value == "1"));
+    assert!(webkit_gpu_env(Gpu::On).is_empty());
+}
+
+#[test]
+fn webkit_page_settings_trim_unused_features_and_mute_non_interactive_views() {
+    assert_eq!(
+        webkit_page_settings(WindowUse::Working, Gpu::Off),
+        WebKitPageSettings {
+            page_cache: false,
+            dns_prefetching: false,
+            smooth_scrolling: false,
+            back_forward_gestures: false,
+            html5_database: false,
+            offline_app_cache: false,
+            auto_load_images: true,
+            webgl: true,
+            webaudio: true,
+            muted: false,
+            gpu_policy: WebKitGpuPolicy::Never,
+        }
+    );
+    let expected_hidden = WebKitPageSettings {
+        page_cache: false,
+        dns_prefetching: false,
+        smooth_scrolling: false,
+        back_forward_gestures: false,
+        html5_database: false,
+        offline_app_cache: false,
+        auto_load_images: false,
+        webgl: false,
+        webaudio: false,
+        muted: true,
+        gpu_policy: WebKitGpuPolicy::OnDemand,
+    };
+    assert_eq!(
+        webkit_page_settings(WindowUse::Resolve, Gpu::On),
+        expected_hidden
+    );
+    assert_eq!(
+        webkit_page_settings(WindowUse::Quiet, Gpu::On),
+        expected_hidden
+    );
+}

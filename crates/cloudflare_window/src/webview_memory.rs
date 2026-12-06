@@ -1,10 +1,14 @@
-//! Memory rules for the helper's WebView2 browser (pure, tested on every platform).
+//! Memory rules for the helper's browser (pure, tested on every platform).
 //!
 //! WebView2 runs one browser process tree (browser, GPU, network, utility and renderer processes)
 //! per user data folder and set of options. Every window of the helper therefore opens with the
 //! same folder and the same [`browser_arguments`], so they all share one tree; a hidden resolve
 //! keeps its own cookies and storage through a private named profile ([`resolve_profile_name`])
 //! instead of a folder of its own, which used to start a whole tree per resolve.
+//!
+//! On Linux (WebKitGTK 4.1), the rules here choose the shared context's cache model
+//! ([`webkit_cache_mode`]), GPU hardware acceleration policy ([`webkit_gpu_policy`]), pre-init
+//! environment overrides ([`webkit_gpu_env`]), and per-view settings ([`webkit_page_settings`]).
 
 /// Chromium features the helper never uses, each holding memory or starting work in the
 /// background: a renderer started in advance for the next site, pages kept for Back, SmartScreen
@@ -26,8 +30,11 @@ pub const SWITCHES: &[&str] = &["--disable-background-networking"];
 /// part of the helper (about 64 MiB of commit), and the helper only shows small check pages.
 pub const GPU_OFF_SWITCHES: &[&str] = &["--disable-gpu", "--disable-gpu-compositing"];
 
-/// Environment variable that gives the helper its GPU back (`on`), the way back if a site's check
-/// ever needs it. Anything else, or nothing, keeps it off.
+/// Cross-platform environment variable that gives the helper its GPU back (`on`), the way back if
+/// a site's check ever needs it. Anything else, or nothing, keeps it off.
+pub const VERIFY_GPU_VARIABLE: &str = "CS_VERIFY_GPU";
+
+/// Legacy Windows environment variable alias for [`VERIFY_GPU_VARIABLE`] (`on`).
 pub const GPU_VARIABLE: &str = "CS_WEBVIEW2_GPU";
 
 /// Whether the helper's browser may use the GPU.
@@ -40,13 +47,29 @@ pub enum Gpu {
 }
 
 impl Gpu {
-    /// The choice from [`GPU_VARIABLE`]'s value: `on` (any case, spaces around ignored) is
-    /// [`Gpu::On`], anything else [`Gpu::Off`].
+    /// The choice from [`VERIFY_GPU_VARIABLE`] / [`GPU_VARIABLE`]'s value: `on` (any case, spaces
+    /// around ignored) is [`Gpu::On`], anything else [`Gpu::Off`].
     pub fn from_setting(value: Option<&str>) -> Self {
         match value {
             Some(text) if text.trim().eq_ignore_ascii_case("on") => Self::On,
             _ => Self::Off,
         }
+    }
+
+    /// Reads the GPU choice from `primary` ([`VERIFY_GPU_VARIABLE`]), falling back to `fallback`
+    /// ([`GPU_VARIABLE`]) when `primary` is unset or blank.
+    pub fn from_env_values(primary: Option<&str>, fallback: Option<&str>) -> Self {
+        match primary.map(str::trim).filter(|text| !text.is_empty()) {
+            Some(value) => Self::from_setting(Some(value)),
+            None => Self::from_setting(fallback),
+        }
+    }
+
+    /// Reads [`VERIFY_GPU_VARIABLE`], falling back to [`GPU_VARIABLE`].
+    pub fn from_env() -> Self {
+        let primary = std::env::var(VERIFY_GPU_VARIABLE).ok();
+        let fallback = std::env::var(GPU_VARIABLE).ok();
+        Self::from_env_values(primary.as_deref(), fallback.as_deref())
     }
 }
 
@@ -135,6 +158,94 @@ pub fn memory_level(use_: WindowUse) -> MemoryLevel {
     match use_ {
         WindowUse::Working => MemoryLevel::Normal,
         WindowUse::Resolve | WindowUse::Quiet => MemoryLevel::Low,
+    }
+}
+
+/// Cache model for the helper's shared WebKitGTK context on Linux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebKitCacheMode {
+    /// Disables WebKit's in-memory and disk resource caches (`WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER`).
+    DocumentViewer,
+    /// WebKit's default browsing caches (`WEBKIT_CACHE_MODEL_WEB_BROWSER`).
+    WebBrowser,
+}
+
+/// Cache model for the helper's shared WebKitGTK context: the helper only shows short verification
+/// checks and hidden resolves, so disabling resource caches saves memory without hurting checks.
+pub fn webkit_cache_mode() -> WebKitCacheMode {
+    WebKitCacheMode::DocumentViewer
+}
+
+/// Hardware acceleration policy for a WebKitGTK view on Linux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebKitGpuPolicy {
+    /// Software rendering (`WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`).
+    Never,
+    /// Hardware acceleration only when requested (`WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND`).
+    OnDemand,
+}
+
+/// WebKitGTK hardware acceleration policy corresponding to `gpu`.
+pub fn webkit_gpu_policy(gpu: Gpu) -> WebKitGpuPolicy {
+    match gpu {
+        Gpu::Off => WebKitGpuPolicy::Never,
+        Gpu::On => WebKitGpuPolicy::OnDemand,
+    }
+}
+
+/// WebKitGTK process environment overrides applied before GTK/WebKit initializes when GPU is off.
+pub const WEBKIT_GPU_OFF_ENV: &[(&str, &str)] = &[("WEBKIT_DISABLE_DMABUF_RENDERER", "1")];
+
+/// Environment overrides to apply before WebKitGTK initializes for `gpu`.
+pub fn webkit_gpu_env(gpu: Gpu) -> &'static [(&'static str, &'static str)] {
+    match gpu {
+        Gpu::Off => WEBKIT_GPU_OFF_ENV,
+        Gpu::On => &[],
+    }
+}
+
+/// Pure WebKitGTK per-view settings chosen from [`WindowUse`] and [`Gpu`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WebKitPageSettings {
+    /// Back/forward page cache (always off; the helper never navigates back).
+    pub page_cache: bool,
+    /// Speculative DNS prefetching (off).
+    pub dns_prefetching: bool,
+    /// Animated smooth scrolling (off).
+    pub smooth_scrolling: bool,
+    /// Touchpad back/forward navigation gestures (off).
+    pub back_forward_gestures: bool,
+    /// Legacy WebSQL database (off).
+    pub html5_database: bool,
+    /// Legacy offline application cache (off).
+    pub offline_app_cache: bool,
+    /// Automatic image loading (on for interactive checks, off for hidden/quiet views).
+    pub auto_load_images: bool,
+    /// WebGL (kept on for active checks, off for hidden/quiet views).
+    pub webgl: bool,
+    /// WebAudio (kept on for active checks, off for hidden/quiet views).
+    pub webaudio: bool,
+    /// Mute audio output for hidden resolves and quiet verification windows.
+    pub muted: bool,
+    /// Hardware acceleration policy.
+    pub gpu_policy: WebKitGpuPolicy,
+}
+
+/// Pure WebKitGTK settings decision for one view in `use_` with `gpu`.
+pub fn webkit_page_settings(use_: WindowUse, gpu: Gpu) -> WebKitPageSettings {
+    let interactive = matches!(use_, WindowUse::Working);
+    WebKitPageSettings {
+        page_cache: false,
+        dns_prefetching: false,
+        smooth_scrolling: false,
+        back_forward_gestures: false,
+        html5_database: false,
+        offline_app_cache: false,
+        auto_load_images: interactive,
+        webgl: interactive,
+        webaudio: interactive,
+        muted: !interactive,
+        gpu_policy: webkit_gpu_policy(gpu),
     }
 }
 
