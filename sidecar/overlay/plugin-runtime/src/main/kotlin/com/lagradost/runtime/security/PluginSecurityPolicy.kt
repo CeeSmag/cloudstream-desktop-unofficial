@@ -25,7 +25,7 @@ object PluginSecurityPolicy {
         // Standard Annotations
         "java.lang.Deprecated", "java.lang.Override", "java.lang.SuppressWarnings",
         // Standard Exceptions and Errors
-        "java.lang.Throwable", "java.lang.Exception", "java.lang.RuntimeException",
+        "java.lang.Throwable", "java.lang.StackTraceElement", "java.lang.Exception", "java.lang.RuntimeException",
         "java.lang.IllegalArgumentException", "java.lang.IllegalStateException",
         "java.lang.NullPointerException", "java.lang.IndexOutOfBoundsException",
         "java.lang.ArrayIndexOutOfBoundsException", "java.lang.StringIndexOutOfBoundsException",

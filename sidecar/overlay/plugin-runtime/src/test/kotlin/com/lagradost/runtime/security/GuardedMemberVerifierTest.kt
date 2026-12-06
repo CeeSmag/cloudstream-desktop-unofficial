@@ -56,6 +56,34 @@ class GuardedMemberVerifierTest {
     }
 
     @Test
+    fun `untrusted plugins may inspect Throwable stack trace elements`() {
+        verify(
+            single {
+                visitTypeInsn(Opcodes.NEW, "java/lang/Throwable")
+                visitInsn(Opcodes.DUP)
+                visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Throwable", "<init>", "()V", false)
+                visitMethodInsn(
+                    Opcodes.INVOKEVIRTUAL,
+                    "java/lang/Throwable",
+                    "getStackTrace",
+                    "()[Ljava/lang/StackTraceElement;",
+                    false,
+                )
+                visitInsn(Opcodes.ICONST_0)
+                visitInsn(Opcodes.AALOAD)
+                visitMethodInsn(
+                    Opcodes.INVOKEVIRTUAL,
+                    "java/lang/StackTraceElement",
+                    "getClassName",
+                    "()Ljava/lang/String;",
+                    false,
+                )
+                visitInsn(Opcodes.POP)
+            },
+        )
+    }
+
+    @Test
     fun `direct calls to redirect members are refused`() {
         val message = refusal(
             single {

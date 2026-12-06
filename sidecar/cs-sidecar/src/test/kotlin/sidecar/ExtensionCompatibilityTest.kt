@@ -417,4 +417,19 @@ class ExtensionCompatibilityTest {
         val client = URLStub.buildSafeOkHttpClient(okhttp3.OkHttpClient.Builder())
         assertFalse(client.fastFallback, "fastFallback must be disabled to prevent AppContainer 0xc0000008 Winsock crashes")
     }
+
+    @Test
+    fun `android os Build exposes FINGERPRINT and standard device identity fields`() {
+        val buildClass = Class.forName("android.os.Build")
+        for (name in listOf("FINGERPRINT", "MODEL", "HARDWARE", "PRODUCT", "BRAND", "MANUFACTURER", "DEVICE")) {
+            val field = buildClass.getField(name)
+            assertEquals(String::class.java, field.type, "Build.$name must be a String")
+            assertTrue(Modifier.isStatic(field.modifiers), "Build.$name must be static")
+            val value = field.get(null) as? String
+            assertTrue(!value.isNullOrBlank(), "Build.$name must be non-blank")
+        }
+        assertTrue(android.os.Build.FINGERPRINT.contains(android.os.Build.DEVICE))
+        assertTrue(android.os.Build.SUPPORTED_ABIS.isNotEmpty())
+        assertTrue(android.os.Build.VERSION.SDK_INT >= 33)
+    }
 }

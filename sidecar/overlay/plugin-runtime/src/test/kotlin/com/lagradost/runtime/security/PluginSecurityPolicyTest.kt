@@ -10,8 +10,11 @@ class PluginSecurityPolicyTest {
     @Test
     fun `safe java lang set includes expected pure types`() {
         assertTrue("java.lang.String" in PluginSecurityPolicy.SAFE_JAVA_LANG_CLASSES)
+        assertTrue("java.lang.StackTraceElement" in PluginSecurityPolicy.SAFE_JAVA_LANG_CLASSES)
         assertTrue("java.lang.Character\$UnicodeScript" in PluginSecurityPolicy.SAFE_JAVA_LANG_CLASSES)
         assertTrue("java.lang.InterruptedException" in PluginSecurityPolicy.SAFE_JAVA_LANG_CLASSES)
+        assertTrue(PluginSecurityPolicy.isClassAllowed("java.lang.StackTraceElement", isTrusted = false))
+        assertTrue(PluginSecurityPolicy.isAsmOwnerAllowed("java/lang/StackTraceElement", isTrusted = false))
         assertFalse("java.lang.ProcessBuilder" in PluginSecurityPolicy.SAFE_JAVA_LANG_CLASSES)
     }
 
