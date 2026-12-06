@@ -41,7 +41,7 @@ crates/
   memory_budget/     # memory limits from RAM, profile and viewer overrides (pure, no I/O)
   app_updater/       # self-update verify/install helpers
   cloudflare_bridge/ # sidecar CF file exchange without main WebView chrome
-  cloudflare_window/ # cloudstream-verify helper (tao + wry)
+  cloudflare_window/ # cloudstream-verify helper (tao + WebKitGTK / WebView2)
   display_awake/     # OS display and sleep inhibitor for Windows and Linux during video playback
   ui_slint/ app_shell/ # product UI: Slint screens, and main() wiring only, no logic
   ui_app/            # egui reference shell (workspace exclude; not product)

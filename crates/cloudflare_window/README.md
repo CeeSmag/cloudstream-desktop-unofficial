@@ -20,20 +20,20 @@ and talks to it over stdin and stdout.
   confirmed the window hides, results go out and requests retire; a later close or click changes nothing.
 - A verified same-origin document can stay hidden for sidecar browser fetches; an off-origin redirect cannot
   become it (see `CloudflareSolver`). Debug log: body kind, who answered, redirect target, cookie names only.
-- Windows: every window (verification and resolve) runs in **one** WebView2 browser, opened with the same
-  folder and options (`webview2_environment.rs`, switches in `webview_memory.rs`), so a window costs a
-  renderer, not a browser. Linux: a passed window is a browser process of its own.
+- Both platforms share **one** browser context across checks and resolves (`webview2_environment.rs` on
+  Windows; direct `webkit2gtk::WebContext` in `webkit_environment.rs` on Linux with `DocumentViewer` cache
+  and BFCache off). Active Linux checks stay in separate `WebKitWebProcess`es so slimming frees heavy heaps.
 - `context_reaper.rs` (pure) releases windows unused for 2 minutes and, above `--max-windows <n>`, the least
   recently used; never one being checked, fetching, or used in the last 30 seconds.
-- A passed window quiet for 10 s shrinks (`context_slimming.rs`): Linux swaps in a new browser with a tiny
-  same-origin page; Windows navigates to the site's `robots.txt` at WebView2's low memory level.
+- A passed window quiet for 10 s shrinks (`context_slimming.rs`): Linux replaces it with a tiny same-origin
+  stub pooled in one `WebKitWebProcess` (`related_view`); Windows navigates to `robots.txt` at low memory.
 - Hidden `WebViewResolver` windows (`resolve_manager.rs`, `page_resolve.rs`, `webview2_resolve.rs`,
-  `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) never share cookies with the pass profile:
-  Linux uses a throwaway folder per resolve under `--resolve-profiles <dir>`; Windows a private named profile
-  (`webview_memory::resolve_profile_name`, nothing on disk) at the low memory level. *Approved deviation:*
-  `useOkhttp` uses the browser's own network stack rather than proxying sub-requests cross-process.
-- Windows draws without the GPU (`GPU_OFF_SWITCHES`; `CS_WEBVIEW2_GPU=on` gives it back). `CS_WEBVIEW2_EXTRA_ARGS` adds
-  switches to measure a candidate (`scripts/measure_verify_window.py`).
+  `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) never share cookies or write disk folders:
+  Linux uses ephemeral `WebView`s (`is_ephemeral(true)`); Windows private named profiles (`webview_memory`)
+  at low memory. *Approved deviation:* `useOkhttp` uses the browser's network stack directly.
+- Both platforms draw without the GPU by default (`CS_VERIFY_GPU=on` or `CS_WEBVIEW2_GPU=on` turns it back
+  on: Windows `GPU_OFF_SWITCHES`, Linux `HardwareAccelerationPolicy::Never` + `WEBKIT_DISABLE_DMABUF_RENDERER=1`
+  + `GDK_GL=disable`). `CS_WEBVIEW2_EXTRA_ARGS` adds Windows switches (`scripts/measure_verify_window.py`).
 
-Test: `cargo test -p cloudflare_window` (decision and race tests); `python scripts/check_verify_window.py
-<helper>` for native window checks (Linux: X11 with `xdotool` and a window manager).
+Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
+<helper>` (Linux: X11 + `xdotool` + WM); `scripts/measure_verify_window.py` for memory.
