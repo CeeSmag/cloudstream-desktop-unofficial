@@ -140,6 +140,13 @@ object CloudflareSolver {
      */
     private val refusedSaved = ConcurrentHashMap<Origin, String>()
 
+    /**
+     * Makes dropping a refused saved pass and naming it in [refusedSaved] one step, and a check's look for a
+     * live clearance happen before or after it, never between: a check started in between found neither the
+     * pass nor its name, and asked the app again without naming the refused pass.
+     */
+    private val refusalLock = Any()
+
     /** The interceptor to add to every HTTP client plugins use. */
     val interceptor: Interceptor = Interceptor { chain -> intercept(chain) }
 
@@ -243,8 +250,10 @@ object CloudflareSolver {
 
     /** The site refused [clearance]: it is dropped, and if it was a saved pass the app hears which. */
     private fun dropRefused(origin: Origin, clearance: Clearance) {
-        if (!clearances.remove(origin, clearance) || clearance.source != Source.SAVED) return
-        refusedSaved[origin] = clearance.passId ?: CloudflareExchangeFormat.UNNAMED_PASS
+        synchronized(refusalLock) {
+            if (!clearances.remove(origin, clearance) || clearance.source != Source.SAVED) return
+            refusedSaved[origin] = clearance.passId ?: CloudflareExchangeFormat.UNNAMED_PASS
+        }
         log("WARN", "${origin.host} refused the saved pass ${clearance.passId}; the app will check it again")
     }
 
@@ -426,7 +435,7 @@ object CloudflareSolver {
         refuseIfDeclined(origin)
         val waitingSince = clock()
         synchronized(challengeLocks.computeIfAbsent(origin) { Any() }) {
-            liveClearance(origin)?.takeIf { it.obtainedAt >= sentAt }?.let {
+            synchronized(refusalLock) { liveClearance(origin) }?.takeIf { it.obtainedAt >= sentAt }?.let {
                 log("INFO", "$host was verified while this request waited; using that")
                 return Solved.Cleared(it)
             }
