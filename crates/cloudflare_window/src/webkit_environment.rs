@@ -6,7 +6,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cloudflare_window::webview_memory::{
-    webkit_cache_mode, webkit_gpu_env, webkit_gpu_policy, Gpu, WebKitCacheMode, WebKitGpuPolicy,
+    webkit_cache_mode, webkit_gpu_env, webkit_page_settings, Gpu, WebKitCacheMode, WebKitGpuPolicy,
+    WindowUse,
 };
 use gtk::prelude::{BoxExt, ContainerExt, WidgetExt};
 use javascriptcore::ValueExt;
@@ -90,12 +91,16 @@ pub(crate) fn build_persistent_context(profile: &Path) -> WebContext {
 }
 
 /// Builds a new concealed `WebView` attached to `context` inside `container`, denying popups.
-pub(crate) fn open_gtk_view(context: &WebContext, container: &gtk::Box) -> WebView {
+pub(crate) fn open_gtk_view(
+    context: &WebContext,
+    container: &gtk::Box,
+    use_: WindowUse,
+) -> WebView {
     let view = WebView::builder()
         .user_content_manager(&UserContentManager::new())
         .web_context(context)
         .build();
-    attach_view(container, &view);
+    attach_view(container, &view, use_);
     view
 }
 
@@ -108,23 +113,38 @@ pub(crate) fn open_ephemeral_gtk_view(context: &WebContext, container: &gtk::Box
         .is_ephemeral(true)
         .is_muted(true)
         .build();
-    attach_view(container, &view);
+    attach_view(container, &view, WindowUse::Resolve);
     view
 }
 
-/// Packs `view` into `container` concealed, applies cache/GPU settings, and refuses popup windows.
-pub(crate) fn attach_view(container: &gtk::Box, view: &WebView) {
-    if let Some(settings) = WebViewExt::settings(view) {
-        settings.set_enable_page_cache(false);
-        let policy = match webkit_gpu_policy(Gpu::from_env()) {
-            WebKitGpuPolicy::Never => HardwareAccelerationPolicy::Never,
-            WebKitGpuPolicy::Always => HardwareAccelerationPolicy::Always,
-        };
-        settings.set_hardware_acceleration_policy(policy);
-    }
+/// Packs `view` into `container` concealed, applies page/GPU settings, and refuses popup windows.
+pub(crate) fn attach_view(container: &gtk::Box, view: &WebView, use_: WindowUse) {
+    apply_page_settings(view, use_);
     container.pack_start(view, true, true, 0);
     view.set_visible(false);
     view.connect_create(|_, _| None);
+}
+
+fn apply_page_settings(view: &WebView, use_: WindowUse) {
+    let chosen = webkit_page_settings(use_, Gpu::from_env());
+    view.set_is_muted(chosen.muted);
+    let Some(settings) = WebViewExt::settings(view) else {
+        return;
+    };
+    settings.set_enable_page_cache(chosen.page_cache);
+    settings.set_enable_dns_prefetching(chosen.dns_prefetching);
+    settings.set_enable_smooth_scrolling(chosen.smooth_scrolling);
+    settings.set_enable_back_forward_navigation_gestures(chosen.back_forward_gestures);
+    settings.set_enable_html5_database(chosen.html5_database);
+    settings.set_enable_offline_web_application_cache(chosen.offline_app_cache);
+    settings.set_auto_load_images(chosen.auto_load_images);
+    settings.set_enable_webgl(chosen.webgl);
+    settings.set_enable_webaudio(chosen.webaudio);
+    let policy = match chosen.gpu_policy {
+        WebKitGpuPolicy::Never => HardwareAccelerationPolicy::Never,
+        WebKitGpuPolicy::Always => HardwareAccelerationPolicy::Always,
+    };
+    settings.set_hardware_acceleration_policy(policy);
 }
 
 /// Stops `view`, clears transient context caches, and removes it from `container` so GTK disposes

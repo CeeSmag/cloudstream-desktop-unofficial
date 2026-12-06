@@ -5,6 +5,7 @@ mod cookies;
 #[path = "webkit_navigation.rs"]
 mod navigation;
 
+use cloudflare_window::webview_memory::WindowUse;
 use gtk::prelude::WidgetExt;
 use tao::platform::unix::WindowExtUnix;
 use webkit2gtk::{SettingsExt, WebContext, WebContextExt, WebView, WebViewExt};
@@ -72,11 +73,20 @@ impl BrowserView {
         window: &Rc<Window>,
         source: BrowserSource,
     ) -> Result<Self, String> {
+        Self::open_with_use(context, window, source, WindowUse::Working)
+    }
+
+    fn open_with_use(
+        context: &mut BrowserContext,
+        window: &Rc<Window>,
+        source: BrowserSource,
+        use_: WindowUse,
+    ) -> Result<Self, String> {
         let container = window
             .default_vbox()
             .ok_or("the window has no GTK container")?
             .clone();
-        let view = open_gtk_view(&context.0, &container);
+        let view = open_gtk_view(&context.0, &container, use_);
         let cookies = view
             .context()
             .and_then(|ctx| ctx.cookie_manager())
@@ -122,7 +132,12 @@ impl BrowserView {
     /// what the site serves (a site's own 404 page can be a heavy app). Cookies live in the
     /// network process and are kept.
     pub(crate) fn recycle(&mut self, parts: RecycleParts<'_>, url: &Url) {
-        let fresh = match Self::open(parts.context, parts.window, parts.source.clone()) {
+        let fresh = match Self::open_with_use(
+            parts.context,
+            parts.window,
+            parts.source.clone(),
+            WindowUse::Quiet,
+        ) {
             Ok(fresh) => fresh,
             Err(error) => {
                 tracing::warn!(%error, "could not replace a verified window's browser; keeping it");
