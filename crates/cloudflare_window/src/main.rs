@@ -50,7 +50,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     match parsed {
-        Some((config, _)) => helper_app::run(config),
+        Some((config, _)) => {
+            #[cfg(target_os = "linux")]
+            webkit_environment::apply_gpu_env();
+            helper_app::run(config)
+        }
         None => {
             tracing::error!("usage: cloudstream-verify --exchange <dir> --profile <dir> [--max-windows <n>] [--debug]");
             ExitCode::FAILURE

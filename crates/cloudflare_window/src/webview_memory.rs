@@ -181,20 +181,24 @@ pub fn webkit_cache_mode() -> WebKitCacheMode {
 pub enum WebKitGpuPolicy {
     /// Software rendering (`WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`).
     Never,
-    /// Hardware acceleration only when requested (`WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND`).
-    OnDemand,
+    /// Usual GPU rendering (`WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS`; `ON_DEMAND` is
+    /// deprecated in WebKitGTK 2.40+ and aliases `ALWAYS` with a runtime warning).
+    Always,
 }
 
 /// WebKitGTK hardware acceleration policy corresponding to `gpu`.
 pub fn webkit_gpu_policy(gpu: Gpu) -> WebKitGpuPolicy {
     match gpu {
         Gpu::Off => WebKitGpuPolicy::Never,
-        Gpu::On => WebKitGpuPolicy::OnDemand,
+        Gpu::On => WebKitGpuPolicy::Always,
     }
 }
 
 /// WebKitGTK process environment overrides applied before GTK/WebKit initializes when GPU is off.
-pub const WEBKIT_GPU_OFF_ENV: &[(&str, &str)] = &[("WEBKIT_DISABLE_DMABUF_RENDERER", "1")];
+pub const WEBKIT_GPU_OFF_ENV: &[(&str, &str)] = &[
+    ("WEBKIT_DISABLE_DMABUF_RENDERER", "1"),
+    ("GDK_GL", "disable"),
+];
 
 /// Environment overrides to apply before WebKitGTK initializes for `gpu`.
 pub fn webkit_gpu_env(gpu: Gpu) -> &'static [(&'static str, &'static str)] {

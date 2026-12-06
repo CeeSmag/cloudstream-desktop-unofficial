@@ -5,16 +5,29 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cloudflare_window::webview_memory::{webkit_cache_mode, WebKitCacheMode};
+use cloudflare_window::webview_memory::{
+    webkit_cache_mode, webkit_gpu_env, webkit_gpu_policy, Gpu, WebKitCacheMode, WebKitGpuPolicy,
+};
 use gtk::prelude::{BoxExt, ContainerExt, WidgetExt};
 use javascriptcore::ValueExt;
 use webkit2gtk::gio::Cancellable;
 use webkit2gtk::glib::SourceId;
 use webkit2gtk::{
-    CacheModel, CookieManagerExt, CookiePersistentStorage, DownloadExt, SettingsExt,
-    UserContentManager, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManager,
-    WebsiteDataManagerExt,
+    CacheModel, CookieManagerExt, CookiePersistentStorage, DownloadExt, HardwareAccelerationPolicy,
+    SettingsExt, UserContentManager, WebContext, WebContextExt, WebView, WebViewExt,
+    WebsiteDataManager, WebsiteDataManagerExt,
 };
+
+/// Applies WebKitGTK pre-init GPU environment overrides when GPU is off (`CS_VERIFY_GPU!=on`),
+/// unless the caller already set the variable explicitly. Must run before GTK/WebKit initializes.
+pub(crate) fn apply_gpu_env() {
+    let gpu = Gpu::from_env();
+    for &(name, value) in webkit_gpu_env(gpu) {
+        if std::env::var_os(name).is_none() {
+            std::env::set_var(name, value);
+        }
+    }
+}
 
 /// Schedules a one-shot GLib timer so `tao`'s Linux GTK loop wakes at `ControlFlow::WaitUntil`.
 ///
@@ -99,10 +112,15 @@ pub(crate) fn open_ephemeral_gtk_view(context: &WebContext, container: &gtk::Box
     view
 }
 
-/// Packs `view` into `container` concealed, disables BFCache, and refuses popup windows.
+/// Packs `view` into `container` concealed, applies cache/GPU settings, and refuses popup windows.
 pub(crate) fn attach_view(container: &gtk::Box, view: &WebView) {
     if let Some(settings) = WebViewExt::settings(view) {
         settings.set_enable_page_cache(false);
+        let policy = match webkit_gpu_policy(Gpu::from_env()) {
+            WebKitGpuPolicy::Never => HardwareAccelerationPolicy::Never,
+            WebKitGpuPolicy::Always => HardwareAccelerationPolicy::Always,
+        };
+        settings.set_hardware_acceleration_policy(policy);
     }
     container.pack_start(view, true, true, 0);
     view.set_visible(false);

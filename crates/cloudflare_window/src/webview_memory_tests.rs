@@ -155,11 +155,14 @@ fn webkit_cache_mode_disables_resource_caches_for_the_helper() {
 #[test]
 fn webkit_gpu_policy_and_env_follow_the_gpu_setting() {
     assert_eq!(webkit_gpu_policy(Gpu::Off), WebKitGpuPolicy::Never);
-    assert_eq!(webkit_gpu_policy(Gpu::On), WebKitGpuPolicy::OnDemand);
+    assert_eq!(webkit_gpu_policy(Gpu::On), WebKitGpuPolicy::Always);
     assert!(!webkit_gpu_env(Gpu::Off).is_empty());
     assert!(webkit_gpu_env(Gpu::Off)
         .iter()
         .any(|(name, value)| *name == "WEBKIT_DISABLE_DMABUF_RENDERER" && *value == "1"));
+    assert!(webkit_gpu_env(Gpu::Off)
+        .iter()
+        .any(|(name, value)| *name == "GDK_GL" && *value == "disable"));
     assert!(webkit_gpu_env(Gpu::On).is_empty());
 }
 
@@ -192,7 +195,7 @@ fn webkit_page_settings_trim_unused_features_and_mute_non_interactive_views() {
         webgl: false,
         webaudio: false,
         muted: true,
-        gpu_policy: WebKitGpuPolicy::OnDemand,
+        gpu_policy: WebKitGpuPolicy::Always,
     };
     assert_eq!(
         webkit_page_settings(WindowUse::Resolve, Gpu::On),
