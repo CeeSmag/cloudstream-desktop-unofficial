@@ -653,13 +653,16 @@ class CloudflareSolverTest {
     }
 
     /** A site that challenges the first request and fails the retried one with [failure]. */
-    private fun failingRetryClient(failure: IOException): OkHttpClient {
+    private fun failingRetryClient(failure: IOException, cancelFirst: Boolean = false): OkHttpClient {
         val calls = AtomicInteger()
         return OkHttpClient.Builder()
             .addInterceptor(CloudflareSolver.interceptor)
             .addInterceptor(CloudflareSolver.clearanceScope)
             .addInterceptor { chain ->
-                if (calls.incrementAndGet() > 1) throw failure
+                if (calls.incrementAndGet() > 1) {
+                    if (cancelFirst) chain.call().cancel()
+                    throw failure
+                }
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(403).message("m")
                     .header("cf-mitigated", "challenge").body("Just a moment...".toResponseBody()).build()
             }.build()
@@ -678,6 +681,15 @@ class CloudflareSolverTest {
             logged,
         )
         assertFalse(logged.contains("cf_clearance=ok"), "no cookie value in the log")
+    }
+
+    @Test
+    fun `a retry stopped because its request was cancelled is not a warning`() {
+        val app = FakeApp(exchange, listOf(passed))
+        val logged = stderrOf { assertFailsWith<IOException> { get(failingRetryClient(IOException("Canceled"), cancelFirst = true)) } }
+        app.stop()
+        assertTrue(logged.contains("[cloudflare] INFO retry to site.test with the fresh pass stopped: the request was cancelled"), logged)
+        assertFalse(logged.contains("WARN retry"), logged)
     }
 
     @Test

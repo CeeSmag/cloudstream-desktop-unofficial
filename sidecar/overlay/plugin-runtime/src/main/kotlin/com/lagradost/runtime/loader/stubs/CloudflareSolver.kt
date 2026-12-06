@@ -284,7 +284,10 @@ object CloudflareSolver {
             chain.proceed(request)
         } catch (failure: IOException) {
             val from = if (used.source == Source.SAVED) "saved pass ${used.passId}" else "fresh pass"
-            log("WARN", "retry to ${originOf(request.url).host} with the $from failed: ${failure.javaClass.simpleName}: ${failure.message}")
+            val host = originOf(request.url).host
+            // A cancelled call is the plugin (or the app) no longer wanting the answer, not a problem with the pass.
+            if (chain.call().isCanceled()) log("INFO", "retry to $host with the $from stopped: the request was cancelled")
+            else log("WARN", "retry to $host with the $from failed: ${failure.javaClass.simpleName}: ${failure.message}")
             throw failure
         }
 
@@ -390,10 +393,12 @@ object CloudflareSolver {
      * its retry, and that source was lost. So the limit stops while the check runs (or while this request
      * queues behind another request's check of the same origin) and starts again, whole, for the retry. Our
      * own bound on the wait stays ([solveTimeoutMs], or the viewer declining). A request already out of time is
-     * not revived and costs no check; a cancelled request still fails, since cancelling does not use the limit.
+     * not revived and costs no check; a cancelled request still fails, since cancelling does not use the limit,
+     * and it stops waiting at once: its check is withdrawn, so the viewer is not left verifying a site for a
+     * search that is gone.
      */
     private fun solve(call: Call, challenged: Request, sentAt: Long, ask: Ask = Ask()): Solved =
-        outsideCallLimit(call) { solveNow(challenged, sentAt, ask) }
+        outsideCallLimit(call) { solveNow(call, challenged, sentAt, ask) }
 
     /**
      * Runs [wait] with [call]'s time limit stopped, then starts the limit again in full. OkHttp keeps the limit
@@ -415,7 +420,7 @@ object CloudflareSolver {
      * the one check in flight whatever their paths; [sentAt] is when the request began, so a clearance
      * obtained since then is used instead of asking again.
      */
-    private fun solveNow(challenged: Request, sentAt: Long, ask: Ask = Ask()): Solved {
+    private fun solveNow(call: Call, challenged: Request, sentAt: Long, ask: Ask = Ask()): Solved {
         val origin = originOf(challenged.url)
         val host = origin.host
         refuseIfDeclined(origin)
@@ -432,7 +437,8 @@ object CloudflareSolver {
                 log("INFO", "$host was asked about while this request waited (${it.reason}); failing at once")
                 throw IOException("Cloudflare verification of $host was not completed: ${it.reason}")
             }
-            val answer = askApp(origin, challenged, ask.copy(rejectedPass = ask.rejectedPass ?: refusedSaved.remove(origin)))
+            refuseIfCancelled(call, host)
+            val answer = askApp(call, origin, challenged, ask.copy(rejectedPass = ask.rejectedPass ?: refusedSaved.remove(origin)))
             return when (val solved = answer.solved) {
                 is Solved.Cleared -> {
                     clearances[origin] = solved.clearance
@@ -448,6 +454,16 @@ object CloudflareSolver {
                 }
             }
         }
+    }
+
+    /**
+     * A cancelled request (its link search was stopped, the plugin gave up on it) needs no check: asking the
+     * viewer for it would only show a prompt nobody is waiting for. Fails like OkHttp fails a cancelled call.
+     */
+    private fun refuseIfCancelled(call: Call, host: String) {
+        if (!call.isCanceled()) return
+        log("INFO", "the request to $host was cancelled; not waiting for its verification")
+        throw IOException("Canceled")
     }
 
     private fun refuseIfDeclined(origin: Origin) {
@@ -484,7 +500,7 @@ object CloudflareSolver {
     }
 
     /** Writes the request file for the challenged origin and waits for the answer. */
-    private fun askApp(origin: Origin, challenged: Request, ask: Ask): Answer {
+    private fun askApp(call: Call, origin: Origin, challenged: Request, ask: Ask): Answer {
         val dir = exchangeDir ?: return Answer(null, "verification is off", false)
         val host = origin.host
         val (url, syntheticProbe) = verificationTarget(challenged)
@@ -497,19 +513,21 @@ object CloudflareSolver {
             pending.writeText(CloudflareExchangeFormat.requestText(id, host, url.toString(), "GET", ask))
             if (!pending.renameTo(request)) throw IOException("could not publish Cloudflare verification request $id")
             log("INFO", "asked the app to verify $host (request $id, answer expected within ${solveTimeoutMs / 1000}s)")
-            return waitForResult(result, host, challenged.method, syntheticProbe)
+            return waitForResult(call, result, host, challenged.method, syntheticProbe)
         } finally {
             request.delete()
             result.delete()
         }
     }
 
-    private fun waitForResult(result: File, host: String, method: String, syntheticProbe: Boolean): Answer {
+    /** Waits for the app's answer; a cancelled [call] stops it, and [askApp] then withdraws the request file. */
+    private fun waitForResult(call: Call, result: File, host: String, method: String, syntheticProbe: Boolean): Answer {
         val startedAt = System.currentTimeMillis()
         val giveUpAt = startedAt + solveTimeoutMs
         var nextBeat = startedAt + heartbeatMs
         while (System.currentTimeMillis() < giveUpAt) {
             if (result.isFile) return interpret(result.readText(), host, System.currentTimeMillis() - startedAt, method, syntheticProbe)
+            refuseIfCancelled(call, host)
             if (System.currentTimeMillis() >= nextBeat) {
                 log("INFO", "still waiting for the viewer to verify $host (${(System.currentTimeMillis() - startedAt) / 1000}s)")
                 nextBeat += heartbeatMs

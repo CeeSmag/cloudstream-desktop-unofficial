@@ -165,4 +165,55 @@ class CloudflareCallTimeoutTest {
             app.stop()
         }
     }
+
+    /**
+     * The viewer has not answered yet when the request is cancelled (its link search was stopped): the request
+     * stops waiting at once and withdraws its check, so the app takes the prompt down instead of leaving the
+     * viewer to verify a site nobody needs any more.
+     */
+    @Test
+    fun `a request cancelled while the viewer has not answered stops waiting and withdraws its check`() {
+        val failure = AtomicReference<Throwable?>()
+        val call = client(limitMs = 10_000).newCall(request())
+        val caller = thread {
+            failure.set(runCatching { call.execute().close() }.exceptionOrNull())
+        }
+        val asked = waitForRequestFile()
+        call.cancel()
+        val cancelledAt = System.nanoTime()
+        caller.join(5_000)
+        val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelledAt)
+        assertTrue(failure.get() is IOException, "a cancelled request must not succeed: ${failure.get()}")
+        assertTrue(tookMs < 2_000, "the request kept waiting for the viewer after it was cancelled: ${tookMs}ms")
+        assertTrue(!asked.exists(), "the check was not withdrawn: ${asked.name} is still there")
+    }
+
+    @Test
+    fun `a request cancelled while it queues behind another check of its site does not ask the app`() {
+        val first = client(limitMs = 10_000).newCall(request())
+        val second = client(limitMs = 10_000).newCall(request())
+        val failures = java.util.concurrent.ConcurrentHashMap<String, Throwable>()
+        val callers = listOf("first" to first, "second" to second).map { (name, call) ->
+            thread { runCatching { call.execute().close() }.exceptionOrNull()?.let { failures[name] = it } }
+        }
+        val asked = waitForRequestFile()
+        // The second request is queued behind the first one's check; both are cancelled (their search stopped).
+        second.cancel()
+        first.cancel()
+        callers.forEach { it.join(5_000) }
+        assertTrue(failures["first"] is IOException && failures["second"] is IOException, "$failures")
+        val left = exchange.listFiles()?.filter { it.name.startsWith("request-") }.orEmpty()
+        assertTrue(left.isEmpty(), "no check may be left for the viewer after both requests were cancelled: $left")
+        assertTrue(!asked.exists())
+    }
+
+    /** The verification request the solver writes for the app (nobody answers it in these tests). */
+    private fun waitForRequestFile(): File {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < until) {
+            exchange.listFiles()?.firstOrNull { it.name.startsWith("request-") && it.name.endsWith(".txt") }?.let { return it }
+            Thread.sleep(10)
+        }
+        throw AssertionError("the solver never asked the app")
+    }
 }
