@@ -22,18 +22,49 @@ pub const DISABLED_FEATURES: &[&str] = &[
 /// Other switches for the same reason: no background requests of the browser's own.
 pub const SWITCHES: &[&str] = &["--disable-background-networking"];
 
+/// Switches that turn the GPU off: pages draw in software. The GPU process was the largest single
+/// part of the helper (about 64 MiB of commit), and the helper only shows small check pages.
+pub const GPU_OFF_SWITCHES: &[&str] = &["--disable-gpu", "--disable-gpu-compositing"];
+
+/// Environment variable that gives the helper its GPU back (`on`), the way back if a site's check
+/// ever needs it. Anything else, or nothing, keeps it off.
+pub const GPU_VARIABLE: &str = "CS_WEBVIEW2_GPU";
+
+/// Whether the helper's browser may use the GPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gpu {
+    /// Software drawing, the default ([`GPU_OFF_SWITCHES`]).
+    Off,
+    /// The browser's usual GPU drawing.
+    On,
+}
+
+impl Gpu {
+    /// The choice from [`GPU_VARIABLE`]'s value: `on` (any case, spaces around ignored) is
+    /// [`Gpu::On`], anything else [`Gpu::Off`].
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some(text) if text.trim().eq_ignore_ascii_case("on") => Self::On,
+            _ => Self::Off,
+        }
+    }
+}
+
 /// Environment variable with extra browser switches, for measuring a candidate before it is
 /// adopted (`--disable-gpu`, `--renderer-process-limit=2`...). Developer use only.
 pub const EXTRA_ARGUMENTS_VARIABLE: &str = "CS_WEBVIEW2_EXTRA_ARGS";
 
 const DISABLE_FEATURES: &str = "--disable-features=";
 
-/// The browser's command-line switches: [`SWITCHES`], one `--disable-features` list (Chromium only
-/// reads the last one, so features from `extra` are merged into it, never repeated) and the
-/// other switches of `extra` once each, in order.
-pub fn browser_arguments(extra: &str) -> String {
+/// The browser's command-line switches: [`SWITCHES`], [`GPU_OFF_SWITCHES`] unless `gpu` is on,
+/// one `--disable-features` list (Chromium only reads the last one, so features from `extra` are
+/// merged into it, never repeated) and the other switches of `extra` once each, in order.
+pub fn browser_arguments(extra: &str, gpu: Gpu) -> String {
     let mut features: Vec<&str> = DISABLED_FEATURES.to_vec();
     let mut switches: Vec<&str> = SWITCHES.to_vec();
+    if gpu == Gpu::Off {
+        switches.extend_from_slice(GPU_OFF_SWITCHES);
+    }
     for word in extra.split_whitespace() {
         if let Some(list) = word.strip_prefix(DISABLE_FEATURES) {
             for feature in list.split(',').filter(|name| !name.is_empty()) {

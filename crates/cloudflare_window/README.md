@@ -32,7 +32,8 @@ and talks to it over stdin and stdout.
   Linux uses a throwaway folder per resolve under `--resolve-profiles <dir>`; Windows a private named profile
   (`webview_memory::resolve_profile_name`, nothing on disk) at the low memory level. *Approved deviation:*
   `useOkhttp` uses the browser's own network stack rather than proxying sub-requests cross-process.
-- `CS_WEBVIEW2_EXTRA_ARGS` adds browser switches to measure a candidate (`scripts/measure_verify_window.py`).
+- Windows draws without the GPU (`GPU_OFF_SWITCHES`; `CS_WEBVIEW2_GPU=on` gives it back). `CS_WEBVIEW2_EXTRA_ARGS` adds
+  switches to measure a candidate (`scripts/measure_verify_window.py`).
 
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python scripts/check_verify_window.py
 <helper>` for native window checks (Linux: X11 with `xdotool` and a window manager).

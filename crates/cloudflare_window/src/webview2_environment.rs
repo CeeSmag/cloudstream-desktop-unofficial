@@ -8,16 +8,18 @@
 use std::path::Path;
 
 use cloudflare_window::webview_memory::{
-    browser_arguments, memory_level, MemoryLevel, WindowUse, EXTRA_ARGUMENTS_VARIABLE,
+    browser_arguments, memory_level, Gpu, MemoryLevel, WindowUse, EXTRA_ARGUMENTS_VARIABLE,
+    GPU_VARIABLE,
 };
 use windows_webview::{EnvironmentOptions, MemoryUsageTargetLevel, WebView};
 
 /// Options for every helper window: the browser profile folder (`--profile`) and the switches.
 pub(crate) fn shared_options(profile: &Path) -> EnvironmentOptions {
     let extra = std::env::var(EXTRA_ARGUMENTS_VARIABLE).unwrap_or_default();
+    let gpu = Gpu::from_setting(std::env::var(GPU_VARIABLE).ok().as_deref());
     EnvironmentOptions::new()
         .user_data_folder(profile.to_string_lossy())
-        .additional_browser_arguments(browser_arguments(&extra))
+        .additional_browser_arguments(browser_arguments(&extra, gpu))
 }
 
 /// Asks the page to hold the memory its use calls for. A runtime too old for it keeps its usual
