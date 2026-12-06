@@ -635,11 +635,23 @@ fn a_failed_file_is_one_warning_that_names_the_host_not_the_address() {
         reason: FetchError::Status { status: 403 },
         attempts: 1,
     };
-    let ((), logged) = log_capture::captured(|| log_failure(&failed, &error, 350));
+    let ((), logged) = log_capture::captured(|| log_failure(&failed, &error, 350, true));
     assert_eq!(logged.count(tracing::Level::WARN), 1, "{logged:?}");
     assert!(logged.text.contains("subs.test#"), "{logged:?}");
     assert!(
         !logged.text.contains("private-path") && !logged.text.contains("token"),
         "{logged:?}"
     );
+}
+
+#[test]
+fn later_failures_on_a_host_already_reported_are_not_warnings() {
+    let failed = track("English", "https://subs.test/en-2.vtt");
+    let error = LoadError::Download {
+        reason: FetchError::Status { status: 451 },
+        attempts: 1,
+    };
+    let ((), logged) = log_capture::captured(|| log_failure(&failed, &error, 70, false));
+    assert!(logged.nothing_above(tracing::Level::INFO), "{logged:?}");
+    assert_eq!(logged.count(tracing::Level::DEBUG), 1, "{logged:?}");
 }

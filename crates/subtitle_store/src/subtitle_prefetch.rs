@@ -315,7 +315,9 @@ impl Shared {
     }
 
     fn handle_failure(&self, job: &Job, error: &LoadError, elapsed_ms: u128) {
+        let mut first_on_host = false;
         if !matches!(error, LoadError::HostSkipped { .. }) {
+            first_on_host = self.circuit.first_failure_on_host(&job.track.url);
             if let Some(host) = self.circuit.record_failure(&job.track.url) {
                 tracing::warn!(
                     %host,
@@ -328,7 +330,7 @@ impl Shared {
         summary.failed += 1;
         *summary.reasons.entry(reason.clone()).or_default() += 1;
         drop(summary);
-        log_failure(&job.track, error, elapsed_ms);
+        log_failure(&job.track, error, elapsed_ms, first_on_host);
         (self.on_failed)(&job.track, &reason);
     }
 
@@ -356,12 +358,16 @@ impl Shared {
 }
 
 /// The failure without what is particular to one file, so equal failures count together.
-/// One log line for a file that could not be made ready (a skipped host's files are only detail).
-fn log_failure(track: &SubtitleTrack, error: &LoadError, elapsed_ms: u128) {
+/// One log line for a file that could not be made ready. Only the first failure on a host is a
+/// warning: the others, and a skipped host's files, are detail (the run's summary counts them all).
+fn log_failure(track: &SubtitleTrack, error: &LoadError, elapsed_ms: u128, first_on_host: bool) {
+    let url = redact_url(&track.url);
     if matches!(error, LoadError::HostSkipped { .. }) {
-        tracing::debug!(%error, language = %track.lang, url = %redact_url(&track.url), "skipped subtitle on failed host");
+        tracing::debug!(%error, language = %track.lang, %url, "skipped subtitle on failed host");
+    } else if first_on_host {
+        tracing::warn!(%error, language = %track.lang, %url, elapsed_ms, "subtitle file could not be made ready");
     } else {
-        tracing::warn!(%error, language = %track.lang, url = %redact_url(&track.url), elapsed_ms, "subtitle file could not be made ready");
+        tracing::debug!(%error, language = %track.lang, %url, elapsed_ms, "subtitle file could not be made ready");
     }
 }
 

@@ -11,6 +11,8 @@ pub const HOST_FAIL_THRESHOLD: usize = 3;
 struct HostState {
     consecutive_failures: usize,
     tripped: bool,
+    /// A failure on this host was already reported as a warning in this session.
+    warned: bool,
 }
 
 /// Extracts the normalized ASCII lowercase host from an HTTP(S) URL.
@@ -73,6 +75,18 @@ impl HostCircuit {
             state.consecutive_failures = 0;
             state.tripped = false;
         }
+    }
+
+    /// True exactly once per host in this session, for its first failure: that one is worth a
+    /// warning, the others are detail (a host that refuses one file usually refuses them all, and
+    /// several workers can fail on it before the circuit trips). Without a host, always true.
+    pub fn first_failure_on_host(&self, url: &str) -> bool {
+        let Some(host) = host_of(url) else {
+            return true;
+        };
+        let mut guard = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = guard.entry(host).or_default();
+        !std::mem::replace(&mut state.warned, true)
     }
 
     /// Records a failure for `url`'s host. Returns `Some(host)` on the exact call that trips it.

@@ -113,3 +113,53 @@ fn host_circuit_ignores_malformed_urls_and_clamps_zero_threshold() {
     circuit.record_success("https://once.test/c.vtt");
     assert!(!circuit.is_tripped("https://once.test/d.vtt"));
 }
+
+#[test]
+fn only_the_first_failure_on_a_host_is_claimed_for_a_warning() {
+    let circuit = HostCircuit::new();
+    assert!(circuit.first_failure_on_host("https://Refuses.test/a.vtt"));
+    assert!(!circuit.first_failure_on_host("https://refuses.test/b.vtt"));
+    circuit.record_success("https://refuses.test/c.vtt");
+    assert!(
+        !circuit.first_failure_on_host("https://refuses.test/d.vtt"),
+        "a host is reported once per session, even after it worked again"
+    );
+    assert!(circuit.first_failure_on_host("https://other.test/a.vtt"));
+    assert!(
+        circuit.first_failure_on_host("not-a-url") && circuit.first_failure_on_host("not-a-url"),
+        "a failure without a host is always reported"
+    );
+}
+
+/// Several prefetch workers fail on one host at the same moment: exactly one of them warns.
+#[test]
+fn concurrent_failures_on_one_host_claim_the_warning_exactly_once() {
+    const THREADS: usize = 8;
+    const ROUNDS: usize = 200;
+    for round in 0..ROUNDS {
+        let circuit = Arc::new(HostCircuit::new());
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let claims = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..THREADS)
+            .map(|worker| {
+                let circuit = Arc::clone(&circuit);
+                let barrier = Arc::clone(&barrier);
+                let claims = Arc::clone(&claims);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for file in 0..5 {
+                        let url = format!("https://refuses.test/{round}/{worker}/{file}.vtt");
+                        if circuit.first_failure_on_host(&url) {
+                            claims.fetch_add(1, Ordering::SeqCst);
+                        }
+                        circuit.record_failure(&url);
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("thread finished");
+        }
+        assert_eq!(claims.load(Ordering::SeqCst), 1, "round {round}");
+    }
+}
