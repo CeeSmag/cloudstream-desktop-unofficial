@@ -1,32 +1,25 @@
 //! Tabs, notices, Home shelves, the hero and continue-watching.
 
+use page_cache::PageId;
 use slint::{ComponentHandle, Model};
 
 use crate::home_scroll::{is_home_on_screen, is_home_top_request, reset_home_scroll};
 use crate::{CloudStream, HomeActions, SearchScope};
 
 use super::bridge_context::BridgeContext;
-use super::catalog_callbacks::load_browse_if_empty;
-use super::catalog_events::show_library;
 use super::details_callbacks::close_details_without_resume;
 use super::details_loading::load_details;
 use super::focus_navigation::restore_focus;
 use super::home_expanded::close_expanded_shelf;
 use super::home_loading::load_home;
 use super::home_preview::clear_home_preview;
+use super::layer_lifecycle::{invalidate_page, transition_tab};
 use super::plugin_settings_dialog::open_for as open_plugin_settings;
-use super::storage_usage_view::measure_storage_usage;
-use super::viewport_hydration::on_tab_changed;
 
 /// The Home tab's index in the top bar.
 const HOME_TAB: i32 = 0;
-/// The Browse tab's index in the top bar.
-const BROWSE_TAB: i32 = 1;
 /// The Search tab's index in the top bar.
 const SEARCH_TAB: i32 = 2;
-/// The Library tab's index in the top bar.
-const LIBRARY_TAB: i32 = 3;
-const SETTINGS_TAB: i32 = 4;
 
 pub(crate) fn wire_home(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -67,9 +60,10 @@ pub(crate) fn refresh_home(ctx: &BridgeContext) {
     if was_details {
         close_details_without_resume(ctx);
     }
+    invalidate_page(ctx, PageId::Home);
     if from_tab != HOME_TAB {
         ui.set_tab(HOME_TAB);
-        on_tab_changed(ctx, &ui, from_tab, was_details);
+        transition_tab(ctx, &ui, from_tab, was_details);
     }
     tracing::debug!(provider = %provider, "ui home refresh requested");
     close_expanded_shelf(ctx);
@@ -109,7 +103,7 @@ pub(crate) fn search_active_provider(ctx: &BridgeContext) {
     }
     ui.global::<SearchScope>().set_provider(provider.into());
     ui.set_tab(SEARCH_TAB);
-    on_tab_changed(ctx, &ui, from_tab, was_details);
+    transition_tab(ctx, &ui, from_tab, was_details);
     ui.set_search_box_request(ui.get_search_box_request() + 1);
     restore_focus(ctx, &ui);
 }
@@ -130,20 +124,11 @@ pub(crate) fn select_tab(ctx: &BridgeContext, tab: i32) {
         ui.global::<SearchScope>().set_provider("".into());
     }
     ui.set_tab(tab);
-    on_tab_changed(ctx, &ui, from_tab, was_details);
+    transition_tab(ctx, &ui, from_tab, was_details);
     if is_home_top_request(home_on_screen, tab) {
         // Coming back to Home from elsewhere keeps its place; Home pressed on Home starts over.
         close_expanded_shelf(ctx);
         reset_home_scroll(&ui);
-    }
-    if tab == BROWSE_TAB {
-        load_browse_if_empty(ctx);
-    }
-    if tab == LIBRARY_TAB {
-        show_library(ctx, &ui);
-    }
-    if tab == SETTINGS_TAB {
-        measure_storage_usage(ctx);
     }
     restore_focus(ctx, &ui);
 }

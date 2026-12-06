@@ -17,7 +17,7 @@ use crate::{
 
 use super::artwork_suspend::{
     clear_available_icons, clear_plugin_icons, clear_poster_model, clear_repo_icons,
-    resume_active_screen_artwork, resume_extensions,
+    resume_extensions,
 };
 use super::bridge_context::BridgeContext;
 use super::details_viewport_hydration::{wire_details_viewport_events, DetailsViewportState};
@@ -300,22 +300,6 @@ pub(crate) fn release_icon_list(ctx: &BridgeContext, ui: &CloudStream, list: Ico
     ctx.session.borrow_mut().viewports.clear_icon_bound(list);
 }
 
-/// Called after `ui.set_tab(to_tab)` when switching tabs or leaving Details via a tab click.
-pub(crate) fn on_tab_changed(
-    ctx: &BridgeContext,
-    ui: &CloudStream,
-    from_tab: i32,
-    was_details: bool,
-) {
-    let to_tab = ui.get_tab();
-    if !was_details && from_tab != to_tab {
-        release_tab_artwork(ctx, ui, from_tab);
-    }
-    if was_details || from_tab != to_tab {
-        resume_active_screen_artwork(ctx, ui);
-    }
-}
-
 /// Called when switching Settings side-nav pages (`2` = Extensions).
 pub(crate) fn on_settings_page_changed(ctx: &BridgeContext, ui: &CloudStream, page: i32) {
     if page == 2 {
@@ -337,14 +321,15 @@ pub(crate) fn on_extensions_tab_changed(ctx: &BridgeContext, ui: &CloudStream, e
     resume_extensions(ctx, ui);
 }
 
-/// Releases the hidden background tab's images when the Details overlay opens over it.
+/// Suspends the hidden Layer 2 tab to `page_cache` and drops its RAM when Details opens over it.
 pub(crate) fn on_details_opened(ctx: &BridgeContext, ui: &CloudStream) {
-    release_tab_artwork(ctx, ui, ui.get_tab());
+    super::layer_lifecycle::on_layer3_enter(ctx, ui);
 }
 
-/// Restores only the visible viewport of the underlying tab when Details closes.
+/// Restores the underlying Layer 2 tab from `page_cache` (or SQLite) and hydrates its viewport
+/// when Details closes.
 pub(crate) fn on_details_closed(ctx: &BridgeContext, ui: &CloudStream) {
-    resume_active_screen_artwork(ctx, ui);
+    super::layer_lifecycle::on_layer3_exit_to_main(ctx, ui);
 }
 
 fn on_home_viewport(ctx: &BridgeContext, viewport: SurfaceViewport) {

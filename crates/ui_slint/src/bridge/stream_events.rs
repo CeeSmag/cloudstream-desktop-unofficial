@@ -9,8 +9,8 @@ use crate::playback_watch::SourceCheck;
 use crate::ui_events::ReadySubtitleEvent;
 use crate::CloudStream;
 
-use super::artwork_suspend::suspend_background_artwork;
 use super::bridge_context::BridgeContext;
+use super::layer_lifecycle::on_layer4_enter;
 use super::player_exit::arm_playback_plugin_parker;
 use super::player_polling::sync_subtitles_indicator;
 use super::session::resolve_selected_index;
@@ -42,7 +42,7 @@ pub(crate) fn start_ready_stream(ctx: &BridgeContext, ui: &CloudStream, index: u
     ctx.session.borrow_mut().selected = index;
     ui.set_player_open(true);
     ui.set_open_busy(false);
-    suspend_background_artwork(ctx, ui);
+    on_layer4_enter(ctx, ui);
     start_selected(ctx, ui, index);
     let settled = {
         let session = ctx.session.borrow();

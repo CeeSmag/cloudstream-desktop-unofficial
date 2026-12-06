@@ -6,6 +6,7 @@ use crate::dub_groups::{dub_options, rows_of_group};
 use crate::episode_groups::{chunk_for_key, initial_season, season_episodes, season_labels};
 use crate::focus_grid::FocusPoint;
 use crate::home_scroll::reset_home_scroll;
+use crate::layer_stack::MainTab;
 use crate::pagination::pagination_model;
 use crate::posters::{
     posters_from_bookmarks, posters_from_browse, posters_from_continue, posters_from_search,
@@ -24,11 +25,15 @@ use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
 use super::details_viewport_hydration::sync_details_viewport;
 use super::dub_picker::{remember_shown_group, show_dub_picker};
-use super::extension_catalog::{refresh_plugins, sync_home_providers};
+use super::extension_catalog::sync_home_providers;
 use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
 use super::home_loading::{load_home, HomeContent};
 use super::home_preview::{clear_home_preview, start_home_preview};
+use super::layer_lifecycle::is_tab_foreground;
+use super::layer_suspend::{
+    cache_browse_in_background, cache_home_in_background, cache_search_in_background,
+};
 use super::live_guide::{clear_guide, show_guide};
 use super::poster_hydrate::{hydrate_poster_images, release_poster_images};
 use super::repository_discovery::watch_discovered_repositories;
@@ -76,8 +81,6 @@ pub(crate) fn show_startup_done(ctx: &BridgeContext, ui: &CloudStream, error: Op
     if let Some(error) = error {
         ui.set_notice(error.into());
     }
-    refresh_plugins(ctx, ui);
-    show_library(ctx, ui);
     show_continue_watching(ctx, ui);
     load_home(ctx);
     watch_discovered_repositories(ctx);
@@ -108,14 +111,19 @@ pub(crate) fn show_continue_watching(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 /// Shows the provider's Home: the shelves, or the TV-style guide for a live-channel provider.
+/// When Home is no longer the foreground tab, writes the snapshot straight to `page_cache`.
 pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeContent) {
+    ui.set_home_loading(false);
+    ui.global::<HomeActions>().set_refreshing(false);
+    mark_home_arrived(ctx, ui);
+    if !is_tab_foreground(ui, MainTab::Home) {
+        cache_home_in_background(ctx, content);
+        return;
+    }
     close_expanded_shelf(ctx);
     // New shelves: an old position would point somewhere else in them.
     reset_home_scroll(ui);
     ctx.session.borrow_mut().home_shelves = content.shelves.clone();
-    ui.set_home_loading(false);
-    ui.global::<HomeActions>().set_refreshing(false);
-    mark_home_arrived(ctx, ui);
     ui.set_home_layout(content.layout);
     tracing::debug!(provider = %content.provider, layout = ?content.layout, "home layout");
     if content.layout == HomeLayout::LiveGuide {
@@ -142,6 +150,11 @@ fn mark_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 pub(crate) fn show_search(ctx: &BridgeContext, ui: &CloudStream, summary: &SearchSummary) {
+    if !is_tab_foreground(ui, MainTab::Search) {
+        ui.set_search_loading(false);
+        cache_search_in_background(ctx, ui, summary.clone());
+        return;
+    }
     ctx.session.borrow_mut().last_search = Some(summary.clone());
     render_filtered_search(ctx, ui, summary);
 }
@@ -187,6 +200,10 @@ pub(crate) fn show_browse(
             return;
         }
     };
+    if !is_tab_foreground(ui, MainTab::Browse) {
+        cache_browse_in_background(ctx, ui, page);
+        return;
+    }
     let items = {
         let mut session = ctx.session.borrow_mut();
         session.browse_items = page.items;

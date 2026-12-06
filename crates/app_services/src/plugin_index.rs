@@ -1,6 +1,7 @@
 //! Every extension of every saved repository, kept in memory.
 
 use core_model::PluginListing;
+use serde::{Deserialize, Serialize};
 
 /// One repository with the extensions it offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +20,7 @@ pub struct IndexedRepository {
 }
 
 /// An extension together with the repository that offers it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginHit {
     /// Address of the repository's `repo.json`.
     pub repository_url: String,

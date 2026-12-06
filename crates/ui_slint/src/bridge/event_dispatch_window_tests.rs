@@ -391,6 +391,7 @@ fn search_titles(bridge: &TestBridge) -> Vec<String> {
 #[test]
 fn search_filters_anime_by_enabled_dub_statuses_and_keeps_untagged_titles() {
     let bridge = TestBridge::new("search_dub_filter");
+    bridge.ui.set_tab(2);
     bridge
         .ctx
         .services
@@ -412,6 +413,7 @@ fn search_filters_anime_by_enabled_dub_statuses_and_keeps_untagged_titles() {
 #[test]
 fn toggling_dub_filter_updates_shown_search_results_in_place() {
     let bridge = TestBridge::new("search_dub_toggle_live");
+    bridge.ui.set_tab(2);
     wire_dub_picker(&bridge.ctx, &bridge.ui);
     show_preferred_dub(&bridge.ui, &bridge.ctx.services);
     let ticket = bridge.ctx.issue_ticket(RequestKind::Search);
@@ -440,6 +442,7 @@ fn toggling_dub_filter_updates_shown_search_results_in_place() {
 #[test]
 fn changing_dub_filter_while_search_is_in_flight_applies_new_filter_and_drops_stale_tickets() {
     let bridge = TestBridge::new("search_dub_inflight_race");
+    bridge.ui.set_tab(2);
     wire_dub_picker(&bridge.ctx, &bridge.ui);
     show_preferred_dub(&bridge.ui, &bridge.ctx.services);
     let stale = bridge.ctx.issue_ticket(RequestKind::Search);

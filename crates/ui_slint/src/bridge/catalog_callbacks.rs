@@ -54,6 +54,7 @@ pub(crate) fn search_titles(ctx: &BridgeContext, query: String) {
     if query.is_empty() {
         return;
     }
+    super::layer_lifecycle::invalidate_page(ctx, page_cache::PageId::Search);
     let scope = ui.global::<SearchScope>().get_provider().to_string();
     tracing::debug!(query_len = query.len(), scope = %scope, "ui search submitted");
     ui.set_search_loading(true);

@@ -15,10 +15,9 @@ use slint::{ComponentHandle, ModelRc};
 use crate::background_work::spawn_work;
 use crate::{CloudStream, SourceMenuInfo, StartOverConfirm};
 
-use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
-use super::catalog_events::show_continue_watching;
 use super::keep_awake_sync::release_keep_awake;
+use super::layer_lifecycle::on_layer4_exit;
 use super::player_callbacks::report;
 use super::player_polling::{clear_video_frame, reset_tracks_ui};
 
@@ -43,8 +42,7 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
     release_player_now(ctx, ui, release_token);
     purge_player_caches(ctx, source_clear, subtitle_clear);
     ui.window().request_redraw();
-    show_continue_watching(ctx, ui);
-    resume_active_screen_artwork(ctx, ui);
+    on_layer4_exit(ctx, ui);
     if let Some(reason) = reason {
         tracing::warn!(%reason, "playback gave up");
         ui.set_notice(reason.into());

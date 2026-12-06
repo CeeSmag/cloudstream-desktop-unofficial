@@ -18,6 +18,7 @@ use super::details_view::show_episode_list;
 use super::dub_picker::{switch_to_dub, wire_dub_picker};
 use super::focus_navigation::restore_focus;
 use super::home_callbacks::row;
+use super::layer_lifecycle::is_tab_foreground;
 use super::session::DetailsTarget;
 use super::stream_opening::begin_open;
 use super::title_extras_view::wire_title_extras;
@@ -157,7 +158,9 @@ fn toggle_bookmark(ctx: &BridgeContext) {
             ui.set_notice("Could not change the Library".into());
         }
     }
-    show_library(ctx, &ui);
+    if is_tab_foreground(&ui, crate::layer_stack::MainTab::Library) {
+        show_library(ctx, &ui);
+    }
 }
 
 /// Plays the first aired episode of the shown season, or the movie when the title lists no

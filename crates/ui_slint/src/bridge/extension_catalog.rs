@@ -9,6 +9,7 @@ use slint::ComponentHandle;
 use crate::background_work::spawn_work;
 use crate::icon_address::icon_address;
 use crate::language_flag::language_display;
+use crate::layer_stack::MainTab;
 use crate::plugin_filter::format_file_size;
 use crate::plugin_rows::plugin_rows;
 use crate::posters::string_model;
@@ -19,6 +20,8 @@ use crate::{AvailablePlugin, CloudStream, HomeActions, PluginUpdates};
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
 use super::icon_hydrate::hydrate_icons;
+use super::layer_lifecycle::is_tab_foreground;
+use super::layer_suspend::cache_settings_in_background;
 use super::plugin_list::show_new_catalog;
 use super::repo_list::{show_repositories, sync_open_repo_detail};
 
@@ -120,6 +123,8 @@ fn installed_times(services: &app_services::UiServices) -> HashMap<String, i64> 
 }
 
 /// Shows the catalog on the Extensions page (Repositories tab, open RepoDetail, and Plugins tab).
+/// When Settings is not foreground (such as the launch update check), updates only the top-bar
+/// badge/providers and writes the catalog straight to `page_cache` without allocating RAM models.
 pub(crate) fn show_catalog(ctx: &BridgeContext, ui: &CloudStream, catalog: ExtensionsCatalog) {
     ui.set_plugins_loading(false);
     if let Some(error) = &catalog.error {
@@ -129,6 +134,15 @@ pub(crate) fn show_catalog(ctx: &BridgeContext, ui: &CloudStream, catalog: Exten
         }
     }
     let (reason, elapsed_ms) = (catalog.reason, catalog.elapsed_ms);
+    if !is_tab_foreground(ui, MainTab::Settings) {
+        let outdated = update_outdated_badge(ctx, ui, &catalog.plugins);
+        cache_settings_in_background(ctx, catalog);
+        refresh_providers(ctx, ui);
+        if reason == CatalogLoad::Launch {
+            tracing::info!(outdated, elapsed_ms, "plugin update check done");
+        }
+        return;
+    }
     {
         let mut session = ctx.session.borrow_mut();
         session.repositories = catalog.repositories;
@@ -145,6 +159,17 @@ pub(crate) fn show_catalog(ctx: &BridgeContext, ui: &CloudStream, catalog: Exten
     if reason == CatalogLoad::Launch {
         tracing::info!(outdated, elapsed_ms, "plugin update check done");
     }
+}
+
+fn update_outdated_badge(ctx: &BridgeContext, ui: &CloudStream, available: &[PluginHit]) -> usize {
+    let Ok(list) = ctx.services.extensions.installed_with_status() else {
+        return 0;
+    };
+    let languages = catalog_languages(available);
+    let shown = plugin_rows(&list, &languages, available);
+    ui.global::<PluginUpdates>()
+        .set_count(i32::try_from(shown.outdated).unwrap_or(i32::MAX));
+    shown.outdated
 }
 
 pub(crate) fn available_row(

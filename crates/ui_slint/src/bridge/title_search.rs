@@ -2,9 +2,10 @@
 
 use app_services::{matches_dub_filter, UiServices};
 use core_model::{DubStatus, ProviderInfo, SearchResult};
+use serde::{Deserialize, Serialize};
 
 /// What one search across the providers found.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct SearchSummary {
     pub(crate) query: String,
     pub(crate) items: Vec<SearchResult>,

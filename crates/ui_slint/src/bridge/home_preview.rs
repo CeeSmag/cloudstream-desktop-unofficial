@@ -34,7 +34,7 @@ const MAX_PREVIEW_CAST: usize = 3;
 const MAX_PREVIEW_TAGS: usize = 6;
 
 /// One loaded featured slide for the Home Hero carousel.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HomePreviewItem {
     pub(crate) provider: String,
     pub(crate) url: String,
@@ -54,13 +54,13 @@ pub(crate) struct HomePreviewBatch {
 /// UI-thread state for the Home featured hero carousel.
 #[derive(Debug, Default)]
 pub(crate) struct HomePreviewState {
-    provider: String,
-    candidates: Vec<SearchResult>,
-    next_candidate: usize,
-    slides: Vec<HomePreviewItem>,
-    current: usize,
-    loading_more: bool,
-    artwork_scope: ArtworkScopeSlot,
+    pub(crate) provider: String,
+    pub(crate) candidates: Vec<SearchResult>,
+    pub(crate) next_candidate: usize,
+    pub(crate) slides: Vec<HomePreviewItem>,
+    pub(crate) current: usize,
+    pub(crate) loading_more: bool,
+    pub(crate) artwork_scope: ArtworkScopeSlot,
 }
 
 /// Cancels any queued or in-flight Home hero backdrop/logo downloads.
@@ -332,7 +332,7 @@ pub(crate) fn rehydrate_current_slide_artwork(ctx: &BridgeContext, ui: &CloudStr
     }
 }
 
-fn render_current_slide(ctx: &BridgeContext, ui: &CloudStream) {
+pub(crate) fn render_current_slide(ctx: &BridgeContext, ui: &CloudStream) {
     let snapshot = {
         let session = ctx.session.borrow();
         let state = &session.home_preview;

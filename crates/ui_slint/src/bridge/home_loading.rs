@@ -2,6 +2,7 @@
 
 use app_services::{is_live_provider, select_home_provider, UiServices};
 use core_model::{MainPageEntry, ProviderInfo, SearchResult};
+use serde::{Deserialize, Serialize};
 use slint::ComponentHandle;
 
 use crate::background_work::spawn_work;
@@ -13,7 +14,7 @@ use super::bridge_context::BridgeContext;
 use super::catalog_events::show_home;
 
 /// One provider shelf shown on Home, together with the metadata needed to page it when expanded.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct HomeShelf {
     pub(crate) title: String,
     pub(crate) items: Vec<SearchResult>,

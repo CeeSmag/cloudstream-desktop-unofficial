@@ -23,6 +23,7 @@ pub(crate) fn load_browse(ctx: &BridgeContext, kind: String) {
 
 /// Fetches page `page` of Browse with the viewer's filters, replacing the grid with that page.
 pub(crate) fn fetch_browse(ctx: &BridgeContext, page: u32) {
+    super::layer_lifecycle::invalidate_page(ctx, page_cache::PageId::Browse);
     let request = ctx.session.borrow().browse_filters.request(page);
     if let Some(ui) = ctx.window() {
         ui.set_browse_kind(request.media_type.clone().into());

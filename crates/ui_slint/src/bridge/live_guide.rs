@@ -122,6 +122,19 @@ pub(crate) fn clear_guide(ctx: &BridgeContext, ui: &CloudStream) {
     release_poster_images(ctx, PosterKind::Channel);
 }
 
+/// Drops LiveGuide RAM vectors and Slint models when Layer 2 Home is suspended to `page_cache`.
+pub(crate) fn clear_guide_state(ctx: &BridgeContext, ui: &CloudStream) {
+    {
+        let mut session = ctx.session.borrow_mut();
+        session.live_guide.groups = Vec::new();
+        session.live_guide.found = Vec::new();
+    }
+    let guide = ui.global::<LiveGuide>();
+    guide.set_groups(ModelRc::default());
+    guide.set_channels(ModelRc::default());
+    release_poster_images(ctx, PosterKind::Channel);
+}
+
 fn build_groups(ctx: &BridgeContext, provider: &str) -> Vec<GuideGroup> {
     let rows: Vec<(String, Vec<SearchResult>)> = ctx
         .session
