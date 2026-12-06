@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use app_shell::{
-    build_services, build_webview, install_panic_hook, request_wipe, spawn_wipe_helper,
-    start_cloudflare_watch, start_logging, start_storage_cleanup, validate_wipe_target,
-    wipe_if_requested, AppPaths, RetryPlan, ServiceOptions,
+    build_services, build_webview, install_panic_hook, purge_ephemeral_caches_on_startup,
+    request_wipe, spawn_wipe_helper, start_cloudflare_watch, start_logging, start_storage_cleanup,
+    validate_wipe_target, wipe_if_requested, AppPaths, RetryPlan, ServiceOptions,
 };
 use ui_slint::{run_desktop_app_with, AppExtras, KeepAwakeSwitch, WipeRequest};
 
@@ -23,6 +23,7 @@ fn main() -> anyhow::Result<()> {
     wipe.log();
     tracing::info!(data_dir = %paths.data_dir().display(), "cloudstream starting");
     let services = build_services(&paths, &ServiceOptions::default())?;
+    purge_ephemeral_caches_on_startup(&services);
     let cleanup = start_storage_cleanup(paths.data_dir(), &services, &debug_logs);
     let wipe_on_exit = Arc::new(AtomicBool::new(false));
     // Verification windows open only for sites the viewer allowed (Verify in the app).

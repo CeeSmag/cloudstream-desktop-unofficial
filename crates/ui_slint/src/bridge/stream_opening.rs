@@ -87,7 +87,7 @@ pub(crate) fn open_session_ui(
     data: &str,
     shown_title: &str,
 ) -> (OpenControl, LiveSources, Ticket) {
-    super::player_exit::cancel_idle_teardown(ctx);
+    super::player_exit::cancel_player_release(ctx);
     let preferred_resolution = read_preferred_resolution(ctx);
     let opened = prepare_open_session(ctx, item, data, preferred_resolution);
     if let Some(ui) = ctx.window() {
@@ -126,12 +126,11 @@ fn prepare_open_session(
     (session.control.clone(), session.live.clone(), ticket)
 }
 
-/// Drops other titles' source/subtitle files; remembers the keep token for leave-save.
+/// Drops other titles' source/subtitle files when advancing inside Layer 4.
 fn claim_title_caches(ctx: &BridgeContext, item: &PlaybackItem) {
     let key = title_key(&item.provider, &item.media_key);
-    let kept = ctx.services.title_cache.keep_only(&key);
+    let _ = ctx.services.title_cache.keep_only(&key);
     ctx.services.subtitles.keep_only_title(&key);
-    ctx.session.borrow_mut().kept_sources = Some(kept);
 }
 
 /// Starts background subtitle downloading/caching for `item` under `ticket`; `None` when the

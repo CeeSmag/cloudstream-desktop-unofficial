@@ -196,3 +196,48 @@ fn an_unclaimed_download_stays_before_any_video_is_opened() {
     cache.discard_unclaimed(VIDEO_A, &early);
     assert!(early.path.exists());
 }
+
+#[test]
+fn clear_all_removes_all_files_and_drops_late_downloads_after_exit() {
+    let scratch = Scratch::new();
+    let cache = scratch.cache();
+    cache.keep_only_title(VIDEO_A);
+    download_and_remember(&cache, VIDEO_A, "https://s.test/a.vtt");
+    assert_eq!(cache.clear_all(), 2, "list and file removed");
+    assert_eq!(scratch.files(), 0);
+    assert!(cache.cached_for_title(VIDEO_A).is_empty());
+    let late = download(&cache, "https://s.test/late.vtt");
+    cache.remember_for_title(VIDEO_A, &late).expect("no error");
+    assert!(!late.path.exists(), "late download after exit is removed");
+    assert_eq!(scratch.files(), 0);
+}
+
+#[test]
+fn race_begin_and_finish_clear_never_clobbers_concurrent_reopen() {
+    const ROUNDS: usize = 200;
+    let scratch = Scratch::new();
+    let cache = Arc::new(scratch.cache());
+    for round in 0..ROUNDS {
+        cache.keep_only_title(VIDEO_A);
+        download_and_remember(&cache, VIDEO_A, &format!("https://s.test/a-{round}.vtt"));
+        let token = cache.begin_clear();
+        let start = Arc::new(Barrier::new(2));
+        let clearer = {
+            let (cache, start) = (Arc::clone(&cache), Arc::clone(&start));
+            thread::spawn(move || {
+                start.wait();
+                cache.finish_clear(token)
+            })
+        };
+        start.wait();
+        cache.keep_only_title(VIDEO_B);
+        let b = download_and_remember(&cache, VIDEO_B, &format!("https://s.test/b-{round}.vtt"));
+        clearer.join().expect("clearer panicked");
+        assert!(
+            b.path.exists(),
+            "round {round}: stale clear deleted newly opened video B's subtitle"
+        );
+        assert_eq!(cache.cached_for_title(VIDEO_B).len(), 1);
+        assert!(cache.cached_for_title(VIDEO_A).is_empty());
+    }
+}

@@ -4,10 +4,12 @@ use std::time::{Duration, Instant};
 
 use core_model::{PlayableLink, SubtitleTrack};
 use player_api::{PlaybackRequest, PlaybackStatus, PlayerError, VideoPlayer};
-use slint::Model;
+use slint::{Model, ModelRc, VecModel};
+use title_cache::{CachedLink, CachedTitle, LinkHealth, Lookup};
 
 use super::*;
 use crate::bridge::test_bridge::TestBridge;
+use crate::SeekMark;
 
 #[derive(Default)]
 struct CountingPlayer {
@@ -37,32 +39,90 @@ impl VideoPlayer for CountingPlayer {
     }
 }
 
+fn wait_for(predicate: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !predicate() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    predicate()
+}
+
+fn seed_layer4_caches(bridge: &TestBridge, key: &str) {
+    seed_source_cache(bridge, key);
+    seed_subtitle_cache(bridge, key);
+}
+
+fn seed_source_cache(bridge: &TestBridge, key: &str) {
+    let kept = bridge.ctx.services.title_cache.keep_only(key);
+    let title = CachedTitle {
+        links: vec![CachedLink {
+            link: PlayableLink {
+                url: "https://v.test/stream.m3u8".into(),
+                ..PlayableLink::default()
+            },
+            health: LinkHealth::Working,
+        }],
+        last_good: None,
+        complete: true,
+    };
+    bridge
+        .ctx
+        .services
+        .title_cache
+        .save_kept(&kept, &title)
+        .expect("save source");
+}
+
+fn seed_subtitle_cache(bridge: &TestBridge, key: &str) {
+    let subtitles = &bridge.ctx.services.subtitles;
+    subtitles.keep_only_title(key);
+    let path = subtitles
+        .store(
+            "https://s.test/en.vtt",
+            "WEBVTT\n\n00:01.000 --> 00:02.000\nhi\n",
+            "vtt",
+        )
+        .expect("store sub");
+    subtitles
+        .remember_for_title(
+            key,
+            &subtitle_store::ReadySubtitle {
+                language: "English".into(),
+                path,
+                url: "https://s.test/en.vtt".into(),
+            },
+        )
+        .expect("remember sub");
+}
+
 #[test]
-fn exit_player_clears_session_and_ui_models_and_arms_reaper() {
+fn exit_player_immediately_drops_ram_libmpv_ui_and_layer4_disk_caches() {
     let player = Arc::new(CountingPlayer::default());
     let bridge =
         TestBridge::with_player("exit_clears", Arc::clone(&player) as Arc<dyn VideoPlayer>);
-    bridge.ui.set_player_open(true);
-    {
-        let mut session = bridge.ctx.session.borrow_mut();
-        session.links.push(PlayableLink::default());
-        session.ready_subtitles.push(SubtitleTrack {
-            lang: "English".into(),
-            url: "/tmp/en.vtt".into(),
-            headers: None,
-        });
-        session.episode_data = "payload".into();
-    }
+    let key = "SampleCine\nep-1";
+    seed_layer4_caches(&bridge, key);
+    populate_player_state(&bridge);
 
     exit_player(&bridge.ctx, &bridge.ui, None);
 
-    assert!(!bridge.ui.get_player_open());
-    assert_eq!(bridge.ui.get_sources().row_count(), 0);
+    assert_player_ui_reset(&bridge.ui);
     assert_eq!(player.stops.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        player.releases.load(Ordering::SeqCst),
-        0,
-        "libmpv stays warm during the 60s grace window"
+    assert!(
+        wait_for(|| player.releases.load(Ordering::SeqCst) == 1),
+        "libmpv must release immediately on Layer 4 exit"
+    );
+    assert!(
+        wait_for(
+            || matches!(bridge.ctx.services.title_cache.load(key), Lookup::Miss(_))
+                && bridge
+                    .ctx
+                    .services
+                    .subtitles
+                    .cached_for_title(key)
+                    .is_empty()
+        ),
+        "sources/ and subtitles/ must be purged immediately on Layer 4 exit"
     );
     let session = bridge.ctx.session.borrow();
     assert!(session.links.is_empty());
@@ -70,35 +130,68 @@ fn exit_player_clears_session_and_ui_models_and_arms_reaper() {
     assert!(session.episode_data.is_empty());
 }
 
+fn populate_player_state(bridge: &TestBridge) {
+    bridge.ui.set_player_open(true);
+    bridge.ui.set_player_title("Episode 1".into());
+    bridge.ui.set_position_ms(42_000.0);
+    bridge.ui.set_duration_ms(120_000.0);
+    bridge.ui.set_position_text("0:42".into());
+    bridge.ui.set_duration_text("2:00".into());
+    bridge.ui.set_player_waiting("Buffering".into());
+    bridge.ui.set_player_feedback("Volume 80%".into());
+    bridge.ui.set_skip_label("Skip Intro".into());
+    bridge
+        .ui
+        .set_chapter_notches(ModelRc::new(VecModel::from(vec![0.25f32, 0.75])));
+    bridge
+        .ui
+        .set_skip_marks(ModelRc::new(VecModel::from(vec![SeekMark {
+            start: 0.1,
+            width: 0.2,
+            kind: 0,
+        }])));
+    let mut session = bridge.ctx.session.borrow_mut();
+    session.links.push(PlayableLink::default());
+    session.ready_subtitles.push(SubtitleTrack {
+        lang: "English".into(),
+        url: "/tmp/en.vtt".into(),
+        headers: None,
+    });
+    session.episode_data = "payload".into();
+}
+
+fn assert_player_ui_reset(ui: &CloudStream) {
+    assert!(!ui.get_player_open());
+    assert!(ui.get_player_title().is_empty());
+    assert!(ui.get_player_waiting().is_empty());
+    assert!(ui.get_player_feedback().is_empty());
+    assert_player_timeline_reset(ui);
+}
+
+fn assert_player_timeline_reset(ui: &CloudStream) {
+    assert_eq!(ui.get_position_ms(), 0.0);
+    assert_eq!(ui.get_position_text().as_str(), "0:00");
+    assert_eq!(ui.get_duration_text().as_str(), "0:00");
+    assert!(ui.get_skip_label().is_empty());
+    assert_eq!(ui.get_sources().row_count(), 0);
+    assert_eq!(ui.get_chapter_notches().row_count(), 0);
+    assert_eq!(ui.get_skip_marks().row_count(), 0);
+}
+
 #[test]
-fn idle_reaper_releases_player_once_due_unless_cancelled() {
+fn cancel_player_release_prevents_stale_teardown() {
     let player = Arc::new(CountingPlayer::default());
     let bridge =
-        TestBridge::with_player("exit_reaper", Arc::clone(&player) as Arc<dyn VideoPlayer>);
-    let now = Instant::now();
-    bridge
+        TestBridge::with_player("exit_cancel", Arc::clone(&player) as Arc<dyn VideoPlayer>);
+    let token = bridge
         .ctx
         .session
         .borrow_mut()
-        .idle_player_reaper
-        .arm_for(now, Duration::ZERO);
-    cancel_idle_teardown(&bridge.ctx);
-    tick_idle_player_reaper(&bridge.ctx, &bridge.ui);
-    std::thread::sleep(Duration::from_millis(30));
-    assert_eq!(player.releases.load(Ordering::SeqCst), 0, "cancelled");
-
-    bridge
-        .ctx
-        .session
-        .borrow_mut()
-        .idle_player_reaper
-        .arm_for(now, Duration::ZERO);
-    tick_idle_player_reaper(&bridge.ctx, &bridge.ui);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while player.releases.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(player.releases.load(Ordering::SeqCst), 1);
+        .player_release
+        .begin_release();
+    cancel_player_release(&bridge.ctx);
+    assert!(!bridge.ctx.session.borrow().player_release.is_current(token));
+    assert_eq!(player.releases.load(Ordering::SeqCst), 0);
 }
 
 #[derive(Default)]
@@ -179,9 +272,5 @@ fn playback_plugin_parker_runs_when_settled_and_respects_setting() {
     // Once settled, the background park runs once.
     bridge.ctx.session.borrow_mut().sources_loading = false;
     tick_playback_plugin_parker(&bridge.ctx, &bridge.ui);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while gateway.parks.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(gateway.parks.load(Ordering::SeqCst), 1);
+    assert!(wait_for(|| gateway.parks.load(Ordering::SeqCst) == 1));
 }

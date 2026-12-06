@@ -106,8 +106,6 @@ pub(crate) struct Session {
     pub(crate) source_checks: Vec<SourceCheck>,
     /// The sources that failed in the player for the open video (kept across check results).
     pub(crate) player_failures: crate::player_failures::PlayerFailures,
-    /// Token from `TitleCache::keep_only` so leave/close can save only this title.
-    pub(crate) kept_sources: Option<title_cache::KeptTitle>,
     /// The saved repositories, in the database's order.
     pub(crate) repositories: Vec<core_model::RepositoryEntry>,
     /// The plugins the repositories offer, in the repositories' order.
@@ -134,8 +132,8 @@ pub(crate) struct Session {
     pub(crate) plugin_settings: PluginSettingsState,
     /// The live offscreen `Plugin.openSettings` surface state.
     pub(crate) settings_surface: PluginSettingsSurfaceState,
-    /// Counts down 60 s after exiting the player before tearing down idle `libmpv`.
-    pub(crate) idle_player_reaper: crate::idle_player_reaper::IdlePlayerReaper,
+    /// Generation guard coordinating immediate GL detach and background `libmpv` release on exit.
+    pub(crate) player_release: crate::player_release_guard::PlayerReleaseGuard,
     /// Counts down 20 s after playback settles before parking idle plugin JVMs.
     pub(crate) playback_plugin_parker: crate::playback_plugin_parker::PlaybackPluginParker,
     /// Scroll viewports and active hydration windows across every scrollable screen.
@@ -229,7 +227,6 @@ impl Session {
         self.target = None;
         self.episode_data.clear();
         self.episode_data.shrink_to_fit();
-        self.kept_sources = None;
         self.watch.reset();
         self.last_frame = 0;
     }

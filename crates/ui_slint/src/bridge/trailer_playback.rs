@@ -129,8 +129,6 @@ fn play_trailer(ctx: &BridgeContext) {
         ..trailer_item(&provider, &url, first)
     };
     tracing::debug!(%provider, streams = streams.len(), "trailer played");
-    // Leaving the trailer must not save its streams as the sources of the last opened title.
-    ctx.session.borrow_mut().kept_sources = None;
     let (_, _, ticket) = open_session_ui(ctx, &item, &first.url, &format!("{title} — Trailer"));
     let opened = CheckedOpen {
         links: streams.into_iter().map(|link| (link, None)).collect(),

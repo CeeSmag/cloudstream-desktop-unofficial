@@ -21,7 +21,7 @@ mod webview_wiring;
 mod wipe_helper;
 
 pub use app_paths::AppPaths;
-pub use cleanup_wiring::start_storage_cleanup;
+pub use cleanup_wiring::{purge_ephemeral_caches_on_startup, start_storage_cleanup};
 pub use cloudflare_wiring::start_cloudflare_watch;
 pub use data_wipe::{request_wipe, running_folder_name, wipe_if_requested, RetryPlan, WipeOutcome};
 pub use debug_logs::{DebugLogs, LogFileInfo};

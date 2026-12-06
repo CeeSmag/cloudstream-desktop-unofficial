@@ -46,15 +46,22 @@ pub struct CacheError {
     reason: String,
 }
 
+/// Tracks the active playback title and a monotonic generation so background clears after player
+/// exit never delete a newer video's subtitles, and late downloads after exit are dropped at once.
+#[derive(Debug, Default)]
+pub(crate) struct KeptState {
+    pub(crate) generation: u64,
+    pub(crate) title: Option<String>,
+}
+
 /// The cache folder.
 pub struct SubtitleCache {
     pub(crate) root: PathBuf,
     ttl: Duration,
     temporary: AtomicU64,
-    /// The one title whose list and files are kept (see `subtitle_cache_keep`); `None` until a
-    /// video is opened. Held while a title's list is written, so the check and the write cannot
-    /// interleave with the removal.
-    kept: Mutex<Option<String>>,
+    /// The one title whose list and files are kept (see `subtitle_cache_keep`); held while a
+    /// title's list is written, so the check and the write cannot interleave with removal or clear.
+    kept: Mutex<KeptState>,
 }
 
 impl SubtitleCache {
@@ -64,11 +71,11 @@ impl SubtitleCache {
             root,
             ttl,
             temporary: AtomicU64::new(0),
-            kept: Mutex::new(None),
+            kept: Mutex::new(KeptState::default()),
         }
     }
 
-    pub(crate) fn kept_lock(&self) -> MutexGuard<'_, Option<String>> {
+    pub(crate) fn kept_lock(&self) -> MutexGuard<'_, KeptState> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -135,8 +142,7 @@ impl SubtitleCache {
         subtitle: &ReadySubtitle,
     ) -> Result<(), CacheError> {
         let kept = self.kept_lock();
-        if let Some(open) = kept.as_deref().filter(|open| *open != title_key) {
-            self.drop_for_replaced(open, subtitle);
+        if self.drop_if_stale(&kept, title_key, subtitle) {
             return Ok(());
         }
         let failed = |reason: String| CacheError {

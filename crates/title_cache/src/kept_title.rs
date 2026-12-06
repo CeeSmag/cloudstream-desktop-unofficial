@@ -63,18 +63,64 @@ impl TitleCache {
         }
         self.save_locked(&kept.key, title).map(KeptSave::Saved)
     }
+
+    /// Invalidates all earlier [`KeptTitle`] tokens immediately without touching disk and returns
+    /// a clear token for [`TitleCache::finish_clear`].
+    pub fn begin_clear(&self) -> u64 {
+        let mut latest = self.write_lock();
+        *latest += 1;
+        *latest
+    }
+
+    /// Removes every saved title file if no newer [`TitleCache::keep_only`] or clear has occurred
+    /// since `clear_ticket` was issued. Returns how many files were removed.
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub fn finish_clear(&self, clear_ticket: u64) -> usize {
+        let latest = self.write_lock();
+        if *latest != clear_ticket {
+            tracing::debug!("skipping stale source cache clear: a newer video opened");
+            return 0;
+        }
+        let removed = remove_all_saved(&self.folder);
+        if removed > 0 {
+            tracing::info!(removed, "purged all saved video sources from disk");
+        }
+        removed
+    }
+
+    /// Immediately invalidates all earlier [`KeptTitle`] tokens and removes every saved title
+    /// file in the cache folder. Returns how many files were removed.
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub fn clear_all(&self) -> usize {
+        let mut latest = self.write_lock();
+        *latest += 1;
+        let removed = remove_all_saved(&self.folder);
+        if removed > 0 {
+            tracing::info!(removed, "purged all saved video sources from disk");
+        }
+        removed
+    }
 }
 
 /// Removes every saved title in `folder` except the file at `keep`. Files being written (their
 /// temporary names) are left to the cleanup. Returns how many were removed.
 fn remove_all_but(folder: &Path, keep: &Path) -> usize {
+    remove_matching(folder, |path| path != keep)
+}
+
+/// Removes every saved title in `folder`. Temporary files being written are left alone.
+fn remove_all_saved(folder: &Path) -> usize {
+    remove_matching(folder, |_| true)
+}
+
+fn remove_matching(folder: &Path, predicate: impl Fn(&Path) -> bool) -> usize {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return 0; // nothing was ever saved
     };
     entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.as_path() != keep)
+        .filter(|path| predicate(path.as_path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == FILE_EXTENSION))
         .filter(|path| match std::fs::remove_file(path) {
             Ok(()) => true,

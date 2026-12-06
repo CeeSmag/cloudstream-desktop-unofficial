@@ -195,3 +195,61 @@ fn race_a_late_save_never_survives_the_next_opening() {
         cache.forget(MOVIE_B).expect("forget b");
     }
 }
+
+#[test]
+fn clear_all_removes_every_file_and_invalidates_prior_kept_tokens() {
+    let scratch = Scratch::new();
+    let cache = cache_in(&scratch);
+    let kept = cache.keep_only(MOVIE_A);
+    cache.save_kept(&kept, &many("a", 2)).expect("save a");
+    assert_eq!(cache.clear_all(), 1);
+    assert!(scratch.files().is_empty());
+    assert_eq!(
+        cache.save_kept(&kept, &many("a", 2)).expect("late save"),
+        KeptSave::Replaced
+    );
+    assert!(scratch.files().is_empty());
+}
+
+#[test]
+fn stale_finish_clear_never_deletes_a_newly_opened_video() {
+    let scratch = Scratch::new();
+    let cache = cache_in(&scratch);
+    let kept_a = cache.keep_only(MOVIE_A);
+    cache.save_kept(&kept_a, &many("a", 2)).expect("save a");
+    let clear_ticket = cache.begin_clear();
+    let kept_b = cache.keep_only(MOVIE_B);
+    cache.save_kept(&kept_b, &many("b", 2)).expect("save b");
+    assert_eq!(cache.finish_clear(clear_ticket), 0);
+    assert!(is_saved(&cache, MOVIE_B));
+    assert!(!is_saved(&cache, MOVIE_A));
+}
+
+#[test]
+fn race_begin_and_finish_clear_never_clobbers_concurrent_reopen() {
+    const ROUNDS: usize = 200;
+    let scratch = Scratch::new();
+    let cache = Arc::new(cache_in(&scratch));
+    for round in 0..ROUNDS {
+        let kept_a = cache.keep_only(MOVIE_A);
+        cache.save_kept(&kept_a, &many("a", 2)).expect("save a");
+        let clear_ticket = cache.begin_clear();
+        let start = Arc::new(Barrier::new(2));
+        let clearer = {
+            let (cache, start) = (Arc::clone(&cache), Arc::clone(&start));
+            thread::spawn(move || {
+                start.wait();
+                cache.finish_clear(clear_ticket)
+            })
+        };
+        start.wait();
+        let kept_b = cache.keep_only(MOVIE_B);
+        cache.save_kept(&kept_b, &many("b", 2)).expect("save b");
+        clearer.join().expect("clearer panicked");
+        assert!(
+            is_saved(&cache, MOVIE_B),
+            "round {round}: stale clear deleted newly opened video B"
+        );
+        assert!(!is_saved(&cache, MOVIE_A));
+    }
+}

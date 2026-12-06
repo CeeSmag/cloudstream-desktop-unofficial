@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use crate::subtitle_cache::{ReadySubtitle, SubtitleCache, TitleEntry, TITLES_DIR};
+use crate::subtitle_cache::{KeptState, ReadySubtitle, SubtitleCache, TitleEntry, TITLES_DIR};
 
 /// Part of the name of a file that is still being written; such files are left to the cleanup.
 const BEING_WRITTEN: &str = ".tmp";
@@ -20,7 +20,8 @@ impl SubtitleCache {
     #[tracing::instrument(level = "debug", skip_all)]
     pub fn keep_only_title(&self, title_key: &str) -> usize {
         let mut kept = self.kept_lock();
-        *kept = Some(title_key.to_owned());
+        kept.generation += 1;
+        kept.title = Some(title_key.to_owned());
         let own_list = self.title_list(title_key);
         let named = self.files_named_by(title_key);
         let lists = remove_files_where(&self.root.join(TITLES_DIR), |path| path != own_list);
@@ -38,6 +39,47 @@ impl SubtitleCache {
         lists + files
     }
 
+    /// Marks playback as exited without touching disk yet, returning a generation token for
+    /// [`SubtitleCache::finish_clear`]. Late downloads finishing after this call are dropped.
+    pub fn begin_clear(&self) -> u64 {
+        let mut kept = self.kept_lock();
+        kept.generation += 1;
+        kept.title = None;
+        kept.generation
+    }
+
+    /// Removes all cached subtitle lists and files if no newer video has claimed the cache since
+    /// `generation` was issued by [`SubtitleCache::begin_clear`].
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub fn finish_clear(&self, generation: u64) -> usize {
+        let kept = self.kept_lock();
+        if kept.generation != generation {
+            tracing::debug!("skipping stale subtitle cache clear: a newer video opened");
+            return 0;
+        }
+        self.remove_all_locked()
+    }
+
+    /// Immediately marks no video as active and removes all cached subtitle lists and files.
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub fn clear_all(&self) -> usize {
+        let mut kept = self.kept_lock();
+        kept.generation += 1;
+        kept.title = None;
+        self.remove_all_locked()
+    }
+
+    fn remove_all_locked(&self) -> usize {
+        let lists = remove_files_where(&self.root.join(TITLES_DIR), |_| true);
+        let files = remove_files_where(&self.files(), |path| {
+            !file_name(path).contains(BEING_WRITTEN)
+        });
+        if lists + files > 0 {
+            tracing::info!(lists, files, "purged all cached subtitles from disk");
+        }
+        lists + files
+    }
+
     /// The names of the files the list of `title_key` names.
     fn files_named_by(&self, title_key: &str) -> HashSet<String> {
         fs::read_to_string(self.title_list(title_key))
@@ -50,15 +92,34 @@ impl SubtitleCache {
             .unwrap_or_default()
     }
 
-    /// A download for `title_key` finished after its video was replaced, so no video took it: its
-    /// file is removed at once while another title is the one kept (unless that title names it
-    /// too), instead of waiting on disk for the next opening. It stays when `title_key` is still
-    /// the kept title (the same video was opened again or refreshed) and before any video was
-    /// opened. The check and the removal happen under the kept-title lock.
+    /// A download for `title_key` finished after its video was replaced or exited, so no video
+    /// took it: its file is removed at once (unless another open video names it too).
     pub fn discard_unclaimed(&self, title_key: &str, subtitle: &ReadySubtitle) {
         let kept = self.kept_lock();
-        if let Some(open) = kept.as_deref().filter(|open| *open != title_key) {
-            self.drop_for_replaced(open, subtitle);
+        self.drop_if_stale(&kept, title_key, subtitle);
+    }
+
+    /// Returns `true` and removes `subtitle.path` (unless the currently open title also names it)
+    /// when `title_key` is no longer the active playback title. Caller holds the kept-title lock.
+    pub(crate) fn drop_if_stale(
+        &self,
+        kept: &KeptState,
+        title_key: &str,
+        subtitle: &ReadySubtitle,
+    ) -> bool {
+        if kept.generation == 0 {
+            return false;
+        }
+        match kept.title.as_deref() {
+            Some(open) if open == title_key => false,
+            Some(open) => {
+                self.drop_for_replaced(open, subtitle);
+                true
+            }
+            None => {
+                remove_stale_file(&subtitle.path);
+                true
+            }
         }
     }
 
@@ -71,11 +132,15 @@ impl SubtitleCache {
         {
             return;
         }
-        tracing::debug!("a subtitle of a replaced video arrived late; removing it");
-        if let Err(error) = fs::remove_file(&subtitle.path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(%error, "cannot remove a subtitle of a replaced video");
-            }
+        remove_stale_file(&subtitle.path);
+    }
+}
+
+fn remove_stale_file(path: &Path) {
+    tracing::debug!("a subtitle of a replaced or closed video arrived late; removing it");
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(%error, "cannot remove a subtitle of a replaced or closed video");
         }
     }
 }
