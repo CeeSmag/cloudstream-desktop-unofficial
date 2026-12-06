@@ -15,6 +15,7 @@ use std::time::Duration;
 pub(crate) struct ContextLimits {
     max_windows: usize,
     idle_ttl: Duration,
+    cookie_pass_ttl: Duration,
     grace: Duration,
 }
 
@@ -26,7 +27,23 @@ impl ContextLimits {
         Self {
             max_windows: max_windows.max(1),
             idle_ttl,
+            cookie_pass_ttl: idle_ttl,
             grace,
+        }
+    }
+
+    /// Uses a shorter idle TTL for cookie-passed windows that have never served a browser fetch
+    /// (`needs_browser == false`), releasing them quickly once OkHttp accepts their cookies.
+    pub(crate) fn with_cookie_pass_ttl(mut self, ttl: Duration) -> Self {
+        self.cookie_pass_ttl = ttl.min(self.idle_ttl);
+        self
+    }
+
+    fn ttl_for(&self, state: &ContextState<'_>) -> Duration {
+        if state.needs_browser {
+            self.idle_ttl
+        } else {
+            self.cookie_pass_ttl
         }
     }
 }
@@ -40,6 +57,8 @@ pub(crate) struct ContextState<'a> {
     pub(crate) passed: bool,
     /// A browser fetch is running in it.
     pub(crate) fetching: bool,
+    /// True for `BrowserClear` origins or windows that have served at least one browser fetch.
+    pub(crate) needs_browser: bool,
     /// Time since it was last used (passed, or a fetch started).
     pub(crate) idle: Duration,
 }
@@ -55,7 +74,8 @@ pub(crate) fn contexts_to_release(
     contexts: &[ContextState<'_>],
     limits: &ContextLimits,
 ) -> Vec<String> {
-    let expired = |state: &ContextState<'_>| state.releasable() && state.idle >= limits.idle_ttl;
+    let expired =
+        |state: &ContextState<'_>| state.releasable() && state.idle >= limits.ttl_for(state);
     let mut release: Vec<String> = contexts
         .iter()
         .filter(|state| expired(state))

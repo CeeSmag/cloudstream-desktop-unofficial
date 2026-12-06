@@ -29,6 +29,10 @@ pub(crate) const DEFAULT_MAX_WINDOWS: usize = 4;
 /// A verified window nobody has used for this long is released, whatever the limit: a site whose
 /// requests go through the browser fetches often, the others need their window only as a fallback.
 const CONTEXT_IDLE_TTL: Duration = Duration::from_secs(120);
+/// Shorter TTL for cookie-passed windows that never needed a browser fetch: OkHttp confirms
+/// cookies within ~1-2 s, so unused fallback windows can be released quickly (like upstream
+/// `CloudflareKiller`) while `BrowserClear` / `browserOnly` origins still keep [`CONTEXT_IDLE_TTL`].
+const COOKIE_PASS_IDLE_TTL: Duration = Duration::from_secs(20);
 /// A window used within this time is kept even above the limit, so a burst of sites that each
 /// verify at once does not release a window the sidecar is about to use.
 const CONTEXT_GRACE: Duration = Duration::from_secs(30);
@@ -81,7 +85,8 @@ pub(crate) fn run(config: HelperConfig) -> ! {
         },
         proxy,
         next_tick: Instant::now() + TICK,
-        limits: ContextLimits::new(config.max_windows, CONTEXT_IDLE_TTL, CONTEXT_GRACE),
+        limits: ContextLimits::new(config.max_windows, CONTEXT_IDLE_TTL, CONTEXT_GRACE)
+            .with_cookie_pass_ttl(COOKIE_PASS_IDLE_TTL),
         #[cfg(target_os = "linux")]
         tick_wakeup: crate::webkit_environment::LinuxTickWakeup::default(),
     };
@@ -334,6 +339,7 @@ impl HelperState {
                 key,
                 passed: site.passed(),
                 fetching: site.fetching(),
+                needs_browser: site.needs_browser(),
                 idle: site.idle(),
             })
             .collect();

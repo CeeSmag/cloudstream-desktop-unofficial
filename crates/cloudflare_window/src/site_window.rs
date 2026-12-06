@@ -52,6 +52,8 @@ pub(crate) struct SiteWindow {
     last_used: Instant,
     /// Moved to the site's small page (`context_slimming.rs`) to free the heavy page's memory.
     slimmed: bool,
+    /// True for `BrowserClear` origins or windows that have served at least one browser fetch.
+    needs_browser: bool,
     /// Same-origin waiters whose URL differed from the owner when a URL-specific redirect finished.
     deferred: Vec<VerifyRequest>,
     /// Tracks concealed challenge dwell time before asking the viewer for input.
@@ -131,6 +133,7 @@ impl SiteWindow {
             fetches,
             last_used: Instant::now(),
             slimmed: false,
+            needs_browser: false,
             deferred: Vec::new(),
             input_grace: InputGrace::default(),
         })
@@ -269,6 +272,7 @@ impl SiteWindow {
                 }
             }
             Decision::BrowserClear => {
+                self.needs_browser = true;
                 let user_agent = self.agent.clone();
                 self.complete(Outcome::BrowserClear { user_agent }, out);
             }
@@ -330,6 +334,7 @@ impl SiteWindow {
     }
 
     pub(crate) fn start_fetch(&mut self, request: &FetchRequest, out: &Outbox) {
+        self.needs_browser = true;
         self.touch();
         if let Err(reason) = self.fetches.start(&self.view, request) {
             out.fetch_result(&request.id, &FetchOutcome::failed(reason));
@@ -381,6 +386,11 @@ impl SiteWindow {
     /// A browser fetch is running in this window.
     pub(crate) fn fetching(&self) -> bool {
         self.fetches.is_busy()
+    }
+
+    /// True when this window passed as `BrowserClear` or has served at least one browser fetch.
+    pub(crate) fn needs_browser(&self) -> bool {
+        self.needs_browser
     }
 
     /// Time since the window last did something for the sidecar.

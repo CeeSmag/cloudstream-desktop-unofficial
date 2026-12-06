@@ -14,6 +14,7 @@ fn passed(key: &str, idle_secs: u64) -> ContextState<'_> {
         key,
         passed: true,
         fetching: false,
+        needs_browser: true,
         idle: Duration::from_secs(idle_secs),
     }
 }
@@ -130,6 +131,7 @@ fn whatever_the_state_only_idle_passed_windows_are_released_and_the_rest_fit_the
                 key,
                 passed: next(4) != 0,
                 fetching: next(4) == 0,
+                needs_browser: true,
                 idle: Duration::from_secs(next(300)),
             })
             .collect();
@@ -165,4 +167,29 @@ fn check_invariants(states: &[ContextState<'_>], max: usize) {
         kept.iter().all(|s| s.fetching || s.idle < TTL),
         "an expired idle window was kept"
     );
+}
+
+#[test]
+fn cookie_passed_windows_release_after_shorter_ttl_while_browser_only_stays() {
+    let custom = limits(8).with_cookie_pass_ttl(Duration::from_secs(20));
+    let cookie_idle = ContextState {
+        needs_browser: false,
+        ..passed("cookie-old", 20)
+    };
+    let cookie_fresh = ContextState {
+        needs_browser: false,
+        ..passed("cookie-fresh", 19)
+    };
+    let browser_only = passed("browser-only", 60);
+    let cookie_fetching = ContextState {
+        needs_browser: false,
+        fetching: true,
+        ..passed("cookie-busy", 40)
+    };
+    let mut keys = contexts_to_release(
+        &[cookie_idle, cookie_fresh, browser_only, cookie_fetching],
+        &custom,
+    );
+    keys.sort();
+    assert_eq!(keys, ["cookie-old"]);
 }
