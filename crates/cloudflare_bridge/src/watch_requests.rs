@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::playback_gate::{decide_incoming_verify, IncomingVerifyDecision};
 use crate::{CloudflareEvent, HelperCommand, Outcome, VerifyRequest};
 
 use super::watch::{answer, ViewerAction, Watcher};
@@ -23,6 +24,8 @@ pub(super) struct PendingRequest {
     pub(super) request: VerifyRequest,
     pub(super) stage: RequestStage,
     pub(super) expires: Instant,
+    /// True when the viewer explicitly opened/verified this check or the helper asked for input.
+    pub(super) interactive: bool,
 }
 
 impl PendingRequest {
@@ -31,7 +34,13 @@ impl PendingRequest {
             request,
             stage,
             expires: Instant::now() + REQUEST_TIME,
+            interactive: false,
         }
+    }
+
+    pub(super) fn with_interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
     }
 
     pub(super) fn matches(&self, host: &str) -> bool {
@@ -65,6 +74,11 @@ impl Watcher<'_> {
             return;
         };
         if self.answer_from_saved_pass(&request, &origin) {
+            return;
+        }
+        if decide_incoming_verify(self.playback_quiet) == IncomingVerifyDecision::DeferQuiet {
+            tracing::debug!(host = %request.host, id = %request.id, "deferring verification request during playback quiet mode");
+            self.write_quiet_waiting(&request.id);
             return;
         }
         if self.allowed.is_allowed(&request.host) {
@@ -103,6 +117,8 @@ impl Watcher<'_> {
             ViewerAction::Retry { failed, attempt } => self.retry(&failed, attempt),
             ViewerAction::Show(id) => self.show(&id),
             ViewerAction::Dismiss(id) => self.dismiss(&id),
+            ViewerAction::SetPlaybackQuiet(quiet) => self.set_playback_quiet(quiet),
+            ViewerAction::ParkHelper => self.request_park_helper(),
         }
     }
 
@@ -149,7 +165,7 @@ impl Watcher<'_> {
     }
 
     fn show(&mut self, id: &str) {
-        let Some(entry) = self.requests.get(id) else {
+        let Some(entry) = self.requests.get_mut(id) else {
             self.emit(CloudflareEvent::Dismissed { id: id.to_owned() });
             return;
         };
@@ -157,6 +173,7 @@ impl Watcher<'_> {
             self.dismiss(id);
             return;
         }
+        entry.interactive = true;
         if let (RequestStage::Helper(pid), Some(helper)) = (&entry.stage, self.helper.as_mut()) {
             if helper.pid() == Some(*pid) {
                 if let Err(error) = helper.show_if_running(&entry.request.host, id) {
@@ -197,7 +214,8 @@ impl Watcher<'_> {
                 };
                 self.requests.insert(
                     request.id.clone(),
-                    PendingRequest::new(request, RequestStage::Helper(pid)),
+                    PendingRequest::new(request, RequestStage::Helper(pid))
+                        .with_interactive(present),
                 );
                 self.emit(event);
             }

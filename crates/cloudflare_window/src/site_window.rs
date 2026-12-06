@@ -496,9 +496,15 @@ impl SiteWindow {
             return;
         }
         match self.waiters.retire(id) {
-            Retired::Last(_) => self.fail_pending(reason, out),
+            Retired::Last(request) => {
+                self.phase = Phase::Finished;
+                self.hide_window();
+                let outcome = Outcome::Declined(reason.to_owned());
+                out.status(&out.deliver_if_unanswered(&request, &outcome));
+            }
             Retired::Owner(request) | Retired::Waiter(request) => {
-                out.status(&out.deliver(&request, &Outcome::Declined(reason.to_owned())));
+                let outcome = Outcome::Declined(reason.to_owned());
+                out.status(&out.deliver_if_unanswered(&request, &outcome));
             }
             Retired::Unknown => {}
         }

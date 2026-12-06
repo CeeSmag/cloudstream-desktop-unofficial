@@ -62,6 +62,31 @@ impl Outbox {
         }
     }
 
+    /// Delivers `outcome` without overwriting a result file the watcher already published (e.g. a
+    /// non-remembered `Waiting` answer written before cancelling a hidden check in quiet mode).
+    pub(crate) fn deliver_if_unanswered(
+        &self,
+        request: &VerifyRequest,
+        outcome: &Outcome,
+    ) -> HelperStatus {
+        let already = !request.standalone
+            && self
+                .exchange
+                .join(format!("result-{}.txt", request.id))
+                .is_file();
+        if already {
+            return match outcome {
+                Outcome::Declined(reason) | Outcome::Waiting(reason) => HelperStatus::Failed {
+                    host: request.host.clone(),
+                    id: request.id.clone(),
+                    reason: reason.clone(),
+                },
+                _ => self.deliver(request, outcome),
+            };
+        }
+        self.deliver(request, outcome)
+    }
+
     /// Hands a browser fetch's outcome to the sidecar.
     pub(crate) fn fetch_result(&self, id: &str, outcome: &FetchOutcome) {
         if let Err(error) = write_fetch_result(&self.exchange, id, outcome) {
@@ -302,6 +327,25 @@ mod tests {
             }
         ));
         assert!(!dir.join("result-r1.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deliver_if_unanswered_preserves_existing_watcher_answer() {
+        let dir = folder("preserve");
+        let out = Outbox {
+            exchange: dir.clone(),
+        };
+        let waiting = Outcome::Waiting("paused during video playback".into());
+        write_result(&dir, "r1", &waiting).expect("seed waiting result");
+        let status = out.deliver_if_unanswered(
+            &request(false),
+            &Outcome::Declined("verification was cancelled".into()),
+        );
+        assert!(matches!(status, HelperStatus::Failed { ref id, .. } if id == "r1"));
+        let kept = std::fs::read_to_string(dir.join("result-r1.txt")).expect("read");
+        assert!(kept.contains("retry=true"), "{kept}");
+        assert!(kept.contains("paused during video playback"), "{kept}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use crate::helper_protocol::HelperCommand;
+use crate::playback_gate::{decide_incoming_resolve, IncomingResolveDecision};
 use crate::resolve_exchange::{
     write_resolve_result, ResolveOutcome, ResolveRequest, MAX_RESOLVE_TIMEOUT_MS,
 };
@@ -28,17 +29,15 @@ impl Watcher<'_> {
     pub(super) fn route_resolve(&mut self, request: ResolveRequest) {
         let id = request.id.clone();
         tracing::debug!(%id, timeout_ms = request.timeout_ms, "webview resolve request arrived");
+        if decide_incoming_resolve(self.playback_quiet) == IncomingResolveDecision::FinishEmpty {
+            tracing::debug!(%id, "finishing webview resolve empty during playback quiet mode");
+            self.write_quiet_resolve_done(&id);
+            return;
+        }
         let Some(helper) = self.helper.as_mut() else {
             let reason = "verification helper is not available".to_owned();
             tracing::warn!(%id, %reason, "cannot run webview resolve");
-            write_resolve_outcome(
-                &self.dir,
-                &id,
-                &ResolveOutcome::Gone {
-                    reason: reason.clone(),
-                },
-            );
-            self.emit(CloudflareEvent::ResolveRuntimeMissing { id, reason });
+            self.report_resolve_gone(id, reason);
             return;
         };
         match helper.send(&HelperCommand::Resolve { id: id.clone() }) {
@@ -56,16 +55,20 @@ impl Watcher<'_> {
             Err(error) => {
                 let reason = format!("verification helper failed to start: {error}");
                 tracing::warn!(%id, %error, "could not forward webview resolve to helper");
-                write_resolve_outcome(
-                    &self.dir,
-                    &id,
-                    &ResolveOutcome::Gone {
-                        reason: reason.clone(),
-                    },
-                );
-                self.emit(CloudflareEvent::ResolveRuntimeMissing { id, reason });
+                self.report_resolve_gone(id, reason);
             }
         }
+    }
+
+    fn report_resolve_gone(&self, id: String, reason: String) {
+        write_resolve_outcome(
+            &self.dir,
+            &id,
+            &ResolveOutcome::Gone {
+                reason: reason.clone(),
+            },
+        );
+        self.emit(CloudflareEvent::ResolveRuntimeMissing { id, reason });
     }
 
     /// Handles `HelperStatus::ResolveDone`: forgets the active entry and surfaces missing runtime.
@@ -113,7 +116,7 @@ impl Watcher<'_> {
         }
     }
 
-    fn cancel_resolve(&mut self, id: &str, pid: u32) {
+    pub(super) fn cancel_resolve(&mut self, id: &str, pid: u32) {
         if let Some(helper) = self.helper.as_mut() {
             if helper.pid() == Some(pid) {
                 if let Err(error) = helper.cancel_resolve_if_running(id.to_owned()) {

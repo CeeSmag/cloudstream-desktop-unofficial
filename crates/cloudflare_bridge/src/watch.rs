@@ -62,6 +62,8 @@ pub(super) enum ViewerAction {
     Retry { failed: String, attempt: String },
     Show(String),
     Dismiss(String),
+    SetPlaybackQuiet(bool),
+    ParkHelper,
 }
 
 impl WatchHandle {
@@ -92,6 +94,19 @@ impl WatchHandle {
     /// Retires the request shown in the banner.
     pub fn dismiss_check(&self, id: &str) {
         self.viewer_action(ViewerAction::Dismiss(id.to_owned()), id);
+    }
+
+    /// Enables or disables Playback Quiet Mode: while active, saved passes still answer in 0 s,
+    /// new non-saved checks defer without poisoning decline memory, and background resolves finish
+    /// cleanly without spawning browser windows (visible interactive checks are preserved).
+    pub fn set_playback_quiet(&self, quiet: bool) {
+        self.viewer_action(ViewerAction::SetPlaybackQuiet(quiet), "playback-quiet");
+    }
+
+    /// Asks the watcher to stop the verification helper as soon as no active checks or resolves
+    /// remain, reclaiming 100% of helper browser RAM during settled video playback.
+    pub fn park_helper_if_idle(&self) {
+        self.viewer_action(ViewerAction::ParkHelper, "park-helper");
     }
 
     fn viewer_action(&self, action: ViewerAction, id: &str) {
@@ -186,6 +201,8 @@ pub(super) struct Watcher<'a> {
     pub(super) owners: PromptOwners,
     pub(super) promotions: Vec<String>,
     pub(super) passes: Option<PassDesk>,
+    pub(super) playback_quiet: bool,
+    pub(super) park_requested: bool,
     helper_idle_secs: Arc<AtomicU64>,
 }
 
@@ -216,6 +233,8 @@ fn run_loop(
         owners: PromptOwners::default(),
         promotions: Vec::new(),
         passes: config.passes.map(PassDesk::new),
+        playback_quiet: false,
+        park_requested: false,
         helper_idle_secs: Arc::clone(&flags.helper_idle_secs),
     };
     while !flags.stop.load(Ordering::SeqCst) {
@@ -246,6 +265,8 @@ impl<'a> Watcher<'a> {
             owners: PromptOwners::default(),
             promotions: Vec::new(),
             passes: passes.map(PassDesk::new),
+            playback_quiet: false,
+            park_requested: false,
             helper_idle_secs: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -271,7 +292,9 @@ impl Watcher<'_> {
         for id in std::mem::take(&mut self.promotions) {
             self.promote(&id);
         }
-        self.close_helper_if_idle();
+        if !self.park_helper_if_requested() {
+            self.close_helper_if_idle();
+        }
     }
 
     /// Closes a quiet helper (a browser engine of 100-300 MB). Runs on the same thread that routes

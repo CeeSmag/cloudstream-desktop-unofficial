@@ -26,6 +26,7 @@ mod pass_fixtures;
 mod pass_ids;
 mod pass_policy;
 mod pass_scope;
+mod playback_gate;
 mod prompt_owners;
 mod reask_guard;
 mod resolve_exchange;
@@ -36,6 +37,7 @@ mod watch;
 mod watch_event;
 mod watch_expiry;
 mod watch_passes;
+mod watch_playback;
 mod watch_requests;
 mod watch_resolves;
 
@@ -63,6 +65,7 @@ pub use pass_cookie::{
 };
 pub use pass_ids::{PassId, PassIds, RunId};
 pub use pass_scope::SaveOutcome;
+pub use playback_gate::PLAYBACK_QUIET_REASON;
 pub use resolve_exchange::{
     format_resolve_event, format_resolve_result, parse_resolve_request, pending_resolves,
     read_resolve_reply, read_resolve_request, write_resolve_event, write_resolve_result,

@@ -16,7 +16,7 @@ impl Watcher<'_> {
                 self.finish_resolve(id, gone, reason);
             }
             HelperStatus::NeedsInput { host, id } => {
-                if self.is_active_helper_request(&host, &id) {
+                if self.mark_interactive_helper_request(&host, &id) {
                     self.emit(CloudflareEvent::NeedsInput { host, id });
                 }
             }
@@ -65,11 +65,17 @@ impl Watcher<'_> {
         self.owners.finish(&id);
     }
 
-    /// True while `id` is still actively running in the helper (not withdrawing or terminal).
-    fn is_active_helper_request(&self, host: &str, id: &str) -> bool {
-        self.requests.get(id).is_some_and(|entry| {
-            entry.matches(host) && matches!(entry.stage, RequestStage::Helper(_))
-        })
+    /// Marks an active helper request as interactive (needs viewer input) when `host` matches.
+    fn mark_interactive_helper_request(&mut self, host: &str, id: &str) -> bool {
+        let Some(entry) = self.requests.get_mut(id) else {
+            return false;
+        };
+        if entry.matches(host) && matches!(entry.stage, RequestStage::Helper(_)) {
+            entry.interactive = true;
+            true
+        } else {
+            false
+        }
     }
 
     /// The request a terminal status of the helper is about, if the helper really holds it for `host`.
