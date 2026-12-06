@@ -175,3 +175,51 @@ fn replace_overwrites_a_leftover_backup() {
     backup.discard().expect("discards");
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn dropping_unfinished_backup_automatically_restores_the_old_file() {
+    let (installer, dir) = installer_with_old("drop_restore", b"PK new");
+    let staged = installer
+        .download_staged(&listing(), REPOSITORY)
+        .expect("downloads");
+    let backup = staged.replace().expect("replaces");
+    assert_eq!(
+        fs::read(dir.join("SampleLive.cs3")).expect("new"),
+        b"PK new"
+    );
+    drop(backup);
+    assert_eq!(
+        fs::read(dir.join("SampleLive.cs3")).expect("restored"),
+        b"PK old"
+    );
+    assert!(!dir.join("SampleLive.cs3.old").exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn recover_interrupted_backups_restores_old_and_cleans_part_files() {
+    let dir = temp_dir("recover");
+    fs::write(dir.join("SampleLive.cs3"), b"PK broken_v8").expect("v8");
+    fs::write(dir.join("SampleLive.cs3.old"), b"PK working_v7").expect("v7");
+    fs::write(dir.join("Other.cs3.part"), b"PK partial").expect("part");
+    fs::write(dir.join("Untouched.cs3"), b"PK ok").expect("untouched");
+
+    let recovered = recover_interrupted_backups(&dir);
+    assert_eq!(
+        recovered,
+        vec![RecoveredBackup {
+            file_name: "SampleLive.cs3".into()
+        }]
+    );
+    assert_eq!(
+        fs::read(dir.join("SampleLive.cs3")).expect("restored"),
+        b"PK working_v7"
+    );
+    assert!(!dir.join("SampleLive.cs3.old").exists());
+    assert!(!dir.join("Other.cs3.part").exists());
+    assert_eq!(
+        fs::read(dir.join("Untouched.cs3")).expect("untouched"),
+        b"PK ok"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
