@@ -299,6 +299,12 @@ export component PluginsTab inherits VerticalLayout {
                             text: plugin.supported ? plugin.detail : plugin.note;
                             overflow: elide;
                         }
+                        if plugin.supported && plugin.update-note != "": Text {
+                            text: plugin.update-note;
+                            color: Theme.warn;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
                     }
                     if plugin.supported && plugin.update == PluginUpdateState.outdated: TvButton {
                         text: "Update";
@@ -307,6 +313,13 @@ export component PluginsTab inherits VerticalLayout {
                         compact: true;
                         enabled: root.busy-text == "";
                         clicked => { PluginUpdates.update(plugin.file-name); }
+                    }
+                    if plugin.supported && plugin.rollback-version != "": TvButton {
+                        text: "Revert to " + plugin.rollback-version;
+                        kind: "secondary";
+                        compact: true;
+                        enabled: root.busy-text == "";
+                        clicked => { PluginUpdates.revert(plugin.file-name); }
                     }
                     if plugin.supported: Text {
                         text: "Trust";

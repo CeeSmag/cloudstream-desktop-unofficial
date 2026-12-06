@@ -112,6 +112,8 @@ pub(crate) struct Session {
     pub(crate) available: Vec<app_services::PluginHit>,
     /// Installed plugins' internal names mapped to `installed_at_ms` (0 when unknown).
     pub(crate) installed_times: std::collections::HashMap<String, i64>,
+    /// Per-plugin inline fallback notes after a failed update (`file_name` -> message).
+    pub(crate) plugin_update_notes: std::collections::HashMap<String, String>,
     /// How many listings the catalog left out because they are not video plugins.
     pub(crate) not_video_hidden: usize,
     /// The launch plugin-update check has run (it runs once per launch).

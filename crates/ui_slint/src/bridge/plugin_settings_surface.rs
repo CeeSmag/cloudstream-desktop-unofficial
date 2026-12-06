@@ -458,6 +458,7 @@ fn reload_on_worker(
         Ok(()) => sender.send(UiEvent::ExtensionChanged {
             message: format!("Saved the settings of {}", extension.internal_name),
             watch_repositories: false,
+            update_notes: Vec::new(),
         }),
         Err(error) => {
             tracing::warn!(extension = %extension.file_name, %error, "plugin reload after settings failed");

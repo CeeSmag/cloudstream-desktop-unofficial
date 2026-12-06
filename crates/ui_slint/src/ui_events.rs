@@ -48,6 +48,8 @@ pub(crate) enum UiEvent {
     ExtensionChanged {
         message: String,
         watch_repositories: bool,
+        /// Per-file inline fallback notes to set (`Some`) or clear (`None`) on the UI thread.
+        update_notes: Vec<(String, Option<String>)>,
     },
     /// A plugin was refused for security reasons; open the structured security warning modal.
     ExtensionSecurityBlocked {

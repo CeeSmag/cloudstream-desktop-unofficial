@@ -139,6 +139,10 @@ export struct PluginItem {
     update: PluginUpdateState,
     /// The version an update installs (e.g. "v5"); empty unless outdated.
     latest: string,
+    /// Saved previous version available for one-click manual revert (e.g. "v7"); empty if none.
+    rollback-version: string,
+    /// Inline status note after a failed update rolled back (e.g. "Update to v8 failed — kept v7").
+    update-note: string,
 }
 
 /// One row of the player's Audio or Subtitles menu.

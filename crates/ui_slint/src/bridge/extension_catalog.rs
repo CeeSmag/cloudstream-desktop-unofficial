@@ -11,7 +11,7 @@ use crate::icon_address::icon_address;
 use crate::language_flag::language_display;
 use crate::layer_stack::MainTab;
 use crate::plugin_filter::format_file_size;
-use crate::plugin_rows::plugin_rows;
+use crate::plugin_rows::{plugin_rows_with_extras, PluginRowExtras};
 use crate::posters::string_model;
 use crate::text_sanitize::clean_display_text;
 use crate::ui_events::{IconList, UiEvent};
@@ -167,7 +167,7 @@ fn update_outdated_badge(ctx: &BridgeContext, ui: &CloudStream, available: &[Plu
         return 0;
     };
     let languages = catalog_languages(available);
-    let shown = plugin_rows(&list, &languages, available);
+    let shown = plugin_rows_with_extras(&list, &languages, available, &PluginRowExtras::default());
     ui.global::<PluginUpdates>()
         .set_count(i32::try_from(shown.outdated).unwrap_or(i32::MAX));
     shown.outdated
@@ -221,10 +221,15 @@ pub(crate) fn plugin_key(hit: &PluginHit) -> String {
 pub(crate) fn refresh_plugins(ctx: &BridgeContext, ui: &CloudStream) -> usize {
     match ctx.services.extensions.installed_with_status() {
         Ok(list) => {
+            let rollbacks = ctx.services.extensions.rollback_versions();
             let shown = {
                 let session = ctx.session.borrow();
                 let languages = catalog_languages(&session.available);
-                plugin_rows(&list, &languages, &session.available)
+                let extras = PluginRowExtras {
+                    rollback_versions: Some(&rollbacks),
+                    failure_notes: Some(&session.plugin_update_notes),
+                };
+                plugin_rows_with_extras(&list, &languages, &session.available, &extras)
             };
             ui.set_plugins(shown.model);
             ui.global::<PluginUpdates>()

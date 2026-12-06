@@ -86,6 +86,15 @@ fn verify_rows(ui: &CloudStream, window: &MinimalSoftwareWindow) {
         outdated != current,
         "an outdated plugin is highlighted with its badge and Update button"
     );
+    let mut with_fallback = row(PluginUpdateState::Outdated);
+    with_fallback.rollback_version = "v2".into();
+    with_fallback.update_note = "Update to v4 failed — kept v3".into();
+    show_rows(ui, vec![with_fallback]);
+    let fallback_frame = render_settled(window);
+    assert!(
+        fallback_frame != outdated,
+        "rollback button and inline failure note render on the plugin row"
+    );
 }
 
 fn verify_update_all(ui: &CloudStream, window: &MinimalSoftwareWindow) {

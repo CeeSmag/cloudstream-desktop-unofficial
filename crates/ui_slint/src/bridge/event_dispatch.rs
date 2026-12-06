@@ -11,7 +11,9 @@ use super::catalog_events::{
 use super::channel_playback::open_resolved_channel;
 use super::details_loading::show_details_failed;
 use super::extension_catalog::{load_extensions_catalog, show_catalog};
-use super::extension_changes::{show_change_done, show_security_blocked};
+use super::extension_changes::{
+    apply_plugin_update_notes, show_change_done, show_security_blocked,
+};
 use super::home_expanded::show_home_section_page;
 use super::home_preview::show_home_preview_loaded;
 use super::layer_preload::apply_preloaded_page;
@@ -86,10 +88,20 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
             ui.set_update_progress(f32::from(percent) / 100.0);
         }
         UiEvent::StorageMeasured(usage) => show_storage_usage(ctx, ui, &usage),
+        other => apply_extension_or_settings_event(ctx, ui, other),
+    }
+}
+
+fn apply_extension_or_settings_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
+    match event {
         UiEvent::ExtensionChanged {
             message,
             watch_repositories,
-        } => show_change_done(ctx, ui, message, watch_repositories),
+            update_notes,
+        } => {
+            apply_plugin_update_notes(ctx, update_notes);
+            show_change_done(ctx, ui, message, watch_repositories);
+        }
         UiEvent::ExtensionSecurityBlocked { hit, block } => {
             show_security_blocked(ctx, ui, hit.map(|h| *h), *block);
         }

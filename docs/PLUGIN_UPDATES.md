@@ -49,17 +49,27 @@ not grow.
 
 ## Updating safely
 
-`ExtensionService::update` (`extension_update.rs`) does the following, in order:
+`ExtensionService::update_checked` (`extension_update.rs`) and `install_with_trust` (when replacing
+an already-installed plugin) do the following, in order:
 
 1. **Downloads** the new version next to the installed file (`ExtensionInstaller::download_staged`,
    `<name>.cs3.part`), with the usual checks: HTTPS on the repository's host, ZIP, size and a safe
    name. If the download fails, nothing changes.
-2. **Unloads** the running plugin. Windows keeps the file open while it runs.
-3. **Replaces** the file (`StagedPlugin::replace`). The old file is kept as `<name>.cs3.old`.
-4. **Records** the new version, with the plugin's trust and install time unchanged.
-5. **Loads** it. On success the old file is deleted. If the new version is refused or does not load,
-   the old file, record and providers come back, and the viewer reads "… could not be updated (…);
-   the old version is kept".
+2. **Unloads** the running plugin (after recording how many video providers it offered). Windows
+   keeps the file open while it runs; file renames retry transient file locks.
+3. **Replaces** the file (`StagedPlugin::replace`). The old file is kept as `<name>.cs3.old` behind
+   a panic-safe `PluginBackup` whose `Drop` auto-restores if an unwind happens.
+4. **Loads and validates BEFORE writing SQLite**: the new version loads while SQLite still points
+   at the old version, and a regression from `>= 1` providers to `0` is treated as a failure. If the
+   app crashes or is killed mid-load, `recover_interrupted_updates` automatically restores
+   `<name>.cs3.old` back to `<name>.cs3` at next startup before loading plugins.
+5. **Commits or rolls back**:
+   - On success, SQLite commits the new version and the previous working copy is archived under
+     `<extensions>/.rollback/` (`RollbackStore`), enabling a one-click **Revert to vN** button in
+     Settings → Extensions → Plugins in case the new version misbehaves later (cleaned up on uninstall).
+   - If the new version fails to load, is refused by the sandbox, or drops all providers, the old
+     file, SQLite record and providers are restored and verified reloaded; the viewer sees exact
+     version progression (`v7 → v8 failed (…); returned to v7`) and an inline note on the row.
 
 Every change to an installed plugin holds one lock: install, update, uninstall, trust, the settings
 reload, and the unload inside the launch backfill. An update therefore can never be half-way when a

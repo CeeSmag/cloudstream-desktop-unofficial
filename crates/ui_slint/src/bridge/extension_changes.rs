@@ -1,8 +1,8 @@
 //! Plugin and repository changes, run off the UI thread with a busy line.
 
 use app_services::{
-    outdated_plugins, plugin_update, PluginHit, PluginUpdate, SecurityBlock, ServiceError,
-    UiServices,
+    format_update_failure, format_update_row_note, format_version_tag, outdated_plugins,
+    plugin_update, PluginHit, PluginUpdate, SecurityBlock, ServiceError, UiServices,
 };
 use core_model::InstalledExtension;
 
@@ -19,12 +19,34 @@ use super::repository_discovery::watch_discovered_repositories;
 use super::security_dialog::open_security_blocked;
 
 enum ChangeOutcome {
-    Done(String),
-    Failed(String),
+    Done {
+        message: String,
+        notes: Vec<(String, Option<String>)>,
+    },
+    Failed {
+        message: String,
+        notes: Vec<(String, Option<String>)>,
+    },
     SecurityBlocked {
         hit: Option<Box<PluginHit>>,
         block: Box<SecurityBlock>,
     },
+}
+
+impl ChangeOutcome {
+    fn done(message: String) -> Self {
+        Self::Done {
+            message,
+            notes: Vec::new(),
+        }
+    }
+
+    fn failed(message: String) -> Self {
+        Self::Failed {
+            message,
+            notes: Vec::new(),
+        }
+    }
 }
 
 type ExtensionChange = Box<dyn FnOnce(&UiServices) -> ChangeOutcome + Send>;
@@ -51,7 +73,7 @@ pub(crate) fn install_plugin(ctx: &BridgeContext, key: &str) {
                 .extensions
                 .install(&hit.plugin, &hit.repository_url)
             {
-                Ok(providers) => ChangeOutcome::Done(format!(
+                Ok(providers) => ChangeOutcome::done(format!(
                     "Installed {} ({} providers)",
                     hit.plugin.name,
                     providers.len()
@@ -60,7 +82,7 @@ pub(crate) fn install_plugin(ctx: &BridgeContext, key: &str) {
                     hit: Some(Box::new(hit)),
                     block,
                 },
-                Err(error) => ChangeOutcome::Failed(format!(
+                Err(error) => ChangeOutcome::failed(format!(
                     "{} could not be installed: {error}",
                     hit.plugin.name
                 )),
@@ -84,7 +106,7 @@ pub(crate) fn install_plugin_trusted(ctx: &BridgeContext, hit: PluginHit) {
                 .extensions
                 .install_trusted(&hit.plugin, &hit.repository_url)
             {
-                Ok(providers) => ChangeOutcome::Done(format!(
+                Ok(providers) => ChangeOutcome::done(format!(
                     "Installed {} as trusted ({} providers)",
                     hit.plugin.name,
                     providers.len()
@@ -92,7 +114,7 @@ pub(crate) fn install_plugin_trusted(ctx: &BridgeContext, hit: PluginHit) {
                 Err(ServiceError::SecurityBlocked(block)) => {
                     ChangeOutcome::SecurityBlocked { hit: None, block }
                 }
-                Err(error) => ChangeOutcome::Failed(format!(
+                Err(error) => ChangeOutcome::failed(format!(
                     "{} could not be installed: {error}",
                     hit.plugin.name
                 )),
@@ -110,8 +132,8 @@ pub(crate) fn add_repository(ctx: &BridgeContext, url: String) {
         "Adding the repository…",
         false,
         Box::new(move |services| match services.repositories.add(&url) {
-            Ok(entry) => ChangeOutcome::Done(format!("Added repository {}", entry.name)),
-            Err(error) => ChangeOutcome::Failed(format!("Repository failed: {error}")),
+            Ok(entry) => ChangeOutcome::done(format!("Added repository {}", entry.name)),
+            Err(error) => ChangeOutcome::failed(format!("Repository failed: {error}")),
         }),
     );
 }
@@ -122,8 +144,8 @@ pub(crate) fn remove_repository(ctx: &BridgeContext, url: String) {
         "Removing the repository…",
         false,
         Box::new(move |services| match services.repositories.remove(&url) {
-            Ok(()) => ChangeOutcome::Done("Repository removed".to_owned()),
-            Err(error) => ChangeOutcome::Failed(error.to_string()),
+            Ok(()) => ChangeOutcome::done("Repository removed".to_owned()),
+            Err(error) => ChangeOutcome::failed(error.to_string()),
         }),
     );
 }
@@ -141,17 +163,17 @@ pub(crate) fn apply_set_trusted(ctx: &BridgeContext, file: String, trusted: bool
         Box::new(move |services| {
             let extension = match installed_by_file(services, &file) {
                 Ok(ext) => ext,
-                Err(error) => return ChangeOutcome::Failed(error),
+                Err(error) => return ChangeOutcome::failed(error),
             };
             match services.extensions.set_trusted(&extension, trusted) {
                 Ok(()) => {
                     let mode = if trusted { "trusted" } else { "sandboxed" };
-                    ChangeOutcome::Done(format!("{} is {mode} now", extension.internal_name))
+                    ChangeOutcome::done(format!("{} is {mode} now", extension.internal_name))
                 }
                 Err(ServiceError::SecurityBlocked(block)) => {
                     ChangeOutcome::SecurityBlocked { hit: None, block }
                 }
-                Err(error) => ChangeOutcome::Failed(error.to_string()),
+                Err(error) => ChangeOutcome::failed(error.to_string()),
             }
         }),
     );
@@ -165,36 +187,88 @@ pub(crate) fn uninstall(ctx: &BridgeContext, file: String) {
         Box::new(move |services| {
             let extension = match installed_by_file(services, &file) {
                 Ok(ext) => ext,
-                Err(error) => return ChangeOutcome::Failed(error),
+                Err(error) => return ChangeOutcome::failed(error),
             };
             match services.extensions.uninstall(&extension) {
-                Ok(()) => ChangeOutcome::Done(format!("Removed {}", extension.internal_name)),
-                Err(error) => ChangeOutcome::Failed(error.to_string()),
+                Ok(()) => ChangeOutcome::Done {
+                    message: format!("Removed {}", extension.internal_name),
+                    notes: vec![(extension.file_name, None)],
+                },
+                Err(error) => ChangeOutcome::failed(error.to_string()),
             }
         }),
     );
 }
 
 /// Updates the installed plugin `file` to the newer version its repository offers
-/// (`docs/PLUGIN_UPDATES.md`). If the new version fails, the old one is kept.
+/// (`docs/PLUGIN_UPDATES.md`). If the new version fails, the old one is restored and kept.
 pub(crate) fn update_plugin(ctx: &BridgeContext, file: &str) {
     let Some((extension, hit)) = outdated_plugin(ctx, file) else {
         tracing::debug!(file, "update pressed for a plugin with no newer version");
         return;
     };
+    let from = format_version_tag(extension.version);
+    let to = format_version_tag(hit.plugin.version);
     tracing::debug!(plugin = %extension.internal_name, from = extension.version, to = hit.plugin.version, "update pressed");
     let busy = format!(
-        "Updating {} to v{}… (this can take a minute)",
-        extension.internal_name, hit.plugin.version
+        "Updating {} ({from} → {to})… (this can take a minute)",
+        extension.internal_name
     );
     run_change(
         ctx,
         &busy,
         false,
+        Box::new(move |services| {
+            let file_name = extension.file_name.clone();
+            match run_update(services, &extension, &hit) {
+                Ok(message) => ChangeOutcome::Done {
+                    message,
+                    notes: vec![(file_name, None)],
+                },
+                Err((message, row_note)) => ChangeOutcome::Failed {
+                    message,
+                    notes: vec![(file_name, Some(row_note))],
+                },
+            }
+        }),
+    );
+}
+
+/// Reverts an installed plugin back to its archived previous working version (`v8 -> v7`).
+pub(crate) fn revert_plugin(ctx: &BridgeContext, file: &str) {
+    let file_owned = file.to_owned();
+    let rollback = ctx.services.extensions.rollback_versions().remove(file);
+    let Some(target_version) = rollback else {
+        tracing::debug!(file, "revert pressed with no rollback snapshot");
+        return;
+    };
+    let label = ctx
+        .services
+        .extensions
+        .installed()
+        .ok()
+        .and_then(|list| list.into_iter().find(|e| e.file_name == file))
+        .map(|e| e.internal_name)
+        .unwrap_or_else(|| file.to_owned());
+    let to = format_version_tag(target_version);
+    let busy = format!("Reverting {label} to {to}… (this can take a minute)");
+    run_change(
+        ctx,
+        &busy,
+        false,
         Box::new(
-            move |services| match run_update(services, &extension, &hit) {
-                Ok(message) => ChangeOutcome::Done(message),
-                Err(message) => ChangeOutcome::Failed(message),
+            move |services| match services.extensions.rollback_version(&file_owned) {
+                Ok(reverted) => ChangeOutcome::Done {
+                    message: format!(
+                        "Reverted {} to {}",
+                        reverted.internal_name,
+                        format_version_tag(reverted.version)
+                    ),
+                    notes: vec![(reverted.file_name, None)],
+                },
+                Err(error) => {
+                    ChangeOutcome::failed(format!("Could not revert {label} to {to}: {error}"))
+                }
             },
         ),
     );
@@ -224,14 +298,27 @@ pub(crate) fn update_all_plugins(ctx: &BridgeContext) {
         ctx,
         &busy,
         false,
-        Box::new(move |services| {
-            let failures: Vec<String> = pending
-                .iter()
-                .filter_map(|(extension, hit)| run_update(services, extension, hit).err())
-                .collect();
-            update_all_outcome(pending.len(), &failures)
-        }),
+        Box::new(move |services| run_update_all(services, &pending)),
     );
+}
+
+fn run_update_all(
+    services: &UiServices,
+    pending: &[(InstalledExtension, PluginHit)],
+) -> ChangeOutcome {
+    let mut failures = Vec::new();
+    let mut notes = Vec::with_capacity(pending.len());
+    for (extension, hit) in pending {
+        let file = extension.file_name.clone();
+        match run_update(services, extension, hit) {
+            Ok(_) => notes.push((file, None)),
+            Err((message, row_note)) => {
+                failures.push(message);
+                notes.push((file, Some(row_note)));
+            }
+        }
+    }
+    update_all_outcome(pending.len(), &failures, notes)
 }
 
 /// The installed plugin `file` and the listing of its newer version, if it has one.
@@ -249,32 +336,61 @@ fn outdated_plugin(ctx: &BridgeContext, file: &str) -> Option<(InstalledExtensio
     }
 }
 
-/// Runs one update; the message to show either way.
+/// Runs one update; returns the success notice or `(failure_notice, inline_row_note)`.
 fn run_update(
     services: &UiServices,
     extension: &InstalledExtension,
     hit: &PluginHit,
-) -> Result<String, String> {
+) -> Result<String, (String, String)> {
     let name = &extension.internal_name;
-    let version = hit.plugin.version;
-    match services.extensions.update(extension, hit) {
-        Ok(_) => Ok(format!("Updated {name} to v{version}")),
-        Err(error) => {
-            tracing::warn!(plugin = %name, %error, "plugin update failed; the old version is kept");
-            Err(format!(
-                "{name} could not be updated ({error}); the old version is kept"
-            ))
+    let from = format_version_tag(extension.version);
+    let to = format_version_tag(hit.plugin.version);
+    match services.extensions.update_checked(extension, hit) {
+        Ok(_) => Ok(format!("Updated {name} ({from} → {to})")),
+        Err(rollback) => {
+            let notice = format_update_failure(name, &rollback);
+            let row_note = format_update_row_note(&rollback);
+            tracing::warn!(plugin = %name, from = rollback.from_version, to = rollback.to_version, restored = rollback.restored, error = %rollback.cause, "plugin update failed");
+            Err((notice, row_note))
         }
     }
 }
 
-fn update_all_outcome(total: usize, failures: &[String]) -> ChangeOutcome {
+fn update_all_outcome(
+    total: usize,
+    failures: &[String],
+    notes: Vec<(String, Option<String>)>,
+) -> ChangeOutcome {
     match failures.first() {
-        None => ChangeOutcome::Done(format!("Updated {total} plugins")),
-        Some(first) => ChangeOutcome::Failed(format!(
-            "Updated {} of {total} plugins. {first}",
-            total - failures.len()
-        )),
+        None => ChangeOutcome::Done {
+            message: format!("Updated {total} plugins"),
+            notes,
+        },
+        Some(first) => ChangeOutcome::Failed {
+            message: format!(
+                "Updated {} of {total} plugins. {first}",
+                total - failures.len()
+            ),
+            notes,
+        },
+    }
+}
+
+/// Applies per-plugin update fallback notes on the UI thread before rebuilding plugin rows.
+pub(crate) fn apply_plugin_update_notes(
+    ctx: &BridgeContext,
+    updates: Vec<(String, Option<String>)>,
+) {
+    let mut session = ctx.session.borrow_mut();
+    for (file, note) in updates {
+        match note {
+            Some(text) => {
+                session.plugin_update_notes.insert(file, text);
+            }
+            None => {
+                session.plugin_update_notes.remove(&file);
+            }
+        }
     }
 }
 
@@ -287,15 +403,17 @@ fn run_change(ctx: &BridgeContext, busy: &str, watch_on_success: bool, change: E
     let services = ctx.owned_services();
     let sender = ctx.sender();
     spawn_work("extension-change", move || match change(&services) {
-        ChangeOutcome::Done(message) => sender.send(UiEvent::ExtensionChanged {
+        ChangeOutcome::Done { message, notes } => sender.send(UiEvent::ExtensionChanged {
             message,
             watch_repositories: watch_on_success,
+            update_notes: notes,
         }),
-        ChangeOutcome::Failed(error) => {
-            tracing::warn!(%error, "an extension change failed");
+        ChangeOutcome::Failed { message, notes } => {
+            tracing::warn!(%message, "an extension change failed");
             sender.send(UiEvent::ExtensionChanged {
-                message: error,
+                message,
                 watch_repositories: false,
+                update_notes: notes,
             });
         }
         ChangeOutcome::SecurityBlocked { hit, block } => {

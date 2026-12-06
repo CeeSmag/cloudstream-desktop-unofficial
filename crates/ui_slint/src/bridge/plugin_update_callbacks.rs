@@ -7,7 +7,7 @@ use slint::ComponentHandle;
 use crate::{CloudStream, PluginUpdates};
 
 use super::bridge_context::BridgeContext;
-use super::extension_changes::{update_all_plugins, update_plugin};
+use super::extension_changes::{revert_plugin, update_all_plugins, update_plugin};
 
 /// The Settings tab's index in the top bar.
 const SETTINGS_TAB: i32 = 4;
@@ -28,6 +28,8 @@ pub(crate) fn wire_plugin_updates(ctx: &BridgeContext, ui: &CloudStream) {
     updates.on_update(move |file| update_plugin(&c, &file));
     let c = ctx.clone();
     updates.on_update_all(move || update_all_plugins(&c));
+    let c = ctx.clone();
+    updates.on_revert(move |file| revert_plugin(&c, &file));
 }
 
 /// Settings > Extensions > Plugins, scrolled to the installed plugins (outdated ones first).

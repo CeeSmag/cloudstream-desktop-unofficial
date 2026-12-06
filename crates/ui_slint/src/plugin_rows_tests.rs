@@ -181,3 +181,22 @@ fn plugin_rows_always_update_listing_shows_latest() {
         (PluginUpdateState::Outdated, "latest")
     );
 }
+
+#[test]
+fn plugin_rows_with_extras_projects_rollback_version_and_failure_note() {
+    let list = [installed("SampleLive", 7, app_services::Support::Supported)];
+    let mut rollbacks = HashMap::new();
+    rollbacks.insert("SampleLive.cs3".to_owned(), 6);
+    let mut notes = HashMap::new();
+    notes.insert(
+        "SampleLive.cs3".to_owned(),
+        "Update to v8 failed — kept v7".to_owned(),
+    );
+    let extras = PluginRowExtras {
+        rollback_versions: Some(&rollbacks),
+        failure_notes: Some(&notes),
+    };
+    let row = rows(&plugin_rows_with_extras(&list, &HashMap::new(), &[], &extras).model)[0].clone();
+    assert_eq!(row.rollback_version.as_str(), "v6");
+    assert_eq!(row.update_note.as_str(), "Update to v8 failed — kept v7");
+}
