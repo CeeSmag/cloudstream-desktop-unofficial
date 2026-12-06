@@ -34,6 +34,7 @@ mod plugin_index;
 mod plugin_setting_hints;
 mod plugin_settings;
 mod plugin_settings_service;
+mod plugin_update_outcome;
 mod plugin_updates;
 mod plugin_worker_setting;
 mod preferred_resolution_setting;
@@ -92,6 +93,10 @@ pub use plugin_index::{IndexedRepository, PluginHit, PluginIndex};
 pub use plugin_settings::{
     form_changes, is_hidden_key, is_secret_key, label_from_key, settings_form, FieldError,
     FieldInput, SettingField, SettingsForm,
+};
+pub use plugin_update_outcome::{
+    format_update_failure, format_update_row_note, format_version_tag, validate_updated_providers,
+    UpdateRollback,
 };
 pub use plugin_updates::{
     outdated_plugins, plugin_update, PluginUpdate, ALWAYS_UPDATE_VERSION, STATUS_DOWN,

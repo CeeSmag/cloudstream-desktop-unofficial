@@ -375,3 +375,92 @@ fn update_uninstall_during_the_update_waits_and_then_removes() {
     assert_eq!(setup.record(), None);
     assert_consistent(&setup);
 }
+
+#[test]
+fn update_checked_rolls_back_on_zero_provider_regression_and_reports_versions() {
+    let setup = setup("zero_providers");
+    let record = setup.install(7);
+    setup
+        .gateway
+        .providers_by_file
+        .lock()
+        .expect("lock")
+        .insert("SampleLive".into(), Vec::new());
+
+    let rollback = setup
+        .service
+        .update_checked(&record, &hit(8))
+        .expect_err("zero providers must roll back");
+    assert_eq!(rollback.from_version, 7);
+    assert_eq!(rollback.to_version, 8);
+    assert!(rollback.restored);
+    assert_eq!(setup.record().map(|r| r.version), Some(7));
+    assert_eq!(setup.file("cs3").as_deref(), Some(&b"PK v7"[..]));
+    assert_eq!(setup.file("cs3.old"), None);
+}
+
+#[test]
+fn manual_rollback_restores_previous_version_and_uninstall_clears_archive() {
+    let setup = setup("manual_rollback");
+    let v7 = setup.install(7);
+    setup.service.update(&v7, &hit(8)).expect("updates to v8");
+    assert_eq!(setup.record().map(|r| r.version), Some(8));
+    assert_eq!(
+        setup.service.rollback_versions().get("SampleLive.cs3"),
+        Some(&7)
+    );
+
+    let reverted = setup
+        .service
+        .rollback_version("SampleLive.cs3")
+        .expect("reverts to v7");
+    assert_eq!(reverted.version, 7);
+    assert_eq!(setup.record().map(|r| r.version), Some(7));
+    assert_eq!(setup.file("cs3").as_deref(), Some(&b"PK v7"[..]));
+    assert!(setup.service.rollback_versions().is_empty());
+    assert_eq!(setup.provider_names(), ["SampleLive"]);
+
+    let v7_now = setup.record().expect("record");
+    setup.service.update(&v7_now, &hit(8)).expect("updates again");
+    assert_eq!(
+        setup.service.rollback_versions().get("SampleLive.cs3"),
+        Some(&7)
+    );
+    let v8_now = setup.record().expect("record");
+    setup.service.uninstall(&v8_now).expect("uninstalls");
+    assert!(setup.service.rollback_versions().is_empty());
+}
+
+#[test]
+fn load_installed_recovers_interrupted_update_backup_before_loading() {
+    let setup = setup("crash_recovery");
+    setup.install(7);
+    // Simulate a crash after staged.replace() and before SQLite commit:
+    // SQLite still says v7, live .cs3 has unverified v8, and .cs3.old holds working v7.
+    fs::write(setup.dir.join("SampleLive.cs3"), b"PK v8").expect("v8");
+    fs::write(setup.dir.join("SampleLive.cs3.old"), b"PK v7").expect("v7");
+    fs::write(setup.dir.join("SampleLive.cs3.part"), b"PK stray").expect("part");
+
+    let report = setup.service.load_installed().expect("loads");
+    assert!(report.failures.is_empty());
+    assert_eq!(setup.record().map(|r| r.version), Some(7));
+    assert_eq!(setup.file("cs3").as_deref(), Some(&b"PK v7"[..]));
+    assert_eq!(setup.file("cs3.old"), None);
+    assert_eq!(setup.file("cs3.part"), None);
+}
+
+#[test]
+fn install_over_existing_plugin_restores_previous_version_on_failure() {
+    let setup = setup("reinstall_rollback");
+    setup.install(7);
+    *setup.gateway.refused_contents.lock().expect("lock") = Some(b"PK v8".to_vec());
+
+    let error = setup
+        .service
+        .install(&hit(8).plugin, REPOSITORY)
+        .expect_err("refused");
+    assert!(matches!(error, ServiceError::SecurityBlocked(_)), "{error}");
+    assert_eq!(setup.record().map(|r| r.version), Some(7));
+    assert_eq!(setup.file("cs3").as_deref(), Some(&b"PK v7"[..]));
+    assert_eq!(setup.provider_names(), ["SampleLive"]);
+}

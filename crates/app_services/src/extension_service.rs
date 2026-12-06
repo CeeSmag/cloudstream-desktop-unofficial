@@ -12,6 +12,7 @@ use storage::InstalledExtensionStore;
 use crate::clock::Clock;
 use crate::content_support::{judge_by_providers, judge_installed, judge_listing, listing_label};
 use crate::extension_load_report::{ExtensionLoadReport, LoadProgress};
+use crate::extension_update::build_install_record;
 use crate::security_block::{SecurityBlock, SecurityRefusal};
 use crate::ServiceError;
 
@@ -120,20 +121,15 @@ impl ExtensionService {
                 reason: refusal.to_string(),
             });
         }
-        let path = self.installer.install(listing, repository_url)?;
-        let record = InstalledExtension {
-            file_name: file_name_of(&path),
-            internal_name: listing.internal_name.clone(),
-            repository_url: Some(repository_url.to_owned()),
-            version: listing.version,
-            trusted,
-            icon_url: listing
-                .icon_url
-                .clone()
-                .filter(|icon| !icon.trim().is_empty()),
-            installed_at_ms: self.clock.now_ms(),
-            declared_types: Some(listing.tv_types.clone()),
-        };
+        let staged = self.installer.download_staged(listing, repository_url)?;
+        let path = staged.target().to_path_buf();
+        let mut record = build_install_record(listing, repository_url, &path, trusted);
+        record.installed_at_ms = self.clock.now_ms();
+        if let Ok(existing) = self.recorded(&record.file_name) {
+            record.installed_at_ms = existing.installed_at_ms;
+            return self.replace_existing_on_install((&existing, &record), staged, &verdict);
+        }
+        staged.replace()?.discard()?;
         self.installed.upsert(&record)?;
         let display = listing_label(listing);
         match self.load_judged(&path, record.trusted, &verdict) {
@@ -173,6 +169,7 @@ impl ExtensionService {
             );
         }
         self.installer.uninstall_file(&extension.file_name)?;
+        self.rollback_store().remove(&extension.file_name);
         self.installed.remove(&extension.file_name)?;
         self.unregister(&extension.file_name);
         Ok(())
@@ -350,6 +347,7 @@ impl ExtensionService {
         &self,
         on_progress: &dyn Fn(&LoadProgress),
     ) -> Result<ExtensionLoadReport, ServiceError> {
+        self.recover_interrupted_updates();
         let mut report = ExtensionLoadReport::default();
         let installed = self.installed.list()?;
         let total = installed.len();
