@@ -12,6 +12,7 @@ mod check_text;
 mod click_sorter;
 mod cloudflare_prompts;
 mod cursor_policy;
+mod details_viewport;
 mod discovery_progress;
 mod dub_groups;
 mod episode_facts;

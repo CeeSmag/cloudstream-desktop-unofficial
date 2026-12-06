@@ -10,6 +10,7 @@ import {
 import { DetailsRecommendations } from "details_recommendations.slint";
 import { TitlePageExtras } from "title_page_extras.slint";
 import { DubChoice } from "dub_choice.slint";
+import { ViewportEvents } from "viewport_events.slint";
 
 /// Classic desktop Details screen: full-page scroll, wide backdrop, hero, episode grid, and cast row.
 export component DetailsOverlay inherits Rectangle {
@@ -150,12 +151,18 @@ export component DetailsOverlay inherits Rectangle {
         init => {
             self.content-y = root.scroll-y;
             root.restore-done = true;
+            ViewportEvents.details(self.content-y, self.visible-height);
         }
 
         changed content-y => {
             if root.restore-done {
                 root.scroll-y = self.content-y;
+                ViewportEvents.details(self.content-y, self.visible-height);
             }
+        }
+
+        changed visible-height => {
+            ViewportEvents.details(self.content-y, self.visible-height);
         }
 
         page-surface := Rectangle {

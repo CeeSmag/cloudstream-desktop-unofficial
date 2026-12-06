@@ -20,6 +20,7 @@ use super::artwork_suspend::{
     resume_active_screen_artwork, resume_extensions,
 };
 use super::bridge_context::BridgeContext;
+use super::details_viewport_hydration::{wire_details_viewport_events, DetailsViewportState};
 use super::home_preview::{cancel_home_preview_artwork, rehydrate_current_slide_artwork};
 use super::icon_hydrate::{hydrate_icons, release_icons};
 use super::poster_hydrate::{hydrate_poster_images, release_poster_images};
@@ -55,6 +56,7 @@ pub(crate) struct ViewportState {
     pub(crate) library: SurfaceViewport,
     pub(crate) live_guide: SurfaceViewport,
     pub(crate) settings: SurfaceViewport,
+    pub(crate) details: DetailsViewportState,
     poster_bounds: HashMap<PosterKind, WindowBounds>,
     icon_bounds: HashMap<IconList, WindowBounds>,
     pub(crate) home_hero_hydrated: bool,
@@ -66,6 +68,7 @@ impl ViewportState {
         self.poster_bounds.clear();
         self.icon_bounds.clear();
         self.home_hero_hydrated = false;
+        self.details.invalidate_bounds();
     }
 
     pub(crate) fn clear_poster_bound(&mut self, kind: PosterKind) {
@@ -118,6 +121,7 @@ pub(crate) fn wire_viewport_events(ctx: &BridgeContext, ui: &CloudStream) {
             on_extensions_tab_changed(&c, &ui, tab);
         }
     });
+    wire_details_viewport_events(ctx, ui);
 }
 
 /// True when `kind` belongs to the screen currently visible to the user.

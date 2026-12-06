@@ -10,14 +10,13 @@ use crate::{
 };
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::{
-    hydrate_cast_portraits, hydrate_episode_thumbnails, show_details_artwork,
-};
+use super::details_artwork::show_details_artwork;
 use super::details_lifecycle::cancel_details_artwork;
+use super::details_viewport_hydration::sync_details_viewport;
 use super::home_preview::cancel_home_preview_artwork;
 use super::icon_hydrate::hydrate_icons;
 use super::poster_hydrate::hydrate_poster_images;
-use super::title_extras_view::rehydrate_title_extras_artwork;
+use super::title_extras_view::rehydrate_title_extras_logo;
 use super::viewport_hydration::sync_home_hero_visibility;
 
 /// The UI screen behind the video player that should be re-hydrated when playback closes.
@@ -82,9 +81,8 @@ pub(crate) fn resume_active_screen_artwork(ctx: &BridgeContext, ui: &CloudStream
 
 fn resume_details(ctx: &BridgeContext, ui: &CloudStream) {
     show_details_artwork(ctx, ui);
-    hydrate_episode_thumbnails(ctx, ui);
-    hydrate_cast_portraits(ctx, ui);
-    rehydrate_title_extras_artwork(ctx, ui);
+    rehydrate_title_extras_logo(ctx);
+    sync_details_viewport(ctx, ui);
 }
 
 fn resume_home(ctx: &BridgeContext, ui: &CloudStream) {

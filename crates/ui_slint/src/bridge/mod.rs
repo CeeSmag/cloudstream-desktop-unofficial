@@ -21,6 +21,7 @@ mod details_lifecycle;
 mod details_loading;
 mod details_page;
 mod details_view;
+mod details_viewport_hydration;
 mod dub_picker;
 mod event_dispatch;
 mod extension_catalog;

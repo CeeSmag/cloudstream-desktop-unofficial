@@ -5,8 +5,9 @@
 //! titles cancels queued/in-flight work and leaves zero decoded images behind.
 
 use poster_artwork::{ArtworkRequest, ArtworkSize};
-use slint::Model;
+use slint::{Image, Model};
 
+use crate::viewport_window::WindowBounds;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
@@ -17,8 +18,8 @@ use super::poster_hydrate::{
 
 /// Hydrates the poster and wide backdrop of the currently open title page.
 pub(crate) fn show_details_artwork(ctx: &BridgeContext, ui: &CloudStream) {
-    ui.set_details_poster(slint::Image::default());
-    ui.set_details_backdrop(slint::Image::default());
+    ui.set_details_poster(Image::default());
+    ui.set_details_backdrop(Image::default());
     let (provider, poster_url, background_url, own_headers) = {
         let session = ctx.session.borrow();
         (
@@ -57,14 +58,23 @@ pub(crate) fn show_details_artwork(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-/// Hydrates episode thumbnails for the currently visible episode chunk (at most 20 cards).
-pub(crate) fn hydrate_episode_thumbnails(ctx: &BridgeContext, ui: &CloudStream) {
+/// Evicts episode thumbnails outside `bounds.keep_range()` and hydrates missing ones inside
+/// `bounds.hydrate_range()`.
+pub(crate) fn hydrate_episode_thumbnails_in_window(
+    ctx: &BridgeContext,
+    ui: &CloudStream,
+    bounds: WindowBounds,
+) {
+    let model = ui.get_episodes();
+    evict_episodes_outside(&model, bounds);
     let provider = ctx.session.borrow().details.provider.clone();
     let referer = provider_referer(ctx, &provider);
     let headers = referer_headers(referer.as_deref());
     let guard = episode_chunk_artwork_guard(ctx);
-    let model = ui.get_episodes();
-    for (index, item) in model.iter().enumerate() {
+    for index in bounds.hydrate_range() {
+        let Some(item) = model.row_data(index) else {
+            continue;
+        };
         let url = item.poster.to_string();
         if url.is_empty() || item.image.size().width > 0 {
             continue;
@@ -87,7 +97,34 @@ pub(crate) fn hydrate_episode_thumbnails(ctx: &BridgeContext, ui: &CloudStream) 
     }
 }
 
-/// Hydrates circular portraits for the cast strip (capped when populated).
+fn evict_episodes_outside(model: &slint::ModelRc<crate::EpisodeItem>, bounds: WindowBounds) {
+    for index in 0..model.row_count() {
+        if bounds.contains_keep(index) {
+            continue;
+        }
+        if let Some(mut row) = model.row_data(index) {
+            if row.image.size().width > 0 {
+                row.image = Image::default();
+                model.set_row_data(index, row);
+            }
+        }
+    }
+}
+
+/// Evicts decoded circular portraits when the Cast strip scrolls outside the keep band.
+pub(crate) fn evict_cast_portraits(ui: &CloudStream) {
+    let model = ui.get_details_cast_items();
+    for index in 0..model.row_count() {
+        if let Some(mut row) = model.row_data(index) {
+            if row.image.size().width > 0 {
+                row.image = Image::default();
+                model.set_row_data(index, row);
+            }
+        }
+    }
+}
+
+/// Hydrates missing circular portraits for the cast strip (called only when Cast is near view).
 pub(crate) fn hydrate_cast_portraits(ctx: &BridgeContext, ui: &CloudStream) {
     let provider = ctx.session.borrow().details.provider.clone();
     let referer = provider_referer(ctx, &provider);

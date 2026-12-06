@@ -13,6 +13,10 @@ export global ViewportEvents {
     callback live-guide(length, length);
     /// Settings ScrollView (`content-y`, `visible-height`), used for Extensions icon lists.
     callback settings(length, length);
+    /// Details vertical ScrollView (`content-y`, `visible-height`).
+    callback details(length, length);
+    /// Details Recommendations horizontal PosterRow (`content-x`, `visible-width`).
+    callback details-recommendations(length, length);
     /// Extensions sub-tab switched (`0` = Repositories, `1` = Plugins).
     callback extensions-tab-changed(int);
 }

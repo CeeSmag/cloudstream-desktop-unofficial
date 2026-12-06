@@ -15,8 +15,8 @@ use crate::ui_events::EpisodeRow;
 use crate::{CloudStream, EpisodeItem};
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::hydrate_episode_thumbnails;
 use super::details_lifecycle::cancel_episode_chunk_artwork;
+use super::details_viewport_hydration::sync_details_episodes;
 
 /// Rebuilds the visible episode cards, range pills, and Play/Resume button visibility.
 pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
@@ -59,7 +59,7 @@ pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
             now_ms: now.ms,
         },
     );
-    hydrate_episode_thumbnails(ctx, ui);
+    sync_details_episodes(ctx, ui);
 }
 
 fn apply_episode_range_pills(

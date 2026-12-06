@@ -2,11 +2,12 @@
 //! recommended titles (Slint global `TitlePageExtras`).
 
 use poster_artwork::{ArtworkRequest, ArtworkSize};
-use slint::{ComponentHandle, Model};
+use slint::{ComponentHandle, Image, Model};
 
 use crate::posters::posters_from_search;
 use crate::title_facts::next_airing_text;
 use crate::ui_events::TitleExtras;
+use crate::viewport_window::WindowBounds;
 use crate::{CloudStream, TitlePageExtras};
 
 use super::bridge_context::BridgeContext;
@@ -24,8 +25,7 @@ pub(crate) fn wire_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
 
 /// Shows the extras of the page that was just loaded (`Session::details`).
 ///
-/// It reads them itself, under a borrow that ends at once, so downstream calls that borrow
-/// `Session` mutably (such as allocating artwork scopes) never collide with a live borrow.
+/// Recommendations artwork hydration is viewport-gated by `details_viewport_hydration`.
 pub(crate) fn show_title_extras(ctx: &BridgeContext, ui: &CloudStream) {
     let extras = ctx.session.borrow().details.extras.clone();
     show_extras(ctx, ui, &extras);
@@ -41,19 +41,17 @@ fn show_extras(ctx: &BridgeContext, ui: &CloudStream, extras: &TitleExtras) {
     global.set_next_airing_what(what.into());
     global.set_next_airing_when(when.into());
     global.set_coming_soon(extras.coming_soon);
-    global.set_logo(slint::Image::default());
+    global.set_logo(Image::default());
     global.set_recommendations(posters_from_search(&extras.recommendations));
     look_for_trailers(ctx, ui, &extras.trailers);
     hydrate_logo(ctx, extras);
-    hydrate_recommendations(ctx, ui);
 }
 
-/// Re-hydrates logo and recommendation artwork for the open title page without re-running
-/// trailer lookups (used when returning from fullscreen playback).
-pub(crate) fn rehydrate_title_extras_artwork(ctx: &BridgeContext, ui: &CloudStream) {
+/// Re-hydrates the title logo without re-running trailer lookups (used when returning from
+/// fullscreen playback; recommendations follow `sync_details_viewport`).
+pub(crate) fn rehydrate_title_extras_logo(ctx: &BridgeContext) {
     let extras = ctx.session.borrow().details.extras.clone();
     hydrate_logo(ctx, &extras);
-    hydrate_recommendations(ctx, ui);
 }
 
 fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras) {
@@ -78,13 +76,22 @@ fn hydrate_logo(ctx: &BridgeContext, extras: &TitleExtras) {
     );
 }
 
-/// Loads the recommended titles' posters with each one's own headers and the provider's site.
-pub(crate) fn hydrate_recommendations(ctx: &BridgeContext, ui: &CloudStream) {
+/// Evicts recommendation posters outside `bounds.keep_range()` and hydrates missing tiles inside
+/// `bounds.hydrate_range()`.
+pub(crate) fn hydrate_recommendations_in_window(
+    ctx: &BridgeContext,
+    ui: &CloudStream,
+    bounds: WindowBounds,
+) {
+    let model = ui.global::<TitlePageExtras>().get_recommendations();
+    evict_recommendations_outside(&model, bounds);
     let provider = ctx.session.borrow().details.provider.clone();
     let referer = provider_referer(ctx, &provider);
     let guard = details_artwork_guard(ctx);
-    let model = ui.global::<TitlePageExtras>().get_recommendations();
-    for (index, item) in model.iter().enumerate() {
+    for index in bounds.hydrate_range() {
+        let Some(item) = model.row_data(index) else {
+            continue;
+        };
         let url = item.poster.to_string();
         if url.is_empty() || item.image.size().width > 0 {
             continue;
@@ -108,6 +115,20 @@ pub(crate) fn hydrate_recommendations(ctx: &BridgeContext, ui: &CloudStream) {
                 }
             }
         });
+    }
+}
+
+fn evict_recommendations_outside(model: &slint::ModelRc<crate::PosterItem>, bounds: WindowBounds) {
+    for index in 0..model.row_count() {
+        if bounds.contains_keep(index) {
+            continue;
+        }
+        if let Some(mut item) = model.row_data(index) {
+            if item.image.size().width > 0 {
+                item.image = Image::default();
+                model.set_row_data(index, item);
+            }
+        }
     }
 }
 

@@ -18,10 +18,11 @@ use app_services::BrowsePage;
 use slint::ComponentHandle;
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::{hydrate_cast_portraits, show_details_artwork};
+use super::details_artwork::show_details_artwork;
 use super::details_lifecycle::cancel_details_artwork;
 use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
+use super::details_viewport_hydration::sync_details_viewport;
 use super::dub_picker::{remember_shown_group, show_dub_picker};
 use super::extension_catalog::{refresh_plugins, sync_home_providers};
 use super::focus_screens::FocusScreen;
@@ -246,20 +247,25 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     if let Some(dub) = page.dub.filter(|_| options.len() > 1) {
         remember_shown_group(ctx, &page.provider, &page.url, dub);
     }
-    ui.set_details_loading(false);
-    ui.set_details_bookmarked(bookmarked.unwrap_or(false));
-    ui.set_details_title(page.title.into());
-    ui.set_details_plot(page.plot.into());
+    apply_details_page_ui(ui, page, bookmarked.unwrap_or(false), season);
     ui.set_details_meta_info(meta_info);
-    ui.set_details_tags(string_model(page.tags.into_iter().take(MAX_TAGS)));
     ui.set_details_cast_items(cast_model);
-    ui.set_resume_label(page.resume.into());
-    ui.set_season_filter(season);
-    ui.set_details_resume_key(page.resume_media_key.unwrap_or_default().into());
+    ctx.session.borrow_mut().viewports.details.reset();
     show_episode_list(ctx, ui);
     show_details_artwork(ctx, ui);
     show_title_extras(ctx, ui);
-    hydrate_cast_portraits(ctx, ui);
+    sync_details_viewport(ctx, ui);
+}
+
+fn apply_details_page_ui(ui: &CloudStream, page: DetailsPage, bookmarked: bool, season: i32) {
+    ui.set_details_loading(false);
+    ui.set_details_bookmarked(bookmarked);
+    ui.set_details_title(page.title.into());
+    ui.set_details_plot(page.plot.into());
+    ui.set_details_tags(string_model(page.tags.into_iter().take(MAX_TAGS)));
+    ui.set_resume_label(page.resume.into());
+    ui.set_season_filter(season);
+    ui.set_details_resume_key(page.resume_media_key.unwrap_or_default().into());
 }
 
 fn store_details_session(

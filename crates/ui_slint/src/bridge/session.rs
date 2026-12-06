@@ -202,6 +202,7 @@ impl Session {
         self.details = DetailsTarget::default();
         self.episodes = Vec::new();
         self.all_episodes = Vec::new();
+        self.viewports.details.reset();
         counts
     }
 

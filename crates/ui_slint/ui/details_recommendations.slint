@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { PosterRow } from "poster.slint";
 import { TitlePageExtras } from "title_page_extras.slint";
+import { ViewportEvents } from "viewport_events.slint";
 
 /// "Recommended": the provider's titles that go with this one, as a poster row.
 export component DetailsRecommendations inherits VerticalLayout {
@@ -24,9 +25,18 @@ export component DetailsRecommendations inherits VerticalLayout {
         }
     }
 
-    PosterRow {
+    recs-row := PosterRow {
         items: TitlePageExtras.recommendations;
         focused-index: root.focused-index;
         open-at(index) => { TitlePageExtras.open-recommendation(index); }
+        scrolled-to(x) => { ViewportEvents.details-recommendations(x, self.width); }
+    }
+
+    init => {
+        ViewportEvents.details-recommendations(0px, recs-row.width);
+    }
+
+    changed width => {
+        ViewportEvents.details-recommendations(recs-row.content-x, recs-row.width);
     }
 }
