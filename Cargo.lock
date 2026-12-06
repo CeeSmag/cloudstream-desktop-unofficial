@@ -269,7 +269,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app_services"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "content_policy",
  "core_model",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "app_shell"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "app_services",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "app_updater"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -595,7 +595,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bdd_tests"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "app_services",
  "cloudflare_bridge",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "cloudflare_answer"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "cloudflare_bridge",
  "serde_json",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "cloudflare_bridge"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "cloudflare_bridge",
  "log_capture",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "cloudflare_window"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "cloudflare_bridge",
  "gtk",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "content_policy"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1328,7 +1328,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "core_model"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "proptest",
  "serde",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "display_awake"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "tracing",
  "windows-sys 0.61.2",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "extension_api"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "thiserror 2.0.21",
@@ -1831,7 +1831,7 @@ dependencies = [
 
 [[package]]
 name = "extension_repo"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "log_capture",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "extension_runtime"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "extension_api",
@@ -3745,7 +3745,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "log_capture"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -3827,7 +3827,7 @@ dependencies = [
 
 [[package]]
 name = "memory_budget"
-version = "0.6.1"
+version = "0.6.2"
 
 [[package]]
 name = "minimal-lexical"
@@ -4538,7 +4538,7 @@ dependencies = [
 
 [[package]]
 name = "page_cache"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4814,7 +4814,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "playback_session"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "app_services",
  "core_model",
@@ -4829,14 +4829,14 @@ dependencies = [
 
 [[package]]
 name = "player_api"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "player_mpv"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "glow",
@@ -4850,7 +4850,7 @@ dependencies = [
 
 [[package]]
 name = "plugin_reply_check"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "app_services",
  "core_model",
@@ -4915,7 +4915,7 @@ dependencies = [
 
 [[package]]
 name = "portable_launcher"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -4925,7 +4925,7 @@ dependencies = [
 
 [[package]]
 name = "poster_artwork"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "image",
@@ -5751,7 +5751,7 @@ dependencies = [
 
 [[package]]
 name = "skip_times"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "log_capture",
  "proptest",
@@ -6058,7 +6058,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storage"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "rusqlite",
@@ -6069,7 +6069,7 @@ dependencies = [
 
 [[package]]
 name = "stream_proxy"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "criterion",
  "proptest",
@@ -6117,7 +6117,7 @@ dependencies = [
 
 [[package]]
 name = "subtitle_store"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "criterion",
@@ -6563,7 +6563,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "title_cache"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "core_model",
  "proptest",
@@ -6833,7 +6833,7 @@ dependencies = [
 
 [[package]]
 name = "ui_slint"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "app_services",
  "app_updater",
@@ -7404,7 +7404,7 @@ dependencies = [
 
 [[package]]
 name = "webview_runtime"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
