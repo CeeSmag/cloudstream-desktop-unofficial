@@ -315,6 +315,10 @@ impl ProviderGateway for PluginWorkerPool {
         self.open_video_interceptor_for(link)
     }
 
+    fn open_direct_tls_client(&self) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        self.open_direct_tls_client_for()
+    }
+
     fn intercepted_fetch(
         &self,
         id: &VideoInterceptorId,

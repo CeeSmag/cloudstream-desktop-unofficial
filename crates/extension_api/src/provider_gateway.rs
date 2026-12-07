@@ -188,6 +188,13 @@ pub trait ProviderGateway: Send + Sync {
         ))
     }
 
+    /// Opens a provider-agnostic streaming HTTP client backed by the runtime's browser-like TLS
+    /// stack (Conscrypt/OkHttp) without attaching a provider interceptor. Returns `Ok(None)` when
+    /// no live worker or browser-TLS backend is available.
+    fn open_direct_tls_client(&self) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        Ok(None)
+    }
+
     /// Executes one HTTP GET request through an open video interceptor handle.
     fn intercepted_fetch(
         &self,

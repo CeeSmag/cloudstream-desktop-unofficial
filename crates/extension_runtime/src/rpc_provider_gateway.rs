@@ -276,6 +276,10 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
         self.rpc_open_video_interceptor(link)
     }
 
+    fn open_direct_tls_client(&self) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        self.rpc_open_direct_tls_client()
+    }
+
     fn intercepted_fetch(
         &self,
         id: &VideoInterceptorId,

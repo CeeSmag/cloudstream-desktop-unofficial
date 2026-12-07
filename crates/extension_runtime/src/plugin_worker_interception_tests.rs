@@ -98,6 +98,22 @@ impl ProviderGateway for HookWorker {
         Ok(Some(VideoInterceptorId(id)))
     }
 
+    fn open_direct_tls_client(&self) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        if self.is_shut_down() {
+            return Err(GatewayError::Transport("worker shut down".to_owned()));
+        }
+        let id = format!(
+            "tls-{}-{}",
+            self.provider,
+            NEXT_HOOK_ID.fetch_add(1, Ordering::SeqCst)
+        );
+        self.open_interceptors
+            .lock()
+            .expect("lock")
+            .push(id.clone());
+        Ok(Some(VideoInterceptorId(id)))
+    }
+
     fn intercepted_fetch(
         &self,
         id: &VideoInterceptorId,
@@ -359,6 +375,71 @@ fn spawn_search_hammer(
             let _ = pool.search(provider, "test", 1);
         }
     })
+}
+
+#[test]
+fn direct_tls_client_returns_none_when_no_worker_is_live_and_pins_when_live() {
+    let empty_pool = PluginWorkerPool::with_spawn(Arc::new(|_| Arc::new(HookWorker::new("Idle"))));
+    assert_eq!(
+        empty_pool.open_direct_tls_client().expect("empty pool"),
+        None,
+        "must not spawn a worker when none is live"
+    );
+
+    let pool = capped_two_provider_pool();
+    let tls_id = pool
+        .open_direct_tls_client()
+        .expect("open tls")
+        .expect("handle");
+    assert!(tls_id.as_str().starts_with("tls-"));
+    let req = InterceptedRequest {
+        url: "https://cdn.example/master.m3u8".to_owned(),
+        headers: Vec::new(),
+        range: None,
+    };
+    let head = pool.intercepted_fetch(&tls_id, &req).expect("fetch");
+    let chunk = pool
+        .read_intercepted_body(&head.body_id, 4096)
+        .expect("read");
+    assert!(chunk.eof);
+
+    // Worker stays pinned while direct TLS handle is open even when another provider runs.
+    assert_eq!(pool.park_idle_workers(), 0);
+    pool.close_video_interceptor(&tls_id).expect("close");
+    assert_eq!(pool.park_idle_workers(), 1);
+}
+
+#[test]
+fn race_direct_tls_client_never_parks_live_handle_under_cap_one() {
+    let pool = capped_two_provider_pool();
+    let barrier = Arc::new(Barrier::new(4));
+    let mut handles: Vec<_> = (0..3)
+        .map(|_| {
+            let pool = Arc::clone(&pool);
+            let barrier = Arc::clone(&barrier);
+            thread::spawn(move || {
+                barrier.wait();
+                let req = InterceptedRequest {
+                    url: "https://cdn.example/playlist.m3u8".to_owned(),
+                    headers: Vec::new(),
+                    range: None,
+                };
+                for _ in 0..80 {
+                    if let Some(id) = pool.open_direct_tls_client().expect("open") {
+                        let head = pool.intercepted_fetch(&id, &req).expect("pinned fetch");
+                        let chunk = pool
+                            .read_intercepted_body(&head.body_id, 4096)
+                            .expect("pinned read");
+                        assert!(chunk.eof);
+                        pool.close_video_interceptor(&id).expect("close");
+                    }
+                }
+            })
+        })
+        .collect();
+    handles.push(spawn_search_hammer(Arc::clone(&pool), barrier));
+    join_all_within(handles, Duration::from_secs(10));
+    assert!(pool.lock_maps().live_count() <= 1);
 }
 
 fn join_all_within(handles: Vec<thread::JoinHandle<()>>, limit: Duration) {

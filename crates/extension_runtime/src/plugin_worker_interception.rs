@@ -28,6 +28,22 @@ impl PluginWorkerPool {
         Ok(opened)
     }
 
+    pub(crate) fn open_direct_tls_client_for(
+        &self,
+    ) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        let Some((worker, path)) = self.lock_maps().lease_any_live() else {
+            return Ok(None);
+        };
+        let lease = self.lease(path, worker);
+        let opened = lease.worker().open_direct_tls_client()?;
+        if let Some(ref id) = opened {
+            // Remember before the lease drops so the worker stays pinned until closed.
+            self.lock_maps()
+                .remember_interceptor(id.as_str().to_owned(), lease.path().to_path_buf());
+        }
+        Ok(opened)
+    }
+
     pub(crate) fn intercepted_fetch_for(
         &self,
         id: &VideoInterceptorId,

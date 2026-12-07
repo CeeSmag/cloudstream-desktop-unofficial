@@ -56,6 +56,14 @@ impl<T: RpcTransport> RpcProviderGateway<T> {
         Ok(reply.map(|handle| VideoInterceptorId(handle.id)))
     }
 
+    pub(crate) fn rpc_open_direct_tls_client(
+        &self,
+    ) -> Result<Option<VideoInterceptorId>, GatewayError> {
+        let reply: Option<HandleReply> =
+            self.call_typed("open_direct_tls_client", json!({}), PROVIDER_CALL_TIMEOUT)?;
+        Ok(reply.map(|handle| VideoInterceptorId(handle.id)))
+    }
+
     pub(crate) fn rpc_intercepted_fetch(
         &self,
         id: &VideoInterceptorId,

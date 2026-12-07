@@ -73,6 +73,14 @@ impl WorkerMaps {
         Some(worker)
     }
 
+    /// The most recently used live worker with one call in progress counted, or `None` when no
+    /// worker is currently live (never revives parked workers).
+    pub(crate) fn lease_any_live(&mut self) -> Option<(Worker, PathBuf)> {
+        let path = self.live_order.last().cloned()?;
+        let worker = self.lease_path(&path)?;
+        Some((worker, path))
+    }
+
     /// A call on `path` ended.
     pub(crate) fn release(&mut self, path: &Path) {
         if let Some(count) = self.in_flight.get_mut(path) {
