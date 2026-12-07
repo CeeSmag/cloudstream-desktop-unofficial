@@ -40,7 +40,10 @@ pub(crate) fn wire_details(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_toggle_bookmark(move || toggle_bookmark(&c));
     let c = ctx.clone();
-    ui.on_skip_checks(move || c.session.borrow().control.skip_checks());
+    ui.on_skip_checks(move || {
+        tracing::debug!("viewer skipped remaining stream checks");
+        c.session.borrow().control.skip_checks();
+    });
     wire_episode_controls(ctx, ui);
     wire_dub_picker(ctx, ui);
     wire_title_extras(ctx, ui);
@@ -63,7 +66,9 @@ fn wire_episode_controls(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_select_episode_macro(move |macro_idx| {
         if let Some(ui) = c.window() {
-            c.session.borrow_mut().details.episode_chunk = row(macro_idx) * MACRO_CHUNK_COUNT;
+            let chunk = row(macro_idx) * MACRO_CHUNK_COUNT;
+            tracing::debug!(macro_idx, chunk, "selected episode macro range");
+            c.session.borrow_mut().details.episode_chunk = chunk;
             show_episode_list(&c, &ui);
         }
     });
@@ -71,8 +76,9 @@ fn wire_episode_controls(ctx: &BridgeContext, ui: &CloudStream) {
     ui.on_select_episode_range(move |sub_idx| {
         if let Some(ui) = c.window() {
             let macro_idx = row(ui.get_episode_active_macro());
-            c.session.borrow_mut().details.episode_chunk =
-                macro_idx * MACRO_CHUNK_COUNT + row(sub_idx);
+            let chunk = macro_idx * MACRO_CHUNK_COUNT + row(sub_idx);
+            tracing::debug!(macro_idx, sub_idx, chunk, "selected episode sub-range");
+            c.session.borrow_mut().details.episode_chunk = chunk;
             show_episode_list(&c, &ui);
         }
     });
@@ -95,6 +101,7 @@ fn choose_season(ctx: &BridgeContext, label: &str) {
         tracing::warn!(%label, "a season tab that the page does not list was picked");
         return;
     };
+    tracing::debug!(%label, season, "selected details season tab");
     ui.set_season_filter(season);
     ctx.session.borrow_mut().details.episode_chunk = 0;
     show_episode_list(ctx, &ui);
@@ -193,6 +200,7 @@ fn play_details(ctx: &BridgeContext) {
         )
     };
     if let Some(index) = first {
+        tracing::debug!(season, index, "play_details chose first aired episode");
         return play_episode(ctx, index);
     }
     if has_episodes {
@@ -251,7 +259,16 @@ fn resume_details(ctx: &BridgeContext) {
         return play_movie_details(ctx);
     }
     match find_resume_index(ctx, &target) {
-        Some(index) => play_episode(ctx, index),
+        Some(index) => {
+            tracing::debug!(
+                %provider,
+                index,
+                season = ?target.season,
+                episode = ?target.episode,
+                "resuming saved episode"
+            );
+            play_episode(ctx, index);
+        }
         None => {
             tracing::warn!(
                 %provider,
@@ -334,6 +351,15 @@ pub(crate) fn play_episode(ctx: &BridgeContext, index: usize) {
     let Some(item) = episode_item(&context, &episodes, index) else {
         return;
     };
+    tracing::debug!(
+        provider = %details.provider,
+        index,
+        season = ?item.season,
+        episode = ?item.episode,
+        dub = ?episode.dub,
+        data_key = %core_model::stable_key(&episode.data),
+        "opening selected episode"
+    );
     let shown = format!("{show_title} — {} {}", episode.code, episode.name);
     let data = item.media_key.clone();
     begin_open(ctx, item, data, shown.trim());

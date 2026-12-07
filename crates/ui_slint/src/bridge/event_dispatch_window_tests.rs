@@ -804,3 +804,64 @@ fn newest_first_anime_provider_auto_advances_ascending_not_backwards_to_episode_
         Some(("ep-3".to_owned(), Some(3)))
     );
 }
+
+#[test]
+fn playback_and_stream_start_debug_breadcrumbs_include_episode_source_and_redacted_url() {
+    let bridge = TestBridge::with_player("debug_breadcrumbs", Arc::new(QuietPlayer));
+    wire_details(&bridge.ctx, &bridge.ui);
+    let details = LoadDetails {
+        name: "Example Sorcery".to_owned(),
+        url: "https://anime.test/sorcery-logs".to_owned(),
+        api_name: "SampleCine".to_owned(),
+        media_type: Some("Anime".to_owned()),
+        episodes: vec![core_model::EpisodeInfo {
+            data: "ep-59-secret-payload".to_owned(),
+            season: Some(1),
+            episode: Some(59),
+            dub: DubStatus::Subbed,
+            ..core_model::EpisodeInfo::default()
+        }],
+        ..LoadDetails::default()
+    };
+    deliver_series(&bridge, details);
+
+    let ((), play_logs) = log_capture::captured(|| {
+        bridge.ui.invoke_play_episode(0);
+    });
+    assert!(
+        play_logs.text.contains("opening selected episode"),
+        "{play_logs:?}"
+    );
+    assert!(play_logs.text.contains("episode=Some(59)"), "{play_logs:?}");
+    assert!(
+        !play_logs.text.contains("ep-59-secret-payload"),
+        "raw episode payload should be hashed via stable_key: {play_logs:?}"
+    );
+
+    bridge.ctx.session.borrow_mut().links = vec![core_model::PlayableLink {
+        source: "SampleStream".into(),
+        name: "SampleStream 1080p".into(),
+        url: "https://cdn.video.test/ep59/index.m3u8?token=very_secret_query".into(),
+        quality: 1080,
+        link_type: "M3U8".into(),
+        ..core_model::PlayableLink::default()
+    }];
+    let ((), start_logs) = log_capture::captured(|| {
+        crate::bridge::stream_opening::start_selected(&bridge.ctx, &bridge.ui, 0);
+    });
+    bridge.ctx.session.borrow_mut().abandon_open();
+
+    assert!(
+        start_logs.text.contains("source=SampleStream"),
+        "{start_logs:?}"
+    );
+    assert!(start_logs.text.contains("quality=1080"), "{start_logs:?}");
+    assert!(
+        start_logs.text.contains("cdn.video.test#"),
+        "{start_logs:?}"
+    );
+    assert!(
+        !start_logs.text.contains("very_secret_query"),
+        "secret token leaked into start_selected log: {start_logs:?}"
+    );
+}

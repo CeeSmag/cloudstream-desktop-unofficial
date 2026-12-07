@@ -55,6 +55,7 @@ webview_runtime = { path = "../webview_runtime" }
 # in-memory database and a plugin runtime that answers nothing.
 extension_api = { path = "../extension_api" }
 extension_repo = { path = "../extension_repo" }
+log_capture = { path = "../log_capture" }
 serde_json.workspace = true
 storage = { path = "../storage" }
 

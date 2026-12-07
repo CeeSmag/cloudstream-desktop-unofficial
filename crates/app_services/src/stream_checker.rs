@@ -88,10 +88,42 @@ impl StreamChecker {
             .as_ref()
             .and_then(|gateway| probe_via_interceptor(gateway, link, &headers))
             .unwrap_or_else(|| self.probe.probe(&link.url, &headers));
-        match outcome {
+        let health = match outcome {
             Ok(response) => classify(&link.link_type, &response),
             Err(error) => LinkHealth::Broken(error.to_string()),
-        }
+        };
+        log_check_verdict(link, &health);
+        health
+    }
+}
+
+fn log_check_verdict(link: &PlayableLink, health: &LinkHealth) {
+    let url = core_model::redact_url(&link.url);
+    match health {
+        LinkHealth::Working {
+            size_bytes,
+            subtitles,
+            seek,
+        } => tracing::debug!(
+            source = %link.source,
+            name = %link.name,
+            quality = link.quality,
+            link_type = %link.link_type,
+            %url,
+            ?seek,
+            ?size_bytes,
+            embedded_subs = subtitles.len(),
+            "stream check working"
+        ),
+        LinkHealth::Broken(reason) => tracing::debug!(
+            source = %link.source,
+            name = %link.name,
+            quality = link.quality,
+            link_type = %link.link_type,
+            %url,
+            %reason,
+            "stream check broken"
+        ),
     }
 }
 

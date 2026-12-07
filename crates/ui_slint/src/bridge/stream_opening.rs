@@ -305,12 +305,36 @@ fn play_stream(ctx: &BridgeContext, index: usize, plan: StartPlan) -> Result<(),
         .map_err(|error| error.to_string())
 }
 
+/// Logs the chosen stream's metadata and redacted URL when starting or switching playback.
+fn log_chosen_stream(ctx: &BridgeContext, index: usize, plan: StartPlan, message: &str) {
+    let (total_links, chosen) = {
+        let session = ctx.session.borrow();
+        (session.links.len(), session.links.get(index).cloned())
+    };
+    if let Some(link) = chosen {
+        let url = core_model::redact_url(&link.url);
+        tracing::debug!(
+            index,
+            total_links,
+            source = %link.source,
+            name = %link.name,
+            quality = link.quality,
+            link_type = %link.link_type,
+            %url,
+            ?plan,
+            "{message}"
+        );
+    } else {
+        tracing::debug!(index, total_links, ?plan, "{message}");
+    }
+}
+
 /// Starts the stream the opening picked, from where the title was left off (or from the start
 /// on a source that can't skip ahead that far, saying so).
 pub(crate) fn start_selected(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
     let seek = ctx.session.borrow().seek_of(index);
     let plan = start_plan(seek, resume_position(ctx));
-    tracing::debug!(index, ?plan, "starting the stream the opening picked");
+    log_chosen_stream(ctx, index, plan, "starting the stream the opening picked");
     match play_stream(ctx, index, plan) {
         Ok(()) => {
             show_from_start_feedback(ui, plan, PickedBy::Open);
@@ -351,7 +375,7 @@ pub(crate) fn switch_source(ctx: &BridgeContext, index: usize) {
     };
     let seek = ctx.session.borrow().seek_of(index);
     let plan = start_plan(seek, ui.get_position_ms() as i64);
-    tracing::debug!(index, ?plan, "switching the source");
+    log_chosen_stream(ctx, index, plan, "switching the source");
     match play_stream(ctx, index, plan) {
         Ok(()) => {
             ctx.session.borrow_mut().selected = index;

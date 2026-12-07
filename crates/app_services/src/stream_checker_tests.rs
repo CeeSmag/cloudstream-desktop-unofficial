@@ -159,3 +159,54 @@ fn a_playlist_is_seekable_whatever_the_range_answer() {
 fn a_broken_stream_has_no_seek_support() {
     assert_eq!(classify("VIDEO", &answer(404, "", b"")).seek(), None);
 }
+
+struct StubProbe(ProbeResponse);
+
+impl HttpProbe for StubProbe {
+    fn probe(
+        &self,
+        _url: &str,
+        _headers: &[(String, String)],
+    ) -> Result<ProbeResponse, extension_repo::RepoError> {
+        Ok(self.0.clone())
+    }
+}
+
+fn sample_secret_link() -> PlayableLink {
+    PlayableLink {
+        source: "SampleMirror".into(),
+        name: "SampleMirror 1080p".into(),
+        url: "https://cdn.video.test/ep59/master.m3u8?token=secret_ep_token".into(),
+        quality: 1080,
+        link_type: "M3U8".into(),
+        ..PlayableLink::default()
+    }
+}
+
+#[test]
+fn stream_check_working_logs_source_quality_and_redacted_url() {
+    let probe = Arc::new(StubProbe(answer(
+        200,
+        "application/x-mpegurl",
+        b"#EXTM3U\n",
+    )));
+    let (health, logged) =
+        log_capture::captured(|| StreamChecker::new(probe).check(&sample_secret_link()));
+    assert!(health.is_working());
+    assert!(logged.text.contains("stream check working"), "{logged:?}");
+    assert!(logged.text.contains("source=SampleMirror"), "{logged:?}");
+    assert!(logged.text.contains("quality=1080"), "{logged:?}");
+    assert!(logged.text.contains("cdn.video.test#"), "{logged:?}");
+    assert!(!logged.text.contains("secret_ep_token"), "{logged:?}");
+}
+
+#[test]
+fn stream_check_broken_logs_reason_and_redacts_url() {
+    let probe = Arc::new(StubProbe(answer(403, "text/plain", b"denied")));
+    let (health, logged) =
+        log_capture::captured(|| StreamChecker::new(probe).check(&sample_secret_link()));
+    assert!(!health.is_working());
+    assert!(logged.text.contains("stream check broken"), "{logged:?}");
+    assert!(logged.text.contains("HTTP 403"), "{logged:?}");
+    assert!(!logged.text.contains("secret_ep_token"), "{logged:?}");
+}
