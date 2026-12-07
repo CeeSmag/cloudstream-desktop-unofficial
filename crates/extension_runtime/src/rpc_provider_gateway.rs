@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use crate::call_timeouts::{EXTENSION_LOAD_TIMEOUT, LINK_RESOLVE_TIMEOUT, PROVIDER_CALL_TIMEOUT};
+use crate::load_reply_audit::audit_load_reply;
 use crate::plugin_setting_reply::{into_settings, PluginSettingsReply};
 use crate::sidecar_replies as replies;
 use crate::RpcTransport;
@@ -29,6 +30,19 @@ impl<T: RpcTransport> RpcProviderGateway<T> {
         Self { transport }
     }
 
+    pub(crate) fn call_raw(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, GatewayError> {
+        let target = call_target(&params);
+        let started = Instant::now();
+        let outcome = self.transport.call(method, params, timeout);
+        log_call(method, &target, started.elapsed(), &outcome);
+        outcome
+    }
+
     pub(crate) fn call_typed<R: DeserializeOwned>(
         &self,
         method: &str,
@@ -36,14 +50,24 @@ impl<T: RpcTransport> RpcProviderGateway<T> {
         timeout: Duration,
     ) -> Result<R, GatewayError> {
         let target = call_target(&params);
-        let started = Instant::now();
-        let outcome = self.transport.call(method, params, timeout);
-        log_call(method, &target, started.elapsed(), &outcome);
-        serde_json::from_value(outcome?).map_err(|source| GatewayError::Decode {
-            method: method.to_owned(),
-            reason: source.to_string(),
-        })
+        let reply = self.call_raw(method, params, timeout)?;
+        decode_reply(method, &target, reply)
     }
+}
+
+pub(crate) fn decode_reply<R: DeserializeOwned>(
+    method: &str,
+    target: &str,
+    reply: Value,
+) -> Result<R, GatewayError> {
+    serde_json::from_value(reply).map_err(|source| {
+        let reason = source.to_string();
+        tracing::warn!(method, target, %reason, "failed to decode extension reply");
+        GatewayError::Decode {
+            method: method.to_owned(),
+            reason,
+        }
+    })
 }
 
 /// A call that takes longer than this is reported as slow.
@@ -194,7 +218,10 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
 
     fn load(&self, provider: &str, url: &str) -> Result<Option<LoadDetails>, GatewayError> {
         let params = json!({ "provider": provider, "url": url });
-        self.call_typed::<replies::LoadReply>("load", params, PROVIDER_CALL_TIMEOUT)
+        let raw = self.call_raw("load", params, PROVIDER_CALL_TIMEOUT)?;
+        let decoded: replies::LoadReply = decode_reply("load", provider, raw.clone())?;
+        audit_load_reply(provider, &raw, decoded.as_ref());
+        Ok(decoded)
     }
 
     fn load_links(&self, provider: &str, data: &str) -> Result<PlayableLinks, GatewayError> {

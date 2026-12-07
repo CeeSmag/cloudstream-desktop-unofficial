@@ -12,6 +12,7 @@ pub mod fake_link_search;
 pub mod fake_search_runtime;
 mod jvm_crash_report;
 mod jvm_profile;
+mod load_reply_audit;
 mod plugin_setting_reply;
 mod plugin_worker_interception;
 mod plugin_worker_maps;

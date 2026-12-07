@@ -28,7 +28,15 @@ pub(crate) fn into_settings(reply: PluginSettingsReply) -> Vec<PluginSetting> {
 }
 
 fn into_setting(wire: WirePluginSetting) -> Option<PluginSetting> {
-    let kind = kind_of(&wire.kind)?;
+    let Some(kind) = kind_of(&wire.kind) else {
+        tracing::warn!(
+            file = %wire.file,
+            key = %wire.key,
+            kind = %wire.kind,
+            "skipping plugin setting with unknown kind"
+        );
+        return None;
+    };
     Some(PluginSetting {
         file: wire.file,
         key: wire.key,
