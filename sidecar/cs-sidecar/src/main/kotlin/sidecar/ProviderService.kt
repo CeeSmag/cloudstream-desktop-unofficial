@@ -129,7 +129,11 @@ class ProviderService {
         val provider = findProvider(providerName)
         val resolvedUrl = resolveLoadUrl(provider, url)
         val response = provider.load(resolvedUrl)
-        SidecarLog.debug { "load provider=$providerName url=$resolvedUrl found=${response != null}" }
+        if (response == null) {
+            SidecarLog.warn("load provider=$providerName url=${redactUrlForLog(resolvedUrl)} returned null")
+        } else {
+            SidecarLog.debug { "load provider=$providerName url=$resolvedUrl found=true" }
+        }
         response
     }
 
@@ -140,9 +144,9 @@ class ProviderService {
     private suspend fun resolveLoadUrl(provider: MainAPI, url: String): String {
         val redirected = runCatching { SyncRedirector.redirect(url, provider) }
             .onFailure { failure ->
-                SidecarLog.debug {
-                    "SyncRedirector failed for provider=${provider.name}: ${failure.message ?: failure::class.simpleName}"
-                }
+                SidecarLog.warn(
+                    "SyncRedirector failed for provider=${provider.name} url=${redactUrlForLog(url)}: ${failure.message ?: failure::class.simpleName}",
+                )
             }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }

@@ -80,7 +80,15 @@ class PluginSettings(private val store: PrefStore, private val readKeys: ReadKey
     }
 
     private fun setting(prefix: String, key: String, kind: String, default: Any?, seen: Boolean): PluginSetting {
-        val stored = store.read(prefix + key)?.let { runCatching { mapper.readTree(it) }.getOrNull() }
+        val stored = store.read(prefix + key)?.let { raw ->
+            runCatching { mapper.readTree(raw) }
+                .onFailure { failure ->
+                    SidecarLog.warn(
+                        "plugin setting '$key' (prefix=$prefix) has unreadable stored JSON: ${failure.message ?: failure::class.simpleName}",
+                    )
+                }
+                .getOrNull()
+        }
         val defaultNode = default?.let { mapper.valueToTree<JsonNode>(it) }
         return PluginSetting(prefix, key, kind, stored, defaultNode, seen)
     }

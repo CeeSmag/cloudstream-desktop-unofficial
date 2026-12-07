@@ -50,6 +50,7 @@ internal fun installRuntime() {
     URLStub.installNetworkGuard()
     CloudflareSetup.install()
     NewPipeSetup.install()
+    DeserializationAudit.install()
 }
 
 /** A request's parameters for the debug log; secrets and stream addresses are left out. */
