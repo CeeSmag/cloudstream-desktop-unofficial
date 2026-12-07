@@ -9,7 +9,7 @@ use core_model::{PlayableLink, DEFAULT_STREAM_USER_AGENT};
 use extension_api::ProviderGateway;
 use extension_repo::{HttpProbe, ProbeResponse};
 
-use crate::intercepted_probe::probe_via_interceptor;
+use crate::intercepted_probe::{probe_via_direct_tls, probe_via_interceptor};
 use crate::seek_support::{seek_support, SeekSupport};
 use crate::subtitle_scan::subtitle_languages;
 
@@ -83,17 +83,37 @@ impl StreamChecker {
     #[tracing::instrument(level = "debug", skip_all, fields(host = link.url.split('/').nth(2).unwrap_or_default()))]
     pub fn check(&self, link: &PlayableLink) -> LinkHealth {
         let headers = request_headers(link);
-        let outcome = self
-            .gateway
-            .as_ref()
-            .and_then(|gateway| probe_via_interceptor(gateway, link, &headers))
-            .unwrap_or_else(|| self.probe.probe(&link.url, &headers));
+        let outcome = self.probe_link(link, &headers);
         let health = match outcome {
             Ok(response) => classify(&link.link_type, &response),
             Err(error) => LinkHealth::Broken(error.to_string()),
         };
         log_check_verdict(link, &health);
         health
+    }
+
+    fn probe_link(
+        &self,
+        link: &PlayableLink,
+        headers: &[(String, String)],
+    ) -> Result<ProbeResponse, extension_repo::RepoError> {
+        if let Some(gateway) = self.gateway.as_ref() {
+            if let Some(intercepted) = probe_via_interceptor(gateway, link, headers) {
+                return intercepted;
+            }
+        }
+        let plain = self.probe.probe(&link.url, headers);
+        match (&plain, self.gateway.as_ref()) {
+            (Ok(resp), Some(gateway)) if resp.status == 403 => {
+                if let Some(Ok(tls_resp)) = probe_via_direct_tls(gateway, &link.url, headers) {
+                    if tls_resp.status != 403 {
+                        return Ok(tls_resp);
+                    }
+                }
+                plain
+            }
+            _ => plain,
+        }
     }
 }
 

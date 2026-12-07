@@ -10,6 +10,14 @@ use player_api::{AudioSource, PlaybackRequest, PlayerNotice, StreamKind};
 use stream_proxy::{ManifestHint, ProxyConfig, StreamGroupSpec, StreamProxy, StreamSpec, Upstream};
 
 use crate::intercepted_upstream::InterceptedUpstream;
+use crate::tls_fallback_upstream::TlsFallbackUpstream;
+
+/// Running loopback proxy paired with its optional browser-TLS fallback wrapper so `release()`
+/// closes any lazily opened sidecar client handle immediately when playback ends.
+struct ActiveProxy {
+    proxy: StreamProxy,
+    tls_fallback: Option<Arc<TlsFallbackUpstream>>,
+}
 
 /// Whether the viewer allows the proxy; asked before every stream, so the switch applies at once.
 type Switch = Box<dyn Fn() -> bool + Send + Sync>;
@@ -19,7 +27,7 @@ type Switch = Box<dyn Fn() -> bool + Send + Sync>;
 pub(crate) struct StreamProxyRouter {
     enabled: Switch,
     gateway: Option<Arc<dyn ProviderGateway>>,
-    proxy: Mutex<Option<StreamProxy>>,
+    proxy: Mutex<Option<ActiveProxy>>,
     /// What the viewer should be told about the last stream routed, until the screen takes it.
     notices: Mutex<Vec<PlayerNotice>>,
 }
@@ -39,19 +47,38 @@ impl StreamProxyRouter {
         self
     }
 
+    fn start_proxy(&self) -> Result<ActiveProxy, stream_proxy::ProxyError> {
+        let Some(gateway) = &self.gateway else {
+            return Ok(ActiveProxy {
+                proxy: StreamProxy::start(ProxyConfig::default())?,
+                tls_fallback: None,
+            });
+        };
+        let fallback = Arc::new(TlsFallbackUpstream::new(
+            stream_proxy::default_upstream(),
+            Arc::clone(gateway),
+        ));
+        let upstream = Arc::clone(&fallback) as Arc<dyn Upstream>;
+        let proxy = StreamProxy::start_with_upstream(ProxyConfig::default(), upstream)?;
+        Ok(ActiveProxy {
+            proxy,
+            tls_fallback: Some(fallback),
+        })
+    }
+
     /// Runs `action` against the active proxy, starting one on demand if none is running.
     fn with_proxy<T>(&self, action: impl FnOnce(&StreamProxy) -> T) -> Option<T> {
         let mut slot = self.proxy.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.is_none() {
-            match StreamProxy::start(ProxyConfig::default()) {
-                Ok(proxy) => *slot = Some(proxy),
+            match self.start_proxy() {
+                Ok(active) => *slot = Some(active),
                 Err(error) => {
                     tracing::warn!(%error, "the stream proxy cannot start; streams play directly");
                     return None;
                 }
             }
         }
-        slot.as_ref().map(action)
+        slot.as_ref().map(|active| action(&active.proxy))
     }
 }
 
@@ -273,9 +300,12 @@ impl RequestRouter for StreamProxyRouter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(proxy) = stopped {
-            proxy.close();
-            proxy.shutdown();
+        if let Some(active) = stopped {
+            active.proxy.close();
+            active.proxy.shutdown();
+            if let Some(fallback) = active.tls_fallback {
+                fallback.close();
+            }
         }
     }
 }

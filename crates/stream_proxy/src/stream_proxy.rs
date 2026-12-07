@@ -12,6 +12,11 @@ use crate::upstream::Upstream;
 use crate::ureq_upstream::UreqUpstream;
 use crate::url_parts::host_of;
 
+/// Returns the default native HTTP upstream (`ureq` with per-host IPv4 fallback on HTTP 403).
+pub fn default_upstream() -> Arc<dyn Upstream> {
+    Arc::new(UreqUpstream::new())
+}
+
 /// The local proxy: opens streams and serves them to the player on this PC.
 ///
 /// At most two streams are served at a time, the newest and the one it replaced (see
@@ -24,7 +29,16 @@ pub struct StreamProxy {
 impl StreamProxy {
     /// Starts the proxy on a free port of this PC's loopback address.
     pub fn start(config: ProxyConfig) -> Result<Self, ProxyError> {
-        Self::start_with(config, Arc::new(UreqUpstream::new()))
+        Self::start_with_upstream(config, default_upstream())
+    }
+
+    /// Starts the proxy with a custom default [`Upstream`] (for example, wrapping the native
+    /// upstream with a browser-TLS fallback on HTTP 403).
+    pub fn start_with_upstream(
+        config: ProxyConfig,
+        upstream: Arc<dyn Upstream>,
+    ) -> Result<Self, ProxyError> {
+        Self::start_with(config, upstream)
     }
 
     /// Starts the proxy with another way of asking the stream's hosts (tests).

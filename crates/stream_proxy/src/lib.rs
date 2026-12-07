@@ -47,6 +47,6 @@ mod url_table;
 
 pub use proxy_config::ProxyConfig;
 pub use proxy_error::ProxyError;
-pub use stream_proxy::StreamProxy;
+pub use stream_proxy::{default_upstream, StreamProxy};
 pub use stream_spec::{ManifestHint, ProxiedGroup, StreamGroupSpec, StreamSpec};
 pub use upstream::{Hop, HopResponse, Upstream, UpstreamError};

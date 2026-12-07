@@ -16,6 +16,7 @@ mod service_wiring;
 mod sidecar_discovery;
 mod stream_proxy_router;
 mod system_probe;
+mod tls_fallback_upstream;
 mod unavailable_gateway;
 mod webview_wiring;
 mod wipe_helper;

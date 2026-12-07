@@ -75,16 +75,22 @@ pub trait HttpProbe: Send + Sync {
 /// `HttpProbe` backed by `ureq`; error statuses are returned, not raised.
 pub struct UreqProbe {
     agent: ureq::Agent,
+    ipv4_agent: ureq::Agent,
 }
 
 impl Default for UreqProbe {
     fn default() -> Self {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(PROBE_TIMEOUT))
-            .http_status_as_error(false)
-            .build();
+        let build = |family: ureq::config::IpFamily| -> ureq::Agent {
+            ureq::Agent::config_builder()
+                .ip_family(family)
+                .timeout_global(Some(PROBE_TIMEOUT))
+                .http_status_as_error(false)
+                .build()
+                .into()
+        };
         Self {
-            agent: config.into(),
+            agent: build(ureq::config::IpFamily::Any),
+            ipv4_agent: build(ureq::config::IpFamily::Ipv4Only),
         }
     }
 }
@@ -92,13 +98,33 @@ impl Default for UreqProbe {
 impl HttpProbe for UreqProbe {
     #[tracing::instrument(level = "debug", skip_all, fields(url = %redact_url(url)))]
     fn probe(&self, url: &str, headers: &[(String, String)]) -> Result<ProbeResponse, RepoError> {
-        let first = self.probe_once(url, headers, true)?;
+        let answer = self.probe_with_agent(&self.agent, url, headers)?;
+        if answer.status == 403 && is_dns_hostname(url) {
+            tracing::debug!("the host returned 403; retrying probe over IPv4");
+            if let Ok(ipv4_answer) = self.probe_with_agent(&self.ipv4_agent, url, headers) {
+                if ipv4_answer.status != 403 {
+                    return Ok(ipv4_answer);
+                }
+            }
+        }
+        Ok(answer)
+    }
+}
+
+impl UreqProbe {
+    fn probe_with_agent(
+        &self,
+        agent: &ureq::Agent,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<ProbeResponse, RepoError> {
+        let first = Self::probe_once(agent, url, headers, true)?;
         if RANGE_REFUSED.contains(&first.status) {
             tracing::debug!(
                 status = first.status,
                 "the host refused the range; probing without Range"
             );
-            let second = self.probe_once(url, headers, false)?;
+            let second = Self::probe_once(agent, url, headers, false)?;
             return Ok(ProbeResponse {
                 range: RangeAnswer::Refused,
                 ..second
@@ -106,11 +132,9 @@ impl HttpProbe for UreqProbe {
         }
         Ok(first)
     }
-}
 
-impl UreqProbe {
     fn probe_once(
-        &self,
+        agent: &ureq::Agent,
         url: &str,
         headers: &[(String, String)],
         with_range: bool,
@@ -121,7 +145,7 @@ impl UreqProbe {
             url: redact_url(url),
             reason,
         };
-        let mut request = self.agent.get(url);
+        let mut request = agent.get(url);
         if with_range {
             request = request.header("Range", PLAYER_RANGE);
         }
@@ -131,6 +155,24 @@ impl UreqProbe {
         let response = request.call().map_err(|error| fail(error.to_string()))?;
         read_answer(response).map_err(|error| fail(error.to_string()))
     }
+}
+
+/// True when `url` targets a DNS hostname (not a literal IPv4/IPv6 address), so retrying with
+/// `IpFamily::Ipv4Only` can meaningfully choose a different IP family.
+pub(crate) fn is_dns_hostname(url: &str) -> bool {
+    let Some(after_scheme) = url.split("://").nth(1) else {
+        return false;
+    };
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if host_port.starts_with('[') {
+        return false;
+    }
+    let host = host_port.split(':').next().unwrap_or_default();
+    !host.is_empty() && host.parse::<std::net::IpAddr>().is_err()
 }
 
 /// The status, the headers that matter and the first bytes of an answer; the rest is never read.
@@ -471,5 +513,14 @@ abcd",
     fn an_unreachable_host_is_an_error() {
         let result = UreqProbe::default().probe("http://127.0.0.1:1/none", &[]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn dns_hostname_check_excludes_ip_literals() {
+        assert!(is_dns_hostname("https://cdn.example.test/seg.ts"));
+        assert!(is_dns_hostname("https://cdn.example.test:8443/seg.ts"));
+        assert!(!is_dns_hostname("http://127.0.0.1:8080/video.mp4"));
+        assert!(!is_dns_hostname("http://[::1]:8080/video.mp4"));
+        assert!(!is_dns_hostname("not-a-url"));
     }
 }

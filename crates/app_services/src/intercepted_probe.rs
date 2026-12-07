@@ -67,6 +67,33 @@ pub(crate) fn probe_via_interceptor(
     Some(probe_with_range_fallback(&fetcher, &link.url, headers))
 }
 
+/// Probes `url` through the runtime's provider-agnostic browser-TLS client (Conscrypt/OkHttp) and
+/// closes the handle before returning. Used as a fallback when plain Rustls probing gets HTTP 403.
+pub(crate) fn probe_via_direct_tls(
+    gateway: &Arc<dyn ProviderGateway>,
+    url: &str,
+    headers: &[(String, String)],
+) -> Option<Result<ProbeResponse, RepoError>> {
+    let id = match gateway.open_direct_tls_client() {
+        Ok(Some(id)) => id,
+        Ok(None) | Err(GatewayError::Unavailable(_)) => return None,
+        Err(error) => {
+            tracing::debug!(
+                url = %redact_url(url),
+                %error,
+                "could not open direct TLS client for 403 stream check fallback"
+            );
+            return None;
+        }
+    };
+    let _guard = CloseOnDrop {
+        gateway: &**gateway,
+        id: id.clone(),
+    };
+    let fetcher = InterceptedFetcher::new(Arc::clone(gateway), id);
+    Some(probe_with_range_fallback(&fetcher, url, headers))
+}
+
 fn probe_with_range_fallback(
     fetcher: &InterceptedFetcher,
     url: &str,

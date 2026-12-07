@@ -210,3 +210,175 @@ fn stream_check_broken_logs_reason_and_redacts_url() {
     assert!(logged.text.contains("HTTP 403"), "{logged:?}");
     assert!(!logged.text.contains("secret_ep_token"), "{logged:?}");
 }
+
+struct DirectTlsStubGateway {
+    status: u16,
+    body: Vec<u8>,
+    opened: std::sync::atomic::AtomicUsize,
+    closed: std::sync::atomic::AtomicUsize,
+    sent_body: std::sync::atomic::AtomicBool,
+}
+
+impl DirectTlsStubGateway {
+    fn replying(status: u16, body: &[u8]) -> Self {
+        Self {
+            status,
+            body: body.to_vec(),
+            opened: std::sync::atomic::AtomicUsize::new(0),
+            closed: std::sync::atomic::AtomicUsize::new(0),
+            sent_body: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl ProviderGateway for DirectTlsStubGateway {
+    fn load_extension(
+        &self,
+        _: &std::path::Path,
+        _: bool,
+    ) -> Result<Vec<core_model::ProviderInfo>, extension_api::GatewayError> {
+        Ok(Vec::new())
+    }
+
+    fn search(
+        &self,
+        _: &str,
+        _: &str,
+        _: u32,
+    ) -> Result<core_model::SearchPage, extension_api::GatewayError> {
+        Ok(core_model::SearchPage::default())
+    }
+
+    fn main_page(
+        &self,
+        _: &str,
+        _: u32,
+        _: &core_model::MainPageEntry,
+    ) -> Result<Option<core_model::HomePage>, extension_api::GatewayError> {
+        Ok(None)
+    }
+
+    fn load(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<core_model::LoadDetails>, extension_api::GatewayError> {
+        Ok(None)
+    }
+
+    fn load_links(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<core_model::PlayableLinks, extension_api::GatewayError> {
+        Ok(core_model::PlayableLinks::default())
+    }
+
+    fn extract(
+        &self,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<core_model::PlayableLinks, extension_api::GatewayError> {
+        Ok(core_model::PlayableLinks::default())
+    }
+
+    fn open_video_interceptor(
+        &self,
+        _: &PlayableLink,
+    ) -> Result<Option<extension_api::VideoInterceptorId>, extension_api::GatewayError> {
+        Ok(None)
+    }
+
+    fn open_direct_tls_client(
+        &self,
+    ) -> Result<Option<extension_api::VideoInterceptorId>, extension_api::GatewayError> {
+        self.opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(extension_api::VideoInterceptorId("tls-1".to_owned())))
+    }
+
+    fn intercepted_fetch(
+        &self,
+        _: &extension_api::VideoInterceptorId,
+        _: &extension_api::InterceptedRequest,
+    ) -> Result<extension_api::InterceptedResponseHead, extension_api::GatewayError> {
+        self.sent_body
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(extension_api::InterceptedResponseHead {
+            status: self.status,
+            headers: vec![(
+                "Content-Type".to_owned(),
+                "application/vnd.apple.mpegurl".to_owned(),
+            )],
+            body_id: extension_api::InterceptedBodyId("vb-1".to_owned()),
+        })
+    }
+
+    fn read_intercepted_body(
+        &self,
+        _: &extension_api::InterceptedBodyId,
+        _: usize,
+    ) -> Result<extension_api::InterceptedBodyChunk, extension_api::GatewayError> {
+        if self
+            .sent_body
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            Ok(extension_api::InterceptedBodyChunk {
+                bytes: Vec::new(),
+                eof: true,
+            })
+        } else {
+            Ok(extension_api::InterceptedBodyChunk {
+                bytes: self.body.clone(),
+                eof: false,
+            })
+        }
+    }
+
+    fn close_video_interceptor(
+        &self,
+        _: &extension_api::VideoInterceptorId,
+    ) -> Result<(), extension_api::GatewayError> {
+        self.closed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[test]
+fn http_403_on_plain_probe_falls_back_to_direct_tls_and_closes_handle() {
+    let probe = Arc::new(StubProbe(answer(403, "text/html", b"blocked")));
+    let gw = Arc::new(DirectTlsStubGateway::replying(
+        200,
+        b"#EXTM3U\n#EXT-X-VERSION:3\n",
+    ));
+    let checker = StreamChecker::with_gateway(probe, Arc::clone(&gw) as Arc<dyn ProviderGateway>);
+    let health = checker.check(&sample_secret_link());
+    assert!(
+        health.is_working(),
+        "expected working via direct TLS: {health:?}"
+    );
+    assert_eq!(gw.opened.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(gw.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn non_403_and_working_probes_never_open_direct_tls_client() {
+    for status in [200_u16, 404_u16, 500_u16] {
+        let body = if status == 200 {
+            b"#EXTM3U\n".as_slice()
+        } else {
+            b"err".as_slice()
+        };
+        let probe = Arc::new(StubProbe(answer(status, "application/x-mpegurl", body)));
+        let gw = Arc::new(DirectTlsStubGateway::replying(200, b"#EXTM3U\n"));
+        let checker =
+            StreamChecker::with_gateway(probe, Arc::clone(&gw) as Arc<dyn ProviderGateway>);
+        let _ = checker.check(&sample_secret_link());
+        assert_eq!(
+            gw.opened.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "status {status} must not touch direct TLS fallback"
+        );
+    }
+}
