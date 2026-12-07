@@ -132,6 +132,7 @@ private fun dispatch(service: ProviderService, method: String, params: JsonNode)
     )
     "cancel_link_search" -> service.cancelLinkSearch(params["id"].asText())
     "open_video_interceptor" -> service.openVideoInterceptor(params["link"])
+    "open_direct_tls_client" -> service.openDirectTlsClient()
     "intercepted_fetch" -> service.interceptedFetch(
         params["id"].asText(),
         params["url"].asText(),

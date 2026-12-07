@@ -15,10 +15,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.InputStream
+import java.net.Inet4Address
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -34,6 +36,19 @@ internal const val IDLE_INTERCEPTOR_MS = 10 * 60 * 1000L
 
 /** Abandoned response bodies are closed and forgotten after this many idle milliseconds. */
 internal const val IDLE_BODY_MS = 2 * 60 * 1000L
+
+/** Internal owner tag for provider-agnostic browser-TLS clients. */
+private const val DIRECT_TLS_OWNER = "__direct_tls__"
+
+/**
+ * Wraps [delegate] so IPv4 addresses are tried before IPv6 while keeping every check of [delegate]
+ * (including SSRF `GuardedResolver`) intact. IPv6-only hosts still return their IPv6 addresses.
+ */
+internal fun ipv4PreferredDns(delegate: Dns): Dns = Dns { hostname ->
+    val resolved = delegate.lookup(hostname)
+    val (v4, other) = resolved.partition { it is Inet4Address }
+    if (v4.isEmpty() || other.isEmpty()) resolved else v4 + other
+}
 
 /** Handle returned by `open_video_interceptor` when a provider returns an OkHttp interceptor. */
 data class OpenedInterceptor(val id: String)
@@ -110,6 +125,25 @@ internal class VideoInterception(
         val id = "vi-${UUID.randomUUID()}"
         interceptors[id] = InterceptorSession(id, provider.name, client, clock())
         SidecarLog.debug { "opened video interceptor $id for provider=${provider.name}" }
+        return OpenedInterceptor(id)
+    }
+
+    /**
+     * Opens a provider-agnostic streaming HTTP client backed by [baseClient] (Conscrypt/OkHttp)
+     * with IPv4-first DNS ordering and redirects disabled (the Rust proxy follows redirects).
+     */
+    fun openDirectTlsClient(): OpenedInterceptor {
+        sweepIdle()
+        val base = baseClient()
+        val client = base
+            .newBuilder()
+            .dns(ipv4PreferredDns(base.dns))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        val id = "tls-${UUID.randomUUID()}"
+        interceptors[id] = InterceptorSession(id, DIRECT_TLS_OWNER, client, clock())
+        SidecarLog.debug { "opened direct tls client $id" }
         return OpenedInterceptor(id)
     }
 

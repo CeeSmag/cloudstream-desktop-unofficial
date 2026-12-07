@@ -205,6 +205,9 @@ class ProviderService {
     fun openVideoInterceptor(linkNode: JsonNode): OpenedInterceptor? =
         videoInterception.openVideoInterceptor(linkNode)
 
+    fun openDirectTlsClient(): OpenedInterceptor =
+        videoInterception.openDirectTlsClient()
+
     fun interceptedFetch(
         id: String,
         url: String,

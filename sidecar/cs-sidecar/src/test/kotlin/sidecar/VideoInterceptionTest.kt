@@ -6,9 +6,11 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
@@ -301,5 +303,58 @@ class VideoInterceptionTest {
             pool.shutdownNow()
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `openDirectTlsClient fetches without a provider and cleans up on close`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/playlist.m3u8") { exchange ->
+            val body = "#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/vnd.apple.mpegurl")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val hooks = VideoInterception(
+                findProvider = { null },
+                baseClient = { OkHttpClient() },
+            )
+            val opened = hooks.openDirectTlsClient()
+            assertTrue(opened.id.startsWith("tls-"))
+            assertEquals(1, hooks.activeInterceptors())
+
+            val head = hooks.interceptedFetch(
+                opened.id,
+                "http://127.0.0.1:${server.address.port}/playlist.m3u8",
+                listOf("Referer" to "https://stream.example.test/"),
+                null,
+            )
+            assertEquals(200, head.status)
+            val chunk = hooks.readBody(head.bodyId, 4096)
+            assertTrue(String(Base64.getDecoder().decode(chunk.data)).startsWith("#EXTM3U"))
+            val eof = hooks.readBody(head.bodyId, 4096)
+            assertTrue(eof.eof)
+
+            hooks.closeVideoInterceptor(opened.id)
+            assertEquals(0, hooks.activeInterceptors())
+            assertEquals(0, hooks.activeBodies())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `ipv4PreferredDns puts ipv4 first preserves ipv6 only and propagates guard failures`() {
+        val v6 = InetAddress.getByName("2001:db8::1")
+        val v4 = InetAddress.getByName("198.51.100.10")
+        val mixed = ipv4PreferredDns(Dns { listOf(v6, v4) }).lookup("cdn.example.test")
+        assertEquals(listOf(v4, v6), mixed)
+
+        val v6Only = ipv4PreferredDns(Dns { listOf(v6) }).lookup("ipv6.example.test")
+        assertEquals(listOf(v6), v6Only)
+
+        val guarded = ipv4PreferredDns(Dns { throw SecurityException("blocked private address") })
+        assertFailsWith<SecurityException> { guarded.lookup("localhost") }
     }
 }
