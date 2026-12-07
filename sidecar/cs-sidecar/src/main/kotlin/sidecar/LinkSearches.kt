@@ -44,6 +44,31 @@ fun MainAPI.asLinkSource() = LinkSource { data, onSubtitle, onLink ->
     loadLinks(data, false, onSubtitle, onLink)
 }
 
+/** `host#fingerprint` for [url]; never includes credentials, port, path, query, or fragment. */
+internal fun redactUrlForLog(url: String): String {
+    val host = hostOfUrl(url)
+    var hash = 0x811c9dc5u
+    for (byte in url.toByteArray(Charsets.UTF_8)) {
+        hash = (hash xor (byte.toUInt() and 0xffu)) * 0x01000193u
+    }
+    return "$host#${hash.toString(16).padStart(8, '0')}"
+}
+
+private fun hostOfUrl(url: String): String {
+    val afterScheme = url.substringAfter("://", url)
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    val hostAndPort = authority.substringAfterLast('@')
+    val host = if (hostAndPort.startsWith('[')) {
+        hostAndPort.substring(1).substringBefore(']')
+    } else {
+        hostAndPort.substringBefore(':')
+    }
+    val looksLikeHost = host.isNotEmpty() && host.all { ch ->
+        (ch.isLetterOrDigit() && ch.code < 128) || ch == '.' || ch == '-' || ch == '_' || ch == ':'
+    }
+    return if (looksLikeHost) host else "unknown-host"
+}
+
 /** A finished search nobody collected is forgotten after this long. */
 private const val FORGET_AFTER_MS = 10 * 60 * 1000L
 
@@ -147,7 +172,17 @@ class LinkSearches(
                 source.loadLinks(
                     data,
                     { subtitle -> search.subtitles.add(subtitle); search.changed() },
-                    { link -> search.links.add(link); search.changed() },
+                    { link ->
+                        val index = synchronized(search.links) {
+                            search.links.add(link)
+                            search.links.size - 1
+                        }
+                        SidecarLog.debug {
+                            "${search.providerName}: link[$index] source=${link.source} name=${link.name} " +
+                                "quality=${link.quality} type=${link.type} url=${redactUrlForLog(link.url)}"
+                        }
+                        search.changed()
+                    },
                 )
             }
         }

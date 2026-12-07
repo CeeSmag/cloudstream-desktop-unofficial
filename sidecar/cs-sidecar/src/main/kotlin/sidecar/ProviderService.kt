@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.metaproviders.SyncRedirector
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.runtime.loader.ExtensionLoader
 import kotlinx.coroutines.runBlocking
@@ -125,9 +126,33 @@ class ProviderService {
 
     fun load(providerName: String, url: String): LoadResponse? = runBlocking {
         SidecarLog.debug { "load provider=$providerName url=$url" }
-        val response = findProvider(providerName).load(url)
-        SidecarLog.debug { "load provider=$providerName url=$url found=${response != null}" }
+        val provider = findProvider(providerName)
+        val resolvedUrl = resolveLoadUrl(provider, url)
+        val response = provider.load(resolvedUrl)
+        SidecarLog.debug { "load provider=$providerName url=$resolvedUrl found=${response != null}" }
         response
+    }
+
+    /**
+     * Resolves MAL / AniList sync URLs into provider-native URLs before `provider.load`, matching
+     * official CloudStream's `ResultViewModel2.load` (`SyncRedirector.redirect`).
+     */
+    private suspend fun resolveLoadUrl(provider: MainAPI, url: String): String {
+        val redirected = runCatching { SyncRedirector.redirect(url, provider) }
+            .onFailure { failure ->
+                SidecarLog.debug {
+                    "SyncRedirector failed for provider=${provider.name}: ${failure.message ?: failure::class.simpleName}"
+                }
+            }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: url
+        if (redirected != url) {
+            SidecarLog.debug {
+                "SyncRedirector redirected provider=${provider.name} from=${redactUrlForLog(url)} to=${redactUrlForLog(redirected)}"
+            }
+        }
+        return redirected
     }
 
     /**

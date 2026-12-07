@@ -244,4 +244,47 @@ class LinkSearchesTest {
         } while (!update.done)
         assertEquals(listOf("English", "Arabic"), languages)
     }
+
+    @Test
+    fun `redactUrlForLog strips credentials port path and query tokens while separating distinct links`() {
+        val first = redactUrlForLog("https://user:secret@cdn.video.test:8443/ep59/master.m3u8?token=abc123#frag")
+        val second = redactUrlForLog("https://user:secret@cdn.video.test:8443/ep1/master.m3u8?token=xyz999")
+        assertTrue(first.startsWith("cdn.video.test#"), "unexpected redacted form: $first")
+        assertTrue(second.startsWith("cdn.video.test#"), "unexpected redacted form: $second")
+        assertTrue(first != second, "distinct URLs on the same host should have distinct fingerprints")
+        assertTrue(!first.contains("secret") && !first.contains("abc123") && !first.contains("master.m3u8"))
+        assertTrue(redactUrlForLog("not a url!").startsWith("unknown-host#"))
+    }
+
+    @Test
+    fun `debug mode logs emitted extractor link summary with redacted url`() {
+        val originalErr = System.err
+        val originalDebug = SidecarLog.debugEnabled
+        val buffer = java.io.ByteArrayOutputStream()
+        System.setErr(java.io.PrintStream(buffer, true, Charsets.UTF_8))
+        SidecarLog.debugEnabled = true
+        try {
+            val searches = searches { _, _, onLink ->
+                onLink(
+                    runBlocking {
+                        newExtractorLink(
+                            "SampleHost",
+                            "SampleHost 1080p",
+                            "https://cdn.video.test/stream/ep59.m3u8?token=topsecret",
+                        )
+                    },
+                )
+                true
+            }
+            val id = searches.start("SampleAnime", "ep59")
+            collect(searches, id, waitMs = 100)
+        } finally {
+            SidecarLog.debugEnabled = originalDebug
+            System.setErr(originalErr)
+        }
+        val logged = buffer.toString(Charsets.UTF_8)
+        assertTrue(logged.contains("link[0] source=SampleHost"), "missing link summary: $logged")
+        assertTrue(logged.contains("url=cdn.video.test#"), "missing redacted host: $logged")
+        assertTrue(!logged.contains("topsecret"), "secret token leaked into sidecar log: $logged")
+    }
 }
