@@ -92,6 +92,46 @@ sidecar_sources_stamp() {
     )
 }
 
+run_gradle_sidecar() {
+    local repo="$1"
+    local jdk="$2"
+    local max_attempts=3
+    local retry_delay=10
+    local http_timeout_ms=60000
+    local attempt=1
+    local extra_args=()
+
+    # CI containers occasionally hit transient Google Maven / Gradle Plugin Portal timeouts
+    # or dual-stack IPv6 stalls; retry with --refresh-dependencies so negative cache entries
+    # from a failed attempt are bypassed, and keep --stacktrace so any failure logs its cause.
+    while [ "$attempt" -le "$max_attempts" ]; do
+        if [ "$attempt" -gt 1 ]; then
+            extra_args=(--refresh-dependencies)
+        fi
+        if (
+            cd "$repo"
+            chmod +x ./gradlew
+            JAVA_HOME="$jdk" \
+            GRADLE_OPTS="-Djava.net.preferIPv4Stack=true" \
+            ./gradlew --no-daemon --stacktrace \
+                -Dorg.gradle.jvmargs="-Xmx4G -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" \
+                -Dorg.gradle.internal.http.connectionTimeout="$http_timeout_ms" \
+                -Dorg.gradle.internal.http.socketTimeout="$http_timeout_ms" \
+                ${extra_args[@]+"${extra_args[@]}"} \
+                :cs-sidecar:installDist
+        ); then
+            return 0
+        fi
+        if [ "$attempt" -eq "$max_attempts" ]; then
+            die "Gradle sidecar build failed after $max_attempts attempts."
+        fi
+        local wait_seconds=$((attempt * retry_delay))
+        echo "Gradle sidecar build failed on attempt $attempt/$max_attempts; retrying in ${wait_seconds}s with --refresh-dependencies..." >&2
+        sleep "$wait_seconds"
+        attempt=$((attempt + 1))
+    done
+}
+
 ensure_sidecar() {
     local stamp
     stamp="$(sidecar_sources_stamp)"
@@ -108,11 +148,7 @@ ensure_sidecar() {
         done
     fi
     [ -x "${jdk:-/nonexistent}/bin/javac" ] || die "JDK 21 not found (set JAVA_HOME)."
-    (
-        cd "$repo"
-        chmod +x ./gradlew
-        JAVA_HOME="$jdk" ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx4G -Dfile.encoding=UTF-8" :cs-sidecar:installDist
-    )
+    run_gradle_sidecar "$repo" "$jdk"
     rm -rf "$SIDECAR_DIST"
     cp -rf "$repo/cs-sidecar/build/install/cs-sidecar" "$SIDECAR_DIST"
     chmod +x "$SIDECAR_DIST/bin/cs-sidecar"

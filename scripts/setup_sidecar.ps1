@@ -96,10 +96,32 @@ $Target = Join-Path $Repo "cs-sidecar"
 
 $env:JAVA_HOME = Find-Jdk21
 Write-Step "building with JAVA_HOME=$env:JAVA_HOME"
+$MaxGradleAttempts = 3
+$GradleRetryDelaySeconds = 10
+$GradleHttpTimeoutMs = 60000
 Push-Location $Repo
 try {
-    & .\gradlew.bat --no-daemon "-Dorg.gradle.jvmargs=-Xmx4G -Dfile.encoding=UTF-8" ":cs-sidecar:installDist"
-    if ($LASTEXITCODE -ne 0) { throw "gradle build failed" }
+    $env:GRADLE_OPTS = "-Djava.net.preferIPv4Stack=true"
+    for ($attempt = 1; $attempt -le $MaxGradleAttempts; $attempt++) {
+        $gradleArgs = @(
+            "--no-daemon",
+            "--stacktrace",
+            "-Dorg.gradle.jvmargs=-Xmx4G -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true",
+            "-Dorg.gradle.internal.http.connectionTimeout=$GradleHttpTimeoutMs",
+            "-Dorg.gradle.internal.http.socketTimeout=$GradleHttpTimeoutMs"
+        )
+        if ($attempt -gt 1) { $gradleArgs += "--refresh-dependencies" }
+        $gradleArgs += ":cs-sidecar:installDist"
+
+        & .\gradlew.bat @gradleArgs
+        if ($LASTEXITCODE -eq 0) { break }
+        if ($attempt -eq $MaxGradleAttempts) {
+            throw "gradle build failed after $MaxGradleAttempts attempts"
+        }
+        $waitSeconds = $attempt * $GradleRetryDelaySeconds
+        Write-Warning "gradle build failed on attempt $attempt/$MaxGradleAttempts; retrying in ${waitSeconds}s with --refresh-dependencies..."
+        Start-Sleep -Seconds $waitSeconds
+    }
 } finally { Pop-Location }
 
 $InstallDir = Join-Path $Target "build\install\cs-sidecar"
