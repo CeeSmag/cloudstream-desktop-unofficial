@@ -21,7 +21,9 @@ use crate::playback_diagnostics::read_diagnostics;
 use crate::preferred_audio::{preferred_audio_choice, AudioChoice, AudioPreference};
 use crate::preferred_subtitles::{preferred_subtitle_choice, SubtitleChoice, SubtitlePreference};
 use crate::status_tracker::{Reading, StatusTracker};
-use crate::track_reader::{has_video_track, read_tracks, report_subtitle_tracks};
+use crate::track_reader::{
+    has_video_track, read_tracks, report_audio_status, report_subtitle_tracks,
+};
 
 /// How long the event thread waits per iteration; also its stop-latency and how old the position
 /// the app shows can get.
@@ -66,8 +68,10 @@ impl EventWorker {
     }
 
     fn on_file_loaded(&self, loaded: Option<u64>, generation: u64) {
+        let external_audio = self.external_tracks.audio_count(generation);
         tracing::info!(
             generation,
+            external_audio,
             external_subtitles = self.external_tracks.subtitle_count(generation),
             "stream loaded"
         );
@@ -75,6 +79,12 @@ impl EventWorker {
         self.attach_initial_audio_if_silent(loaded);
         self.refresh_chapters();
         self.apply_audio_preference();
+        report_audio_status(
+            generation,
+            &self.tracker.tracks(),
+            self.tracker.snapshot().has_video,
+            external_audio,
+        );
     }
 
     fn refresh_periodic(&self, ticks: u32, loaded: Option<u64>) {

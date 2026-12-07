@@ -34,6 +34,37 @@ pub(crate) fn report_subtitle_tracks(tracks: &[MediaTrack], reported: &AtomicUsi
     );
 }
 
+/// Warns when a loaded video stream has no audio tracks at all (embedded or external) or has
+/// embedded audio tracks with none selected, so silent playback never passes unnoticed in logs.
+pub(crate) fn report_audio_status(
+    generation: u64,
+    tracks: &[MediaTrack],
+    has_video: bool,
+    external_audio: usize,
+) {
+    let embedded_audio = tracks
+        .iter()
+        .filter(|track| track.kind == TrackKind::Audio && !track.external)
+        .count();
+    if has_video && embedded_audio == 0 && external_audio == 0 {
+        tracing::warn!(
+            generation,
+            "stream loaded with video but no audio tracks (embedded=0, external=0)"
+        );
+        return;
+    }
+    let any_selected = tracks
+        .iter()
+        .any(|track| track.kind == TrackKind::Audio && track.selected);
+    if embedded_audio > 0 && !any_selected && external_audio == 0 {
+        tracing::warn!(
+            generation,
+            audio_tracks = embedded_audio,
+            "stream loaded with audio tracks but none is selected"
+        );
+    }
+}
+
 /// Builds the track list from mpv's `track-list/N/...` properties. `get` returns a property as text.
 pub(crate) fn read_tracks(get: impl Fn(&str) -> Option<String>) -> Vec<MediaTrack> {
     let count: usize = get("track-list/count")
@@ -147,5 +178,48 @@ mod tests {
             ("track-list/0/id", "x"),
         ]);
         assert!(read_tracks(get).is_empty());
+    }
+
+    #[test]
+    fn report_audio_status_warns_when_video_has_no_audio_or_unselected_audio() {
+        let ((), silent) = log_capture::captured(|| {
+            report_audio_status(1, &[], true, 0);
+        });
+        assert!(
+            silent.text.contains("no audio tracks"),
+            "expected no-audio warning: {}",
+            silent.text
+        );
+
+        let unselected = MediaTrack {
+            id: 1,
+            kind: TrackKind::Audio,
+            language: "eng".to_owned(),
+            title: String::new(),
+            selected: false,
+            external: false,
+        };
+        let ((), none_selected) = log_capture::captured(|| {
+            report_audio_status(2, std::slice::from_ref(&unselected), true, 0);
+        });
+        assert!(
+            none_selected.text.contains("none is selected"),
+            "expected unselected-audio warning: {}",
+            none_selected.text
+        );
+
+        let selected = MediaTrack {
+            selected: true,
+            ..unselected
+        };
+        let ((), healthy) = log_capture::captured(|| {
+            report_audio_status(3, &[selected], true, 0);
+            report_audio_status(4, &[], true, 1);
+        });
+        assert!(
+            healthy.text.is_empty(),
+            "expected no warning when audio is selected or external audio exists: {}",
+            healthy.text
+        );
     }
 }

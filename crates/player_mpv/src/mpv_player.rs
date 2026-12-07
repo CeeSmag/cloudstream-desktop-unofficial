@@ -147,6 +147,12 @@ impl MpvPlayer {
                     let _ = self
                         .external_tracks
                         .set_active_subtitle(generation, Some(index));
+                } else {
+                    tracing::warn!(
+                        generation,
+                        index,
+                        "requested external subtitle track is no longer available"
+                    );
                 }
             }
             Some(real_id) => {
@@ -161,6 +167,11 @@ impl MpvPlayer {
     fn select_audio_track(&self, generation: u64, id: Option<i64>) -> Result<(), PlayerError> {
         if let Some(index) = id.and_then(virtual_index) {
             let Some(file) = self.external_tracks.audio_at(generation, index) else {
+                tracing::warn!(
+                    generation,
+                    index,
+                    "requested external audio track is no longer available"
+                );
                 return Ok(());
             };
             if self

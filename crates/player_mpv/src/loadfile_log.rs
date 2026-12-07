@@ -8,6 +8,7 @@ use player_api::{describe_languages, PlaybackRequest};
 pub(crate) fn log_loadfile(request: &PlaybackRequest) {
     tracing::info!(
         stream = %redact_url(&request.url),
+        audio_files = request.audio_files.len(),
         subtitle_files = request.subtitles.len(),
         subtitle_languages = %describe_languages(&request.subtitles),
         "mpv loadfile"

@@ -132,6 +132,16 @@ impl ExternalTracks {
         }
     }
 
+    /// Number of external audio files registered for `generation` (for diagnostics).
+    pub(crate) fn audio_count(&self, generation: u64) -> usize {
+        let cat = self.lock();
+        if cat.generation == generation {
+            cat.audio.len()
+        } else {
+            0
+        }
+    }
+
     /// Builds the full track list exposed to the UI: embedded mpv tracks + lazy external tracks.
     pub(crate) fn merged_tracks(
         &self,

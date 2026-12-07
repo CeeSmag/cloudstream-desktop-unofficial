@@ -34,6 +34,11 @@ pub(crate) struct PlaybackDiagnostics {
     pub(crate) estimated_fps: Option<f64>,
     pub(crate) size: Option<(u32, u32)>,
     pub(crate) video_output: Option<String>,
+    pub(crate) audio_codec: Option<String>,
+    pub(crate) audio_output: Option<String>,
+    pub(crate) aid: Option<String>,
+    pub(crate) muted: bool,
+    pub(crate) volume: Option<f64>,
 }
 
 fn text(get: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -66,7 +71,16 @@ pub(crate) fn read_diagnostics(get: impl Fn(&str) -> Option<String>) -> Playback
         estimated_fps: frame_rate(&get, "estimated-vf-fps"),
         size: width.zip(height),
         video_output: text(&get, "current-vo"),
+        audio_codec: text(&get, "audio-codec"),
+        audio_output: text(&get, "current-ao"),
+        aid: text(&get, "aid"),
+        muted: text(&get, "mute").as_deref() == Some("yes"),
+        volume: number::<f64>(&get, "volume").filter(|vol| vol.is_finite()),
     }
+}
+
+fn volume_text(volume: Option<f64>) -> String {
+    volume.map_or_else(|| "unknown".to_owned(), |vol| format!("{vol:.0}%"))
 }
 
 fn fps_text(fps: Option<f64>) -> String {
@@ -91,10 +105,17 @@ impl PlaybackDiagnostics {
         self.has_video() && self.decoding == Decoding::Software
     }
 
-    /// Writes the figures at `info` (so they reach the main log), and a warning when the video is
-    /// decoded in software, which is the usual reason a high-resolution stream stutters.
+    /// True when a video stream is playing without an active audio decoder or audio output.
+    pub(crate) fn is_missing_audio(&self) -> bool {
+        self.has_video() && (self.audio_codec.is_none() || self.audio_output.is_none())
+    }
+
+    /// Writes the figures at `info` (so they reach the main log), and warnings when video is
+    /// decoded in software or playing without active audio.
     pub(crate) fn log(&self, generation: u64) {
         let codec = self.codec.as_deref().unwrap_or("none");
+        let audio_codec = self.audio_codec.as_deref().unwrap_or("none");
+        let audio_output = self.audio_output.as_deref().unwrap_or("none");
         tracing::info!(
             generation,
             decoding = %self.decoding,
@@ -103,6 +124,8 @@ impl PlaybackDiagnostics {
             estimated_fps = %fps_text(self.estimated_fps),
             size = %size_text(self.size),
             video_output = self.video_output.as_deref().unwrap_or("none"),
+            audio_codec,
+            audio_output,
             "playback diagnostics"
         );
         if self.is_decoded_in_software() {
@@ -111,6 +134,17 @@ impl PlaybackDiagnostics {
                 codec,
                 size = %size_text(self.size),
                 "the video is decoded in software; the graphics hardware is not helping"
+            );
+        }
+        if self.is_missing_audio() {
+            tracing::warn!(
+                generation,
+                aid = self.aid.as_deref().unwrap_or("unknown"),
+                audio_codec,
+                audio_output,
+                muted = self.muted,
+                volume = %volume_text(self.volume),
+                "video is playing without active audio"
             );
         }
     }
@@ -206,6 +240,46 @@ mod tests {
         assert_eq!(
             Decoding::Hardware("d3d11va-copy".to_owned()).to_string(),
             "hardware (d3d11va-copy)"
+        );
+    }
+
+    #[test]
+    fn video_without_audio_codec_or_output_logs_missing_audio_warning() {
+        let silent = read_diagnostics(properties(&[
+            ("hwdec-current", "d3d11va-copy"),
+            ("video-codec", "H.264"),
+            ("video-params/w", "1920"),
+            ("video-params/h", "1080"),
+            ("aid", "no"),
+            ("volume", "100"),
+        ]));
+        assert!(silent.is_missing_audio());
+        let ((), logged) = log_capture::captured(|| silent.log(5));
+        assert!(
+            logged
+                .text
+                .contains("video is playing without active audio"),
+            "missing warning: {}",
+            logged.text
+        );
+
+        let with_audio = read_diagnostics(properties(&[
+            ("hwdec-current", "d3d11va-copy"),
+            ("video-codec", "H.264"),
+            ("video-params/w", "1920"),
+            ("video-params/h", "1080"),
+            ("audio-codec", "AAC"),
+            ("current-ao", "wasapi"),
+            ("aid", "1"),
+        ]));
+        assert!(!with_audio.is_missing_audio());
+        let ((), ok_logged) = log_capture::captured(|| with_audio.log(6));
+        assert!(
+            !ok_logged
+                .text
+                .contains("video is playing without active audio"),
+            "unexpected warning: {}",
+            ok_logged.text
         );
     }
 }
