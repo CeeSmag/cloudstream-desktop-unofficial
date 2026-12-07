@@ -171,7 +171,8 @@ export component HomePage inherits ScrollView {
     /// False until the saved position is back, so restoring it jumps instead of animating.
     property <bool> restore-done: false;
     property <int> top-request: HomeScroll.top-request;
-    property <bool> has-hero: HomePreview.has-item || HomePreview.loading;
+    property <bool> show-hero-skeleton: root.loading && root.shelves.length == 0 && root.has-providers;
+    property <bool> has-hero: HomePreview.has-item || HomePreview.loading || root.show-hero-skeleton;
     property <length> hero-height: clamp(root.visible-height * 0.72, 480px, 680px);
     property <length> backdrop-height: max(root.visible-height, root.hero-height + 380px);
 
@@ -221,6 +222,7 @@ export component HomePage inherits ScrollView {
             width: 100%;
             height: min(root.backdrop-height, parent.height);
             hero-height: root.hero-height;
+            show-skeleton: root.show-hero-skeleton || HomePreview.loading;
         }
 
         // Layer 1: Hero foreground metadata + controls, followed seamlessly by shelves.
@@ -236,6 +238,7 @@ export component HomePage inherits ScrollView {
                 width: 100%;
                 height: root.hero-height;
                 focused: root.focus-in(root.hero-row) >= 0;
+                show-skeleton: root.show-hero-skeleton || HomePreview.loading;
             }
 
             VerticalLayout {
@@ -282,13 +285,12 @@ export component HomePage inherits ScrollView {
         }
 
         if root.loading && root.shelves.length == 0: VerticalLayout {
-            spacing: 12px;
-            MutedLabel {
-                text: "Loading " + (root.provider-name == "" ? "Home" : root.provider-name) + "…";
-                font-size: 14.5px;
+            spacing: 8px;
+            ShelfHeader {
+                title: "Loading " + (root.provider-name == "" ? "Home" : root.provider-name) + "…";
             }
-            SkeletonRow { }
-            SkeletonRow { }
+            SkeletonRow { count: 6; }
+            if root.continue-items.length == 0: SkeletonRow { count: 6; }
         }
         if !root.loading && root.shelves.length == 0: Rectangle {
             min-height: 200px;

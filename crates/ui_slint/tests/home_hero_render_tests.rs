@@ -11,7 +11,7 @@ use slint::{
     ComponentHandle, Image, LogicalPosition, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel,
     SharedPixelBuffer, SharedString, VecModel,
 };
-use ui_slint::{CloudStream, HomeActions, HomeLayout, HomePreview, SearchScope};
+use ui_slint::{CloudStream, HomeActions, HomeLayout, HomePreview, PosterItem, SearchScope};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
@@ -90,6 +90,56 @@ fn populate_featured_hero(ui: &CloudStream) {
     preview.set_can_next(true);
 }
 
+fn assert_static_home_skeleton(ui: &CloudStream, window: &MinimalSoftwareWindow) {
+    ui.set_starting(false);
+    ui.set_tab(0);
+    ui.set_home_layout(HomeLayout::Shelves);
+    ui.set_has_installed_providers(true);
+    ui.set_providers(ModelRc::new(VecModel::from(vec![SharedString::from(
+        "SampleCine",
+    )])));
+    ui.set_selected_provider("SampleCine".into());
+    ui.set_home_loading(true);
+    ui.set_home_shelves(ModelRc::default());
+    ui.set_continue_items(ModelRc::default());
+    let preview = ui.global::<HomePreview>();
+    preview.set_has_item(false);
+    preview.set_loading(false);
+
+    // Settle initial transition from starting=true -> false, then verify zero animation churn.
+    let _ = render(window, WIDTH, HEIGHT);
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    let frame_a = render(window, WIDTH, HEIGHT);
+    assert_non_blank(&frame_a, "home-static-skeleton");
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let frame_b = render(window, WIDTH, HEIGHT);
+    // Ignore the 2 px TopBar busy hairline at y=0..=1; the entire Home skeleton body must be static.
+    let body_start = (4 * WIDTH) as usize;
+    let diff_pixels = frame_a[body_start..]
+        .iter()
+        .zip(&frame_b[body_start..])
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        diff_pixels, 0,
+        "static Home loading skeleton body must not animate across ticks"
+    );
+
+    ui.set_continue_items(ModelRc::new(VecModel::from(vec![PosterItem {
+        title: "Sample Resume".into(),
+        provider: "SampleCine".into(),
+        url: "https://samplecine.test/r1".into(),
+        ..PosterItem::default()
+    }])));
+    let with_continue = render(window, WIDTH, HEIGHT);
+    assert_ne!(
+        frame_a, with_continue,
+        "Continue watching row must render over the static Home skeleton when present"
+    );
+    ui.set_continue_items(ModelRc::default());
+    ui.set_home_loading(false);
+}
+
 #[test]
 fn home_featured_hero_and_top_right_actions_render_cleanly() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -97,6 +147,7 @@ fn home_featured_hero_and_top_right_actions_render_cleanly() {
     slint::platform::set_platform(Box::new(HeadlessPlatform(window.clone()))).expect("platform");
 
     let ui = CloudStream::new().expect("window");
+    assert_static_home_skeleton(&ui, &window);
     populate_featured_hero(&ui);
 
     let with_logo = render(&window, WIDTH, HEIGHT);

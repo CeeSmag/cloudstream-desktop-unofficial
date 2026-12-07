@@ -462,7 +462,10 @@ fn release_all_extension_icons(ctx: &BridgeContext, ui: &CloudStream) {
 
 fn home_hero_height(ui: &CloudStream, viewport_height: f32) -> f32 {
     let preview = ui.global::<HomePreview>();
-    if !(preview.get_has_item() || preview.get_loading()) {
+    let show_skeleton = ui.get_home_loading()
+        && ui.get_home_shelves().row_count() == 0
+        && ui.get_providers().row_count() > 0;
+    if !(preview.get_has_item() || preview.get_loading() || show_skeleton) {
         return 0.0;
     }
     if viewport_height > 0.0 {

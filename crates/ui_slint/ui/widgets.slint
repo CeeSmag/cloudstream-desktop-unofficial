@@ -293,11 +293,11 @@ export component PillButton inherits Rectangle {
     }
 }
 
-/// Pulsing skeleton poster cards while a shelf or grid loads.
+/// Static skeleton poster cards while a shelf or grid loads (zero `animation-tick()` redraw churn).
 export component SkeletonRow inherits HorizontalLayout {
     in property <int> count: 6;
     spacing: Theme.space-2;
-    padding: 8px;
+    padding: 10px;
     alignment: start;
     for index in root.count: VerticalLayout {
         width: 160px;
@@ -308,21 +308,21 @@ export component SkeletonRow inherits HorizontalLayout {
             background: Theme.panel;
             border-width: 1px;
             border-color: #ffffff0c;
-            opacity: 0.45 + 0.32 * abs(sin(animation-tick() / 950ms * 180deg + index * 28deg));
+            opacity: max(0.32, 0.62 - index * 0.045);
         }
         Rectangle {
             width: 118px;
             height: 12px;
             border-radius: 6px;
             background: Theme.panel;
-            opacity: 0.45 + 0.25 * abs(sin(animation-tick() / 950ms * 180deg + index * 28deg));
+            opacity: max(0.28, 0.54 - index * 0.04);
         }
         Rectangle {
             width: 76px;
             height: 10px;
             border-radius: 5px;
             background: Theme.panel;
-            opacity: 0.35 + 0.2 * abs(sin(animation-tick() / 950ms * 180deg + index * 28deg));
+            opacity: max(0.22, 0.42 - index * 0.035);
         }
     }
 }
