@@ -27,6 +27,7 @@ use super::initial_settings::apply_settings_to_ui;
 use super::keep_awake_sync::release_keep_awake;
 use super::player_exit::{tick_playback_helper_parker, tick_playback_plugin_parker};
 use super::player_polling::{poll_player, show_latest_frame};
+use super::poster_batch::PosterDeliveryBatch;
 use super::session::Session;
 use crate::poster_limits::IMAGE_STORE_BYTES;
 
@@ -49,6 +50,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         extras: Rc::new(RefCell::new(extras)),
         prompts: Rc::new(RefCell::new(PromptQueue::default())),
         images: SharedImageStore::new(IMAGE_STORE_BYTES),
+        poster_batch: PosterDeliveryBatch::default(),
         gl: Rc::new(GlVideoState::default()),
     };
     install_gl_video(&ctx, &ui);

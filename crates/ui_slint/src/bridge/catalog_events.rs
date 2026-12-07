@@ -16,7 +16,8 @@ use crate::startup_progress::{home_loading_view, plugin_loading_view, StartupVie
 use crate::ui_events::{DetailsPage, PosterKind};
 use crate::{BrowseFilter, CloudStream, HomeActions, HomeLayout};
 use app_services::BrowsePage;
-use slint::ComponentHandle;
+use core_model::WatchProgress;
+use slint::{ComponentHandle, Model, ModelRc};
 
 use super::bridge_context::BridgeContext;
 use super::details_artwork::show_details_artwork;
@@ -100,8 +101,16 @@ pub(crate) fn show_library(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-/// Shows the continue-watching row on Home.
-pub(crate) fn show_continue_watching(ctx: &BridgeContext, ui: &CloudStream) {
+/// Updates `continue_items` from `list` without replacing the Slint model when unchanged.
+pub(crate) fn apply_continue_watching_data(ui: &CloudStream, list: &[WatchProgress]) {
+    if continue_items_match(&ui.get_continue_items(), list) {
+        return;
+    }
+    ui.set_continue_items(posters_from_continue(list));
+}
+
+/// Refreshes `continue_items` data from SQLite without triggering artwork hydration.
+pub(crate) fn refresh_continue_watching_data(ctx: &BridgeContext, ui: &CloudStream) {
     let list = match ctx.services.library.continue_watching() {
         Ok(list) => list,
         Err(error) => {
@@ -109,8 +118,32 @@ pub(crate) fn show_continue_watching(ctx: &BridgeContext, ui: &CloudStream) {
             return;
         }
     };
-    ui.set_continue_items(posters_from_continue(&list));
+    apply_continue_watching_data(ui, &list);
+}
+
+/// Shows the continue-watching row on Home and hydrates its visible posters.
+pub(crate) fn show_continue_watching(ctx: &BridgeContext, ui: &CloudStream) {
+    refresh_continue_watching_data(ctx, ui);
     hydrate_poster_images(ctx, PosterKind::Continue);
+}
+
+fn continue_items_match(existing: &ModelRc<crate::PosterItem>, list: &[WatchProgress]) -> bool {
+    if existing.row_count() != list.len() {
+        return false;
+    }
+    list.iter().enumerate().all(|(index, item)| {
+        let Some(row) = existing.row_data(index) else {
+            return false;
+        };
+        let expected_progress = item.fraction_watched().clamp(0.0, 1.0);
+        let expected_poster = item.poster_url.as_deref().unwrap_or("");
+        row.provider.as_str() == item.provider
+            && row.url.as_str() == item.detail_url
+            && row.media_key.as_str() == item.media_key
+            && row.poster.as_str() == expected_poster
+            && row.title.as_str() == item.title
+            && (row.progress - expected_progress).abs() < 0.005
+    })
 }
 
 /// Shows the provider's Home: the shelves, or the TV-style guide for a live-channel provider.

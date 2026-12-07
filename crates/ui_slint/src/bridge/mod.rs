@@ -60,6 +60,7 @@ mod plugin_settings_dialog;
 mod plugin_settings_input;
 mod plugin_settings_surface;
 mod plugin_update_callbacks;
+mod poster_batch;
 mod poster_hydrate;
 mod preference_callbacks;
 mod repo_list;

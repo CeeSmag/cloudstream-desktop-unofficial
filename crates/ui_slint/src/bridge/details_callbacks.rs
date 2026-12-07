@@ -8,11 +8,12 @@ use crate::episode_facts::{is_episode_upcoming, upcoming_notice};
 use crate::episode_groups::{
     first_playable_episode_in_season, season_for_label, MACRO_CHUNK_COUNT,
 };
+use crate::layer_stack::MainTab;
 use crate::ui_events::EpisodeRow;
-use crate::CloudStream;
+use crate::{CloudStream, HomeLayout};
 
 use super::bridge_context::BridgeContext;
-use super::catalog_events::show_library;
+use super::catalog_events::{refresh_continue_watching_data, show_library};
 use super::details_lifecycle::teardown_details;
 use super::details_view::show_episode_list;
 use super::dub_picker::{switch_to_dub, wire_dub_picker};
@@ -114,9 +115,22 @@ pub(crate) fn details_closed_flags() -> DetailsClosedFlags {
 
 /// Closes the title page and restores only the visible viewport of the underlying tab.
 pub(crate) fn close_details(ctx: &BridgeContext) {
+    if let Some(ui) = ctx.window() {
+        prepare_home_before_reveal(ctx, &ui);
+    }
     close_details_without_resume(ctx);
     if let Some(ui) = ctx.window() {
         on_details_closed(ctx, &ui);
+    }
+}
+
+/// Ensures Home's Continue-watching model is populated before `teardown_details` clears
+/// `details-title` (which mounts `HomePage`), preventing a post-mount vertical layout reflow.
+fn prepare_home_before_reveal(ctx: &BridgeContext, ui: &CloudStream) {
+    if MainTab::from_index(ui.get_tab()) == MainTab::Home
+        && ui.get_home_layout() != HomeLayout::LiveGuide
+    {
+        refresh_continue_watching_data(ctx, ui);
     }
 }
 

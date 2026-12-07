@@ -39,6 +39,7 @@ use super::app_extras::AppExtras;
 use super::bridge_context::BridgeContext;
 use super::gl_video::GlVideoState;
 use super::image_store::SharedImageStore;
+use super::poster_batch::PosterDeliveryBatch;
 use super::session::Session;
 
 /// Picture store budget for tests: far above what they show.
@@ -153,6 +154,7 @@ impl TestBridge {
             extras: Rc::new(RefCell::new(AppExtras::default())),
             prompts: Rc::new(RefCell::new(PromptQueue::default())),
             images: SharedImageStore::new(TEST_IMAGE_BYTES),
+            poster_batch: PosterDeliveryBatch::default(),
             gl: Rc::new(GlVideoState::default()),
         };
         Self {

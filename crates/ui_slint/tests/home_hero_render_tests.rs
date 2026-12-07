@@ -115,9 +115,10 @@ fn assert_static_home_skeleton(ui: &CloudStream, window: &MinimalSoftwareWindow)
     let frame_b = render(window, WIDTH, HEIGHT);
     // Ignore the 2 px TopBar busy hairline at y=0..=1; the entire Home skeleton body must be static.
     let body_start = (4 * WIDTH) as usize;
-    let diff_pixels = frame_a[body_start..]
+    let diff_pixels = frame_a
         .iter()
-        .zip(&frame_b[body_start..])
+        .skip(body_start)
+        .zip(frame_b.iter().skip(body_start))
         .filter(|(a, b)| a != b)
         .count();
     assert_eq!(

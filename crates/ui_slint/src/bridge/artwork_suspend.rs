@@ -52,6 +52,7 @@ pub(crate) fn suspend_background_artwork(ctx: &BridgeContext, ui: &CloudStream) 
     clear_poster_models(ui);
     clear_details_and_preview_images(ui);
     clear_extension_icons(ui);
+    ctx.poster_batch.clear();
     ctx.images.with(|store| store.clear_all());
     ctx.session.borrow_mut().viewports.reset_bounds();
     let cancelled = cancel_details_artwork(ctx) + ctx.services.artwork.cancel_pending();
@@ -86,11 +87,13 @@ fn resume_details(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 fn resume_home(ctx: &BridgeContext, ui: &CloudStream) {
-    hydrate_poster_images(ctx, PosterKind::Continue);
-    hydrate_poster_images(ctx, PosterKind::Shelf);
+    // Enqueue lowest-to-highest visual priority so ArtworkLoader's LIFO stack pops
+    // Hero backdrop/logo -> Continue watching -> top shelves (left-to-right) first.
     if ui.global::<HomeExpanded>().get_shelf_index() >= 0 {
         hydrate_poster_images(ctx, PosterKind::HomeExpanded);
     }
+    hydrate_poster_images(ctx, PosterKind::Shelf);
+    hydrate_poster_images(ctx, PosterKind::Continue);
     sync_home_hero_visibility(ctx, ui);
 }
 

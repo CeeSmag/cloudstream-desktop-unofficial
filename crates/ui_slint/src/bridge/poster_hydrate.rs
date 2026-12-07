@@ -13,16 +13,17 @@ use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 use super::artwork_suspend::clear_poster_model;
 use super::bridge_context::BridgeContext;
 use super::details_lifecycle::ScopedArtworkGuard;
-use super::image_store::StoredPixels;
+use super::image_store::{SharedImageStore, StoredPixels};
+use super::poster_batch::{PosterDeliveryBatch, ReadyPoster};
 use super::viewport_hydration::{is_poster_kind_visible, poster_window};
 
 /// Where one poster sits: the model, the shelf (0 outside Home), the row and its address.
 #[derive(Debug, Clone)]
-struct PosterSlot {
-    kind: PosterKind,
-    shelf: usize,
-    index: usize,
-    url: String,
+pub(crate) struct PosterSlot {
+    pub(crate) kind: PosterKind,
+    pub(crate) shelf: usize,
+    pub(crate) index: usize,
+    pub(crate) url: String,
 }
 
 /// Which decode size `kind` uses: live-channel list rows are small 64x36 logos, other grids/rows
@@ -61,7 +62,7 @@ pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
     evict_posters_outside(&ui, kind, bounds);
     let keep_keys = keep_poster_keys(&ui, kind, bounds);
     ctx.images.with(|store| store.set_pins(kind, keep_keys));
-    let rows = hydrate_poster_rows(&ui, kind, bounds);
+    let rows = order_rows_for_lifo(hydrate_poster_rows(&ui, kind, bounds));
     if rows.is_empty() {
         return;
     }
@@ -90,10 +91,18 @@ pub(crate) fn release_poster_images(ctx: &BridgeContext, kind: PosterKind) {
         .with(|store| store.set_pins(kind, std::iter::empty()));
 }
 
+/// Reverses top-to-bottom / left-to-right poster rows so `ArtworkLoader`'s LIFO stack pops the
+/// top-left visible posters first instead of bottom-right overscan rows.
+pub(crate) fn order_rows_for_lifo<T>(mut rows: Vec<T>) -> Vec<T> {
+    rows.reverse();
+    rows
+}
+
 fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, referer: Option<&str>) {
     let headers = poster_request_headers(&item.poster_headers, referer);
     let weak = ctx.ui.clone();
     let images = ctx.images.clone();
+    let batch = ctx.poster_batch.clone();
     let url = slot.url.clone();
     let key = poster_store_key(slot.kind, &slot.url);
     let request = ArtworkRequest {
@@ -107,29 +116,44 @@ fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, refere
             let Ok(artwork) = result else {
                 return; // the loader logged why; the tile keeps its placeholder
             };
+            // Copy into a Slint pixel buffer off the UI thread, then coalesce UI application.
+            let pixels = StoredPixels::from_artwork(&artwork);
+            let should_wake = batch.push(ReadyPoster { slot, key, pixels });
+            if !should_wake {
+                return;
+            }
+            let batch_for_ui = batch.clone();
             let shown = weak.upgrade_in_event_loop(move |ui| {
-                if !is_poster_kind_visible(&ui, slot.kind) {
-                    return;
-                }
-                // Drop stale answers whose row scrolled out of the active keep window.
-                let pixels = images.with(|store| {
-                    if !store.is_pinned_by(slot.kind, &key) {
-                        return None;
-                    }
-                    Some(match store.get(&key) {
-                        Some(stored) => stored,
-                        None => store.insert(&key, StoredPixels::from_artwork(&artwork)),
-                    })
-                });
-                if let Some(pixels) = pixels {
-                    apply_image(&ui, &slot, &pixels);
-                }
+                drain_ready_posters(&ui, &images, &batch_for_ui);
             });
             if let Err(error) = shown {
+                batch.cancel_wake();
                 tracing::debug!(%error, "window closed before a poster arrived");
             }
         }),
     );
+}
+
+fn drain_ready_posters(ui: &CloudStream, images: &SharedImageStore, batch: &PosterDeliveryBatch) {
+    let ready = batch.drain();
+    for item in ready {
+        if !is_poster_kind_visible(ui, item.slot.kind) {
+            continue;
+        }
+        // Drop stale answers whose row scrolled out of the active keep window.
+        let pixels = images.with(|store| {
+            if !store.is_pinned_by(item.slot.kind, &item.key) {
+                return None;
+            }
+            Some(match store.get(&item.key) {
+                Some(stored) => stored,
+                None => store.insert(&item.key, item.pixels),
+            })
+        });
+        if let Some(pixels) = pixels {
+            apply_image(ui, &item.slot, &pixels);
+        }
+    }
 }
 
 /// The provider's own poster headers, plus its site as `Referer` when it named none.
@@ -432,5 +456,12 @@ mod tests {
     fn is_same_poster_rejects_artwork_for_a_replaced_row() {
         assert!(is_same_poster("https://a/1.jpg", "https://a/1.jpg"));
         assert!(!is_same_poster("https://a/2.jpg", "https://a/1.jpg"));
+    }
+
+    #[test]
+    fn order_rows_for_lifo_puts_top_left_last_so_workers_pop_it_first() {
+        let visual = vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
+        let ordered = order_rows_for_lifo(visual);
+        assert_eq!(ordered, vec![(1, 1), (1, 0), (0, 2), (0, 1), (0, 0)]);
     }
 }

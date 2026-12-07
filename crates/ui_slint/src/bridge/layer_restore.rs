@@ -13,7 +13,9 @@ use crate::{BrowseFilter, CloudStream, HomeLayout, LiveGuide};
 use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
 use super::catalog_callbacks::load_browse_if_empty;
-use super::catalog_events::{render_filtered_search_data, show_continue_watching, show_library};
+use super::catalog_events::{
+    refresh_continue_watching_data, render_filtered_search_data, show_library,
+};
 use super::extension_catalog::refresh_plugins;
 use super::home_loading::load_home;
 use super::home_preview::{render_current_slide, start_home_preview};
@@ -57,7 +59,7 @@ pub(crate) fn resume_warm_main_tab(ctx: &BridgeContext, ui: &CloudStream, tab: M
 }
 
 fn resume_warm_home(ctx: &BridgeContext, ui: &CloudStream) {
-    show_continue_watching(ctx, ui);
+    refresh_continue_watching_data(ctx, ui);
     if ui.get_home_layout() == HomeLayout::LiveGuide {
         show_channel(ctx, ui);
         resume_active_screen_artwork(ctx, ui);
@@ -162,7 +164,7 @@ pub(crate) fn apply_settings_snapshot_data(
 }
 
 fn restore_home(ctx: &BridgeContext, ui: &CloudStream) {
-    show_continue_watching(ctx, ui);
+    refresh_continue_watching_data(ctx, ui);
     let selected = ui.get_selected_provider().to_string();
     if let Some(snap) = ctx
         .services
@@ -177,6 +179,7 @@ fn restore_home(ctx: &BridgeContext, ui: &CloudStream) {
         resume_active_screen_artwork(ctx, ui);
         return;
     }
+    hydrate_poster_images(ctx, PosterKind::Continue);
     if !selected.is_empty()
         && !ui.get_home_loading()
         && ctx.session.borrow().home_shelves.is_empty()

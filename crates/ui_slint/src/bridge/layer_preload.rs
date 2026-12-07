@@ -6,7 +6,7 @@
 //! binge loops (`4 -> 3 -> 4`), early Back (`4 -> 3 -> 2`), tab switches, or invalidations cancel
 //! or discard stale preload replies with zero wasted work.
 
-use core_model::Bookmark;
+use core_model::{Bookmark, WatchProgress};
 use page_cache::PageId;
 
 use crate::background_work::spawn_work;
@@ -17,6 +17,7 @@ use crate::ui_events::UiEvent;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
+use super::catalog_events::apply_continue_watching_data;
 use super::layer_restore::{
     apply_browse_snapshot_data, apply_home_snapshot_data, apply_search_snapshot_data,
     apply_settings_snapshot_data,
@@ -25,10 +26,17 @@ use super::layer_snapshots::{
     BrowsePageSnapshot, HomePageSnapshot, SearchPageSnapshot, SettingsPageSnapshot,
 };
 
+/// Suspended Home snapshot paired with fresh Continue-watching rows loaded off the UI thread.
+#[derive(Debug)]
+pub(crate) struct HomePreload {
+    pub(crate) snapshot: HomePageSnapshot,
+    pub(crate) continue_watching: Option<Vec<WatchProgress>>,
+}
+
 /// A suspended Layer 2 snapshot loaded on a background worker for data-only warm-up.
 #[derive(Debug)]
 pub(crate) enum PreloadedMainTab {
-    Home(HomePageSnapshot),
+    Home(HomePreload),
     Browse(BrowsePageSnapshot),
     Search(SearchPageSnapshot),
     Library(Vec<Bookmark>),
@@ -72,7 +80,13 @@ fn load_tab_snapshot(
         MainTab::Home => services
             .page_cache
             .load::<HomePageSnapshot>(PageId::Home)
-            .map(PreloadedMainTab::Home),
+            .map(|snapshot| {
+                let continue_watching = services.library.continue_watching().ok();
+                PreloadedMainTab::Home(HomePreload {
+                    snapshot,
+                    continue_watching,
+                })
+            }),
         MainTab::Browse => services
             .page_cache
             .load::<BrowsePageSnapshot>(PageId::Browse)
@@ -114,7 +128,15 @@ pub(crate) fn apply_preloaded_page(
         return;
     }
     let applied = match preloaded {
-        PreloadedMainTab::Home(snap) => apply_home_snapshot_data(ctx, ui, snap),
+        PreloadedMainTab::Home(home) => {
+            let applied = apply_home_snapshot_data(ctx, ui, home.snapshot);
+            if applied {
+                if let Some(list) = home.continue_watching {
+                    apply_continue_watching_data(ui, &list);
+                }
+            }
+            applied
+        }
         PreloadedMainTab::Browse(snap) => apply_browse_snapshot_data(ctx, ui, snap),
         PreloadedMainTab::Search(snap) => apply_search_snapshot_data(ctx, ui, snap),
         PreloadedMainTab::Library(bookmarks) => {

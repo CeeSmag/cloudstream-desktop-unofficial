@@ -454,3 +454,66 @@ fn rapid_concurrent_preload_and_invalidation_burst_leaves_consistent_residency()
     wait_until_residency(&bridge, Layer2Residency::DataOnly(MainTab::Home));
     assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
 }
+
+#[test]
+fn exiting_player_preloads_continue_watching_data_only_before_home_mounts() {
+    let bridge = TestBridge::new("layer4_preload_continue");
+    bridge.ctx.session.borrow_mut().plugin_check_started = true;
+    bridge.ui.set_selected_provider("SampleCine".into());
+    bridge.ui.set_tab(0);
+    storage::ResumeStore::new(std::sync::Arc::clone(&bridge.database))
+        .save(&core_model::ResumePointer {
+            provider: "SampleCine".into(),
+            detail_url: "https://samplecine.test/t/0".into(),
+            media_key: "https://samplecine.test/ep1".into(),
+            title: "Sample Film".into(),
+            poster_url: Some("https://img.test/c0.jpg".into()),
+            season: Some(1),
+            episode: Some(1),
+            updated_at_ms: 10,
+        })
+        .expect("resume saved");
+    storage::WatchProgressStore::new(std::sync::Arc::clone(&bridge.database))
+        .save(&core_model::WatchProgress {
+            provider: "SampleCine".into(),
+            media_key: "https://samplecine.test/ep1".into(),
+            title: "Sample Film".into(),
+            detail_url: "https://samplecine.test/t/0".into(),
+            poster_url: Some("https://img.test/c0.jpg".into()),
+            season: Some(1),
+            episode: Some(1),
+            position_ms: 120_000,
+            duration_ms: 600_000,
+            updated_at_ms: 10,
+        })
+        .expect("progress saved");
+
+    show_home(
+        &bridge.ctx,
+        &bridge.ui,
+        &sample_home_content("SampleCine", HomeLayout::Shelves),
+    );
+    show_details_pending(&bridge.ctx, "Sample Film", "");
+
+    // 3 -> 4: Home suspends (continue_items cleared, 0 pixels).
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    assert_eq!(bridge.ui.get_continue_items().row_count(), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+
+    // 4 -> 3: Background warm-up populates both home_shelves and continue_items data-only (0 px).
+    exit_player(&bridge.ctx, &bridge.ui, None);
+    wait_until_residency(&bridge, Layer2Residency::DataOnly(MainTab::Home));
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+    assert_eq!(bridge.ui.get_continue_items().row_count(), 1);
+    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+
+    // 3 -> 2: Details closes with continue_items already attached (no post-mount reflow).
+    close_details(&bridge.ctx);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Full(MainTab::Home)
+    );
+    assert_eq!(bridge.ui.get_continue_items().row_count(), 1);
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+}
