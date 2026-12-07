@@ -6843,6 +6843,7 @@ dependencies = [
  "core_model",
  "extension_api",
  "extension_repo",
+ "log_capture",
  "memory_budget",
  "open",
  "page_cache",
