@@ -225,6 +225,7 @@ Any code sharing state across threads (`Mutex`, `RwLock`, `Condvar`, atomics, ch
 
 ## 11. Git Workflow
 
+- **Sync `main` with remote first (mandatory)**: Before planning, analyzing code, or making any change, run `git fetch origin` and check whether local `main` matches `origin/main`. If local `main` is behind `origin/main`, fast-forward it first (`git merge --ff-only origin/main`). If local `main` has diverged (ahead and behind) or the working tree is dirty so a fast-forward cannot complete, stop, report the exact status to the owner, and ask how to reconcile before planning or editing.
 - Larger features use a feature branch; small finished changes may go directly to `main`. Releases are cut by tagging `main` (`docs/RELEASING.md`).
 - **Commit per finished stage**: When each logical stage of a plan (or standalone fix/docs change) is done and its checks are green, make one local Conventional Commit immediately so every stage is cleanly revertible. Do not batch unrelated stages into one giant commit; do not commit broken or mid-stage code.
 - **Local only by default**: Never `git push`, tag, or publish a release unless the owner explicitly asks.
@@ -236,13 +237,14 @@ Any code sharing state across threads (`Mutex`, `RwLock`, `Condvar`, atomics, ch
 
 ## 12. AI Working Procedure
 
-1. Read `RULES.md` and the target crate's `README.md`.
-2. State a concise plan (files to add/change, pure rules vs. thin I/O wrappers, test tiers).
-3. Write or update tests (T1/T2, plus race tests for concurrent state; reproducing test first for bugs).
-4. Implement within architecture, lock, RAII, and size/complexity rules; wire debug logging where applicable.
-5. Run stage checks (§8) and commit locally (§11); run full `just gates` before finishing/pushing.
-6. Update crate `README.md` / `docs/` when behavior or public APIs change.
-7. Report concisely: what changed, what was tested, and what was **not** verified. Never claim success without running checks.
+1. Sync local `main` with `origin/main` (§11: `git fetch origin`, fast-forward if behind, or stop and ask if diverged/dirty) **before** analyzing, planning, or editing.
+2. Read `RULES.md` and the target crate's `README.md`.
+3. State a concise plan (files to add/change, pure rules vs. thin I/O wrappers, test tiers).
+4. Write or update tests (T1/T2, plus race tests for concurrent state; reproducing test first for bugs).
+5. Implement within architecture, lock, RAII, and size/complexity rules; wire debug logging where applicable.
+6. Run stage checks (§8) and commit locally (§11); run full `just gates` before finishing/pushing.
+7. Update crate `README.md` / `docs/` when behavior or public APIs change.
+8. Report concisely: what changed, what was tested, and what was **not** verified. Never claim success without running checks.
 
 ---
 
