@@ -24,6 +24,7 @@ object PluginSecurityPolicy {
         "java.lang.Runtime", "java.lang.AutoCloseable", "java.lang.Runnable", "java.lang.ThreadLocal",
         // Standard Annotations
         "java.lang.Deprecated", "java.lang.Override", "java.lang.SuppressWarnings",
+        "java.lang.FunctionalInterface", "java.lang.SafeVarargs",
         // Standard Exceptions and Errors
         "java.lang.Throwable", "java.lang.StackTraceElement", "java.lang.Exception", "java.lang.RuntimeException",
         "java.lang.IllegalArgumentException", "java.lang.IllegalStateException",
