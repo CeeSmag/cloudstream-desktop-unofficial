@@ -20,6 +20,16 @@ pub(crate) fn load(shared: &Shared, job: &Job) -> ArtworkResult {
 }
 
 fn from_disk(shared: &Shared, job: &Job) -> Result<Option<Arc<DecodedArtwork>>, ArtworkError> {
+    let (max_w, max_h) = job.size.max_bounds();
+    if job.disk_tier == DiskCacheTier::Persistent {
+        if let Some(artwork) = shared
+            .disk
+            .as_ref()
+            .and_then(|disk| disk.load_decoded(&job.key, max_w, max_h))
+        {
+            return Ok(Some(Arc::new(artwork)));
+        }
+    }
     let bytes = match job.disk_tier {
         DiskCacheTier::None => None,
         DiskCacheTier::Persistent => shared.disk.as_ref().and_then(|disk| disk.load(&job.url)),
@@ -33,10 +43,16 @@ fn from_disk(shared: &Shared, job: &Job) -> Result<Option<Arc<DecodedArtwork>>, 
     if !shared.is_job_live(&job.key, job.id) {
         return Err(ArtworkError::Cancelled);
     }
-    let (max_w, max_h) = job.size.max_bounds();
     shared.record_decode();
     match decode_artwork_bounds(&bytes, max_w, max_h) {
-        Ok(artwork) => Ok(Some(Arc::new(artwork))),
+        Ok(artwork) => {
+            if job.disk_tier == DiskCacheTier::Persistent {
+                if let Some(disk) = &shared.disk {
+                    disk.save_decoded(&job.key, &artwork);
+                }
+            }
+            Ok(Some(Arc::new(artwork)))
+        }
         Err(error) => {
             tracing::debug!(%error, "a saved poster was unreadable; downloading it again");
             Ok(None)
@@ -59,19 +75,19 @@ fn decode_fetched(shared: &Shared, job: &Job, bytes: Vec<u8>) -> ArtworkResult {
     shared.record_decode();
     match decode_artwork_bounds(&bytes, max_w, max_h) {
         Ok(artwork) => {
-            save_to_tier(shared, job, &bytes);
+            save_to_tier(shared, job, &bytes, &artwork);
             Ok(Arc::new(artwork))
         }
         Err(error) => fail(job, error),
     }
 }
 
-fn save_to_tier(shared: &Shared, job: &Job, bytes: &[u8]) {
+fn save_to_tier(shared: &Shared, job: &Job, bytes: &[u8], artwork: &DecodedArtwork) {
     match job.disk_tier {
         DiskCacheTier::None => {}
         DiskCacheTier::Persistent => {
             if let Some(disk) = &shared.disk {
-                disk.save(&job.url, bytes);
+                disk.save_decoded(&job.key, artwork);
             }
         }
         DiskCacheTier::Ephemeral => {

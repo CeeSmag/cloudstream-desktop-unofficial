@@ -14,6 +14,7 @@ mod artwork_loader;
 #[cfg(test)]
 mod artwork_loader_tests;
 mod artwork_memory_cache;
+mod artwork_pixel_cache;
 mod artwork_queue;
 #[cfg(test)]
 mod artwork_scope_tests;

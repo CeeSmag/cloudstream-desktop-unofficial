@@ -301,7 +301,12 @@ fn count_img_files(dir: &std::path::Path) -> usize {
         .map(|entries| {
             entries
                 .filter_map(Result::ok)
-                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "img"))
+                .filter(|entry| {
+                    entry
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "img" || ext == "px")
+                })
                 .count()
         })
         .unwrap_or(0)
@@ -579,4 +584,81 @@ fn stress_concurrent_requests_cancel_pending_and_clear_memory_answer_every_reque
         "answered {} of {total_requests}",
         answered.load(Ordering::SeqCst)
     );
+}
+
+fn persistent_px_loader(dir: &std::path::Path, fetcher: &Arc<ScriptedFetcher>) -> ArtworkLoader {
+    let config = ArtworkLoaderConfig {
+        workers: 1,
+        memory_budget_bytes: 0,
+        disk: Some(crate::DiskCache::new(dir)),
+        ephemeral_disk: None,
+    };
+    ArtworkLoader::new(Arc::clone(fetcher) as Arc<dyn ArtworkFetcher>, config)
+}
+
+fn load_tile(loader: &ArtworkLoader, url: &str) -> Arc<crate::DecodedArtwork> {
+    let (answers, received) = mpsc::channel();
+    loader.request_without_memory_cache(
+        ArtworkRequest {
+            raw_url: url,
+            size: ArtworkSize::Tile,
+            headers: Vec::new(),
+        },
+        reporter(&answers),
+    );
+    received
+        .recv_timeout(Duration::from_secs(2))
+        .expect("answer")
+        .expect("ok")
+}
+
+#[test]
+fn persistent_px_disk_hit_skips_cpu_decode_on_return() {
+    let dir = disk_folder("px_fast_hit");
+    let fetcher = Arc::new(ScriptedFetcher {
+        wide: true,
+        ..ScriptedFetcher::default()
+    });
+    let loader = persistent_px_loader(&dir, &fetcher);
+    let url = "https://img.test/fresh.png";
+
+    let first = load_tile(&loader, url);
+    assert_eq!(fetcher.calls_for(url), 1);
+    assert_eq!(loader.decode_count(), 1);
+    assert_eq!(first.width, crate::TILE_ARTWORK_WIDTH);
+
+    let second = load_tile(&loader, url);
+    assert_eq!(fetcher.calls_for(url), 1);
+    assert_eq!(
+        loader.decode_count(),
+        1,
+        ".px hit must skip CPU decode/resize"
+    );
+    assert_eq!(*first, *second);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_img_disk_entry_decodes_once_and_upgrades_to_px() {
+    let dir = disk_folder("px_legacy_upgrade");
+    let disk = crate::DiskCache::new(&dir);
+    let legacy_url = "https://img.test/legacy.png";
+    disk.save(legacy_url, &solid_png(720, 1080));
+
+    let fetcher = Arc::new(ScriptedFetcher::default());
+    let loader = persistent_px_loader(&dir, &fetcher);
+
+    let first = load_tile(&loader, legacy_url);
+    assert_eq!(fetcher.calls_for(legacy_url), 0);
+    assert_eq!(loader.decode_count(), 1);
+
+    let second = load_tile(&loader, legacy_url);
+    assert_eq!(fetcher.calls_for(legacy_url), 0);
+    assert_eq!(
+        loader.decode_count(),
+        1,
+        "upgraded legacy .img must hit .px"
+    );
+    assert_eq!(*first, *second);
+    let _ = std::fs::remove_dir_all(&dir);
 }
