@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use app_services::{BrowseItem, BrowsePage, PluginHit};
-use core_model::{MainPageEntry, PluginListing, RepositoryEntry, SearchResult};
+use app_services::{BrowseItem, BrowsePage, PlaybackItem, PlaybackKind, PluginHit};
+use core_model::{LoadDetails, MainPageEntry, PluginListing, RepositoryEntry, SearchResult};
 use page_cache::PageId;
 use slint::{ComponentHandle, Model, Rgb8Pixel, SharedPixelBuffer};
 
@@ -22,7 +22,9 @@ use crate::bridge::extension_catalog::{show_catalog, CatalogLoad, ExtensionsCata
 use crate::bridge::home_callbacks::select_tab;
 use crate::bridge::home_expanded::open_expanded_shelf;
 use crate::bridge::home_loading::{HomeContent, HomeShelf};
+use crate::bridge::home_preview::HomePreviewItem;
 use crate::bridge::image_store::StoredPixels;
+use crate::bridge::layer_snapshots::HomePageSnapshot;
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::test_bridge::TestBridge;
 use crate::bridge::title_search::SearchSummary;
@@ -516,4 +518,153 @@ fn exiting_player_preloads_continue_watching_data_only_before_home_mounts() {
     );
     assert_eq!(bridge.ui.get_continue_items().row_count(), 1);
     assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+}
+
+fn playback_item(kind: PlaybackKind) -> PlaybackItem {
+    PlaybackItem {
+        provider: "SampleCine".into(),
+        media_key: "sample-item".into(),
+        title: "Sample Title".into(),
+        detail_url: "https://samplecine.test/t/0".into(),
+        poster_url: None,
+        season: None,
+        episode: None,
+        next_episode: None,
+        kind,
+    }
+}
+
+fn seed_warm_home_with_preview_and_expanded(bridge: &TestBridge) {
+    bridge.ctx.session.borrow_mut().plugin_check_started = true;
+    bridge.ui.set_selected_provider("SampleCine".into());
+    bridge.ui.set_tab(0);
+    seed_home_image(bridge, "https://img.test/h0.jpg");
+    show_home(
+        &bridge.ctx,
+        &bridge.ui,
+        &sample_home_content("SampleCine", HomeLayout::Shelves),
+    );
+    open_expanded_shelf(&bridge.ctx, 0);
+    bridge
+        .ctx
+        .session
+        .borrow_mut()
+        .home_preview
+        .slides
+        .push(HomePreviewItem {
+            provider: "SampleCine".into(),
+            url: "https://samplecine.test/t/0".into(),
+            fallback_title: "Title 0".into(),
+            fallback_poster: "https://img.test/h0.jpg".into(),
+            details: LoadDetails::default(),
+        });
+}
+
+fn assert_home_kept_warm_in_ram(bridge: &TestBridge) {
+    let session = bridge.ctx.session.borrow();
+    assert_eq!(session.home_shelves.len(), 1);
+    assert!(session.home_expanded.is_some());
+    assert_eq!(session.home_preview.slides.len(), 1);
+    assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
+}
+
+#[test]
+fn playing_trailer_from_details_keeps_home_in_memory_without_caching_to_disk() {
+    let bridge = TestBridge::new("layer4_trailer_keeps_home");
+    seed_warm_home_with_preview_and_expanded(&bridge);
+    show_details_pending(&bridge.ctx, "Sample Title", "");
+
+    bridge.ctx.session.borrow_mut().target = Some(playback_item(PlaybackKind::Trailer));
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+
+    assert_home_kept_warm_in_ram(&bridge);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::DataOnly(MainTab::Home)
+    );
+    assert!(
+        bridge
+            .ctx
+            .services
+            .page_cache
+            .load::<HomePageSnapshot>(PageId::Home)
+            .is_none(),
+        "trailer must not serialize Home to page_cache"
+    );
+    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+
+    // 4 -> 3 -> 2: Home stays warm without any page_cache disk read.
+    exit_player(&bridge.ctx, &bridge.ui, None);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::DataOnly(MainTab::Home)
+    );
+    close_details(&bridge.ctx);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Full(MainTab::Home)
+    );
+    assert_home_kept_warm_in_ram(&bridge);
+}
+
+#[test]
+fn playing_normal_title_after_trailer_still_suspends_home_to_page_cache() {
+    let bridge = TestBridge::new("layer4_title_after_trailer");
+    seed_warm_home_with_preview_and_expanded(&bridge);
+    show_details_pending(&bridge.ctx, "Sample Title", "");
+
+    // First watch a trailer: Home stays warm in RAM.
+    bridge.ctx.session.borrow_mut().target = Some(playback_item(PlaybackKind::Trailer));
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    exit_player(&bridge.ctx, &bridge.ui, None);
+    assert_home_kept_warm_in_ram(&bridge);
+
+    // Then play the full title: normal Layer 4 suspension must still run.
+    bridge.ctx.session.borrow_mut().target = Some(playback_item(PlaybackKind::Title));
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    assert_home_ram_empty(&bridge);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Suspended
+    );
+    assert!(bridge
+        .ctx
+        .services
+        .page_cache
+        .load::<HomePageSnapshot>(PageId::Home)
+        .is_some());
+}
+
+#[test]
+fn playing_trailer_while_home_already_suspended_stays_suspended_and_preloads_on_exit() {
+    let bridge = TestBridge::new("layer4_trailer_when_suspended");
+    seed_warm_home_with_preview_and_expanded(&bridge);
+    show_details_pending(&bridge.ctx, "Sample Title", "");
+
+    // Play a full title first so Home suspends to page_cache; exit without draining preload.
+    bridge.ctx.session.borrow_mut().target = Some(playback_item(PlaybackKind::Title));
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    exit_player(&bridge.ctx, &bridge.ui, None);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Suspended
+    );
+
+    // Open a trailer while Home is still Suspended: never falsely mark empty RAM DataOnly.
+    bridge.ctx.session.borrow_mut().target = Some(playback_item(PlaybackKind::Trailer));
+    bridge.ui.set_player_open(true);
+    on_layer4_enter(&bridge.ctx, &bridge.ui);
+    assert_eq!(
+        bridge.ctx.session.borrow().layer2_residency,
+        Layer2Residency::Suspended
+    );
+
+    // Exiting the trailer warms Home DataOnly asynchronously from page_cache.
+    exit_player(&bridge.ctx, &bridge.ui, None);
+    wait_until_residency(&bridge, Layer2Residency::DataOnly(MainTab::Home));
+    assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
 }

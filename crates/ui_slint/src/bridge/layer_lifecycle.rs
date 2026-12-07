@@ -4,6 +4,7 @@
 //! - Layer 3 (`Details-page`)
 //! - Layer 4 (`Video-player`)
 
+use app_services::PlaybackKind;
 use page_cache::PageId;
 
 use crate::layer_stack::{
@@ -83,10 +84,12 @@ pub(crate) fn on_layer3_exit_to_main(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 /// Called when Layer 4 (`Video-player`) opens:
-/// - Over Layer 3 (`Details`): suspends Layer 2 (`N-2`) to `page_cache` (0 RAM), keeps Layer 3
-///   (`N-1`) metadata warm in RAM + ephemeral disk cache, and drops all decoded pixels to 0.
-/// - Over Layer 2 (`Home LiveGuide`): keeps LiveGuide (`N-1`) metadata warm (`DataOnly`) while
-///   dropping decoded channel logo pixels to 0 for `libmpv`.
+/// - Normal VOD over Layer 3 (`Details`): suspends Layer 2 (`N-2`) to `page_cache` (0 RAM), keeps
+///   Layer 3 (`N-1`) metadata warm in RAM + ephemeral disk cache, and drops decoded pixels to 0.
+/// - Trailer over Layer 3 (`Details` over `Home`): keeps `Home` warm in RAM (`DataOnly`, never
+///   suspended to `page_cache`) while still dropping decoded pixels to 0 for `libmpv`.
+/// - Live TV over Layer 2 (`Home LiveGuide`): keeps LiveGuide (`N-1`) metadata warm (`DataOnly`)
+///   while dropping decoded channel logo pixels to 0 for `libmpv`.
 pub(crate) fn on_layer4_enter(ctx: &BridgeContext, ui: &CloudStream) {
     ctx.session
         .borrow_mut()
@@ -94,12 +97,29 @@ pub(crate) fn on_layer4_enter(ctx: &BridgeContext, ui: &CloudStream) {
         .cancel(RequestKind::PagePreload);
     let details_open = !ui.get_details_title().is_empty();
     let under = MainTab::from_index(ui.get_tab());
-    match plan_layer4_enter(details_open, under) {
+    let is_trailer = ctx
+        .session
+        .borrow()
+        .target
+        .as_ref()
+        .is_some_and(|item| item.kind == PlaybackKind::Trailer);
+    let action = plan_layer4_enter(details_open, under, is_trailer);
+    match action {
         Layer4EnterAction::SuspendLayer2(tab) => suspend_main_tab(ctx, ui, tab),
-        Layer4EnterAction::KeepLiveGuideDataOnly => {
-            ctx.session.borrow_mut().layer2_residency = Layer2Residency::DataOnly(MainTab::Home);
+        Layer4EnterAction::KeepLayer2DataOnly(tab) => {
+            let mut session = ctx.session.borrow_mut();
+            session.layer2_residency = session.layer2_residency.downgrade_to_data_only(tab);
         }
     }
+    let residency = ctx.session.borrow().layer2_residency;
+    tracing::debug!(
+        details_open,
+        ?under,
+        is_trailer,
+        ?action,
+        ?residency,
+        "entered Layer 4 video player"
+    );
     suspend_background_artwork(ctx, ui);
 }
 

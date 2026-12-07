@@ -11,8 +11,10 @@
 //! - On Layer 2 (`Main`): active tab is `Full` in RAM; other tabs are `Suspended` on disk.
 //! - On Layer 3 (`Details`): Details is active in RAM; underlying Layer 2 (`N-1`) stays warm in
 //!   RAM (`Full` when entered from Layer 2, or `DataOnly` via async preload after exiting Layer 4).
-//! - On Layer 4 (`Player` from Details): Layer 2 (`N-2`) is `Suspended` to `page_cache` (0 RAM);
-//!   Layer 3 (`N-1`) keeps metadata warm in RAM while decoded pixels drop to 0 for `libmpv`.
+//! - On Layer 4 (`Player` from Details): for normal video titles, Layer 2 (`N-2`) is `Suspended`
+//!   to `page_cache` (0 RAM); for trailers (`PlaybackKind::Trailer`) opened over `Home`, `Home`
+//!   stays warm in RAM (`DataOnly`, never written to `page_cache`) while decoded pixels drop to 0
+//!   for `libmpv`; Layer 3 (`N-1`) keeps metadata warm in RAM.
 //! - On Layer 4 (`Player` from Live TV, skipping Layer 3): Layer 2 (`N-1` LiveGuide) keeps
 //!   metadata warm (`DataOnly`) while decoded channel logos drop to 0 for `libmpv`.
 
@@ -102,6 +104,17 @@ impl Layer2Residency {
     pub(crate) fn holds(self, tab: MainTab) -> bool {
         self.resident_tab() == Some(tab)
     }
+
+    /// Downgrades `Full(tab)` to `DataOnly(tab)` while keeping `DataOnly` and `Suspended` intact
+    /// so empty suspended RAM is never falsely marked resident.
+    pub(crate) fn downgrade_to_data_only(self, tab: MainTab) -> Self {
+        match self {
+            Self::Full(resident) | Self::DataOnly(resident) if resident == tab => {
+                Self::DataOnly(tab)
+            }
+            other => other,
+        }
+    }
 }
 
 /// What entering Layer 4 (Video-player) should do to Layer 2 (`under`).
@@ -109,8 +122,10 @@ impl Layer2Residency {
 pub(crate) enum Layer4EnterAction {
     /// Normal VOD (`3 -> 4`): Layer 2 is `N-2`, so suspend it to `page_cache` and drop its RAM.
     SuspendLayer2(MainTab),
-    /// Live TV (`2 -> 4`, skipped Layer 3): Layer 2 is `N-1`, so keep its metadata as `DataOnly`.
-    KeepLiveGuideDataOnly,
+    /// Keep Layer 2 metadata warm in RAM (`DataOnly`, never suspended to `page_cache`) while
+    /// still releasing decoded pixels for `libmpv` — used for Live TV (`2 -> 4`) and trailers
+    /// opened from Details over Home (`3 -> 4`, `PlaybackKind::Trailer`).
+    KeepLayer2DataOnly(MainTab),
 }
 
 /// What exiting Layer 3 (`3 -> 2`) should do to restore the underlying Layer 2 tab.
@@ -159,12 +174,18 @@ pub(crate) fn is_main_tab_foreground(
 }
 
 /// Plans Layer 2 action when entering Layer 4 (Video-player).
-pub(crate) fn plan_layer4_enter(details_open: bool, current_tab: MainTab) -> Layer4EnterAction {
-    if details_open {
-        Layer4EnterAction::SuspendLayer2(current_tab)
-    } else {
-        Layer4EnterAction::KeepLiveGuideDataOnly
+pub(crate) fn plan_layer4_enter(
+    details_open: bool,
+    current_tab: MainTab,
+    is_trailer: bool,
+) -> Layer4EnterAction {
+    if !details_open {
+        return Layer4EnterAction::KeepLayer2DataOnly(MainTab::Home);
     }
+    if is_trailer && current_tab == MainTab::Home {
+        return Layer4EnterAction::KeepLayer2DataOnly(MainTab::Home);
+    }
+    Layer4EnterAction::SuspendLayer2(current_tab)
 }
 
 /// Plans Layer 2 restoration when exiting Layer 3 (`3 -> 2`) back to `target`.
@@ -258,18 +279,46 @@ mod tests {
     }
 
     #[test]
-    fn layer4_enter_suspends_layer2_under_details_and_keeps_live_guide_data() {
+    fn layer4_enter_suspends_normal_titles_and_keeps_home_for_trailers_and_live_tv() {
         assert_eq!(
-            plan_layer4_enter(true, MainTab::Home),
+            plan_layer4_enter(true, MainTab::Home, false),
             Layer4EnterAction::SuspendLayer2(MainTab::Home)
         );
         assert_eq!(
-            plan_layer4_enter(true, MainTab::Search),
+            plan_layer4_enter(true, MainTab::Search, false),
             Layer4EnterAction::SuspendLayer2(MainTab::Search)
         );
         assert_eq!(
-            plan_layer4_enter(false, MainTab::Home),
-            Layer4EnterAction::KeepLiveGuideDataOnly
+            plan_layer4_enter(true, MainTab::Home, true),
+            Layer4EnterAction::KeepLayer2DataOnly(MainTab::Home)
+        );
+        assert_eq!(
+            plan_layer4_enter(true, MainTab::Browse, true),
+            Layer4EnterAction::SuspendLayer2(MainTab::Browse)
+        );
+        assert_eq!(
+            plan_layer4_enter(false, MainTab::Home, false),
+            Layer4EnterAction::KeepLayer2DataOnly(MainTab::Home)
+        );
+    }
+
+    #[test]
+    fn downgrade_to_data_only_preserves_suspended_and_other_tabs() {
+        assert_eq!(
+            Layer2Residency::Full(MainTab::Home).downgrade_to_data_only(MainTab::Home),
+            Layer2Residency::DataOnly(MainTab::Home)
+        );
+        assert_eq!(
+            Layer2Residency::DataOnly(MainTab::Home).downgrade_to_data_only(MainTab::Home),
+            Layer2Residency::DataOnly(MainTab::Home)
+        );
+        assert_eq!(
+            Layer2Residency::Suspended.downgrade_to_data_only(MainTab::Home),
+            Layer2Residency::Suspended
+        );
+        assert_eq!(
+            Layer2Residency::Full(MainTab::Browse).downgrade_to_data_only(MainTab::Home),
+            Layer2Residency::Full(MainTab::Browse)
         );
     }
 
