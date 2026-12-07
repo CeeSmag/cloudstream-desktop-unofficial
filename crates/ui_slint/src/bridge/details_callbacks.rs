@@ -3,10 +3,12 @@
 use app_services::{is_live_media, NextEpisode, PlaybackItem, PlaybackKind};
 use core_model::Bookmark;
 
-use crate::dub_groups::resume_group;
 use crate::episode_facts::{is_episode_upcoming, upcoming_notice};
 use crate::episode_groups::{
     first_playable_episode_in_season, season_for_label, MACRO_CHUNK_COUNT,
+};
+use crate::episode_identity::{
+    find_episode_index, find_exact_episode_index, find_exact_group, find_resume_group, ResumeTarget,
 };
 use crate::layer_stack::MainTab;
 use crate::ui_events::EpisodeRow;
@@ -231,38 +233,71 @@ fn play_movie_details(ctx: &BridgeContext) {
 }
 
 /// Plays where the viewer left off: the remembered episode (switching back to its language group
-/// if needed), else the title itself.
+/// if needed), or the movie when the title has no episodes. Never silently falls back to Episode 1
+/// if a series' saved episode is missing from the provider's list.
 fn resume_details(ctx: &BridgeContext) {
-    let wanted = ctx.session.borrow().details.resume_media_key.clone();
-    let Some(key) = wanted else {
+    let (wanted, has_episodes, provider) = {
+        let session = ctx.session.borrow();
+        (
+            session.details.resume_target.clone(),
+            !session.all_episodes.is_empty(),
+            session.details.provider.clone(),
+        )
+    };
+    let Some(target) = wanted else {
         return play_details(ctx);
     };
-    match find_resume_index(ctx, &key) {
+    if !has_episodes {
+        return play_movie_details(ctx);
+    }
+    match find_resume_index(ctx, &target) {
         Some(index) => play_episode(ctx, index),
-        None => play_details(ctx),
+        None => {
+            tracing::warn!(
+                %provider,
+                season = ?target.season,
+                episode = ?target.episode,
+                "saved resume episode is no longer listed by provider"
+            );
+            if let Some(ui) = ctx.window() {
+                ui.set_notice("Saved episode is no longer listed by this provider.".into());
+            }
+        }
     }
 }
 
-fn find_resume_index(ctx: &BridgeContext, key: &str) -> Option<usize> {
-    if let Some(index) = ctx
-        .session
-        .borrow()
-        .episodes
-        .iter()
-        .position(|row| row.data == key)
-    {
-        return Some(index);
+fn find_resume_index(ctx: &BridgeContext, target: &ResumeTarget) -> Option<usize> {
+    let exact = find_exact_episode_index(&ctx.session.borrow().episodes, &target.media_key);
+    if exact.is_some() {
+        return exact;
     }
-    let other_group = resume_group(&ctx.session.borrow().all_episodes, key)?;
-    tracing::debug!(dub = ?other_group, "switched language group to resume episode");
-    if !switch_to_dub(ctx, other_group) {
+    let exact_group = find_exact_group(&ctx.session.borrow().all_episodes, &target.media_key);
+    if let Some(other_group) = exact_group {
+        return switch_and_find_resume(ctx, other_group, target);
+    }
+    let structural = find_episode_index(&ctx.session.borrow().episodes, target);
+    if structural.is_some() {
+        return structural;
+    }
+    let other_group = find_resume_group(&ctx.session.borrow().all_episodes, target)?;
+    switch_and_find_resume(ctx, other_group, target)
+}
+
+fn switch_and_find_resume(
+    ctx: &BridgeContext,
+    group: core_model::DubStatus,
+    target: &ResumeTarget,
+) -> Option<usize> {
+    tracing::debug!(
+        dub = ?group,
+        season = ?target.season,
+        episode = ?target.episode,
+        "switched language group to resume episode"
+    );
+    if !switch_to_dub(ctx, group) {
         return None;
     }
-    ctx.session
-        .borrow()
-        .episodes
-        .iter()
-        .position(|row| row.data == key)
+    find_episode_index(&ctx.session.borrow().episodes, target)
 }
 
 /// Context needed to turn a title page episode into a [`PlaybackItem`].

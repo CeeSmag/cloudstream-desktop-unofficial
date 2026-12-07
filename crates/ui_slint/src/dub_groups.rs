@@ -8,6 +8,7 @@
 use core_model::DubStatus;
 
 use crate::episode_groups::normalized_season;
+use crate::episode_identity::{find_episode_index, ResumeTarget};
 use crate::ui_events::EpisodeRow;
 
 /// The groups a title has, in the order the provider listed them.
@@ -60,16 +61,22 @@ pub(crate) fn initial_dub(episodes: &[EpisodeRow], hints: DubHints) -> Option<Du
     best.map(|(_, dub)| dub)
 }
 
-/// The episodes of one group by season, each season in the provider's order: the order next and
-/// previous walk (official `postEpisodeRange`: the group's episodes `sortedBy { season }`).
+/// The episodes of one group in canonical playback order (season ascending, then episode number
+/// ascending, keeping provider order on ties): the order next and previous walk (official
+/// `ResultViewModel2` / `RepoLinkGenerator` linear walk).
 pub(crate) fn rows_of_group(episodes: &[EpisodeRow], dub: DubStatus) -> Vec<EpisodeRow> {
     let mut rows: Vec<EpisodeRow> = episodes
         .iter()
         .filter(|row| row.dub == dub)
         .cloned()
         .collect();
-    // A stable sort: the provider's order inside each season is kept.
-    rows.sort_by_key(|row| normalized_season(row.season));
+    // Stable sort: ascending by season and episode number; unnumbered ties keep provider order.
+    rows.sort_by_key(|row| {
+        (
+            normalized_season(row.season),
+            row.episode.unwrap_or(i32::MAX),
+        )
+    });
     rows
 }
 
@@ -92,19 +99,16 @@ pub(crate) fn dub_from_label(label: &str) -> Option<DubStatus> {
         .find(|dub| dub_label(*dub) == label)
 }
 
-/// The season of the episode `key` (the one the viewer left off at), normalized; else 1, the
+/// The season of the episode `target` (the one the viewer left off at), normalized; else 1, the
 /// official `getResultSeason(id) ?: 1`.
-pub(crate) fn season_of_key(episodes: &[EpisodeRow], key: Option<&str>) -> i32 {
-    key.and_then(|key| episodes.iter().find(|row| row.data == key))
-        .map_or(1, |row| normalized_season(row.season))
-}
-
-/// The language group containing episode `key`, across all groups of a title.
-pub(crate) fn resume_group(episodes: &[EpisodeRow], key: &str) -> Option<DubStatus> {
-    episodes
-        .iter()
-        .find(|row| row.data == key)
-        .map(|row| row.dub)
+pub(crate) fn season_of_resume(episodes: &[EpisodeRow], target: Option<&ResumeTarget>) -> i32 {
+    let Some(target) = target else {
+        return 1;
+    };
+    if let Some(row) = find_episode_index(episodes, target).and_then(|idx| episodes.get(idx)) {
+        return normalized_season(row.season);
+    }
+    target.season.map_or(1, normalized_season)
 }
 
 #[cfg(test)]
@@ -216,11 +220,50 @@ mod tests {
     }
 
     #[test]
-    fn season_of_key_is_the_resumed_episodes_season_else_one() {
-        let episodes = [seasoned("s3", DubStatus::Subbed, 3)];
-        assert_eq!(season_of_key(&episodes, Some("s3")), 3);
-        assert_eq!(season_of_key(&episodes, Some("missing")), 1);
-        assert_eq!(season_of_key(&episodes, None), 1);
+    fn rows_of_group_orders_descending_anime_episodes_ascending_for_next_episode() {
+        let numbered = |data: &str, season: i32, ep: i32| EpisodeRow {
+            episode: Some(ep),
+            ..seasoned(data, DubStatus::Subbed, season)
+        };
+        let episodes = [
+            numbered("s1e3", 1, 3),
+            numbered("s1e2", 1, 2),
+            numbered("s1e1", 1, 1),
+            numbered("s2e2", 2, 2),
+            numbered("s2e1", 2, 1),
+        ];
+        let subbed: Vec<String> = rows_of_group(&episodes, DubStatus::Subbed)
+            .into_iter()
+            .map(|row| row.data)
+            .collect();
+        assert_eq!(subbed, ["s1e1", "s1e2", "s1e3", "s2e1", "s2e2"]);
+    }
+
+    #[test]
+    fn season_of_resume_is_the_resumed_episodes_season_else_one() {
+        let episodes = [EpisodeRow {
+            episode: Some(4),
+            ..seasoned("s3-v2", DubStatus::Subbed, 3)
+        }];
+        let exact = ResumeTarget {
+            media_key: "s3-v2".to_owned(),
+            season: Some(3),
+            episode: Some(4),
+        };
+        let rotated = ResumeTarget {
+            media_key: "s3-v1".to_owned(),
+            season: Some(3),
+            episode: Some(4),
+        };
+        let missing = ResumeTarget {
+            media_key: "missing".to_owned(),
+            season: None,
+            episode: None,
+        };
+        assert_eq!(season_of_resume(&episodes, Some(&exact)), 3);
+        assert_eq!(season_of_resume(&episodes, Some(&rotated)), 3);
+        assert_eq!(season_of_resume(&episodes, Some(&missing)), 1);
+        assert_eq!(season_of_resume(&episodes, None), 1);
     }
 
     #[test]
@@ -235,13 +278,5 @@ mod tests {
     fn dub_label_matches_the_official_texts() {
         assert_eq!(dub_label(DubStatus::Subbed), "Sub");
         assert_eq!(dub_label(DubStatus::Dubbed), "Dub");
-    }
-
-    #[test]
-    fn resume_group_finds_the_language_group_of_a_resumed_episode() {
-        let episodes = anime();
-        assert_eq!(resume_group(&episodes, "d2"), Some(DubStatus::Dubbed));
-        assert_eq!(resume_group(&episodes, "s1"), Some(DubStatus::Subbed));
-        assert_eq!(resume_group(&episodes, "missing"), None);
     }
 }

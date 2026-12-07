@@ -17,6 +17,7 @@ mod discovery_progress;
 mod dub_groups;
 mod episode_facts;
 mod episode_groups;
+mod episode_identity;
 mod episode_pickers;
 mod feedback_text;
 mod flag_font;

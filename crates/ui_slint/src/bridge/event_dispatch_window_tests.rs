@@ -622,3 +622,185 @@ fn resume_pointer_on_upcoming_episode_is_hidden_on_details_page() {
         .resume_media_key
         .is_none());
 }
+
+#[test]
+fn resume_details_survives_rotated_episode_data_without_falling_back_to_episode_one() {
+    let bridge = TestBridge::with_player("resume_rotated_payload", Arc::new(QuietPlayer));
+    wire_details(&bridge.ctx, &bridge.ui);
+    let details = LoadDetails {
+        name: "Example Sorcery".to_owned(),
+        url: "https://anime.test/sorcery".to_owned(),
+        api_name: "SampleCine".to_owned(),
+        media_type: Some("Anime".to_owned()),
+        episodes: vec![
+            core_model::EpisodeInfo {
+                data: "ep-1-v2".to_owned(),
+                name: Some("Opening".to_owned()),
+                season: Some(1),
+                episode: Some(1),
+                dub: DubStatus::Subbed,
+                ..core_model::EpisodeInfo::default()
+            },
+            core_model::EpisodeInfo {
+                data: "ep-59-v2".to_owned(),
+                name: Some("Sendai Arc".to_owned()),
+                season: Some(1),
+                episode: Some(59),
+                dub: DubStatus::Subbed,
+                ..core_model::EpisodeInfo::default()
+            },
+        ],
+        ..LoadDetails::default()
+    };
+    ResumeStore::new(Arc::clone(&bridge.database))
+        .save(&ResumePointer {
+            provider: "SampleCine".to_owned(),
+            detail_url: details.url.clone(),
+            media_key: "ep-59-v1".to_owned(),
+            title: details.name.clone(),
+            poster_url: None,
+            season: Some(1),
+            episode: Some(59),
+            updated_at_ms: 1_000,
+        })
+        .expect("saves rotated resume pointer");
+    WatchProgressStore::new(Arc::clone(&bridge.database))
+        .save(&WatchProgress {
+            provider: "SampleCine".to_owned(),
+            media_key: "ep-59-v1".to_owned(),
+            title: details.name.clone(),
+            detail_url: details.url.clone(),
+            position_ms: 300_000,
+            duration_ms: 1_440_000,
+            updated_at_ms: 1_000,
+            season: Some(1),
+            episode: Some(59),
+            ..WatchProgress::default()
+        })
+        .expect("saves rotated progress");
+
+    deliver_series(&bridge, details);
+    assert_eq!(bridge.ui.get_details_resume_key().as_str(), "ep-59-v2");
+
+    bridge.ui.invoke_resume_details();
+    let played = bridge.ctx.session.borrow().target.clone();
+    bridge.ctx.session.borrow_mut().abandon_open();
+
+    let played = played.expect("resumed episode 59");
+    assert_eq!(played.media_key, "ep-59-v2");
+    assert_eq!(played.episode, Some(59));
+}
+
+#[test]
+fn resume_details_for_missing_episode_warns_instead_of_playing_episode_one() {
+    let bridge = TestBridge::with_player("resume_missing_ep", Arc::new(QuietPlayer));
+    wire_details(&bridge.ctx, &bridge.ui);
+    let details = LoadDetails {
+        name: "Example Sorcery".to_owned(),
+        url: "https://anime.test/sorcery-missing".to_owned(),
+        api_name: "SampleCine".to_owned(),
+        media_type: Some("Anime".to_owned()),
+        episodes: vec![core_model::EpisodeInfo {
+            data: "ep-1".to_owned(),
+            name: Some("Opening".to_owned()),
+            season: Some(1),
+            episode: Some(1),
+            dub: DubStatus::Subbed,
+            ..core_model::EpisodeInfo::default()
+        }],
+        ..LoadDetails::default()
+    };
+    ResumeStore::new(Arc::clone(&bridge.database))
+        .save(&ResumePointer {
+            provider: "SampleCine".to_owned(),
+            detail_url: details.url.clone(),
+            media_key: "ep-59-gone".to_owned(),
+            title: details.name.clone(),
+            poster_url: None,
+            season: Some(1),
+            episode: Some(59),
+            updated_at_ms: 1_000,
+        })
+        .expect("saves missing resume pointer");
+    WatchProgressStore::new(Arc::clone(&bridge.database))
+        .save(&WatchProgress {
+            provider: "SampleCine".to_owned(),
+            media_key: "ep-59-gone".to_owned(),
+            title: details.name.clone(),
+            detail_url: details.url.clone(),
+            position_ms: 300_000,
+            duration_ms: 1_440_000,
+            updated_at_ms: 1_000,
+            season: Some(1),
+            episode: Some(59),
+            ..WatchProgress::default()
+        })
+        .expect("saves missing progress");
+
+    deliver_series(&bridge, details);
+    bridge.ui.invoke_resume_details();
+
+    assert!(
+        bridge.ctx.session.borrow().target.is_none(),
+        "must not silently fall back to Episode 1"
+    );
+    assert!(
+        bridge.ui.get_notice().as_str().contains("no longer listed"),
+        "expected missing episode notice, got: {}",
+        bridge.ui.get_notice()
+    );
+}
+
+#[test]
+fn newest_first_anime_provider_auto_advances_ascending_not_backwards_to_episode_one() {
+    let bridge = TestBridge::with_player("newest_first_next", Arc::new(QuietPlayer));
+    wire_details(&bridge.ctx, &bridge.ui);
+    let details = LoadDetails {
+        name: "Example Reverse".to_owned(),
+        url: "https://anime.test/reverse".to_owned(),
+        api_name: "SampleCine".to_owned(),
+        media_type: Some("Anime".to_owned()),
+        episodes: vec![
+            core_model::EpisodeInfo {
+                data: "ep-3".to_owned(),
+                season: Some(1),
+                episode: Some(3),
+                dub: DubStatus::Subbed,
+                ..core_model::EpisodeInfo::default()
+            },
+            core_model::EpisodeInfo {
+                data: "ep-2".to_owned(),
+                season: Some(1),
+                episode: Some(2),
+                dub: DubStatus::Subbed,
+                ..core_model::EpisodeInfo::default()
+            },
+            core_model::EpisodeInfo {
+                data: "ep-1".to_owned(),
+                season: Some(1),
+                episode: Some(1),
+                dub: DubStatus::Subbed,
+                ..core_model::EpisodeInfo::default()
+            },
+        ],
+        ..LoadDetails::default()
+    };
+
+    deliver_series(&bridge, details);
+    assert_eq!(shown_episodes(&bridge), ["ep-1", "ep-2", "ep-3"]);
+
+    // Index 1 in canonical ascending order is Episode 2; its next episode must be Episode 3.
+    bridge.ui.invoke_play_episode(1);
+    let played = bridge.ctx.session.borrow().target.clone();
+    bridge.ctx.session.borrow_mut().abandon_open();
+
+    let played = played.expect("played episode 2");
+    assert_eq!(played.media_key, "ep-2");
+    assert_eq!(played.episode, Some(2));
+    assert_eq!(
+        played
+            .next_episode
+            .map(|next| (next.media_key, next.episode)),
+        Some(("ep-3".to_owned(), Some(3)))
+    );
+}

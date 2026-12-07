@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::dub_groups::{dub_options, rows_of_group};
-use crate::episode_groups::{chunk_for_key, initial_season, season_episodes, season_labels};
+use crate::episode_groups::{chunk_for_resume, initial_season, season_episodes, season_labels};
 use crate::focus_grid::FocusPoint;
 use crate::home_scroll::reset_home_scroll;
 use crate::layer_stack::MainTab;
@@ -304,10 +304,10 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
         Some(dub) => rows_of_group(&page.episodes, dub),
         None => page.episodes.clone(),
     };
-    let season = initial_season(&shown, page.resume_media_key.as_deref());
-    let resume_chunk = page.resume_media_key.as_deref().and_then(|key| {
+    let season = initial_season(&shown, page.resume_target.as_ref());
+    let resume_chunk = page.resume_target.as_ref().and_then(|target| {
         let sorted = season_episodes(&shown, season, true);
-        chunk_for_key(&sorted, key)
+        chunk_for_resume(&sorted, target)
     });
     let meta_info = format_details_meta(&page);
     let cast_model = cast_items_model(&page.cast_members);
@@ -361,6 +361,7 @@ fn store_details_session(
         poster_url,
         background_url: page.background_url.clone(),
         resume_media_key: page.resume_media_key.clone(),
+        resume_target: page.resume_target.clone(),
         skip_ids: page.skip_ids.clone(),
         media_type: page.media_type.clone(),
         episodes_descending: false,

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use core_model::SeasonName;
 
 use crate::episode_facts::is_episode_upcoming;
+use crate::episode_identity::{find_episode_index, ResumeTarget};
 use crate::title_facts::season_title;
 use crate::ui_events::EpisodeRow;
 
@@ -63,9 +64,10 @@ pub(crate) fn season_for_label(
 }
 
 /// The season Details opens on: the resumed episode's season, else the first season.
-pub(crate) fn initial_season(episodes: &[EpisodeRow], resume_key: Option<&str>) -> i32 {
-    if let Some(key) = resume_key {
-        if let Some(found) = episodes.iter().find(|row| row.data == key) {
+pub(crate) fn initial_season(episodes: &[EpisodeRow], resume: Option<&ResumeTarget>) -> i32 {
+    if let Some(target) = resume {
+        if let Some(found) = find_episode_index(episodes, target).and_then(|idx| episodes.get(idx))
+        {
             return normalized_season(found.season);
         }
     }
@@ -206,11 +208,25 @@ pub(crate) fn range_labels_for_macro(
         .collect()
 }
 
-/// Range index containing `key`, so Details opens directly on the resumed episode's page.
-pub(crate) fn chunk_for_key(sorted: &[(usize, &EpisodeRow)], key: &str) -> Option<usize> {
+/// Range index containing `target`, so Details opens directly on the resumed episode's page
+/// (matching exact `data` first, then structural `(season, episode)`).
+pub(crate) fn chunk_for_resume(
+    sorted: &[(usize, &EpisodeRow)],
+    target: &ResumeTarget,
+) -> Option<usize> {
+    if let Some(pos) = sorted
+        .iter()
+        .position(|(_, row)| row.data == target.media_key)
+    {
+        return Some(pos / CHUNK_SIZE);
+    }
+    let wanted_episode = target.episode?;
+    let wanted_season = normalized_season(target.season.unwrap_or(-1));
     sorted
         .iter()
-        .position(|(_, row)| row.data == key)
+        .position(|(_, row)| {
+            row.episode == Some(wanted_episode) && normalized_season(row.season) == wanted_season
+        })
         .map(|pos| pos / CHUNK_SIZE)
 }
 
@@ -316,9 +332,25 @@ mod tests {
 
     #[test]
     fn initial_season_picks_resumed_else_first() {
-        let episodes = [ep(1, Some(1), "s1e1"), ep(3, Some(1), "s3e1")];
-        assert_eq!(initial_season(&episodes, Some("s3e1")), 3);
-        assert_eq!(initial_season(&episodes, Some("missing")), 1);
+        let episodes = [ep(1, Some(1), "s1e1"), ep(3, Some(1), "s3e1-v2")];
+        let exact = ResumeTarget {
+            media_key: "s3e1-v2".to_owned(),
+            season: Some(3),
+            episode: Some(1),
+        };
+        let rotated = ResumeTarget {
+            media_key: "s3e1-v1".to_owned(),
+            season: Some(3),
+            episode: Some(1),
+        };
+        let missing = ResumeTarget {
+            media_key: "missing".to_owned(),
+            season: Some(9),
+            episode: Some(9),
+        };
+        assert_eq!(initial_season(&episodes, Some(&exact)), 3);
+        assert_eq!(initial_season(&episodes, Some(&rotated)), 3);
+        assert_eq!(initial_season(&episodes, Some(&missing)), 1);
         assert_eq!(initial_season(&episodes, None), 1);
     }
 
@@ -370,7 +402,18 @@ mod tests {
             ["1–20", "21–40", "41–60", "61–80", "81–100"]
         );
         assert_eq!(range_labels_for_macro(&sorted, 1), ["101–120", "121–125"]);
-        assert_eq!(chunk_for_key(&sorted, "ep45"), Some(2));
+        let target = ResumeTarget {
+            media_key: "ep45".to_owned(),
+            season: Some(1),
+            episode: Some(45),
+        };
+        let rotated = ResumeTarget {
+            media_key: "ep45-old".to_owned(),
+            season: Some(1),
+            episode: Some(45),
+        };
+        assert_eq!(chunk_for_resume(&sorted, &target), Some(2));
+        assert_eq!(chunk_for_resume(&sorted, &rotated), Some(2));
         assert_eq!(chunk_slice(&sorted, 6).len(), 5);
     }
 

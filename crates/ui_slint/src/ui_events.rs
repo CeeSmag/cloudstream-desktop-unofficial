@@ -128,8 +128,10 @@ pub(crate) struct DetailsPage {
     pub title: String,
     pub plot: String,
     pub resume: String,
-    /// The episode (or movie) the viewer left off at.
+    /// The episode (or movie) the viewer left off at (resolved to the current episode's `data`).
     pub resume_media_key: Option<String>,
+    /// Structural resume target (`media_key`, `season`, `episode`) so resume survives `data` changes.
+    pub resume_target: Option<crate::episode_identity::ResumeTarget>,
     /// Every episode of every language group, in the provider's order.
     pub episodes: Vec<EpisodeRow>,
     /// The language group the page opens on (`None` without episodes).

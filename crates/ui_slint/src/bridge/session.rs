@@ -159,8 +159,10 @@ pub(crate) struct DetailsTarget {
     pub(crate) media_key: String,
     pub(crate) poster_url: Option<String>,
     pub(crate) background_url: Option<String>,
-    /// The episode (or movie) the viewer left off at.
+    /// The episode (or movie) the viewer left off at (resolved to the current episode's `data`).
     pub(crate) resume_media_key: Option<String>,
+    /// Structural resume target (`media_key`, `season`, `episode`) so resume survives `data` changes.
+    pub(crate) resume_target: Option<crate::episode_identity::ResumeTarget>,
     /// The title's ids in the skip-time databases, and the provider's kind of title.
     pub(crate) skip_ids: skip_times::ExternalIds,
     pub(crate) media_type: String,

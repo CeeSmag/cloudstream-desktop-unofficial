@@ -39,6 +39,7 @@ fn format_details_meta_extracts_badges_and_facts() {
         plot: String::new(),
         resume: String::new(),
         resume_media_key: None,
+        resume_target: None,
         episodes: Vec::new(),
         dub: None,
         poster_url: None,
@@ -82,9 +83,11 @@ fn clean_details_text_normalizes_math_bold_plot_and_episodes() {
     assert_eq!(title, "Spider-Man");
     assert_eq!(plot, "[1 win & 7 nominations total] New York City.");
     assert_eq!(tags, ["Action"]);
-    let rows = episode_rows(&details, &[]);
+    let rows = episode_rows(&details, &[], None);
     assert_eq!(rows[0].name, "Pilot");
     assert_eq!(rows[0].description, "Episode 1 synopsis");
+    assert_eq!(rows[0].episode, Some(1));
+    assert_eq!(rows[0].episode_label, "Episode 1");
 }
 
 #[test]
@@ -102,18 +105,53 @@ fn episode_rows_keep_every_language_group_tagged() {
         ],
         ..LoadDetails::default()
     };
-    let rows: Vec<(String, core_model::DubStatus)> = episode_rows(&details, &[])
+    let rows: Vec<(String, core_model::DubStatus, Option<i32>)> = episode_rows(&details, &[], None)
         .into_iter()
-        .map(|row| (row.data, row.dub))
+        .map(|row| (row.data, row.dub, row.episode))
         .collect();
     assert_eq!(
         rows,
         [
-            ("sub-1".to_owned(), core_model::DubStatus::Subbed),
-            ("dub-1".to_owned(), core_model::DubStatus::Dubbed),
-            ("sub-2".to_owned(), core_model::DubStatus::Subbed)
+            ("sub-1".to_owned(), core_model::DubStatus::Subbed, Some(1)),
+            ("dub-1".to_owned(), core_model::DubStatus::Dubbed, Some(1)),
+            ("sub-2".to_owned(), core_model::DubStatus::Subbed, Some(2)),
         ]
     );
+}
+
+#[test]
+fn episode_rows_deduplicate_and_match_rotated_resume_progress() {
+    let details = LoadDetails {
+        episodes: vec![
+            core_model::EpisodeInfo {
+                data: "ep-59-new".into(),
+                season: Some(1),
+                episode: Some(59),
+                dub: core_model::DubStatus::Subbed,
+                ..core_model::EpisodeInfo::default()
+            },
+            core_model::EpisodeInfo {
+                data: "ep-59-dup".into(),
+                season: Some(1),
+                episode: Some(59),
+                dub: core_model::DubStatus::Subbed,
+                ..core_model::EpisodeInfo::default()
+            },
+        ],
+        ..LoadDetails::default()
+    };
+    let pointer = WatchProgress {
+        media_key: "ep-59-old".into(),
+        season: Some(1),
+        episode: Some(59),
+        position_ms: 600_000,
+        duration_ms: 1_200_000,
+        ..WatchProgress::default()
+    };
+    let rows = episode_rows(&details, &[], Some(&pointer));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].data, "ep-59-new");
+    assert!((rows[0].progress - 0.5).abs() < 1e-6);
 }
 
 fn recommended(name: &str, api_name: &str) -> core_model::SearchResult {
