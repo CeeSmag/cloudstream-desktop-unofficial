@@ -37,9 +37,14 @@ fn save_peek_list_stage_restore_and_remove_round_trip() {
     fs::write(&target, b"PK v7").expect("old");
     fs::write(&part, b"PK v8").expect("new");
 
-    let backup = StagedPlugin::new(part, target.clone(), crate::digest_of_bytes(b"PK v8"))
-        .replace()
-        .expect("replace");
+    let backup = StagedPlugin::new(
+        part,
+        target.clone(),
+        crate::digest_of_bytes(b"PK v8"),
+        std::sync::Arc::new(crate::RealDisk),
+    )
+    .replace()
+    .expect("replace");
     store
         .save_from_backup(backup, &sample_record(7))
         .expect("save rollback");

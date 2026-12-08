@@ -6,7 +6,8 @@ use core_model::PluginListing;
 
 use crate::plugin_disk::{digest_of_bytes, PluginDisk, RealDisk};
 use crate::plugin_download_guard::{check_download_bytes, check_download_url};
-use crate::plugin_replacement::{StagedPlugin, STAGED_EXTENSION};
+use crate::plugin_paths::STAGED_EXTENSION;
+use crate::plugin_replacement::StagedPlugin;
 use crate::safe_file_name::plugin_file_name;
 use crate::{HttpFetcher, RepoError};
 
@@ -110,7 +111,12 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
         let final_path = self.extensions_dir.join(file_name);
         let temp_path = final_path.with_extension(STAGED_EXTENSION);
         // Owned before the write, so a half-written file is removed too.
-        let staged = StagedPlugin::new(temp_path.clone(), final_path, digest_of_bytes(bytes));
+        let staged = StagedPlugin::new(
+            temp_path.clone(),
+            final_path,
+            digest_of_bytes(bytes),
+            Arc::clone(&self.disk),
+        );
         self.disk.write_durably(&temp_path, bytes)?;
         Ok(staged)
     }

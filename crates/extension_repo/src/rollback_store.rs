@@ -5,13 +5,13 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use core_model::InstalledExtension;
+use core_model::{FileDigest, InstalledExtension};
 
 use crate::plugin_disk::{PluginDisk, RealDisk};
-use crate::plugin_replacement::{
-    remove_if_present, rename_retrying, PluginBackup, StagedPlugin, STAGED_EXTENSION,
-};
+use crate::plugin_paths::STAGED_EXTENSION;
+use crate::plugin_replacement::{rename_retrying, PluginBackup, StagedPlugin};
 use crate::safe_file_name::{plugin_path_in, validate_installed_file_name};
 use crate::RepoError;
 
@@ -19,16 +19,91 @@ use crate::RepoError;
 const ROLLBACK_DIR: &str = ".rollback";
 const META_EXTENSION: &str = "cs3.json";
 
+/// Largest metadata file read: one record is far below this.
+const MAX_METADATA_BYTES: u64 = 64 * 1024;
+
 /// Manages one saved rollback snapshot per installed plugin file.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RollbackStore {
     extensions_dir: PathBuf,
+    disk: Arc<dyn PluginDisk>,
 }
 
 impl RollbackStore {
-    /// Creates a rollback store scoped to `extensions_dir`.
+    /// Creates a rollback store scoped to `extensions_dir`, writing to the real disk.
     pub fn new(extensions_dir: PathBuf) -> Self {
-        Self { extensions_dir }
+        Self::with_disk(extensions_dir, Arc::new(RealDisk))
+    }
+
+    /// Creates a rollback store scoped to `extensions_dir`, writing through `disk`.
+    pub fn with_disk(extensions_dir: PathBuf, disk: Arc<dyn PluginDisk>) -> Self {
+        Self {
+            extensions_dir,
+            disk,
+        }
+    }
+
+    /// Moves `backup` (the replaced `<file>.cs3.old`) into `.rollback/` with `previous` as its
+    /// metadata. The metadata is written first, so a crash in between leaves `backup` in place
+    /// and the archive incomplete (never offered); running it again finishes it.
+    ///
+    /// # Errors
+    /// [`RepoError`] when a name is unsafe or a write fails.
+    pub fn archive_backup(
+        &self,
+        backup: &Path,
+        previous: &InstalledExtension,
+    ) -> Result<(), RepoError> {
+        let (file_path, meta_path) = self.entry_paths(&previous.file_name)?;
+        let bytes = serde_json::to_vec(previous).map_err(|error| RepoError::Invalid {
+            url: meta_path.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        self.disk.create_dir_all(&self.rollback_dir())?;
+        self.disk.write_durably(&meta_path, &bytes)?;
+        self.disk.rename_durably(backup, &file_path)
+    }
+
+    /// Copies the saved version of `file_name` to `staged` durably and returns its record and
+    /// digest. A copy whose digest differs from the one recorded with it is removed and refused.
+    ///
+    /// # Errors
+    /// [`RepoError`] when nothing is saved, the copy fails, or the saved copy is damaged.
+    pub fn stage_copy(
+        &self,
+        file_name: &str,
+        staged: &Path,
+    ) -> Result<(InstalledExtension, FileDigest), RepoError> {
+        let (archive_path, _) = self.entry_paths(file_name)?;
+        let saved = self
+            .peek(file_name)
+            .ok_or_else(|| missing_archive(&archive_path))?;
+        if !self.disk.copy_durably(&archive_path, staged)? {
+            return Err(missing_archive(&archive_path));
+        }
+        let copied = self
+            .disk
+            .digest_of(staged)?
+            .ok_or_else(|| missing_archive(staged))?;
+        if saved.file_sha256.is_some_and(|recorded| recorded != copied) {
+            self.disk.remove_durably(staged)?;
+            return Err(RepoError::Invalid {
+                url: archive_path.display().to_string(),
+                reason: "the saved copy is damaged: its digest is not the one recorded".into(),
+            });
+        }
+        Ok((saved, copied))
+    }
+
+    /// Deletes the saved version of `file_name` (metadata first, so it stops being offered at
+    /// once); a missing entry is fine.
+    ///
+    /// # Errors
+    /// [`RepoError`] when a name is unsafe or a file cannot be removed.
+    pub fn forget(&self, file_name: &str) -> Result<(), RepoError> {
+        let (file_path, meta_path) = self.entry_paths(file_name)?;
+        self.disk.remove_durably(&meta_path)?;
+        self.disk.remove_durably(&file_path)
     }
 
     /// Archives `backup` (`<file>.cs3.old`) together with `previous`'s metadata under `.rollback/`.
@@ -53,8 +128,11 @@ impl RollbackStore {
         if !file_path.is_file() || !meta_path.is_file() {
             return None;
         }
-        let text = fs::read_to_string(&meta_path).ok()?;
-        let parsed: InstalledExtension = serde_json::from_str(&text).ok()?;
+        let bytes = self
+            .disk
+            .read_bounded(&meta_path, MAX_METADATA_BYTES)
+            .ok()??;
+        let parsed: InstalledExtension = serde_json::from_slice(&bytes).ok()?;
         (parsed.file_name == file_name).then_some(parsed)
     }
 
@@ -92,18 +170,18 @@ impl RollbackStore {
         let digest = RealDisk
             .digest_of(&archive_path)?
             .ok_or_else(|| missing_archive(&archive_path))?;
-        let staged = StagedPlugin::new(staged_path.clone(), target, digest);
+        let staged = StagedPlugin::new(staged_path.clone(), target, digest, Arc::clone(&self.disk));
         fs::copy(&archive_path, &staged_path).map_err(disk(&staged_path))?;
         Ok((staged, saved))
     }
 
     /// Removes any saved rollback `.cs3` and metadata for `file_name`; missing entries are ok.
+    /// Best effort (uninstall): a failure is logged and the leftover is never offered once its
+    /// metadata is gone.
     pub fn remove(&self, file_name: &str) {
-        let Ok((file_path, meta_path)) = self.entry_paths(file_name) else {
-            return;
-        };
-        let _ = remove_if_present(&file_path);
-        let _ = remove_if_present(&meta_path);
+        if let Err(error) = self.forget(file_name) {
+            tracing::warn!(extension = %file_name, %error, "could not delete the saved revert copy");
+        }
     }
 
     fn rollback_dir(&self) -> PathBuf {

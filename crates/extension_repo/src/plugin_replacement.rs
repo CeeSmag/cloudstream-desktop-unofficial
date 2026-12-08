@@ -13,15 +13,14 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use std::sync::Arc;
+
 use core_model::FileDigest;
 
+use crate::plugin_disk::PluginDisk;
+use crate::plugin_paths::BACKUP_EXTENSION;
 use crate::safe_file_name::validate_installed_file_name;
 use crate::RepoError;
-
-/// File extension of a download waiting to replace an installed plugin.
-pub(crate) const STAGED_EXTENSION: &str = "cs3.part";
-/// File extension of the replaced plugin kept until the new one loads.
-pub const BACKUP_EXTENSION: &str = "cs3.old";
 
 /// Retry count and backoff for transient file-lock errors (e.g. a terminating Windows JVM worker).
 const LOCK_RETRY_ATTEMPTS: usize = 5;
@@ -36,22 +35,46 @@ pub struct RecoveredBackup {
 
 /// A downloaded plugin waiting next to the installed one (`<name>.cs3.part`). Dropped without
 /// [`Self::replace`], its file is removed.
-#[derive(Debug)]
 pub struct StagedPlugin {
     staged: PathBuf,
     target: PathBuf,
     digest: FileDigest,
+    disk: Arc<dyn PluginDisk>,
     is_placed: bool,
 }
 
+impl std::fmt::Debug for StagedPlugin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StagedPlugin")
+            .field("staged", &self.staged)
+            .field("target", &self.target)
+            .field("digest", &self.digest)
+            .finish_non_exhaustive()
+    }
+}
+
 impl StagedPlugin {
-    pub(crate) fn new(staged: PathBuf, target: PathBuf, digest: FileDigest) -> Self {
+    pub(crate) fn new(
+        staged: PathBuf,
+        target: PathBuf,
+        digest: FileDigest,
+        disk: Arc<dyn PluginDisk>,
+    ) -> Self {
         Self {
             staged,
             target,
             digest,
+            disk,
             is_placed: false,
         }
+    }
+
+    /// Hands the staged file over to a change journal: from now on recovery, not this guard,
+    /// removes it if the change does not finish.
+    pub fn hand_over(mut self) -> FileDigest {
+        self.is_placed = true;
+        self.digest
     }
 
     /// The SHA-256 of the staged bytes.
@@ -96,7 +119,7 @@ impl Drop for StagedPlugin {
             return;
         }
         // Not replaced (an earlier step failed): the download is not wanted.
-        if let Err(error) = remove_if_present(&self.staged) {
+        if let Err(error) = self.disk.remove_durably(&self.staged) {
             tracing::warn!(%error, "could not remove an unused plugin download");
         }
     }
