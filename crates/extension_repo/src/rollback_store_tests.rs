@@ -24,6 +24,7 @@ fn sample_record(version: i64) -> InstalledExtension {
         icon_url: Some("https://plugins.example.test/icon.png".into()),
         installed_at_ms: 1234,
         declared_types: Some(vec!["Movie".into()]),
+        file_sha256: None,
     }
 }
 
@@ -36,7 +37,7 @@ fn save_peek_list_stage_restore_and_remove_round_trip() {
     fs::write(&target, b"PK v7").expect("old");
     fs::write(&part, b"PK v8").expect("new");
 
-    let backup = StagedPlugin::new(part, target.clone())
+    let backup = StagedPlugin::new(part, target.clone(), crate::digest_of_bytes(b"PK v8"))
         .replace()
         .expect("replace");
     store

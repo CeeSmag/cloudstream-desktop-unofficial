@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use core_model::InstalledExtension;
+use core_model::{FileDigest, InstalledExtension};
 use rusqlite::params;
 
 use crate::{Database, StorageError};
@@ -27,8 +27,8 @@ impl InstalledExtensionStore {
                     .execute(
                         "INSERT INTO installed_extensions
                          (file_name, internal_name, repository_url, version, trusted, icon_url, installed_at,
-                          declared_types)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                          declared_types, file_sha256)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                      ON CONFLICT(file_name) DO UPDATE SET
                          internal_name = excluded.internal_name,
                          repository_url = excluded.repository_url,
@@ -36,7 +36,8 @@ impl InstalledExtensionStore {
                          trusted = excluded.trusted,
                          icon_url = COALESCE(excluded.icon_url, installed_extensions.icon_url),
                          installed_at = installed_extensions.installed_at,
-                         declared_types = COALESCE(excluded.declared_types, installed_extensions.declared_types)",
+                         declared_types = COALESCE(excluded.declared_types, installed_extensions.declared_types),
+                         file_sha256 = excluded.file_sha256",
                         params![
                             extension.file_name,
                             extension.internal_name,
@@ -45,7 +46,8 @@ impl InstalledExtensionStore {
                             extension.trusted,
                             extension.icon_url,
                             extension.installed_at_ms,
-                            extension.declared_types.as_deref().map(encode_types)
+                            extension.declared_types.as_deref().map(encode_types),
+                            extension.file_sha256.as_ref().map(FileDigest::to_hex)
                         ],
                     )
                     .map(drop)
@@ -59,7 +61,7 @@ impl InstalledExtensionStore {
             .with("list installed extensions", |connection| {
                 let mut statement = connection.prepare(
                     "SELECT file_name, internal_name, repository_url, version, trusted, icon_url, installed_at,
-                        declared_types
+                        declared_types, file_sha256
                  FROM installed_extensions ORDER BY file_name",
                 )?;
                 let rows = statement.query_map([], |row| {
@@ -74,6 +76,7 @@ impl InstalledExtensionStore {
                             .filter(|icon| !icon.is_empty()),
                         installed_at_ms: row.get(6)?,
                         declared_types: row.get::<_, Option<String>>(7)?.and_then(|text| decode_types(&text)),
+                        file_sha256: row.get::<_, Option<String>>(8)?.and_then(|text| decode_digest(&text)),
                     })
                 })?;
                 rows.collect()
@@ -114,6 +117,27 @@ impl InstalledExtensionStore {
             })
     }
 
+    /// Records the file digest of an extension whose digest is not known yet (rows from before
+    /// digests were recorded). A known digest is never overwritten here: only an install or
+    /// update, through [`Self::upsert`], changes it.
+    #[tracing::instrument(level = "trace", skip_all, fields(file_name = ?file_name), err)]
+    pub fn set_file_digest_if_missing(
+        &self,
+        file_name: &str,
+        digest: &FileDigest,
+    ) -> Result<(), StorageError> {
+        self.database
+            .with("save extension file digest", |connection| {
+                connection
+                    .execute(
+                        "UPDATE installed_extensions SET file_sha256 = ?2
+                     WHERE file_name = ?1 AND file_sha256 IS NULL",
+                        params![file_name, digest.to_hex()],
+                    )
+                    .map(drop)
+            })
+    }
+
     /// Forgets an installed extension.
     #[tracing::instrument(level = "trace", skip_all, fields(file_name = ?file_name), err)]
     pub fn remove(&self, file_name: &str) -> Result<(), StorageError> {
@@ -144,6 +168,18 @@ fn decode_types(text: &str) -> Option<Vec<String>> {
     }
 }
 
+/// A stored digest that is not 64 hex characters is treated as unknown; the next load checks the
+/// file and the next install or update writes a good one.
+fn decode_digest(text: &str) -> Option<FileDigest> {
+    match FileDigest::from_hex(text) {
+        Ok(digest) => Some(digest),
+        Err(error) => {
+            tracing::warn!(%error, "unreadable extension file digest; treating it as unknown");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +199,7 @@ mod tests {
             icon_url: None,
             installed_at_ms,
             declared_types: None,
+            file_sha256: None,
         }
     }
 
@@ -265,5 +302,53 @@ mod tests {
             .expect("insert");
         store.remove("a.cs3").expect("remove");
         assert!(store.list().expect("list").is_empty());
+    }
+
+    #[test]
+    fn upsert_writes_the_file_digest_and_replaces_it_on_update() {
+        let store = store();
+        let first = FileDigest::from_bytes([1; 32]);
+        let second = FileDigest::from_bytes([2; 32]);
+        let mut record = extension("a.cs3", 1, false, 10);
+        record.file_sha256 = Some(first);
+        store.upsert(&record).expect("install");
+        assert_eq!(store.list().expect("list")[0].file_sha256, Some(first));
+        record.version = 2;
+        record.file_sha256 = Some(second);
+        store.upsert(&record).expect("update");
+        assert_eq!(store.list().expect("list")[0].file_sha256, Some(second));
+    }
+
+    #[test]
+    fn set_file_digest_if_missing_fills_unknown_and_never_overwrites() {
+        let store = store();
+        let known = FileDigest::from_bytes([3; 32]);
+        store
+            .upsert(&extension("a.cs3", 1, false, 10))
+            .expect("old row");
+        store
+            .set_file_digest_if_missing("a.cs3", &known)
+            .expect("fill");
+        store
+            .set_file_digest_if_missing("a.cs3", &FileDigest::from_bytes([4; 32]))
+            .expect("second fill");
+        assert_eq!(store.list().expect("list")[0].file_sha256, Some(known));
+    }
+
+    #[test]
+    fn list_treats_an_unreadable_digest_as_unknown() {
+        let database = Arc::new(Database::open_in_memory().expect("memory db"));
+        let store = InstalledExtensionStore::new(Arc::clone(&database));
+        store
+            .upsert(&extension("a.cs3", 1, false, 10))
+            .expect("row");
+        database
+            .with("corrupt digest", |connection| {
+                connection
+                    .execute("UPDATE installed_extensions SET file_sha256 = 'zz'", [])
+                    .map(drop)
+            })
+            .expect("corrupt");
+        assert_eq!(store.list().expect("list")[0].file_sha256, None);
     }
 }

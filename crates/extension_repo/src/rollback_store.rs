@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use core_model::InstalledExtension;
 
+use crate::plugin_disk::{PluginDisk, RealDisk};
 use crate::plugin_replacement::{
     remove_if_present, rename_retrying, PluginBackup, StagedPlugin, STAGED_EXTENSION,
 };
@@ -83,16 +84,15 @@ impl RollbackStore {
         file_name: &str,
     ) -> Result<(StagedPlugin, InstalledExtension), RepoError> {
         let (archive_path, _) = self.entry_paths(file_name)?;
-        let saved = self.peek(file_name).ok_or_else(|| RepoError::Disk {
-            path: archive_path.clone(),
-            source: std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "no rollback copy is saved for this plugin",
-            ),
-        })?;
+        let saved = self
+            .peek(file_name)
+            .ok_or_else(|| missing_archive(&archive_path))?;
         let target = plugin_path_in(&self.extensions_dir, file_name)?;
         let staged_path = target.with_extension(STAGED_EXTENSION);
-        let staged = StagedPlugin::new(staged_path.clone(), target);
+        let digest = RealDisk
+            .digest_of(&archive_path)?
+            .ok_or_else(|| missing_archive(&archive_path))?;
+        let staged = StagedPlugin::new(staged_path.clone(), target, digest);
         fs::copy(&archive_path, &staged_path).map_err(disk(&staged_path))?;
         Ok((staged, saved))
     }
@@ -132,6 +132,16 @@ fn write_metadata_atomic(path: &Path, record: &InstalledExtension) -> Result<(),
 fn disk(path: &Path) -> impl FnOnce(std::io::Error) -> RepoError {
     let path = path.to_path_buf();
     move |source| RepoError::Disk { path, source }
+}
+
+fn missing_archive(path: &Path) -> RepoError {
+    RepoError::Disk {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no rollback copy is saved for this plugin",
+        ),
+    }
 }
 
 #[cfg(test)]

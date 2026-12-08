@@ -32,6 +32,12 @@ impl Database {
     }
 
     fn prepared(connection: Connection) -> Result<Self, StorageError> {
+        // A committed statement must survive a power cut: plugin updates use one upsert as their
+        // point of no return (docs/PLUGIN_UPDATES.md). FULL is SQLite's default; saying it here
+        // keeps that a stated, tested guarantee rather than an accident of defaults.
+        connection
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(StorageError::sql("set synchronous writes"))?;
         migrate(&connection).map_err(StorageError::sql("migrate schema"))?;
         Ok(Self {
             connection: Mutex::new(connection),
@@ -49,5 +55,27 @@ impl Database {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         body(&guard).map_err(StorageError::sql(operation))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SQLite's `synchronous` levels: 2 = FULL, 3 = EXTRA.
+    const SYNCHRONOUS_FULL: i64 = 2;
+
+    #[test]
+    fn open_commits_with_full_synchronous_writes() {
+        let folder = std::env::temp_dir().join(format!("cs_storage_sync_{}", std::process::id()));
+        let database = Database::open(&folder.join("cloudstream.db")).expect("open");
+        let level: i64 = database
+            .with("read synchronous", |connection| {
+                connection.query_row("PRAGMA synchronous", [], |row| row.get(0))
+            })
+            .expect("read");
+        assert!(level >= SYNCHRONOUS_FULL, "synchronous = {level}");
+        drop(database);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

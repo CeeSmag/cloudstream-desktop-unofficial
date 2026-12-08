@@ -14,6 +14,10 @@ thiserror.workspace = true
 tracing.workspace = true
 ureq = "3"
 
+[features]
+# FaultyDisk: a disk that fails or loses power at a chosen write, for crash tests.
+test-support = []
+
 [dev-dependencies]
 log_capture = { path = "../log_capture" }
 

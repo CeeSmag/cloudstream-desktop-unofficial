@@ -55,6 +55,9 @@ const MIGRATIONS: &[&str] = &[
          dub TEXT NOT NULL,
          PRIMARY KEY (provider, detail_url)
      );",
+    // The SHA-256 of each installed plugin file (64 hex characters); NULL means unknown (existing
+    // rows), recorded at the next load. The file on disk must match it before the plugin runs.
+    "ALTER TABLE installed_extensions ADD COLUMN file_sha256 TEXT;",
 ];
 
 /// SQLite stores the schema version as a signed integer; one that does not fit is reported as
@@ -238,10 +241,9 @@ mod tests {
     #[test]
     fn migrate_from_version_5_adds_the_dub_choice_table() {
         let connection = Connection::open_in_memory().expect("memory db");
-        migrate(&connection).expect("first run");
-        connection
-            .execute_batch("DROP TABLE title_dub_choice;")
-            .expect("drop");
+        for step in &MIGRATIONS[..5] {
+            connection.execute_batch(step).expect("earlier step");
+        }
         connection
             .pragma_update(None, "user_version", 5)
             .expect("set version");
@@ -252,5 +254,32 @@ mod tests {
                 [],
             )
             .expect("the table exists again");
+    }
+
+    #[test]
+    fn migration_7_adds_file_sha256_as_unknown_for_existing_rows() {
+        let connection = Connection::open_in_memory().expect("memory db");
+        for step in &MIGRATIONS[..6] {
+            connection.execute_batch(step).expect("earlier step");
+        }
+        connection
+            .pragma_update(None, "user_version", 6)
+            .expect("set version");
+        connection
+            .execute(
+                "INSERT INTO installed_extensions (file_name, internal_name, version, trusted)
+                 VALUES ('ExamplePlugin.cs3', 'ExamplePlugin', 3, 0)",
+                [],
+            )
+            .expect("old row");
+        migrate(&connection).expect("upgrade");
+        let digest: Option<String> = connection
+            .query_row(
+                "SELECT file_sha256 FROM installed_extensions WHERE file_name = 'ExamplePlugin.cs3'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read");
+        assert_eq!(digest, None);
     }
 }

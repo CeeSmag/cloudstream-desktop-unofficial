@@ -386,6 +386,7 @@ pub(crate) fn build_install_record(
             .filter(|icon| !icon.trim().is_empty()),
         installed_at_ms: 0,
         declared_types: Some(listing.tv_types.clone()),
+        file_sha256: None,
     }
 }
 

@@ -178,6 +178,7 @@ fn plant_extension(bridge: &TestBridge, file_name: &str, internal_name: &str) {
             icon_url: None,
             installed_at_ms: 1,
             declared_types: Some(vec!["Movie".to_owned()]),
+            file_sha256: None,
         })
         .expect("record extension");
 }

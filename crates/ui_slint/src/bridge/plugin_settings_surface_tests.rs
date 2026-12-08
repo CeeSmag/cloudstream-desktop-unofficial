@@ -13,6 +13,7 @@ fn sample_extension() -> InstalledExtension {
         icon_url: None,
         installed_at_ms: 0,
         declared_types: None,
+        file_sha256: None,
     }
 }
 

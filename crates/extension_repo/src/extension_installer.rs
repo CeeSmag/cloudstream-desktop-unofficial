@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use core_model::PluginListing;
 
+use crate::plugin_disk::{digest_of_bytes, PluginDisk, RealDisk};
 use crate::plugin_download_guard::{check_download_bytes, check_download_url};
 use crate::plugin_replacement::{StagedPlugin, STAGED_EXTENSION};
 use crate::safe_file_name::plugin_file_name;
@@ -12,6 +14,7 @@ use crate::{HttpFetcher, RepoError};
 pub struct ExtensionInstaller<F: HttpFetcher> {
     fetcher: F,
     extensions_dir: PathBuf,
+    disk: Arc<dyn PluginDisk>,
 }
 
 impl<F: HttpFetcher> ExtensionInstaller<F> {
@@ -20,7 +23,20 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
         Self {
             fetcher,
             extensions_dir,
+            disk: Arc::new(RealDisk),
         }
+    }
+
+    /// Uses `disk` for every file it writes (tests inject faults through it).
+    #[must_use]
+    pub fn with_disk(mut self, disk: Arc<dyn PluginDisk>) -> Self {
+        self.disk = disk;
+        self
+    }
+
+    /// The disk this installer writes through; plugin changes share it.
+    pub fn disk(&self) -> &Arc<dyn PluginDisk> {
+        &self.disk
     }
 
     /// Folder the plugins are stored in.
@@ -88,17 +104,14 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
         }
     }
 
+    /// Writes the download durably to `<name>.cs3.part`, recording its SHA-256.
     fn write_staged_file(&self, file_name: &str, bytes: &[u8]) -> Result<StagedPlugin, RepoError> {
-        let disk = |path: &Path| {
-            let path = path.to_path_buf();
-            move |source| RepoError::Disk { path, source }
-        };
-        fs::create_dir_all(&self.extensions_dir).map_err(disk(&self.extensions_dir))?;
+        self.disk.create_dir_all(&self.extensions_dir)?;
         let final_path = self.extensions_dir.join(file_name);
         let temp_path = final_path.with_extension(STAGED_EXTENSION);
         // Owned before the write, so a half-written file is removed too.
-        let staged = StagedPlugin::new(temp_path.clone(), final_path);
-        fs::write(&temp_path, bytes).map_err(disk(&temp_path))?;
+        let staged = StagedPlugin::new(temp_path.clone(), final_path, digest_of_bytes(bytes));
+        self.disk.write_durably(&temp_path, bytes)?;
         Ok(staged)
     }
 }

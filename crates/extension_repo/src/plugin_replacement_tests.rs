@@ -52,6 +52,7 @@ fn download_staged_leaves_the_installed_file_until_replaced() {
     );
     assert!(dir.join("SampleLive.cs3.part").exists());
     assert_eq!(staged.target(), dir.join("SampleLive.cs3"));
+    assert_eq!(staged.digest(), crate::digest_of_bytes(b"PK new"));
     drop(staged);
     let _ = fs::remove_dir_all(dir);
 }

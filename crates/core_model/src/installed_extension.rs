@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::FileDigest;
+
 /// An extension file the user installed.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,4 +30,9 @@ pub struct InstalledExtension {
     /// unknown (installed before they were recorded); the content policy is applied to these.
     #[serde(default)]
     pub declared_types: Option<Vec<String>>,
+    /// The SHA-256 of the installed `.cs3` file, recorded when it was installed or updated. The
+    /// file on disk must match it before the plugin runs. `None` means unknown (installed before
+    /// digests were recorded); the first load records it.
+    #[serde(default)]
+    pub file_sha256: Option<FileDigest>,
 }

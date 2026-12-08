@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use core_model::FileDigest;
+
 use crate::safe_file_name::validate_installed_file_name;
 use crate::RepoError;
 
@@ -38,16 +40,23 @@ pub struct RecoveredBackup {
 pub struct StagedPlugin {
     staged: PathBuf,
     target: PathBuf,
+    digest: FileDigest,
     is_placed: bool,
 }
 
 impl StagedPlugin {
-    pub(crate) fn new(staged: PathBuf, target: PathBuf) -> Self {
+    pub(crate) fn new(staged: PathBuf, target: PathBuf, digest: FileDigest) -> Self {
         Self {
             staged,
             target,
+            digest,
             is_placed: false,
         }
+    }
+
+    /// The SHA-256 of the staged bytes.
+    pub fn digest(&self) -> FileDigest {
+        self.digest
     }
 
     /// Where the plugin will be installed.
