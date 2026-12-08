@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::artwork_ephemeral_cache::{DiskCacheTier, EphemeralDiskStore};
+use crate::artwork_failures::FailedAddresses;
 use crate::artwork_load;
 use crate::artwork_memory_cache::MemoryCache;
 use crate::artwork_queue::{ArtworkScope, Job, QueueState, Waiter};
@@ -77,6 +78,8 @@ pub(crate) struct Shared {
     pub(crate) disk: Option<DiskCache>,
     pub(crate) ephemeral: EphemeralDiskStore,
     pub(crate) fetcher: Arc<dyn ArtworkFetcher>,
+    /// Requests that failed in a way another try will not fix (`artwork_failures.rs`).
+    pub(crate) failures: FailedAddresses,
     live_workers: AtomicUsize,
     next_scope_id: AtomicU64,
     decode_count: AtomicUsize,
@@ -119,6 +122,7 @@ impl ArtworkLoader {
             disk: config.disk,
             ephemeral: EphemeralDiskStore::new(ephemeral_dir),
             fetcher,
+            failures: FailedAddresses::default(),
             live_workers: AtomicUsize::new(0),
             next_scope_id: AtomicU64::new(1),
             decode_count: AtomicUsize::new(0),

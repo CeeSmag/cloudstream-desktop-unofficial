@@ -8,6 +8,7 @@ mod artwork_ephemeral_cache;
 #[cfg(test)]
 mod artwork_ephemeral_cache_tests;
 mod artwork_error;
+mod artwork_failures;
 mod artwork_fetcher;
 mod artwork_load;
 mod artwork_loader;

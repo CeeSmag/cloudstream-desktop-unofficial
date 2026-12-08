@@ -212,7 +212,7 @@ fn request_newest_is_served_first() {
 }
 
 #[test]
-fn request_failed_download_answers_every_waiter_and_is_not_remembered() {
+fn request_failed_download_answers_every_waiter_and_a_lasting_failure_is_not_fetched_again() {
     let fetcher = Arc::new(ScriptedFetcher::holding());
     fetcher
         .failing
@@ -231,16 +231,55 @@ fn request_failed_download_answers_every_waiter_and_is_not_remembered() {
         assert_eq!(result.map(|_| ()), Err(ArtworkError::Status(404)));
     }
     assert!(loader.cached("https://img.test/gone.png").is_none());
-    loader.request("https://img.test/gone.png", Vec::new(), reporter(&answers));
+    for _ in 0..3 {
+        loader.request("https://img.test/gone.png", Vec::new(), reporter(&answers));
+        let again = received
+            .recv_timeout(Duration::from_secs(2))
+            .expect("answer");
+        assert_eq!(again.map(|_| ()), Err(ArtworkError::Status(404)));
+    }
+    assert_eq!(
+        fetcher.calls_for("https://img.test/gone.png"),
+        1,
+        "a 404 is answered from memory, not downloaded on every list refresh"
+    );
+}
+
+/// Fails the first download of each address with a network error, then serves the image.
+struct FlakyFetcher {
+    calls: AtomicUsize,
+}
+
+impl ArtworkFetcher for FlakyFetcher {
+    fn fetch(&self, _url: &str, _headers: &[(String, String)]) -> Result<Vec<u8>, ArtworkError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(ArtworkError::Network("timed out".into()));
+        }
+        Ok(tiny_png())
+    }
+}
+
+#[test]
+fn request_after_a_failure_that_may_pass_downloads_again() {
+    let fetcher = Arc::new(FlakyFetcher {
+        calls: AtomicUsize::new(0),
+    });
+    let loader = ArtworkLoader::new(
+        Arc::clone(&fetcher) as Arc<dyn ArtworkFetcher>,
+        ArtworkLoaderConfig::default(),
+    );
+    let (answers, received) = mpsc::channel();
+    loader.request("https://img.test/slow.png", Vec::new(), reporter(&answers));
+    let first = received
+        .recv_timeout(Duration::from_secs(2))
+        .expect("answer");
+    assert!(matches!(first, Err(ArtworkError::Network(_))));
+    loader.request("https://img.test/slow.png", Vec::new(), reporter(&answers));
     received
         .recv_timeout(Duration::from_secs(2))
         .expect("answer")
-        .expect_err("still gone");
-    assert_eq!(
-        fetcher.calls_for("https://img.test/gone.png"),
-        2,
-        "a failure is tried again"
-    );
+        .expect("loaded on the second try");
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
