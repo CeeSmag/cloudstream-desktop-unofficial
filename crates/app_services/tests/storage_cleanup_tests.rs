@@ -8,10 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use app_services::{
-    clean_browser_caches, clean_debug_logs, clean_stale_cloudflare, clean_stale_extension_parts,
-    enforce_storage_cap, plan_evictions, remove_old_runtimes, trim_main_log, CapScanOptions,
-    CleanupDependencies, CleanupMode, CleanupTask, EvictionKind, RemovableItem,
-    StorageCleanupRunner,
+    clean_browser_caches, clean_debug_logs, clean_stale_cloudflare, enforce_storage_cap,
+    plan_evictions, remove_old_runtimes, trim_main_log, CapScanOptions, CleanupDependencies,
+    CleanupMode, CleanupTask, EvictionKind, RemovableItem, StorageCleanupRunner,
 };
 use subtitle_store::SubtitleCache;
 use title_cache::{CacheLimits, TitleCache};
@@ -135,31 +134,21 @@ fn clean_debug_logs_respects_open_state_and_periodic_vs_manual() {
 }
 
 #[test]
-fn clean_stale_cloudflare_and_extension_parts_respect_age_and_protect_cs3() {
+fn clean_stale_cloudflare_respects_age() {
     let dir = TempDir::new("stale_temp").expect("temp dir");
     let cf = dir.path().join("sidecar/cloudflare");
-    let ext = dir.path().join("extensions");
     write_file(&cf.join("req-1.json"), b"req").expect("cf req");
-    write_file(&ext.join("plugin.cs3"), b"installed").expect("cs3");
-    write_file(&ext.join("broken.cs3.part"), b"partial").expect("part");
 
     let now = SystemTime::now();
     let max_age = Duration::from_secs(3600);
     assert_eq!(clean_stale_cloudflare(&cf, max_age, now).files, 0);
-    assert_eq!(clean_stale_extension_parts(&ext, max_age, now).files, 0);
 
     let two_hours_later = now + Duration::from_secs(7200);
     assert_eq!(
         clean_stale_cloudflare(&cf, max_age, two_hours_later).files,
         1
     );
-    assert_eq!(
-        clean_stale_extension_parts(&ext, max_age, two_hours_later).files,
-        1
-    );
     assert!(!cf.join("req-1.json").exists());
-    assert!(!ext.join("broken.cs3.part").exists());
-    assert!(ext.join("plugin.cs3").is_file());
 }
 
 #[test]

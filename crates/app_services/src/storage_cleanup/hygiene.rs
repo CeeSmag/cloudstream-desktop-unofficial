@@ -156,32 +156,6 @@ pub fn clean_stale_cloudflare(
     report
 }
 
-/// Deletes orphaned `*.cs3.part` plugin downloads older than `max_age`. Never touches `.cs3` files.
-pub fn clean_stale_extension_parts(
-    ext_dir: &Path,
-    max_age: Duration,
-    now: SystemTime,
-) -> CleanupReport {
-    let mut report = CleanupReport::default();
-    let Ok(entries) = fs::read_dir(ext_dir) else {
-        return report;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_part = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.ends_with(".cs3.part"));
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if is_part && meta.is_file() && is_older_than(&meta, now, max_age) {
-            report.add(remove_entry_counted(&path));
-        }
-    }
-    report
-}
-
 /// Clears Chromium cache folders under `browser_dir` while preserving cookies and profile state.
 /// When `threshold_bytes` is `Some(limit)`, skips removal unless total cache size exceeds `limit`.
 pub fn clean_browser_caches(browser_dir: &Path, threshold_bytes: Option<u64>) -> CleanupReport {

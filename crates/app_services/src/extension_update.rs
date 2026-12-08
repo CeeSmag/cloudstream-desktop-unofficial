@@ -43,7 +43,6 @@ impl ExtensionService {
         installed: &InstalledExtension,
         hit: &PluginHit,
     ) -> Result<Vec<ProviderInfo>, UpdateRollback> {
-        let _changes = self.lock_changes();
         let to = hit.plugin.version;
         let untouched = |from_version, cause| UpdateRollback {
             from_version,
@@ -51,6 +50,9 @@ impl ExtensionService {
             cause: Box::new(cause),
             rollback: RollbackOutcome::Restored,
         };
+        let _claim = self
+            .claim(&installed.file_name)
+            .map_err(|error| untouched(installed.version, error))?;
         let current = self
             .prepare_change(&installed.file_name)
             .map_err(|error| untouched(installed.version, error))?;
@@ -92,7 +94,7 @@ impl ExtensionService {
     /// missing or damaged saved copy, or the saved version's load error.
     #[tracing::instrument(level = "debug", skip_all, fields(file = %file_name), err)]
     pub fn rollback_version(&self, file_name: &str) -> Result<InstalledExtension, ServiceError> {
-        let _changes = self.lock_changes();
+        let _claim = self.claim(file_name)?;
         let current = self.prepare_change(file_name)?;
         let paths = PluginPaths::new(self.installer.extensions_dir(), file_name)?;
         let (saved, staged) = self.rollback_store().stage_copy(&paths)?;

@@ -74,7 +74,7 @@ impl ChangeFailure {
 }
 
 impl ExtensionService {
-    /// Runs `plan` with `staged` as the new file. The caller holds the change lock and reconciled
+    /// Runs `plan` with `staged` as the new file. The caller holds the plugin's claim and reconciled
     /// the plugin first (`prepare_change`).
     pub(crate) fn apply_change(
         &self,

@@ -28,8 +28,6 @@ impl ExtensionService {
     /// got their types.
     #[tracing::instrument(level = "debug", skip_all)]
     pub fn backfill_declared_types(&self, catalog: &[PluginHit]) -> usize {
-        // Read and change under the lock: an update or uninstall cannot slip in between.
-        let _changes = self.lock_changes();
         let Ok(installed) = self.installed() else {
             return 0;
         };
@@ -37,6 +35,14 @@ impl ExtensionService {
         for extension in installed.iter().filter(|e| e.declared_types.is_none()) {
             let Some(hit) = listing_of(catalog, extension) else {
                 continue;
+            };
+            // Change under the plugin's claim: an update or uninstall cannot slip in between.
+            let _claim = match self.claim(&extension.file_name) {
+                Ok(claim) => claim,
+                Err(error) => {
+                    tracing::warn!(extension = %extension.file_name, %error, "content types not recorded now");
+                    continue;
+                }
             };
             let types = &hit.plugin.tv_types;
             if let Err(error) = self

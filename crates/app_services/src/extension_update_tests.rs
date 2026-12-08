@@ -265,14 +265,16 @@ fn assert_consistent(setup: &Setup) {
 
 type Job = Box<dyn FnOnce() + Send>;
 
-/// Looks at the plugin `rounds` times the way a backfill does (waiting for the change lock),
+/// Looks at the plugin `rounds` times the way a backfill does (under the plugin's claim),
 /// counting every half-done change it sees.
 fn checker_job(setup: &Setup, rounds: i64, seen: Arc<AtomicUsize>) -> Job {
     let service = setup.service.clone();
     let dir = setup.dir.clone();
     Box::new(move || {
         for _ in 0..rounds {
-            let _changes = service.lock_changes();
+            let Ok(_claim) = service.claim("SampleLive.cs3") else {
+                continue;
+            };
             if consistency_problem(&service, &dir).is_some() {
                 seen.fetch_add(1, Ordering::SeqCst);
             }

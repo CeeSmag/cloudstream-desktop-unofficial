@@ -40,6 +40,9 @@ pub enum ServiceError {
         /// Why.
         reason: String,
     },
+    /// Another change of the same plugin, in this window or another, did not end in time.
+    #[error("{0}")]
+    Busy(String),
     /// The plugin was refused by the security sandbox or hard classloader policy.
     #[error("{} was blocked for security reasons ({})", .0.plugin, .0.short_summary())]
     SecurityBlocked(Box<SecurityBlock>),

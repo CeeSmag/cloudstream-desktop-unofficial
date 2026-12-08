@@ -529,3 +529,111 @@ fn a_dropped_unfinished_change_is_undone() {
     drop(swapped);
     assert_settled(&folder, &run, Change::Update.before(), "after the drop");
 }
+
+// ---- Races (invariant I6: one change per plugin at a time, across threads and windows) ----
+
+/// Longest a race test may take before it counts as a deadlock.
+const JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Runs `jobs` on their own threads and waits for all of them, failing on a deadlock.
+fn run_all(jobs: Vec<Box<dyn FnOnce() + Send>>) {
+    let (done, finished) = std::sync::mpsc::channel();
+    let count = jobs.len();
+    for job in jobs {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            job();
+            let _ = done.send(());
+        });
+    }
+    for _ in 0..count {
+        finished.recv_timeout(JOIN_LIMIT).expect("no deadlock");
+    }
+}
+
+/// Whatever version won, the plugin settled on it: I1, I3, nothing quarantined.
+fn assert_settled_on_any_version(folder: &Folder, context: &str) {
+    let run = folder.start(Arc::new(RealDisk));
+    let record = run.service.recorded(FILE).expect("still installed");
+    assert_installed(folder, &run, &record, context);
+    assert_no_leftovers(folder, context);
+    assert!(run.service.held_back_plugins().is_empty(), "{context}");
+}
+
+#[test]
+fn a_stale_record_never_undoes_a_committed_update() {
+    let folder = Folder::new("stale_trust");
+    Change::Update.prepare(&folder);
+    let run = folder.start(Arc::new(RealDisk));
+    let stale = run.service.recorded(FILE).expect("v7");
+    Change::Update.run(&run.service).expect("updates to v8");
+
+    // The Extensions page still shows the v7 row when the viewer flips "trusted".
+    run.service.set_trusted(&stale, true).expect("trusts");
+    let record = run.service.recorded(FILE).expect("record");
+    assert!(record.trusted);
+    assert_settled(
+        &folder,
+        &run,
+        Change::Update.after(),
+        "after trusting a stale row",
+    );
+}
+
+#[test]
+fn two_windows_updating_one_plugin_settle_on_one_version() {
+    for round in 0..10 {
+        let folder = Folder::new(&format!("two_windows_{round}"));
+        Change::Update.prepare(&folder);
+        let windows = [
+            folder.start(Arc::new(RealDisk)),
+            folder.start(Arc::new(RealDisk)),
+        ];
+        let jobs: Vec<Box<dyn FnOnce() + Send>> = windows
+            .iter()
+            .zip([8, 9])
+            .map(|(window, version)| {
+                let service = window.service.clone();
+                Box::new(move || {
+                    let record = service.recorded(FILE).expect("record");
+                    if let Err(failure) = service.update_checked(&record, &hit(version)) {
+                        assert!(
+                            matches!(*failure.cause, ServiceError::Busy(_)),
+                            "only a busy refusal is expected: {}",
+                            failure.cause
+                        );
+                    }
+                }) as Box<dyn FnOnce() + Send>
+            })
+            .collect();
+        run_all(jobs);
+        drop(windows);
+        assert_settled_on_any_version(&folder, &format!("round {round}"));
+    }
+}
+
+#[test]
+fn startup_loading_while_updates_run_stays_consistent() {
+    let folder = Folder::new("load_vs_update");
+    Change::Update.prepare(&folder);
+    let run = folder.start(Arc::new(RealDisk));
+    let loader = run.service.clone();
+    let updater = run.service.clone();
+    run_all(vec![
+        Box::new(move || {
+            for _ in 0..30 {
+                loader.load_installed().expect("loads");
+            }
+        }),
+        Box::new(move || {
+            for version in 8..38 {
+                let record = updater.recorded(FILE).expect("record");
+                updater.update(&record, &hit(version)).expect("updates");
+            }
+        }),
+    ]);
+    let record = run.service.recorded(FILE).expect("record");
+    assert_eq!(record.version, 37);
+    assert_installed(&folder, &run, &record, "after the race");
+    assert_no_leftovers(&folder, "after the race");
+}

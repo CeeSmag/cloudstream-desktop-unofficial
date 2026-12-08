@@ -90,7 +90,7 @@ impl RecoveredChange {
 impl ExtensionService {
     /// Brings the files of `file_name` in line with SQLite and returns where it stands. Run before
     /// every change, to undo a change that failed, and for every plugin at startup. The caller
-    /// holds the change lock.
+    /// holds the plugin's claim.
     ///
     /// # Errors
     /// [`ServiceError`] when the facts cannot be read or a step fails; the journal is then kept,
@@ -118,7 +118,7 @@ impl ExtensionService {
     }
 
     /// Reconciles every plugin that has a record, a journal or a leftover file, before plugins
-    /// load at startup. The caller holds the change lock.
+    /// load at startup, each under its claim.
     pub(crate) fn recover_all(&self) -> Vec<RecoveredChange> {
         let records = self.installed.list().unwrap_or_else(|error| {
             tracing::error!(%error, "could not read the installed plugins before recovery");
@@ -181,7 +181,11 @@ impl ExtensionService {
     }
 
     fn recover_one(&self, file_name: &str) -> Option<RecoveryNotice> {
-        match self.reconcile(file_name) {
+        // Under the claim: another window may be in the middle of changing this plugin.
+        let recovered = self
+            .claim(file_name)
+            .and_then(|_claim| self.reconcile(file_name));
+        match recovered {
             Ok(outcome) => notice_for(outcome),
             Err(error) => {
                 tracing::error!(extension = %file_name, %error, "could not recover the plugin's files; it is not loaded");

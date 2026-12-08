@@ -17,6 +17,7 @@ mod extension_content;
 mod extension_load_report;
 mod extension_resident;
 mod extension_service;
+mod extension_startup;
 mod extension_update;
 mod home_provider_setting;
 mod home_providers;
@@ -31,6 +32,7 @@ mod playback_resume;
 mod playback_service;
 mod playback_types;
 mod plugin_change;
+mod plugin_change_claims;
 mod plugin_index;
 mod plugin_recovery;
 mod plugin_setting_hints;
@@ -115,11 +117,11 @@ pub use seek_support::SeekSupport;
 pub use service_error::ServiceError;
 pub use settings_service::SettingsService;
 pub use storage_cleanup::{
-    clean_browser_caches, clean_debug_logs, clean_stale_cloudflare, clean_stale_extension_parts,
-    enforce_storage_cap, plan_evictions, remove_old_runtimes, trim_main_log, CapScanOptions,
-    CleanupDependencies, CleanupHandle, CleanupMode, CleanupSchedule, CleanupScheduler,
-    CleanupTask, EvictionKind, RemovableItem, StorageCleanupRunner, BROWSER_CACHE_THRESHOLD_BYTES,
-    MAIN_LOG_KEEP_BYTES, MAIN_LOG_MAX_BYTES,
+    clean_browser_caches, clean_debug_logs, clean_stale_cloudflare, enforce_storage_cap,
+    plan_evictions, remove_old_runtimes, trim_main_log, CapScanOptions, CleanupDependencies,
+    CleanupHandle, CleanupMode, CleanupSchedule, CleanupScheduler, CleanupTask, EvictionKind,
+    RemovableItem, StorageCleanupRunner, BROWSER_CACHE_THRESHOLD_BYTES, MAIN_LOG_KEEP_BYTES,
+    MAIN_LOG_MAX_BYTES,
 };
 pub use storage_usage::{measure_storage, FolderUsage, StorageUsage, MEASURED_FOLDERS};
 pub use stream_checker::{check_worker_count, LinkHealth, StreamChecker};

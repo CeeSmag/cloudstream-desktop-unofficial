@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use content_policy::{ContentPolicy, Verdict};
@@ -11,9 +11,8 @@ use storage::InstalledExtensionStore;
 
 use crate::clock::Clock;
 use crate::content_support::{judge_by_providers, judge_installed, judge_listing, listing_label};
-use crate::extension_load_report::{ExtensionLoadReport, LoadProgress};
 use crate::extension_update::build_install_record;
-use crate::plugin_recovery::RecoveredChange;
+use crate::plugin_change_claims::{ChangeClaim, ChangeClaims, ClaimWaits};
 use crate::security_block::{SecurityBlock, SecurityRefusal};
 use crate::ServiceError;
 
@@ -29,10 +28,11 @@ pub struct ExtensionService {
     providers: Arc<Mutex<Vec<ProviderInfo>>>,
     /// Provider names each extension file registered, so uninstalling can hide exactly those.
     pub(crate) provided_by: Arc<Mutex<HashMap<String, Vec<String>>>>,
-    /// Held by every change to an installed plugin (install, update, uninstall, trust, settings
-    /// reload, a refused plugin's unload), so two changes never interleave on one file: an update
-    /// is never half-way when a launch backfill unloads or an uninstall deletes.
-    changes: Arc<Mutex<()>>,
+    /// Claimed by everything that changes, recovers or loads an installed plugin (install, update,
+    /// revert, uninstall, trust, settings reload, a refused plugin's unload, startup), so two
+    /// changes never interleave on one plugin, here or in another window (`plugin_change_claims`).
+    claims: Arc<ChangeClaims>,
+    pub(crate) claim_waits: ClaimWaits,
     /// Installed files kept from loading, with why: quarantined (`plugin_recovery`) or their
     /// recovery failed.
     pub(crate) held_back: Arc<Mutex<HashMap<String, String>>>,
@@ -54,7 +54,8 @@ impl ExtensionService {
             policy: ContentPolicy::standard(),
             providers: Arc::default(),
             provided_by: Arc::default(),
-            changes: Arc::default(),
+            claims: Arc::default(),
+            claim_waits: ClaimWaits::STANDARD,
             held_back: Arc::default(),
         }
     }
@@ -66,10 +67,14 @@ impl ExtensionService {
         self
     }
 
-    /// Waits until no other change to an installed plugin is running; the change runs while the
-    /// guard lives. Not re-entrant: never take it twice on one thread.
-    pub(crate) fn lock_changes(&self) -> MutexGuard<'_, ()> {
-        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Waits until no other change to `file_name` runs, in this window or another; the change
+    /// runs while the claim lives. Not re-entrant: never claim one plugin twice on one thread.
+    ///
+    /// # Errors
+    /// [`ServiceError::Busy`] when the other change did not end in time.
+    pub(crate) fn claim(&self, file_name: &str) -> Result<ChangeClaim, ServiceError> {
+        self.claims
+            .claim(self.installer.extensions_dir(), file_name, self.claim_waits)
     }
 
     /// Providers loaded so far.
@@ -117,7 +122,6 @@ impl ExtensionService {
         repository_url: &str,
         trusted: bool,
     ) -> Result<Vec<ProviderInfo>, ServiceError> {
-        let _changes = self.lock_changes();
         let verdict = judge_listing(&self.policy, repository_url, listing);
         if let Verdict::NotVideo(refusal) = &verdict {
             tracing::info!(plugin = %listing.internal_name, %refusal, "install refused");
@@ -127,6 +131,7 @@ impl ExtensionService {
             });
         }
         let file_name = plugin_file_name(&listing.internal_name)?;
+        let _claim = self.claim(&file_name)?;
         let path = plugin_path_in(self.installer.extensions_dir(), &file_name)?;
         let mut record = build_install_record(listing, repository_url, &path, trusted);
         record.installed_at_ms = self.clock.now_ms();
@@ -144,7 +149,7 @@ impl ExtensionService {
     /// without restarting the app.
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn uninstall(&self, extension: &InstalledExtension) -> Result<(), ServiceError> {
-        let _changes = self.lock_changes();
+        let _claim = self.claim(&extension.file_name)?;
         let path = plugin_path_in(self.installer.extensions_dir(), &extension.file_name)?;
         if let Err(error) = self.gateway.unload_extension(&path) {
             tracing::warn!(
@@ -252,17 +257,20 @@ impl ExtensionService {
         extension: &InstalledExtension,
         trusted: bool,
     ) -> Result<(), ServiceError> {
-        let _changes = self.lock_changes();
-        let verdict = judge_installed(&self.policy, extension);
+        let _claim = self.claim(&extension.file_name)?;
+        // Read again under the claim: `extension` may be from before an update committed, and
+        // writing it back would record the old version over the new file.
+        let current = self.recorded(&extension.file_name)?;
+        let verdict = judge_installed(&self.policy, &current);
         if let Some(Verdict::NotVideo(refusal)) = &verdict {
             return Err(ServiceError::NotVideo {
-                plugin: extension.internal_name.clone(),
+                plugin: current.internal_name.clone(),
                 reason: refusal.to_string(),
             });
         }
         let updated = InstalledExtension {
             trusted,
-            ..extension.clone()
+            ..current.clone()
         };
         self.installed.upsert(&updated)?;
         let path = plugin_path_in(self.installer.extensions_dir(), &updated.file_name)?;
@@ -275,7 +283,7 @@ impl ExtensionService {
         }
         self.unregister(&updated.file_name);
         let outcome = self.reload_after_trust(&updated, &path, verdict);
-        outcome.map_err(|error| self.revert_trust_if_blocked(extension, trusted, error))
+        outcome.map_err(|error| self.revert_trust_if_blocked(&current, trusted, error))
     }
 
     /// Loads `updated` again after it was unloaded (a trust change, saved settings).
@@ -338,82 +346,6 @@ impl ExtensionService {
         mapped
     }
 
-    /// Loads every installed extension; one failing extension never blocks the others.
-    #[tracing::instrument(level = "debug", skip_all, err)]
-    pub fn load_installed(&self) -> Result<ExtensionLoadReport, ServiceError> {
-        self.load_installed_reporting(&|_| {})
-    }
-
-    /// Like [`Self::load_installed`], telling `on_progress` before each extension starts and
-    /// once more when all are done. Extensions that are not video plugins are not loaded
-    /// ([`ExtensionLoadReport::not_video`]).
-    #[tracing::instrument(level = "debug", skip_all, err)]
-    pub fn load_installed_reporting(
-        &self,
-        on_progress: &dyn Fn(&LoadProgress),
-    ) -> Result<ExtensionLoadReport, ServiceError> {
-        let mut report = ExtensionLoadReport {
-            recovered: self.recover_at_start(),
-            ..ExtensionLoadReport::default()
-        };
-        let installed = self.installed.list()?;
-        let total = installed.len();
-        for (finished, extension) in installed.into_iter().enumerate() {
-            on_progress(&LoadProgress {
-                finished,
-                total,
-                current: extension.internal_name.clone(),
-            });
-            if self.is_held_back(&extension.file_name) {
-                tracing::warn!(extension = %extension.file_name, "plugin not loaded: it needs reinstalling");
-                continue;
-            }
-            self.load_recorded(extension, &mut report);
-        }
-        on_progress(&LoadProgress {
-            finished: total,
-            total,
-            current: String::new(),
-        });
-        Ok(report)
-    }
-
-    fn recover_at_start(&self) -> Vec<RecoveredChange> {
-        let _changes = self.lock_changes();
-        self.recover_all()
-    }
-
-    /// Loads one installed extension into `report`: judged by its recorded types, or by its
-    /// providers' types when those are unknown.
-    fn load_recorded(&self, extension: InstalledExtension, report: &mut ExtensionLoadReport) {
-        let path = match plugin_path_in(self.installer.extensions_dir(), &extension.file_name) {
-            Ok(path) => path,
-            Err(error) => {
-                tracing::warn!(extension = %extension.file_name, %error, "extension file name failed the path jail");
-                report
-                    .failures
-                    .push((extension.file_name, error.to_string()));
-                return;
-            }
-        };
-        let outcome = match judge_installed(&self.policy, &extension) {
-            Some(Verdict::NotVideo(refusal)) => LoadOutcome::NotVideo(refusal.to_string()),
-            Some(verdict) => self.load_judged(&path, extension.trusted, &verdict).into(),
-            None => self.load_unjudged(&extension, &path),
-        };
-        match outcome {
-            LoadOutcome::Loaded(mut providers) => report.providers.append(&mut providers),
-            LoadOutcome::Failed(error) => {
-                let reason = format_startup_failure(&extension, error);
-                report.failures.push((extension.file_name, reason));
-            }
-            LoadOutcome::NotVideo(reason) => {
-                tracing::info!(extension = %extension.file_name, %reason, "extension not loaded");
-                report.not_video.push((extension.file_name, reason));
-            }
-        }
-    }
-
     /// Loads an extension whose verdict is known and offers the providers the policy shows.
     pub(crate) fn load_judged(
         &self,
@@ -436,7 +368,7 @@ impl ExtensionService {
     /// Loads an extension recorded before content types were (`declared_types` unknown). Its
     /// providers' types decide and are recorded; a refused extension is unloaded again before
     /// any of its providers is offered.
-    fn load_unjudged(&self, extension: &InstalledExtension, path: &Path) -> LoadOutcome {
+    pub(crate) fn load_unjudged(&self, extension: &InstalledExtension, path: &Path) -> LoadOutcome {
         let loaded = match self.load_raw(path, extension.trusted) {
             Ok(loaded) => loaded,
             Err(error) => return LoadOutcome::Failed(error),
@@ -516,7 +448,7 @@ impl ExtensionService {
 }
 
 /// What loading one installed extension came to.
-enum LoadOutcome {
+pub(crate) enum LoadOutcome {
     /// Loaded; these providers are offered.
     Loaded(Vec<ProviderInfo>),
     /// It could not be loaded.
@@ -528,23 +460,6 @@ enum LoadOutcome {
 impl From<Result<Vec<ProviderInfo>, ServiceError>> for LoadOutcome {
     fn from(result: Result<Vec<ProviderInfo>, ServiceError>) -> Self {
         result.map_or_else(Self::Failed, Self::Loaded)
-    }
-}
-
-fn format_startup_failure(extension: &InstalledExtension, error: ServiceError) -> String {
-    let mapped = map_security_error(
-        error,
-        &extension.internal_name,
-        &extension.file_name,
-        extension.trusted,
-    );
-    tracing::warn!(extension = %extension.file_name, error = %mapped, "extension failed to load");
-    match mapped {
-        ServiceError::SecurityBlocked(block) => format!(
-            "{} was blocked for security reasons. Open Settings → Extensions to trust or remove it.",
-            block.plugin
-        ),
-        other => other.to_string(),
     }
 }
 
