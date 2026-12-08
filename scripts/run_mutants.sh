@@ -237,7 +237,7 @@ run_sidecar_pitest() {
         if [[ -d "${src_report}" ]]; then
             rm -rf "${dst_report}"
             mkdir -p "${dst_report}"
-            cp -rf "${src_report}/." "${dst_report}/"
+            cp -Rf "${src_report}/." "${dst_report}/"
         fi
         summarize_pitest "${mod}" "${dst_report}/mutations.xml"
     done

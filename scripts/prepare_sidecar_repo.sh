@@ -24,10 +24,10 @@ if [ ! -d "$repo/.git" ]; then git clone --no-checkout "$url" "$repo"; fi
     git checkout --quiet "$commit"
     git submodule update --init --depth 1
 )
-cp -rf "$REPO_ROOT/sidecar/overlay/"* "$repo/"
+cp -Rf "$REPO_ROOT/sidecar/overlay/"* "$repo/"
 python3 "$REPO_ROOT/scripts/patch_extension_loader.py" "$repo"
 for module in "${modules[@]}"; do
     rm -rf "${repo:?}/$module"
-    cp -rf "$REPO_ROOT/sidecar/$module" "$repo/$module"
+    cp -Rf "$REPO_ROOT/sidecar/$module" "$repo/$module"
     grep -q "include(\":$module\")" "$repo/settings.gradle.kts" || printf '\ninclude(":%s")\n' "$module" >> "$repo/settings.gradle.kts"
 done

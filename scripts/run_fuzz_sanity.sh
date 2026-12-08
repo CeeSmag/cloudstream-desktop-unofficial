@@ -13,7 +13,7 @@ SECONDS_PER_TARGET="${CS_FUZZ_SECONDS:-10}"
 echo "==> Running stable-Rust fuzz corpus stress tests"
 cargo test -p bdd_tests --test fuzz_corpus_stress
 
-if command -v cargo-fuzz >/dev/null 2>&1 && rustup toolchain list | grep -q '^nightly'; then
+if command -v cargo-fuzz >/dev/null 2>&1 && grep -q '^nightly' <<<"$(rustup toolchain list)"; then
     echo "==> Running time-boxed libFuzzer targets (${SECONDS_PER_TARGET}s each)"
     for target in subtitle_normalize m3u8_rewrite sidecar_rpc_reply repo_manifest cloudflare_exchange; do
         cargo +nightly fuzz run "${target}" --fuzz-dir fuzz -- -max_total_time="${SECONDS_PER_TARGET}"

@@ -182,7 +182,7 @@ begin_stage 4 "Git commit"
 
 # Do not touch git config. Stage everything that belongs in the working tree except
 # typical secrets; refuse if nothing changed.
-if git status --porcelain | grep -qE '(^.. \.env)|(^.. .*\.pem$)|(credentials\.json)'; then
+if grep -qE '(^.. \.env)|(^.. .*\.pem$)|(credentials\.json)' <<<"$(git status --porcelain)"; then
     die "refusing to commit: working tree looks like it contains secrets (.env / .pem / credentials.json). Unstage or remove them first."
 fi
 

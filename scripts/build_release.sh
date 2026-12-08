@@ -150,7 +150,7 @@ ensure_sidecar() {
     [ -x "${jdk:-/nonexistent}/bin/javac" ] || die "JDK 21 not found (set JAVA_HOME)."
     run_gradle_sidecar "$repo" "$jdk"
     rm -rf "$SIDECAR_DIST"
-    cp -rf "$repo/cs-sidecar/build/install/cs-sidecar" "$SIDECAR_DIST"
+    cp -Rf "$repo/cs-sidecar/build/install/cs-sidecar" "$SIDECAR_DIST"
     chmod +x "$SIDECAR_DIST/bin/cs-sidecar"
     printf '%s\n' "$stamp" > "$SIDECAR_STAMP"
 }
@@ -199,9 +199,9 @@ strip "$APPDIR/usr/bin/cloudstream" 2>/dev/null || true
 # helper processes have fixed install paths); without it, such sites show "could not be verified".
 cp "$REPO_ROOT/target/release/cloudstream-verify" "$APPDIR/usr/bin/cloudstream-verify"
 strip "$APPDIR/usr/bin/cloudstream-verify" 2>/dev/null || true
-cp -rf "$SIDECAR_DIST" "$APPDIR/usr/bin/sidecar"
+cp -Rf "$SIDECAR_DIST" "$APPDIR/usr/bin/sidecar"
 chmod +x "$APPDIR/usr/bin/sidecar/bin/cs-sidecar"
-cp -rf "$(get_jre)" "$APPDIR/usr/jre"
+cp -Rf "$(get_jre)" "$APPDIR/usr/jre"
 ln -s ../jre "$APPDIR/usr/bin/jre"
 # A system monitor names a process after the file it was started as, and a symlink keeps its own name:
 # start the plugin JVM through "cloudstream-jvm" so every CloudStream process starts with "cloudstream"
