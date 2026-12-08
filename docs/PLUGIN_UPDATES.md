@@ -53,8 +53,10 @@ not grow.
 an already-installed plugin) do the following, in order:
 
 1. **Downloads** the new version next to the installed file (`ExtensionInstaller::download_staged`,
-   `<name>.cs3.part`), with the usual checks: HTTPS on the repository's host, ZIP, size and a safe
-   name. If the download fails, nothing changes.
+   `<name>.cs3.part`), with the usual checks: HTTPS on the repository's host, ZIP, a safe name and,
+   when the listing publishes a `fileHash`, a matching SHA-256. The listed `fileSize` is only a hint,
+   as in the official app: repositories publish it from a different build step, and refusing a
+   size that was a few bytes off blocked working updates. If the download fails, nothing changes.
 2. **Unloads** the running plugin (after recording how many video providers it offered). Windows
    keeps the file open while it runs; file renames retry transient file locks.
 3. **Replaces** the file (`StagedPlugin::replace`). The old file is kept as `<name>.cs3.old` behind

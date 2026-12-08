@@ -17,6 +17,11 @@ pub struct PluginListing {
     /// Size in bytes as published by the repository, when given.
     #[serde(default)]
     pub file_size: Option<u64>,
+    /// Digest of the file as published by the repository (`sha256:<hex>`, `sha256-<hex>` or bare
+    /// SHA-256 hex), when given. Like the official app, this (not `file_size`) is what a download
+    /// is checked against.
+    #[serde(default)]
+    pub file_hash: Option<String>,
     /// Repository status flag: `1` means working, `0` down, `2` slow, `3` beta.
     #[serde(default)]
     pub status: Option<i32>,
@@ -57,6 +62,15 @@ mod tests {
         assert_eq!(listing.internal_name, "ArchiveVideoProvider");
         assert_eq!(listing.file_size, Some(28037));
         assert_eq!(listing.status, Some(1));
+        assert_eq!(listing.file_hash, None);
+    }
+
+    #[test]
+    fn deserialize_listing_reads_the_published_file_hash() {
+        let json = r#"{"internalName":"ExamplePlugin","url":"https://r/ExamplePlugin.cs3",
+            "fileHash":"sha256:00ff"}"#;
+        let listing: PluginListing = serde_json::from_str(json).expect("valid listing");
+        assert_eq!(listing.file_hash.as_deref(), Some("sha256:00ff"));
     }
 
     #[test]

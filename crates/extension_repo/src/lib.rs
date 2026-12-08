@@ -6,6 +6,7 @@ mod http_fetcher;
 mod http_probe;
 mod plugin_download_guard;
 mod plugin_replacement;
+mod published_digest;
 mod repo_error;
 mod repository_client;
 mod repository_manifest;

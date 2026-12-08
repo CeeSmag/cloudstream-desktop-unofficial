@@ -113,6 +113,7 @@ fn sample_extensions_catalog() -> ExtensionsCatalog {
                 url: "https://example.invalid/samplecine.cs3".into(),
                 icon_url: None,
                 file_size: None,
+                file_hash: None,
                 status: Some(1),
                 language: Some("en".into()),
                 tv_types: vec!["Movie".into()],

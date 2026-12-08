@@ -1,4 +1,13 @@
-//! Rejects plugin downloads that are not HTTPS, not hosted with the repository, or not a ZIP.
+//! Rejects plugin downloads that are not HTTPS, not hosted with the repository, not a ZIP, or not
+//! the file the listing's `fileHash` names.
+//!
+//! The listing's `fileSize` is only a hint, as in the official app (it shows the size and never
+//! checks it): repositories publish it from a different build step, and a stale size refused
+//! working updates.
+
+use core_model::PluginListing;
+
+use crate::published_digest::{hex_of, read_published_digest, sha256_of, PublishedDigest};
 
 /// ZIP local-file header magic (`.cs3` files are ZIP archives).
 const ZIP_MAGIC: &[u8] = b"PK";
@@ -22,8 +31,8 @@ pub(crate) enum DownloadReject {
     MissingHost,
     /// Download host is not the repository host (or an allowed sibling).
     HostMismatch,
-    /// Published size does not match the downloaded bytes.
-    SizeMismatch { expected: u64, actual: u64 },
+    /// The downloaded bytes' SHA-256 is not the one the listing publishes (lowercase hex).
+    HashMismatch { expected: String, actual: String },
     /// Payload is empty or does not look like a ZIP/`.cs3`.
     NotZipArchive,
 }
@@ -35,8 +44,8 @@ impl DownloadReject {
             Self::NotHttps => "download URL must use https".into(),
             Self::MissingHost => "download URL has no host".into(),
             Self::HostMismatch => "download host does not match the repository host".into(),
-            Self::SizeMismatch { expected, actual } => {
-                format!("downloaded size {actual} differs from listing size {expected}")
+            Self::HashMismatch { expected, actual } => {
+                format!("downloaded file's SHA-256 {actual} differs from the listing's {expected}")
             }
             Self::NotZipArchive => "downloaded bytes are not a ZIP archive".into(),
         }
@@ -57,21 +66,62 @@ pub(crate) fn check_download_url(
     }
 }
 
-/// Checks published size (when present) and ZIP magic before the file is renamed into place.
+/// Checks the published digest (when present) and ZIP magic before the file is renamed into
+/// place; a size that differs from the listing is logged, never refused.
 pub(crate) fn check_download_bytes(
     bytes: &[u8],
-    file_size: Option<u64>,
+    listing: &PluginListing,
 ) -> Result<(), DownloadReject> {
-    if let Some(expected) = file_size {
-        let actual = bytes.len() as u64;
-        if expected != actual {
-            return Err(DownloadReject::SizeMismatch { expected, actual });
-        }
+    note_size_difference(bytes, listing);
+    if let Some(published) = listing.file_hash.as_deref() {
+        check_published_digest(bytes, listing, published)?;
     }
     if bytes.len() < ZIP_MAGIC.len() || !bytes.starts_with(ZIP_MAGIC) {
         return Err(DownloadReject::NotZipArchive);
     }
     Ok(())
+}
+
+fn note_size_difference(bytes: &[u8], listing: &PluginListing) {
+    let Some(listed) = listing.file_size else {
+        return;
+    };
+    let downloaded = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if listed != downloaded {
+        tracing::warn!(
+            plugin = %listing.internal_name,
+            listed,
+            downloaded,
+            "the downloaded plugin's size differs from its listing; keeping it (the size is only a hint)"
+        );
+    }
+}
+
+fn check_published_digest(
+    bytes: &[u8],
+    listing: &PluginListing,
+    published: &str,
+) -> Result<(), DownloadReject> {
+    match read_published_digest(published) {
+        PublishedDigest::Sha256(expected) => {
+            let actual = sha256_of(bytes);
+            if actual == expected {
+                return Ok(());
+            }
+            Err(DownloadReject::HashMismatch {
+                expected: hex_of(&expected),
+                actual: hex_of(&actual),
+            })
+        }
+        PublishedDigest::UnknownAlgorithm(algorithm) => {
+            tracing::warn!(plugin = %listing.internal_name, %algorithm, "the listing's file hash uses an algorithm the app does not check; skipping it");
+            Ok(())
+        }
+        PublishedDigest::Unreadable => {
+            tracing::warn!(plugin = %listing.internal_name, "the listing's file hash is not readable; skipping it");
+            Ok(())
+        }
+    }
 }
 
 fn https_host(url: &str) -> Result<&str, DownloadReject> {
@@ -164,31 +214,83 @@ mod tests {
         .is_ok());
     }
 
+    fn listing(size: Option<u64>, hash: Option<String>) -> PluginListing {
+        PluginListing {
+            internal_name: "ExamplePlugin".into(),
+            file_size: size,
+            file_hash: hash,
+            ..PluginListing::default()
+        }
+    }
+
     #[test]
-    fn check_download_bytes_rejects_size_mismatch() {
+    fn check_download_bytes_size_mismatch_is_kept_and_warned() {
+        let (checked, logged) =
+            log_capture::captured(|| check_download_bytes(b"PK..", &listing(Some(99), None)));
+        assert_eq!(checked, Ok(()));
+        assert_eq!(logged.count(tracing::Level::WARN), 1);
+        assert!(logged.text.contains("listed=99"), "{}", logged.text);
+        assert!(logged.text.contains("downloaded=4"), "{}", logged.text);
+    }
+
+    #[test]
+    fn check_download_bytes_matching_size_logs_nothing() {
+        let (checked, logged) =
+            log_capture::captured(|| check_download_bytes(b"PK..", &listing(Some(4), None)));
+        assert_eq!(checked, Ok(()));
+        assert!(
+            logged.nothing_above(tracing::Level::INFO),
+            "{}",
+            logged.text
+        );
+    }
+
+    #[test]
+    fn check_download_bytes_matching_hash_passes() {
+        let hash = format!("sha256:{}", hex_of(&sha256_of(b"PK..")));
         assert_eq!(
-            check_download_bytes(b"PK..", Some(99)),
-            Err(DownloadReject::SizeMismatch {
-                expected: 99,
-                actual: 4
+            check_download_bytes(b"PK..", &listing(None, Some(hash))),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn check_download_bytes_hash_mismatch_is_rejected() {
+        let expected = "00".repeat(32);
+        assert_eq!(
+            check_download_bytes(b"PK..", &listing(None, Some(expected.clone()))),
+            Err(DownloadReject::HashMismatch {
+                expected,
+                actual: hex_of(&sha256_of(b"PK..")),
             })
         );
     }
 
     #[test]
+    fn check_download_bytes_unchecked_hash_is_skipped_with_a_warning() {
+        for hash in ["md5:00ff", "not a hash"] {
+            let (checked, logged) = log_capture::captured(|| {
+                check_download_bytes(b"PK..", &listing(None, Some(hash.into())))
+            });
+            assert_eq!(checked, Ok(()), "{hash}");
+            assert_eq!(logged.count(tracing::Level::WARN), 1, "{hash}");
+        }
+    }
+
+    #[test]
     fn check_download_bytes_rejects_non_zip() {
         assert_eq!(
-            check_download_bytes(b"MZ...", None),
+            check_download_bytes(b"MZ...", &listing(None, None)),
             Err(DownloadReject::NotZipArchive)
         );
         assert_eq!(
-            check_download_bytes(b"", None),
+            check_download_bytes(b"", &listing(None, None)),
             Err(DownloadReject::NotZipArchive)
         );
     }
 
     #[test]
     fn check_download_bytes_accepts_zip_magic_without_published_size() {
-        assert!(check_download_bytes(b"PK\x03\x04rest", None).is_ok());
+        assert!(check_download_bytes(b"PK\x03\x04rest", &listing(None, None)).is_ok());
     }
 }

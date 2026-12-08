@@ -63,7 +63,7 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
             reason: reject.reason(),
         })?;
         let bytes = self.fetcher.get_bytes(&listing.url)?;
-        check_download_bytes(&bytes, listing.file_size).map_err(|reject| RepoError::Rejected {
+        check_download_bytes(&bytes, listing).map_err(|reject| RepoError::Rejected {
             url: listing.url.clone(),
             reason: reject.reason(),
         })?;
@@ -176,13 +176,26 @@ mod tests {
     }
 
     #[test]
-    fn install_rejects_size_mismatch_and_non_zip() {
-        let dir = temp_dir("payload");
+    fn install_size_differing_from_listing_installs() {
+        let dir = temp_dir("stale-size");
         let mut sized = listing("Sized");
         sized.file_size = Some(99);
         let installer = ExtensionInstaller::new(StaticFetcher(Ok(b"PK".to_vec())), dir.clone());
+        let path = installer
+            .install(&sized, REPO)
+            .expect("a stale size is only a hint");
+        assert_eq!(fs::read(path).expect("written"), b"PK");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn install_hash_mismatch_and_non_zip_are_rejected() {
+        let dir = temp_dir("payload");
+        let mut hashed = listing("Hashed");
+        hashed.file_hash = Some(format!("sha256:{}", "00".repeat(32)));
+        let installer = ExtensionInstaller::new(StaticFetcher(Ok(b"PK".to_vec())), dir.clone());
         assert!(matches!(
-            installer.install(&sized, REPO),
+            installer.install(&hashed, REPO),
             Err(RepoError::Rejected { .. })
         ));
         let installer = ExtensionInstaller::new(StaticFetcher(Ok(b"MZ".to_vec())), dir.clone());
