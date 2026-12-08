@@ -15,6 +15,11 @@ the build.
    drops 121 of the library's 311 (every mirror domain of Voe, DoodStream, MixDrop, StreamSB...), so
    ``loadExtractor`` finds nothing for links such as voe.sx (AnimeSiteC). ``ExtractorDedupe`` drops only
    a real repeat: same class, name and address.
+4. Converted-jar reuse: upstream reuses a converted (or secured) jar when it is newer on disk than
+   the plugin, and a failed-conversion marker by plugin name alone. A refused update puts the
+   previous plugin back with its old modification time, so the refused version's jar (or marker)
+   was used for it: the fallback failed at once and on every launch, and a manual revert ran the
+   newer version. ``PluginJarStamp`` ties both to the SHA-256 of the plugin bytes being loaded.
 """
 from __future__ import annotations
 
@@ -51,7 +56,101 @@ PATCHES = [
         "                com.lagradost.runtime.loader.ExtractorDedupe.dropRepeated("
         "com.lagradost.cloudstream3.utils.extractorApis)\n",
     ),
+    # 4. Converted-jar reuse follows the plugin's bytes (PluginJarStamp), not modification times.
+    (
+        "source digest",
+        "        var jarToLoad = jarFile\n",
+        "        var jarToLoad = jarFile\n"
+        "        val sourceDigest = PluginJarStamp.digestOf(jarFile)\n",
+    ),
+    (
+        "secured jar reuse",
+        "secureJar.exists() && secureJar.lastModified() >= jarFile.lastModified() &&",
+        "secureJar.exists() && PluginJarStamp.matches(secureJar, sourceDigest) &&",
+    ),
+    (
+        "secured jar rewrite",
+        '                    AppLogger.i("[PluginLoader] Securing Native JVM JAR: ${jarFile.name}...")\n',
+        '                    AppLogger.i("[PluginLoader] Securing Native JVM JAR: ${jarFile.name}...")\n'
+        "                    PluginJarStamp.forget(secureJar)\n",
+    ),
+    (
+        "secured jar stamp",
+        "                    PluginBytecodeTransformer.transform(targetToSecurify)\n",
+        "                    PluginBytecodeTransformer.transform(targetToSecurify)\n"
+        "                    PluginJarStamp.record(targetToSecurify, sourceDigest)\n",
+    ),
+    (
+        "converted jar reuse",
+        "convertedJar.exists() && convertedJar.lastModified() >= jarFile.lastModified() &&",
+        "convertedJar.exists() && PluginJarStamp.matches(convertedJar, sourceDigest) &&",
+    ),
+    (
+        "converted jar re-check",
+        "convertedJar.lastModified() < jarFile.lastModified()",
+        "!PluginJarStamp.matches(convertedJar, sourceDigest)",
+    ),
+    (
+        "converted jar rewrite",
+        "                            var translationSucceeded = false\n",
+        "                            var translationSucceeded = false\n"
+        "                            val sameSourceBefore = PluginJarStamp.matches(convertedJar, sourceDigest)\n"
+        "                            PluginJarStamp.forget(convertedJar)\n",
+    ),
+    (
+        "locked jar reuse",
+        "if (convertedJar.exists() && checkJarHasTransformerVersion(convertedJar) && t is java.io.IOException) {",
+        "if (sameSourceBefore && convertedJar.exists() && checkJarHasTransformerVersion(convertedJar) && t is java.io.IOException) {",
+    ),
+    (
+        "locked jar stamp",
+        'Reusing existing valid transformed JAR.")\n',
+        'Reusing existing valid transformed JAR.")\n'
+        "                                    PluginJarStamp.record(convertedJar, sourceDigest)\n",
+    ),
+    (
+        "converted jar stamp",
+        "                                PluginBytecodeTransformer.transform(convertedJar)\n",
+        "                                PluginBytecodeTransformer.transform(convertedJar)\n"
+        "                                PluginJarStamp.record(convertedJar, sourceDigest)\n",
+    ),
+    (
+        "failure marker check",
+        "val isFailedMarkerPresent = failedMarker.exists() || legacyFailedMarker.exists()",
+        "val isFailedMarkerPresent = PluginJarStamp.failureApplies(failedMarker, sourceDigest) || "
+        "PluginJarStamp.failureApplies(legacyFailedMarker, sourceDigest)",
+    ),
+    (
+        "failure marker re-check",
+        "val isFailed = failedMarker.exists() || legacyFailedMarker.exists() || failedDexCache.contains(baseName)",
+        "val isFailed = PluginJarStamp.failureApplies(failedMarker, sourceDigest) || "
+        "PluginJarStamp.failureApplies(legacyFailedMarker, sourceDigest) || "
+        "failedDexCache.contains(PluginJarStamp.failureKey(baseName, sourceDigest))",
+    ),
+    (
+        "failure set check",
+        "} else if (isFailedMarkerPresent || failedDexCache.contains(baseName)) {",
+        "} else if (isFailedMarkerPresent || failedDexCache.contains(PluginJarStamp.failureKey(baseName, sourceDigest))) {",
+    ),
+    (
+        "failure set writes",
+        "failedDexCache.add(baseName)",
+        "failedDexCache.add(PluginJarStamp.failureKey(baseName, sourceDigest))",
+    ),
+    (
+        "failure set clears",
+        "failedDexCache.remove(baseName)",
+        "PluginJarStamp.forgetFailures(failedDexCache, baseName)",
+    ),
+    (
+        "failure marker writes",
+        "failedMarker.createNewFile()",
+        "PluginJarStamp.recordFailure(failedMarker, sourceDigest)",
+    ),
 ]
+
+# Upstream text that appears more than once and is patched everywhere (default: exactly once).
+EXPECTED_COUNTS = {"failure marker writes": 2, "failure set writes": 2, "failure set clears": 2}
 
 
 def apply(text: str) -> tuple[str, list[str]]:
@@ -61,10 +160,11 @@ def apply(text: str) -> tuple[str, list[str]]:
         if new in text:
             report.append(f"already patched: {what}")
             continue
+        expected = EXPECTED_COUNTS.get(what, 1)
         count = text.count(old)
-        if count != 1:
-            raise SystemExit(f"{what}: expected {old!r} exactly once in ExtensionLoader.kt, found {count}")
-        text = text.replace(old, new, 1)
+        if count != expected:
+            raise SystemExit(f"{what}: expected {old!r} {expected} time(s) in ExtensionLoader.kt, found {count}")
+        text = text.replace(old, new)
         report.append(f"patched: {what}")
     return text, report
 

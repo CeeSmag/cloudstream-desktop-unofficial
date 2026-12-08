@@ -6,7 +6,30 @@ import unittest
 
 from patch_extension_loader import EXTRACTOR_DEDUPE_UPSTREAM, LOADER, PATCHES, apply, patch
 
-UPSTREAM = """
+# The converted-jar lines of transpileOrVerify / clearFailedMarker, as upstream has them.
+TRANSPILE_UPSTREAM = """\
+            failedDexCache.remove(baseName)
+        var jarToLoad = jarFile
+                    secureJar.exists() && secureJar.lastModified() >= jarFile.lastModified() &&
+                    AppLogger.i("[PluginLoader] Securing Native JVM JAR: ${jarFile.name}...")
+                    PluginBytecodeTransformer.transform(targetToSecurify)
+                val isFailedMarkerPresent = failedMarker.exists() || legacyFailedMarker.exists()
+                    failedDexCache.remove(baseName)
+                } else if (isFailedMarkerPresent || failedDexCache.contains(baseName)) {
+                val isCacheValid = !forceRetry && convertedJar.exists() && convertedJar.lastModified() >= jarFile.lastModified() &&
+                        val isFailed = failedMarker.exists() || legacyFailedMarker.exists() || failedDexCache.contains(baseName)
+                        if (forceRetry || !convertedJar.exists() || convertedJar.lastModified() < jarFile.lastModified() || !checkJarHasTransformerVersion(convertedJar)) {
+                            var translationSucceeded = false
+                                if (convertedJar.exists() && checkJarHasTransformerVersion(convertedJar) && t is java.io.IOException) {
+                                    AppLogger.w("[PluginLoader] Could not overwrite ${convertedJar.name} during DEX translation (${t.message}). Reusing existing valid transformed JAR.")
+                                        failedMarker.createNewFile()
+                                    failedDexCache.add(baseName)
+                                    failedMarker.createNewFile()
+                                failedDexCache.add(baseName)
+                                PluginBytecodeTransformer.transform(convertedJar)
+"""
+
+UPSTREAM = TRANSPILE_UPSTREAM + """
         if (ver == "2") reuse()
         if (pluginInstance is Plugin) {
             pluginInstance.resources = pluginContext.resources
@@ -47,6 +70,23 @@ class ApplyTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             apply(UPSTREAM.replace("val uniqueKey = ext.name", "val uniqueKey = ext.mainUrl"))
         self.assertIn("extractor de-duplication", str(raised.exception))
+
+    def test_converted_jar_reuse_follows_the_plugin_bytes(self):
+        text, _ = apply(UPSTREAM)
+        self.assertNotIn("lastModified()", text)
+        self.assertNotIn("failedMarker.createNewFile()", text)
+        self.assertNotIn("failedDexCache.add(baseName)", text)
+        self.assertIn("val sourceDigest = PluginJarStamp.digestOf(jarFile)", text)
+        self.assertIn("PluginJarStamp.record(convertedJar, sourceDigest)", text)
+        self.assertIn("PluginJarStamp.record(targetToSecurify, sourceDigest)", text)
+        self.assertEqual(text.count("PluginJarStamp.forgetFailures(failedDexCache, baseName)"), 2)
+        forget = text.index("PluginJarStamp.forget(convertedJar)")
+        self.assertLess(forget, text.index("PluginJarStamp.record(convertedJar, sourceDigest)"))
+
+    def test_a_repeated_anchor_with_another_count_stops_the_build(self):
+        with self.assertRaises(SystemExit) as raised:
+            apply(UPSTREAM.replace("                                        failedMarker.createNewFile()\n", "", 1))
+        self.assertIn("failure marker writes", str(raised.exception))
 
     def test_an_anchor_found_twice_stops_the_build(self):
         with self.assertRaises(SystemExit) as raised:

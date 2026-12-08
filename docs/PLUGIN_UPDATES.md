@@ -73,6 +73,14 @@ an already-installed plugin) do the following, in order:
      file, SQLite record and providers are restored and verified reloaded; the viewer sees exact
      version progression (`v7 → v8 failed (…); returned to v7`) and an inline note on the row.
 
+The sidecar converts each plugin to a JVM jar once and keeps it in `<data>/sidecar/cache/plugins/`.
+It reuses that jar only when its stamp (`<name>-jvm.jar.sha256`) holds the SHA-256 of the plugin file
+being loaded (`PluginJarStamp`, patched into the pinned loader by `scripts/patch_extension_loader.py`).
+Upstream compared modification times instead. A rolled-back or reverted plugin keeps its old time,
+so the refused version's jar was loaded in its place, the fallback failed, and it kept failing on
+every launch. A failed-conversion marker likewise applies only to the bytes that failed. A jar with
+no stamp (made before this change) is converted again on its next load.
+
 Every change to an installed plugin holds one lock: install, update, uninstall, trust, the settings
 reload, and the unload inside the launch backfill. An update therefore can never be half-way when a
 backfill or a removal runs. The race tests are in `extension_update_tests.rs`. Both failed with the
@@ -84,6 +92,9 @@ The official app updates outdated plugins by itself at launch (setting `auto_upd
 default) and posts a quiet notification. Here the viewer is told and presses Update. The owner chose
 this so that a plugin never changes without the viewer knowing. It is an intentional deviation
 (RULES.md §10).
+
+The official app runs plugins as they are and keeps no converted copy, so it has no cached jar that
+could go stale. Our stamp check only keeps the desktop conversion in step with the file on disk.
 
 ## Tests
 
