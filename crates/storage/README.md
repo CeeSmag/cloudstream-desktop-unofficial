@@ -1,7 +1,8 @@
 # storage
 
 Settings, repositories, installed extensions, bookmarks, watch progress and resume
-pointers in one SQLite file (`<data_dir>/cloudstream.db`, WAL).
+pointers in one SQLite file (`<data_dir>/cloudstream.db`). It commits with `synchronous=FULL`:
+plugin changes use one upsert as their durable point of no return (docs/PLUGIN_UPDATES.md).
 
 - **Public API:** `Database` plus one store per concern (`SettingsStore`, `RepositoryStore`,
   `InstalledExtensionStore`, `BookmarkStore`, `WatchProgressStore`, `ResumeStore`, `DubChoiceStore`). Stores share
@@ -16,5 +17,7 @@ pointers in one SQLite file (`<data_dir>/cloudstream.db`, WAL).
   4. `installed_at` on `installed_extensions` (`DEFAULT 0` for existing rows)
   5. `declared_types` on `installed_extensions` (JSON list of the listing's `tvTypes`)
   6. `title_dub_choice` (the language group the viewer last chose per title)
+  7. `file_sha256` on `installed_extensions` (SHA-256 of the installed file; NULL = recorded once
+     at the next launch)
 - **Time:** callers pass timestamps in; nothing here reads the clock.
 - **Test:** `cargo test -p storage` (in-memory databases).

@@ -486,6 +486,13 @@ fn a_file_changed_behind_the_apps_back_is_quarantined_not_loaded() {
         "a mismatched file is not loaded"
     );
     assert!(run.service.held_back_plugins().contains_key(FILE));
+    assert!(
+        matches!(
+            support_of_file(&run),
+            Some(crate::Support::NeedsReinstall(_))
+        ),
+        "its row says it needs reinstalling"
+    );
     assert_changes_refused(&run);
 
     // Installing it again is the way out.
@@ -494,7 +501,21 @@ fn a_file_changed_behind_the_apps_back_is_quarantined_not_loaded() {
         .expect("reinstalls");
     assert_eq!(folder.file(FILE), Some(bytes_of(9)));
     assert!(run.service.held_back_plugins().is_empty());
+    assert!(!matches!(
+        support_of_file(&run),
+        Some(crate::Support::NeedsReinstall(_))
+    ));
     assert_eq!(run.service.recorded(FILE).expect("record").version, 9);
+}
+
+/// What the Extensions row would show for `FILE`.
+fn support_of_file(run: &Run) -> Option<crate::Support> {
+    run.service
+        .installed_with_status()
+        .expect("statuses")
+        .into_iter()
+        .find(|status| status.extension.file_name == FILE)
+        .map(|status| status.support)
 }
 
 #[test]

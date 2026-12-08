@@ -283,7 +283,7 @@ export component PluginsTab inherits VerticalLayout {
                                 tone: plugin.trusted ? "warn" : "ok";
                             }
                             if !plugin.supported: TvBadge {
-                                text: "Not supported";
+                                text: plugin.needs-reinstall ? "Needs reinstalling" : "Not supported";
                                 tone: "danger";
                             }
                             if plugin.supported && plugin.update == PluginUpdateState.outdated: TvBadge {

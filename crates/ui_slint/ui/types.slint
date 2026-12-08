@@ -129,6 +129,9 @@ export struct PluginItem {
     trusted: bool,
     /// False for a plugin that is not a video plugin: it is not loaded; only Remove is offered.
     supported: bool,
+    /// True (with `supported` false) when its file matches no recorded version: it is not loaded
+    /// and must be removed and installed again.
+    needs-reinstall: bool,
     /// Why it is not supported; empty when it is.
     note: string,
     /// Icon address (`%size%` already filled in); empty when it has none.

@@ -12,11 +12,15 @@ impl ExtensionService {
     /// Installed extensions with whether each is supported (worked out now from its recorded types).
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn installed_with_status(&self) -> Result<Vec<InstalledStatus>, ServiceError> {
+        let held_back = self.held_back_plugins();
         Ok(self
             .installed()?
             .into_iter()
             .map(|extension| {
-                let support = support_of(judge_installed(&self.policy, &extension).as_ref());
+                let support = match held_back.get(&extension.file_name) {
+                    Some(reason) => Support::NeedsReinstall(reason.clone()),
+                    None => support_of(judge_installed(&self.policy, &extension).as_ref()),
+                };
                 InstalledStatus { extension, support }
             })
             .collect())

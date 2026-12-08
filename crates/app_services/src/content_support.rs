@@ -17,6 +17,9 @@ pub enum Support {
     /// Installed before content types were recorded and not judged yet (it loads; the next
     /// start or catalog visit decides).
     Unknown,
+    /// Its file matches no version the app recorded (and no interrupted change explains it): it is
+    /// not loaded; the viewer removes it and installs it again. The text says why.
+    NeedsReinstall(String),
 }
 
 /// An installed extension with its support.

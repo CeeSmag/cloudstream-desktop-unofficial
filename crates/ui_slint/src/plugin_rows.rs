@@ -83,6 +83,7 @@ fn plugin_row(
         file_name: ext.file_name.clone().into(),
         trusted: ext.trusted,
         supported,
+        needs_reinstall: matches!(status.support, app_services::Support::NeedsReinstall(_)),
         note: note.into(),
         icon_url: icon_address(ext.icon_url.as_deref())
             .unwrap_or_default()
@@ -99,6 +100,9 @@ fn support_note(support: &app_services::Support) -> String {
     match support {
         app_services::Support::NotVideo(reason) => {
             format!("Not loaded: {reason}. You can remove it.")
+        }
+        app_services::Support::NeedsReinstall(reason) => {
+            format!("Needs reinstalling: {reason}. Remove it, then install it again.")
         }
         app_services::Support::Supported | app_services::Support::Unknown => String::new(),
     }

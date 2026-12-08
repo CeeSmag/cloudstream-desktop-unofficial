@@ -96,6 +96,28 @@ fn a_plugin_that_is_not_video_says_why_and_one_not_judged_yet_shows_as_usual() {
     );
 }
 
+#[test]
+fn a_plugin_whose_file_matches_no_version_needs_reinstalling_and_offers_no_update() {
+    let status = app_services::InstalledStatus {
+        extension: core_model::InstalledExtension {
+            internal_name: "SampleLive".to_owned(),
+            file_name: "SampleLive.cs3".to_owned(),
+            ..core_model::InstalledExtension::default()
+        },
+        support: app_services::Support::NeedsReinstall(
+            "its file matches no version the app recorded".into(),
+        ),
+    };
+    let shown = rows(&plugin_rows(&[status], &HashMap::new(), &[]).model);
+    assert!(!shown[0].supported, "only Remove is offered");
+    assert!(shown[0].needs_reinstall);
+    assert_eq!(
+        shown[0].note.as_str(),
+        "Needs reinstalling: its file matches no version the app recorded. Remove it, then \
+         install it again."
+    );
+}
+
 const REPOSITORY: &str = "https://plugins.example.test/repo.json";
 
 fn installed(
