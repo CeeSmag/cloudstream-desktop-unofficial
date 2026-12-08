@@ -162,20 +162,17 @@ fn stage_copy_copies_the_saved_version_and_refuses_a_damaged_one() {
     archive
         .archive_backup(&folder.paths.backup(), &version(7, OLD).record)
         .unwrap();
-    let (saved, digest) = archive
-        .stage_copy("ExamplePlugin.cs3", &folder.paths.staged())
-        .unwrap();
-    assert_eq!((saved.version, digest), (7, digest_of_bytes(OLD)));
+    let (saved, staged) = archive.stage_copy(&folder.paths).unwrap();
+    assert_eq!((saved.version, staged.digest()), (7, digest_of_bytes(OLD)));
     assert_eq!(fs::read(folder.paths.staged()).unwrap(), OLD);
+    drop(staged);
 
     fs::write(
         folder.dir.join(".rollback").join("ExamplePlugin.cs3"),
         b"PK tampered",
     )
     .unwrap();
-    assert!(archive
-        .stage_copy("ExamplePlugin.cs3", &folder.paths.staged())
-        .is_err());
+    assert!(archive.stage_copy(&folder.paths).is_err());
     assert!(
         !folder.paths.staged().exists(),
         "a damaged copy is not left staged"

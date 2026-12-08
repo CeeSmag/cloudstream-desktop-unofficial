@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 use content_policy::{ContentPolicy, Verdict};
 use core_model::{DiscoveredRepository, InstalledExtension, PluginListing, ProviderInfo};
 use extension_api::{GatewayError, ProviderGateway};
-use extension_repo::{plugin_path_in, ExtensionInstaller, HttpFetcher};
+use extension_repo::{plugin_file_name, plugin_path_in, ExtensionInstaller, HttpFetcher};
 use storage::InstalledExtensionStore;
 
 use crate::clock::Clock;
 use crate::content_support::{judge_by_providers, judge_installed, judge_listing, listing_label};
 use crate::extension_load_report::{ExtensionLoadReport, LoadProgress};
 use crate::extension_update::build_install_record;
+use crate::plugin_recovery::RecoveredChange;
 use crate::security_block::{SecurityBlock, SecurityRefusal};
 use crate::ServiceError;
 
@@ -32,6 +33,9 @@ pub struct ExtensionService {
     /// reload, a refused plugin's unload), so two changes never interleave on one file: an update
     /// is never half-way when a launch backfill unloads or an uninstall deletes.
     changes: Arc<Mutex<()>>,
+    /// Installed files kept from loading, with why: quarantined (`plugin_recovery`) or their
+    /// recovery failed.
+    pub(crate) held_back: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl ExtensionService {
@@ -51,6 +55,7 @@ impl ExtensionService {
             providers: Arc::default(),
             provided_by: Arc::default(),
             changes: Arc::default(),
+            held_back: Arc::default(),
         }
     }
 
@@ -121,37 +126,17 @@ impl ExtensionService {
                 reason: refusal.to_string(),
             });
         }
-        let staged = self.installer.download_staged(listing, repository_url)?;
-        let path = staged.target().to_path_buf();
+        let file_name = plugin_file_name(&listing.internal_name)?;
+        let path = plugin_path_in(self.installer.extensions_dir(), &file_name)?;
         let mut record = build_install_record(listing, repository_url, &path, trusted);
         record.installed_at_ms = self.clock.now_ms();
-        if let Ok(existing) = self.recorded(&record.file_name) {
-            record.installed_at_ms = existing.installed_at_ms;
-            return self.replace_existing_on_install((&existing, &record), staged, &verdict);
+        // Recovery runs before the download: it removes any download it cannot account for.
+        let plan = self.install_plan(record, listing, verdict)?;
+        let staged = self.installer.download_staged(listing, repository_url)?;
+        match self.apply_change(plan, staged) {
+            Ok(done) => done.load_error.map_or(Ok(done.providers), Err),
+            Err(failure) => Err(failure.cause),
         }
-        staged.replace()?.discard()?;
-        self.installed.upsert(&record)?;
-        let display = listing_label(listing);
-        match self.load_judged(&path, record.trusted, &verdict) {
-            Ok(providers) => Ok(providers),
-            Err(error) => {
-                let mapped = map_security_error(error, display, &record.file_name, trusted);
-                if matches!(mapped, ServiceError::SecurityBlocked(_)) {
-                    self.rollback_install(&record.file_name);
-                }
-                Err(mapped)
-            }
-        }
-    }
-
-    fn rollback_install(&self, file_name: &str) {
-        if let Err(error) = self.installer.uninstall_file(file_name) {
-            tracing::warn!(%file_name, %error, "could not remove security-refused plugin file");
-        }
-        if let Err(error) = self.installed.remove(file_name) {
-            tracing::warn!(%file_name, %error, "could not remove security-refused plugin record");
-        }
-        self.unregister(file_name);
     }
 
     /// Unloads the extension in the runtime, deletes the file and the record, and stops offering
@@ -172,6 +157,10 @@ impl ExtensionService {
         self.rollback_store().remove(&extension.file_name);
         self.installed.remove(&extension.file_name)?;
         self.unregister(&extension.file_name);
+        // Leftovers of an interrupted change (a quarantined plugin keeps them) go with it.
+        if let Err(error) = self.forget_change_files(&extension.file_name) {
+            tracing::warn!(extension = %extension.file_name, %error, "could not remove the plugin's leftover files");
+        }
         Ok(())
     }
 
@@ -296,13 +285,29 @@ impl ExtensionService {
         path: &Path,
         verdict: Option<Verdict>,
     ) -> Result<(), ServiceError> {
+        if let Some(reason) = self.held_back_plugins().remove(&updated.file_name) {
+            return Err(ServiceError::NeedsReinstall {
+                plugin: updated.internal_name.clone(),
+                reason,
+            });
+        }
+        self.load_record(updated, path, verdict.as_ref()).map(drop)
+    }
+
+    /// Loads `record` from `path`: judged by `verdict`, or by its providers' types when `None`.
+    pub(crate) fn load_record(
+        &self,
+        record: &InstalledExtension,
+        path: &Path,
+        verdict: Option<&Verdict>,
+    ) -> Result<Vec<ProviderInfo>, ServiceError> {
         match verdict {
-            Some(verdict) => self.load_judged(path, updated.trusted, &verdict).map(drop),
-            None => match self.load_unjudged(updated, path) {
-                LoadOutcome::Loaded(_) => Ok(()),
+            Some(verdict) => self.load_judged(path, record.trusted, verdict),
+            None => match self.load_unjudged(record, path) {
+                LoadOutcome::Loaded(providers) => Ok(providers),
                 LoadOutcome::Failed(error) => Err(error),
                 LoadOutcome::NotVideo(reason) => Err(ServiceError::NotVideo {
-                    plugin: updated.internal_name.clone(),
+                    plugin: record.internal_name.clone(),
                     reason,
                 }),
             },
@@ -347,8 +352,10 @@ impl ExtensionService {
         &self,
         on_progress: &dyn Fn(&LoadProgress),
     ) -> Result<ExtensionLoadReport, ServiceError> {
-        self.recover_interrupted_updates();
-        let mut report = ExtensionLoadReport::default();
+        let mut report = ExtensionLoadReport {
+            recovered: self.recover_at_start(),
+            ..ExtensionLoadReport::default()
+        };
         let installed = self.installed.list()?;
         let total = installed.len();
         for (finished, extension) in installed.into_iter().enumerate() {
@@ -357,6 +364,10 @@ impl ExtensionService {
                 total,
                 current: extension.internal_name.clone(),
             });
+            if self.is_held_back(&extension.file_name) {
+                tracing::warn!(extension = %extension.file_name, "plugin not loaded: it needs reinstalling");
+                continue;
+            }
             self.load_recorded(extension, &mut report);
         }
         on_progress(&LoadProgress {
@@ -365,6 +376,11 @@ impl ExtensionService {
             current: String::new(),
         });
         Ok(report)
+    }
+
+    fn recover_at_start(&self) -> Vec<RecoveredChange> {
+        let _changes = self.lock_changes();
+        self.recover_all()
     }
 
     /// Loads one installed extension into `report`: judged by its recorded types, or by its

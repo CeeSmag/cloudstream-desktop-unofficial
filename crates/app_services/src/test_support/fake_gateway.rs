@@ -42,6 +42,9 @@ pub(crate) struct FakeGateway {
     /// Providers (name, types) a plugin file registers, by file stem; otherwise one provider named
     /// after the file with no types.
     pub(crate) providers_by_file: Mutex<HashMap<String, Vec<ScriptedProvider>>>,
+    /// Providers a plugin file whose bytes are the key registers; wins over `providers_by_file`
+    /// (one version of a plugin that registers nothing, say).
+    pub(crate) providers_by_contents: Mutex<HashMap<Vec<u8>, Vec<ScriptedProvider>>>,
     /// Scripted load failures keyed by `(file_stem, trusted)`.
     pub(crate) load_errors: Mutex<HashMap<(String, bool), GatewayError>>,
     /// Runs inside `unload_extension`, before it returns (to look at the service mid-call).
@@ -53,6 +56,8 @@ pub(crate) struct FakeGateway {
     /// A plugin file whose bytes are these is refused by the sandbox (a new version that needs
     /// more than the old one, say).
     pub(crate) refused_contents: Mutex<Option<Vec<u8>>>,
+    /// The bytes of every plugin file loaded now, by path (read at load, dropped at unload).
+    pub(crate) loaded_bytes: Mutex<HashMap<String, Vec<u8>>>,
 }
 
 impl FakeGateway {
@@ -155,6 +160,13 @@ impl ProviderGateway for FakeGateway {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((path.to_string_lossy().into_owned(), trusted));
+        self.loaded_bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                path.to_string_lossy().into_owned(),
+                std::fs::read(path).unwrap_or_default(),
+            );
         let name = path
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
@@ -168,12 +180,21 @@ impl ProviderGateway for FakeGateway {
                 message: name,
             });
         }
-        if let Some(scripted) = self
-            .providers_by_file
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&name)
-        {
+        let by_contents = std::fs::read(path).ok().and_then(|bytes| {
+            self.providers_by_contents
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&bytes)
+                .cloned()
+        });
+        let by_file = || {
+            self.providers_by_file
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&name)
+                .cloned()
+        };
+        if let Some(scripted) = by_contents.or_else(by_file) {
             return Ok(scripted
                 .iter()
                 .map(|(provider, types)| ProviderInfo {
@@ -194,6 +215,10 @@ impl ProviderGateway for FakeGateway {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(path.to_string_lossy().into_owned());
+        self.loaded_bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(path.to_string_lossy().as_ref());
         if let Some(hook) = self
             .on_unload
             .lock()

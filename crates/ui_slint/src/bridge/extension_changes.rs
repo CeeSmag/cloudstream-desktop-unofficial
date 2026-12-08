@@ -350,7 +350,7 @@ fn run_update(
         Err(rollback) => {
             let notice = format_update_failure(name, &rollback);
             let row_note = format_update_row_note(&rollback);
-            tracing::warn!(plugin = %name, from = rollback.from_version, to = rollback.to_version, restored = rollback.restored, error = %rollback.cause, "plugin update failed");
+            tracing::warn!(plugin = %name, from = rollback.from_version, to = rollback.to_version, rollback = ?rollback.rollback, error = %rollback.cause, "plugin update failed");
             Err((notice, row_note))
         }
     }

@@ -31,6 +31,15 @@ pub enum ServiceError {
         /// Why ("not a video plugin (it declares Others)").
         reason: String,
     },
+    /// The plugin's file cannot be vouched for, so it is not loaded or changed until it is
+    /// installed again.
+    #[error("{plugin} needs reinstalling: {reason}")]
+    NeedsReinstall {
+        /// Its name.
+        plugin: String,
+        /// Why.
+        reason: String,
+    },
     /// The plugin was refused by the security sandbox or hard classloader policy.
     #[error("{} was blocked for security reasons ({})", .0.plugin, .0.short_summary())]
     SecurityBlocked(Box<SecurityBlock>),

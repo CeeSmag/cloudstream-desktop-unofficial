@@ -31,9 +31,7 @@ pub use http_fetcher::{HttpFetcher, UreqFetcher};
 pub use http_probe::{names_byte_ranges, HttpProbe, ProbeResponse, RangeAnswer, UreqProbe};
 pub use plugin_disk::{digest_of_bytes, PluginDisk, RealDisk, MAX_PLUGIN_FILE_BYTES};
 pub use plugin_paths::{PluginPaths, BACKUP_EXTENSION, JOURNAL_DIR, STAGED_EXTENSION};
-pub use plugin_replacement::{
-    recover_interrupted_backups, PluginBackup, RecoveredBackup, StagedPlugin,
-};
+pub use plugin_replacement::StagedPlugin;
 pub use recovery_plan::{
     plan_recovery, QuarantineReason, RecoveryFacts, RecoveryOutcome, RecoveryPlan, RecoveryStep,
 };

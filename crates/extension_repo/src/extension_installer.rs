@@ -60,14 +60,15 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
         let staged = self.download_staged(listing, repository_url)?;
         let path = staged.target().to_path_buf();
         // A plain install keeps no copy of what it replaced.
-        staged.replace()?.discard()?;
+        staged.put_in_place()?;
         tracing::info!(plugin = %listing.internal_name, path = %path.display(), "installed plugin");
         Ok(path)
     }
 
     /// Downloads a plugin next to the installed one (`<name>.cs3.part`) without touching the
     /// installed file, after the same checks as [`Self::install`]. The caller unloads the running
-    /// plugin and then calls [`StagedPlugin::replace`]; a failed download changes nothing.
+    /// plugin and swaps it in (the change engine in `app_services`, which first hands the download to
+    /// its journal with [`StagedPlugin::hand_over`]); a failed download changes nothing.
     #[tracing::instrument(level = "debug", skip_all, fields(repository_url = ?repository_url), err)]
     pub fn download_staged(
         &self,

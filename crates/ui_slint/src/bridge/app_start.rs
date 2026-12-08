@@ -122,10 +122,7 @@ fn start_extensions(ctx: &BridgeContext) {
         });
         let done = match report {
             Ok(report) => UiEvent::StartupDone {
-                error: report
-                    .failures
-                    .first()
-                    .map(|(name, reason)| format!("{name}: {reason}")),
+                error: report.startup_notice(),
             },
             Err(error) => UiEvent::StartupDone {
                 error: Some(error.to_string()),

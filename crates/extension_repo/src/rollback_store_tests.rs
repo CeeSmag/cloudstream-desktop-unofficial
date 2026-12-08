@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use core_model::InstalledExtension;
 
 use super::*;
-use crate::plugin_replacement::StagedPlugin;
 
 fn temp_dir(label: &str) -> PathBuf {
     let dir =
@@ -29,37 +28,29 @@ fn sample_record(version: i64) -> InstalledExtension {
 }
 
 #[test]
-fn save_peek_list_stage_restore_and_remove_round_trip() {
+fn archive_peek_list_stage_copy_and_remove_round_trip() {
     let dir = temp_dir("round_trip");
     let store = RollbackStore::new(dir.clone());
-    let target = dir.join("DemoPlugin.cs3");
-    let part = dir.join("DemoPlugin.cs3.part");
-    fs::write(&target, b"PK v7").expect("old");
-    fs::write(&part, b"PK v8").expect("new");
-
-    let backup = StagedPlugin::new(
-        part,
-        target.clone(),
-        crate::digest_of_bytes(b"PK v8"),
-        std::sync::Arc::new(crate::RealDisk),
-    )
-    .replace()
-    .expect("replace");
+    let paths = PluginPaths::new(&dir, "DemoPlugin.cs3").expect("paths");
+    fs::write(paths.backup(), b"PK v7").expect("old");
+    let saved = InstalledExtension {
+        file_sha256: Some(crate::digest_of_bytes(b"PK v7")),
+        ..sample_record(7)
+    };
     store
-        .save_from_backup(backup, &sample_record(7))
-        .expect("save rollback");
+        .archive_backup(&paths.backup(), &saved)
+        .expect("archive");
 
-    assert_eq!(store.peek("DemoPlugin.cs3"), Some(sample_record(7)));
+    assert_eq!(store.peek("DemoPlugin.cs3"), Some(saved.clone()));
     assert_eq!(store.list_versions().get("DemoPlugin.cs3"), Some(&7));
-    assert!(!dir.join("DemoPlugin.cs3.old").exists());
+    assert!(!paths.backup().exists());
 
-    let (staged, saved) = store
-        .stage_restore("DemoPlugin.cs3")
-        .expect("stage restore");
-    assert_eq!(saved.version, 7);
-    let swap_backup = staged.replace().expect("swap back");
-    assert_eq!(fs::read(&target).expect("read"), b"PK v7");
-    swap_backup.discard().expect("discard");
+    let (record, staged) = store.stage_copy(&paths).expect("stage copy");
+    assert_eq!(record, saved);
+    assert_eq!(staged.digest(), crate::digest_of_bytes(b"PK v7"));
+    assert_eq!(fs::read(paths.staged()).expect("staged"), b"PK v7");
+    drop(staged);
+    assert!(!paths.staged().exists(), "an unused copy is removed");
 
     store.remove("DemoPlugin.cs3");
     assert_eq!(store.peek("DemoPlugin.cs3"), None);
@@ -71,7 +62,6 @@ fn save_peek_list_stage_restore_and_remove_round_trip() {
 fn rejects_unsafe_file_names_and_corrupt_metadata() {
     let dir = temp_dir("unsafe");
     let store = RollbackStore::new(dir.clone());
-    assert!(store.stage_restore("../escape.cs3").is_err());
     assert_eq!(store.peek("../escape.cs3"), None);
 
     let rb = dir.join(".rollback");

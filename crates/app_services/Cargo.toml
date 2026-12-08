@@ -25,6 +25,7 @@ tracing.workspace = true
 ureq = "3"
 
 [dev-dependencies]
+extension_repo = { path = "../extension_repo", features = ["test-support"] }
 criterion = { version = "0.5", default-features = false }
 log_capture = { path = "../log_capture" }
 proptest = "1"

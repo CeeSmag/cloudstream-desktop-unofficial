@@ -30,7 +30,9 @@ mod playback_hooks_state;
 mod playback_resume;
 mod playback_service;
 mod playback_types;
+mod plugin_change;
 mod plugin_index;
+mod plugin_recovery;
 mod plugin_setting_hints;
 mod plugin_settings;
 mod plugin_settings_service;
@@ -90,13 +92,14 @@ pub use playback_resume::{is_over_watch_threshold, NEXT_WATCH_EPISODE_PERCENTAGE
 pub use playback_service::PlaybackService;
 pub use playback_types::{NextEpisode, PlaybackItem, PlaybackKind, StreamSelection};
 pub use plugin_index::{IndexedRepository, PluginHit, PluginIndex};
+pub use plugin_recovery::{RecoveredChange, RecoveryNotice};
 pub use plugin_settings::{
     form_changes, is_hidden_key, is_secret_key, label_from_key, settings_form, FieldError,
     FieldInput, SettingField, SettingsForm,
 };
 pub use plugin_update_outcome::{
     format_update_failure, format_update_row_note, format_version_tag, validate_updated_providers,
-    UpdateRollback,
+    RollbackOutcome, UpdateRollback,
 };
 pub use plugin_updates::{
     outdated_plugins, plugin_update, PluginUpdate, ALWAYS_UPDATE_VERSION, STATUS_DOWN,

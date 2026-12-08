@@ -85,7 +85,10 @@ fn listing(name: &str, types: &[&str]) -> PluginListing {
 
 /// An extension recorded as installed, as an older app version left it (`declared_types: None`)
 /// or with the given types.
+/// A record from an older app version (no digest), with the file it installed.
 fn recorded(setup: &Setup, name: &str, declared: Option<&[&str]>) {
+    fs::create_dir_all(&setup.dir).expect("extensions dir");
+    fs::write(setup.dir.join(format!("{name}.cs3")), b"PK").expect("plugin file");
     setup
         .store
         .upsert(&InstalledExtension {
@@ -317,8 +320,8 @@ fn providers_without_types_leave_an_old_record_unknown_and_refused_for_now() {
 }
 
 /// Old records whose plugins failed to load stay unknown; the catalog then decides.
-fn backfilled() -> Setup {
-    let s = setup("backfill");
+fn backfilled(label: &str) -> Setup {
+    let s = setup(label);
     recorded(&s, "BrokenExampleGame", None);
     recorded(&s, "BrokenHub", None);
     recorded(&s, "Known", Some(&["Movie"]));
@@ -343,7 +346,7 @@ fn backfilled() -> Setup {
 
 #[test]
 fn the_catalog_fills_unknown_types_by_repository_and_name_only() {
-    let s = backfilled();
+    let s = backfilled("backfill_fills");
     let types: Vec<Option<Vec<String>>> = s
         .service
         .installed()
@@ -364,7 +367,7 @@ fn the_catalog_fills_unknown_types_by_repository_and_name_only() {
 
 #[test]
 fn the_catalog_unloads_what_turns_out_not_video() {
-    let s = backfilled();
+    let s = backfilled("backfill_unloads");
     let unloaded = s.gateway.unloaded_paths.lock().expect("lock").clone();
     assert_eq!(unloaded.len(), 1);
     assert!(

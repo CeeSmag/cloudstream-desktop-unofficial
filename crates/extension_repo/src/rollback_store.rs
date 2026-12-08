@@ -7,12 +7,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use core_model::{FileDigest, InstalledExtension};
+use core_model::InstalledExtension;
 
 use crate::plugin_disk::{PluginDisk, RealDisk};
-use crate::plugin_paths::STAGED_EXTENSION;
-use crate::plugin_replacement::{rename_retrying, PluginBackup, StagedPlugin};
-use crate::safe_file_name::{plugin_path_in, validate_installed_file_name};
+use crate::plugin_paths::PluginPaths;
+use crate::plugin_replacement::StagedPlugin;
+use crate::safe_file_name::validate_installed_file_name;
 use crate::RepoError;
 
 /// Hidden subfolder inside `extensions_dir` holding rollback copies (never scanned as live `.cs3`).
@@ -64,35 +64,42 @@ impl RollbackStore {
         self.disk.rename_durably(backup, &file_path)
     }
 
-    /// Copies the saved version of `file_name` to `staged` durably and returns its record and
-    /// digest. A copy whose digest differs from the one recorded with it is removed and refused.
+    /// Copies the saved version of the plugin at `paths` to its `<file>.cs3.part` durably and
+    /// returns its record and the staged copy. A copy whose digest differs from the one recorded
+    /// with it is removed and refused.
     ///
     /// # Errors
     /// [`RepoError`] when nothing is saved, the copy fails, or the saved copy is damaged.
     pub fn stage_copy(
         &self,
-        file_name: &str,
-        staged: &Path,
-    ) -> Result<(InstalledExtension, FileDigest), RepoError> {
-        let (archive_path, _) = self.entry_paths(file_name)?;
+        paths: &PluginPaths,
+    ) -> Result<(InstalledExtension, StagedPlugin), RepoError> {
+        let (archive_path, _) = self.entry_paths(paths.file_name())?;
         let saved = self
-            .peek(file_name)
+            .peek(paths.file_name())
             .ok_or_else(|| missing_archive(&archive_path))?;
-        if !self.disk.copy_durably(&archive_path, staged)? {
+        let staged_path = paths.staged();
+        if !self.disk.copy_durably(&archive_path, &staged_path)? {
             return Err(missing_archive(&archive_path));
         }
         let copied = self
             .disk
-            .digest_of(staged)?
-            .ok_or_else(|| missing_archive(staged))?;
+            .digest_of(&staged_path)?
+            .ok_or_else(|| missing_archive(&staged_path))?;
+        let staged = StagedPlugin::new(
+            staged_path,
+            paths.target().to_path_buf(),
+            copied,
+            Arc::clone(&self.disk),
+        );
         if saved.file_sha256.is_some_and(|recorded| recorded != copied) {
-            self.disk.remove_durably(staged)?;
+            drop(staged);
             return Err(RepoError::Invalid {
                 url: archive_path.display().to_string(),
                 reason: "the saved copy is damaged: its digest is not the one recorded".into(),
             });
         }
-        Ok((saved, copied))
+        Ok((saved, staged))
     }
 
     /// Deletes the saved version of `file_name` (metadata first, so it stops being offered at
@@ -104,21 +111,6 @@ impl RollbackStore {
         let (file_path, meta_path) = self.entry_paths(file_name)?;
         self.disk.remove_durably(&meta_path)?;
         self.disk.remove_durably(&file_path)
-    }
-
-    /// Archives `backup` (`<file>.cs3.old`) together with `previous`'s metadata under `.rollback/`.
-    pub fn save_from_backup(
-        &self,
-        backup: PluginBackup,
-        previous: &InstalledExtension,
-    ) -> Result<(), RepoError> {
-        let (file_path, meta_path) = self.entry_paths(&previous.file_name)?;
-        let dir = self.rollback_dir();
-        fs::create_dir_all(&dir).map_err(disk(&dir))?;
-        if !backup.archive_to(&file_path)? {
-            return Ok(());
-        }
-        write_metadata_atomic(&meta_path, previous)
     }
 
     /// Returns the saved rollback record for `file_name` when both its `.cs3` copy and metadata
@@ -155,26 +147,6 @@ impl RollbackStore {
         versions
     }
 
-    /// Stages the archived rollback `.cs3` next to the live file (`<stem>.cs3.part`) so reverting
-    /// uses the exact same crash-atomic unload/replace/load flow as an update.
-    pub fn stage_restore(
-        &self,
-        file_name: &str,
-    ) -> Result<(StagedPlugin, InstalledExtension), RepoError> {
-        let (archive_path, _) = self.entry_paths(file_name)?;
-        let saved = self
-            .peek(file_name)
-            .ok_or_else(|| missing_archive(&archive_path))?;
-        let target = plugin_path_in(&self.extensions_dir, file_name)?;
-        let staged_path = target.with_extension(STAGED_EXTENSION);
-        let digest = RealDisk
-            .digest_of(&archive_path)?
-            .ok_or_else(|| missing_archive(&archive_path))?;
-        let staged = StagedPlugin::new(staged_path.clone(), target, digest, Arc::clone(&self.disk));
-        fs::copy(&archive_path, &staged_path).map_err(disk(&staged_path))?;
-        Ok((staged, saved))
-    }
-
     /// Removes any saved rollback `.cs3` and metadata for `file_name`; missing entries are ok.
     /// Best effort (uninstall): a failure is logged and the leftover is never offered once its
     /// metadata is gone.
@@ -195,21 +167,6 @@ impl RollbackStore {
         let meta_path = file_path.with_extension(META_EXTENSION);
         Ok((file_path, meta_path))
     }
-}
-
-fn write_metadata_atomic(path: &Path, record: &InstalledExtension) -> Result<(), RepoError> {
-    let bytes = serde_json::to_vec(record).map_err(|error| RepoError::Disk {
-        path: path.to_path_buf(),
-        source: std::io::Error::other(error.to_string()),
-    })?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, bytes).map_err(disk(&tmp))?;
-    rename_retrying(&tmp, path)
-}
-
-fn disk(path: &Path) -> impl FnOnce(std::io::Error) -> RepoError {
-    let path = path.to_path_buf();
-    move |source| RepoError::Disk { path, source }
 }
 
 fn missing_archive(path: &Path) -> RepoError {

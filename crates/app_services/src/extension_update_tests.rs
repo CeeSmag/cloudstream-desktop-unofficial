@@ -251,6 +251,9 @@ fn consistency_problem(service: &ExtensionService, dir: &Path) -> Option<String>
         None if !providers.is_empty() => "providers without a record",
         _ if file("cs3.part").is_some() => "a download left behind",
         _ if file("cs3.old").is_some() => "a backup left behind",
+        _ if fs::metadata(dir.join(".journal").join("SampleLive.cs3.json")).is_ok() => {
+            "a change journal left behind"
+        }
         _ => return None,
     };
     Some(problem.to_owned())
@@ -382,10 +385,10 @@ fn update_checked_rolls_back_on_zero_provider_regression_and_reports_versions() 
     let record = setup.install(7);
     setup
         .gateway
-        .providers_by_file
+        .providers_by_contents
         .lock()
         .expect("lock")
-        .insert("SampleLive".into(), Vec::new());
+        .insert(b"PK v8".to_vec(), Vec::new());
 
     let rollback = setup
         .service
@@ -393,7 +396,7 @@ fn update_checked_rolls_back_on_zero_provider_regression_and_reports_versions() 
         .expect_err("zero providers must roll back");
     assert_eq!(rollback.from_version, 7);
     assert_eq!(rollback.to_version, 8);
-    assert!(rollback.restored);
+    assert_eq!(rollback.rollback, crate::RollbackOutcome::Restored);
     assert_eq!(setup.record().map(|r| r.version), Some(7));
     assert_eq!(setup.file("cs3").as_deref(), Some(&b"PK v7"[..]));
     assert_eq!(setup.file("cs3.old"), None);
@@ -438,7 +441,8 @@ fn manual_rollback_restores_previous_version_and_uninstall_clears_archive() {
 fn load_installed_recovers_interrupted_update_backup_before_loading() {
     let setup = setup("crash_recovery");
     setup.install(7);
-    // Simulate a crash after staged.replace() and before SQLite commit:
+    // Simulate an older app version that crashed after swapping the files and before SQLite
+    // recorded the new version (it kept no journal):
     // SQLite still says v7, live .cs3 has unverified v8, and .cs3.old holds working v7.
     fs::write(setup.dir.join("SampleLive.cs3"), b"PK v8").expect("v8");
     fs::write(setup.dir.join("SampleLive.cs3.old"), b"PK v7").expect("v7");
@@ -446,6 +450,14 @@ fn load_installed_recovers_interrupted_update_backup_before_loading() {
 
     let report = setup.service.load_installed().expect("loads");
     assert!(report.failures.is_empty());
+    assert_eq!(
+        report
+            .recovered
+            .iter()
+            .map(crate::RecoveredChange::message)
+            .collect::<Vec<_>>(),
+        ["Restored SampleLive v7 after an interrupted update"]
+    );
     assert_eq!(setup.record().map(|r| r.version), Some(7));
     assert_eq!(setup.file("cs3").as_deref(), Some(&b"PK v7"[..]));
     assert_eq!(setup.file("cs3.old"), None);
