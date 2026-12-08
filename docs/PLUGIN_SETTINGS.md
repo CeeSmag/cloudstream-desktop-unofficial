@@ -63,7 +63,7 @@ type and its default in `PluginSettingsSchemaRegistry`.
      plugin embeds an Android `WebView` login screen).
    - `android.content.ClipboardManager` + `ClipData` stay strictly in-memory inside the sandbox
      (no silent host clipboard sniffing).
-   - `ShadowUiTransform.VERSION = "9"` ensures converted plugin jars rebuild with Compose bytecode
+   - `ShadowUiTransform.VERSION = "10"` ensures converted plugin jars rebuild with Compose bytecode
      preserved instead of neutralised.
 
 2. **Offscreen Renderer & Session (`sidecar/settingsui/`):**

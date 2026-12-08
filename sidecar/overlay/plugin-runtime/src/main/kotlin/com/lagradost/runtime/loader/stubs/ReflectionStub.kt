@@ -51,6 +51,8 @@ object ReflectionStub {
         "java.net.ServerSocket",
         "java.net.DatagramSocket",
         "java.net.NetworkInterface",
+        "java.net.InetSocketAddress",
+        "java.net.SocketAddress",
         "java.net.URLClassLoader",
         "javax.net.ssl.SSLSocket",
         "javax.net.ssl.SSLServerSocket",

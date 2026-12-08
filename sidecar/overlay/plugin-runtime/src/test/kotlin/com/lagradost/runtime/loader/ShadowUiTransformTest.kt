@@ -13,6 +13,6 @@ class ShadowUiTransformTest {
     fun transformerVersionIsNonEmptyAndBumpable() {
         assertTrue(ShadowUiTransform.VERSION.isNotBlank())
         // Current sandbox pass (raw sockets + Thread + guarded InetAddress/URLConnection + WebView/BottomSheet + Canvas/Dialog/Path/UiModeManager + Compose bridges).
-        assertEquals("9", ShadowUiTransform.VERSION)
+        assertEquals("10", ShadowUiTransform.VERSION)
     }
 }

@@ -11,6 +11,9 @@ import org.objectweb.asm.commons.Remapper
  * - [java.net.Socket] → [com.lagradost.runtime.loader.stubs.SocketStub] (outbound connect refused)
  * - [java.net.DatagramSocket] → throwing stub
  * - [java.lang.Thread] → capped daemon [com.lagradost.runtime.loader.stubs.ThreadStub]
+ * - [java.net.InetSocketAddress] / [java.net.SocketAddress] → address-only
+ *   [com.lagradost.runtime.loader.stubs.InetSocketAddressStub] / `SocketAddressStub` (guarded
+ *   name lookup; the socket stubs above decide what an address may be used for)
  *
  * Runs before static security verification so MultiSource/FlixProxy can load without
  * granting unrestricted NETWORK_SOCKETS or Trust.
@@ -21,6 +24,8 @@ object RawSocketRemapper {
         "java/net/Socket" to "com/lagradost/runtime/loader/stubs/SocketStub",
         "java/net/DatagramSocket" to "com/lagradost/runtime/loader/stubs/DatagramSocketStub",
         "java/lang/Thread" to "com/lagradost/runtime/loader/stubs/ThreadStub",
+        "java/net/InetSocketAddress" to "com/lagradost/runtime/loader/stubs/InetSocketAddressStub",
+        "java/net/SocketAddress" to "com/lagradost/runtime/loader/stubs/SocketAddressStub",
     )
 
     private val remapper = object : Remapper() {

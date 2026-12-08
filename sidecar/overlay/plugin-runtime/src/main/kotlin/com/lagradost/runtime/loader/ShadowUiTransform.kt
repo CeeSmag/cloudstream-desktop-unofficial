@@ -10,9 +10,10 @@ package com.lagradost.runtime.loader
  * neutralised calls; 7 = OkHttp-backed `URLStub` + member-guarded `URLConnection` hierarchy;
  * 8 = Canvas.save()I/drawPath, Dialog(Context, int), Path, UiModeManager, LayerDrawable, SystemClock;
  * 9 = Compose Multiplatform Desktop + Android-Compose bridges (ComposeView, LocalContext,
- * AndroidAlertDialog, AndroidView) + ClipboardManager/ClipData so Compose settings calls survive.
+ * AndroidAlertDialog, AndroidView) + ClipboardManager/ClipData so Compose settings calls survive;
+ * 10 = `InetSocketAddress` / `SocketAddress` remapped to address-only stubs.
  */
 object ShadowUiTransform {
     /** Keep in sync with what [PluginBytecodeTransformer] writes after a successful transform. */
-    const val VERSION: String = "9"
+    const val VERSION: String = "10"
 }
