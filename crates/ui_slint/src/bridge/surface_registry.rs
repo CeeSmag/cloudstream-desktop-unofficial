@@ -103,7 +103,11 @@ pub(crate) fn enter_player_artwork(ctx: &BridgeContext) {
     ctx.session.borrow_mut().viewports.reset_bounds();
     let cancelled = ctx.services.artwork.cancel_pending();
     ctx.services.artwork.clear_memory();
-    tracing::debug!(cancelled, preview_bytes, "player opened: every picture let go");
+    tracing::debug!(
+        cancelled,
+        preview_bytes,
+        "player opened: every picture let go"
+    );
 }
 
 /// Takes the pictures off every row of `model`.
