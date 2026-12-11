@@ -34,6 +34,7 @@ mod focus_screens;
 mod gl_video;
 mod home_callbacks;
 mod home_expanded;
+mod home_hero_surface;
 mod home_loading;
 mod home_preview;
 mod icon_hydrate;

@@ -7,7 +7,6 @@
 
 use app_services::{pick_preview_candidates, UiServices};
 use core_model::{HomePageSection, LoadDetails, SearchResult};
-use poster_artwork::{ArtworkRequest, ArtworkSize};
 use slint::ComponentHandle;
 
 use crate::background_work::spawn_work;
@@ -18,11 +17,9 @@ use crate::ui_events::UiEvent;
 use crate::{CloudStream, HomePreview, PosterItem};
 
 use super::bridge_context::BridgeContext;
-use super::details_lifecycle::{ArtworkScopeSlot, ScopedArtworkGuard};
 use super::details_loading::load_details;
+use super::home_hero_surface::{hide_hero_pictures, show_hero_pictures};
 use super::home_loading::HomeShelf;
-use super::poster_hydrate::{artwork_headers, provider_referer, request_scoped_persistent};
-use super::viewport_hydration::is_home_hero_in_view;
 
 /// Number of featured titles loaded initially (matches official `HomeViewModel.kt:382`).
 const INITIAL_PREVIEW_COUNT: usize = 3;
@@ -60,15 +57,6 @@ pub(crate) struct HomePreviewState {
     pub(crate) slides: Vec<HomePreviewItem>,
     pub(crate) current: usize,
     pub(crate) loading_more: bool,
-    pub(crate) artwork_scope: ArtworkScopeSlot,
-}
-
-/// Cancels any queued or in-flight Home hero backdrop/logo downloads.
-pub(crate) fn cancel_home_preview_artwork(ctx: &BridgeContext) {
-    let old_scope = ctx.session.borrow_mut().home_preview.artwork_scope.rotate();
-    if let Some(scope) = old_scope {
-        let _ = ctx.services.artwork.cancel_scope(scope);
-    }
 }
 
 /// Wires the `HomePreview` global's callbacks.
@@ -86,16 +74,12 @@ pub(crate) fn wire_home_preview(ctx: &BridgeContext, ui: &CloudStream) {
 
 /// Cancels any in-flight preview load and artwork downloads, and hides the hero.
 pub(crate) fn clear_home_preview(ctx: &BridgeContext, ui: &CloudStream) {
-    let old_scope = {
+    {
         let mut session = ctx.session.borrow_mut();
         session.tickets.cancel(RequestKind::HomePreview);
-        let scope = session.home_preview.artwork_scope.rotate();
         session.home_preview = HomePreviewState::default();
-        scope
-    };
-    if let Some(scope) = old_scope {
-        let _ = ctx.services.artwork.cancel_scope(scope);
     }
+    hide_hero_pictures(ctx);
     reset_preview_global(ui);
 }
 
@@ -138,7 +122,6 @@ pub(crate) fn start_home_preview(
             slides: Vec::new(),
             current: 0,
             loading_more: false,
-            artwork_scope: ArtworkScopeSlot::default(),
         };
     }
     ui.global::<HomePreview>().set_loading(true);
@@ -315,23 +298,6 @@ struct SlidePosition {
     has_more: bool,
 }
 
-/// Re-hydrates only the active featured slide's backdrop and logo (used when returning from the
-/// video player after background artwork was suspended).
-pub(crate) fn rehydrate_current_slide_artwork(ctx: &BridgeContext, ui: &CloudStream) {
-    let current = {
-        let session = ctx.session.borrow();
-        let state = &session.home_preview;
-        state
-            .slides
-            .get(state.current)
-            .cloned()
-            .map(|item| (item, state.current))
-    };
-    if let Some((item, index)) = current {
-        hydrate_slide_artwork(ctx, ui, &item, index);
-    }
-}
-
 pub(crate) fn render_current_slide(ctx: &BridgeContext, ui: &CloudStream) {
     let snapshot = {
         let session = ctx.session.borrow();
@@ -349,7 +315,7 @@ pub(crate) fn render_current_slide(ctx: &BridgeContext, ui: &CloudStream) {
         return;
     };
     apply_slide_text(ui, &item, &pos);
-    hydrate_slide_artwork(ctx, ui, &item, pos.index);
+    show_hero_pictures(ctx);
 }
 
 fn apply_slide_text(ui: &CloudStream, item: &HomePreviewItem, pos: &SlidePosition) {
@@ -430,99 +396,6 @@ fn format_tags(details: &LoadDetails) -> Vec<String> {
         .take(MAX_PREVIEW_TAGS)
         .map(|tag| clean_display_text(tag))
         .collect()
-}
-
-struct HeroImageTarget {
-    size: ArtworkSize,
-    slide_index: i32,
-    title: slint::SharedString,
-    guard: ScopedArtworkGuard,
-}
-
-fn slide_backdrop_url(item: &HomePreviewItem) -> Option<&str> {
-    item.details
-        .background_poster_url
-        .as_deref()
-        .filter(|u| !u.is_empty())
-        .or_else(|| item.details.poster_url.as_deref().filter(|u| !u.is_empty()))
-        .or_else(|| (!item.fallback_poster.is_empty()).then_some(item.fallback_poster.as_str()))
-}
-
-fn slide_artwork_headers(ctx: &BridgeContext, item: &HomePreviewItem) -> Vec<(String, String)> {
-    let own: Vec<(String, String)> = item
-        .details
-        .poster_headers
-        .iter()
-        .flatten()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let referer = provider_referer(ctx, &item.provider);
-    artwork_headers(&own, referer.as_deref())
-}
-
-fn hydrate_slide_artwork(
-    ctx: &BridgeContext,
-    ui: &CloudStream,
-    item: &HomePreviewItem,
-    slide_index: usize,
-) {
-    if !is_home_hero_in_view(ui, &ctx.session.borrow().viewports) {
-        ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
-        return;
-    }
-    cancel_home_preview_artwork(ctx);
-    let guard = ctx
-        .session
-        .borrow_mut()
-        .home_preview
-        .artwork_scope
-        .guard(&ctx.services.artwork);
-    ctx.session.borrow_mut().viewports.home_hero_hydrated = true;
-    let headers = slide_artwork_headers(ctx, item);
-    let title = ui.global::<HomePreview>().get_title();
-    let idx = i32::try_from(slide_index).unwrap_or(0);
-    if let Some(url) = slide_backdrop_url(item) {
-        let target = HeroImageTarget {
-            size: ArtworkSize::Hero,
-            slide_index: idx,
-            title: title.clone(),
-            guard: guard.clone(),
-        };
-        hydrate_hero_image(ctx, url, headers.clone(), target);
-    }
-    if let Some(logo_url) = item.details.logo_url.as_deref().filter(|u| !u.is_empty()) {
-        let target = HeroImageTarget {
-            size: ArtworkSize::Logo,
-            slide_index: idx,
-            title,
-            guard,
-        };
-        hydrate_hero_image(ctx, logo_url, headers, target);
-    }
-}
-
-fn hydrate_hero_image(
-    ctx: &BridgeContext,
-    url: &str,
-    headers: Vec<(String, String)>,
-    target: HeroImageTarget,
-) {
-    let size = target.size;
-    let request = ArtworkRequest {
-        raw_url: url,
-        size,
-        headers,
-    };
-    request_scoped_persistent(ctx, request, target.guard, move |ui, image| {
-        let preview = ui.global::<HomePreview>();
-        if preview.get_slide_index() == target.slide_index && preview.get_title() == target.title {
-            if size == ArtworkSize::Logo {
-                preview.set_logo(image);
-            } else {
-                preview.set_backdrop(image);
-            }
-        }
-    });
 }
 
 fn reset_preview_global(ui: &CloudStream) {

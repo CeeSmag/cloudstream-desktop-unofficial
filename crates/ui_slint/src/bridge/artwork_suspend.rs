@@ -13,7 +13,7 @@ use super::bridge_context::BridgeContext;
 use super::details_artwork::show_details_artwork;
 use super::details_lifecycle::cancel_details_artwork;
 use super::details_viewport_hydration::sync_details_viewport;
-use super::home_preview::cancel_home_preview_artwork;
+use super::home_hero_surface::hide_hero_pictures;
 use super::icon_hydrate::hydrate_icons;
 use super::poster_hydrate::hydrate_poster_images;
 use super::title_extras_view::rehydrate_title_extras_logo;
@@ -59,7 +59,7 @@ pub(crate) fn suspend_background_artwork(ctx: &BridgeContext, ui: &CloudStream) 
     });
     ctx.session.borrow_mut().viewports.reset_bounds();
     let cancelled = cancel_details_artwork(ctx) + ctx.services.artwork.cancel_pending();
-    cancel_home_preview_artwork(ctx);
+    hide_hero_pictures(ctx);
     ctx.services.artwork.clear_memory();
     tracing::debug!(cancelled, "suspended background UI artwork for playback");
 }

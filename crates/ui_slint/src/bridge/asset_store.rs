@@ -97,6 +97,8 @@ impl AssetKey {
 pub(crate) enum AssetHolder {
     Posters(PosterKind),
     Icons(IconList),
+    /// The Home hero's backdrop and title logo.
+    HomeHero,
     /// Holds pictures a test plants in the store.
     #[cfg(test)]
     TestSeed,

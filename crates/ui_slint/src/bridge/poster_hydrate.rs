@@ -67,6 +67,17 @@ impl ViewSurface for PosterSurface {
         evict_posters_outside(ui, self.0, bounds);
     }
 
+    fn clear_all(&self, ui: &CloudStream) {
+        match flat_poster_model(ui, self.0) {
+            Some(model) => clear_poster_model(&model),
+            None => {
+                for shelf in ui.get_home_shelves().iter() {
+                    clear_poster_model(&shelf.items);
+                }
+            }
+        }
+    }
+
     fn wanted(&self, ctx: &BridgeContext, ui: &CloudStream, bounds: WindowBounds) -> Wanted {
         let kind = self.0;
         let rows = hydrate_poster_rows(ui, kind, bounds);
@@ -160,25 +171,6 @@ struct ScopedRequestSpec<'a> {
     request: ArtworkRequest<'a>,
     guard: ScopedArtworkGuard,
     tier: poster_artwork::DiskCacheTier,
-}
-
-/// Loads one Layer 2 persistent scoped image (e.g. Home hero) backed by `<data>/artwork/`
-/// without caching pixels in `ArtworkLoader` RAM.
-pub(crate) fn request_scoped_persistent(
-    ctx: &BridgeContext,
-    request: ArtworkRequest<'_>,
-    guard: ScopedArtworkGuard,
-    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
-) {
-    request_scoped_with_tier(
-        ctx,
-        ScopedRequestSpec {
-            request,
-            guard,
-            tier: poster_artwork::DiskCacheTier::Persistent,
-        },
-        on_ready,
-    );
 }
 
 /// Loads one Layer 3 ephemeral Details image backed exclusively by `<data>/cache/details_artwork/`

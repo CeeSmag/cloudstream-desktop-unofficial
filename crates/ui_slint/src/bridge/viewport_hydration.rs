@@ -21,7 +21,7 @@ use super::artwork_suspend::{
 };
 use super::bridge_context::BridgeContext;
 use super::details_viewport_hydration::{wire_details_viewport_events, DetailsViewportState};
-use super::home_preview::{cancel_home_preview_artwork, rehydrate_current_slide_artwork};
+use super::home_hero_surface::{hide_hero_pictures, show_hero_pictures};
 use super::icon_hydrate::{hydrate_icons, release_icons};
 use super::poster_hydrate::{hydrate_poster_images, release_poster_images};
 use super::viewport_pitches::{
@@ -262,18 +262,10 @@ pub(crate) fn sync_home_hero_visibility(ctx: &BridgeContext, ui: &CloudStream) {
             !already
         };
         if needs_hydrate {
-            rehydrate_current_slide_artwork(ctx, ui);
+            show_hero_pictures(ctx);
         }
     } else {
-        cancel_home_preview_artwork(ctx);
-        ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
-        let preview = ui.global::<HomePreview>();
-        if preview.get_backdrop().size().width > 0 {
-            preview.set_backdrop(Image::default());
-        }
-        if preview.get_logo().size().width > 0 {
-            preview.set_logo(Image::default());
-        }
+        hide_hero_pictures(ctx);
     }
 }
 
@@ -443,11 +435,7 @@ fn release_home_artwork(ctx: &BridgeContext, ui: &CloudStream) {
         PosterKind::Channel,
         &ui.global::<LiveGuide>().get_channels(),
     );
-    cancel_home_preview_artwork(ctx);
-    let preview = ui.global::<HomePreview>();
-    preview.set_backdrop(Image::default());
-    preview.set_logo(Image::default());
-    ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
+    hide_hero_pictures(ctx);
 }
 
 fn release_poster_surface(

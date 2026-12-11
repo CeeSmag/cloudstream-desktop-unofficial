@@ -47,6 +47,7 @@ pub(crate) fn reconcile_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) 
     };
     let holder = surface.holder();
     let Some(bounds) = surface.window(ctx, &ui) else {
+        surface.clear_all(&ui);
         release_surface(ctx, holder);
         return;
     };
@@ -80,6 +81,20 @@ pub(crate) fn reconcile_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) 
 /// in the pool only as the budget allows, for a quick return.
 pub(crate) fn release_surface(ctx: &BridgeContext, holder: AssetHolder) {
     ctx.images.with(|store| store.release_holder(&holder));
+    cancel_surface_loads(ctx, holder);
+}
+
+/// Takes `surface`'s pictures off screen and lets go of them, whether or not it is on screen.
+pub(crate) fn hide_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) {
+    if let Some(ui) = ctx.window() {
+        surface.clear_all(&ui);
+    }
+    release_surface(ctx, surface.holder());
+}
+
+/// Cancels `holder`'s queued downloads and drops the answers still on their way, keeping what it
+/// holds (the hero moved to another slide).
+pub(crate) fn cancel_surface_loads(ctx: &BridgeContext, holder: AssetHolder) {
     let scope = ctx.session.borrow_mut().surface_scopes.end(holder);
     let Some(scope) = scope else {
         return;

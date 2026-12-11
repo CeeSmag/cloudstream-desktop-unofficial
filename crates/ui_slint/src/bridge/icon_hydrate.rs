@@ -101,6 +101,18 @@ impl ViewSurface for IconSurface {
         evict_icons_outside(ui, self.0, bounds);
     }
 
+    fn clear_all(&self, ui: &CloudStream) {
+        // An empty window keeps no row.
+        evict_icons_outside(ui, self.0, WindowBounds::default());
+        if self.0 == IconList::RepositoryDetail {
+            let detail = ui.global::<RepoDetail>();
+            if detail.get_has_icon() {
+                detail.set_icon(slint::Image::default());
+                detail.set_has_icon(false);
+            }
+        }
+    }
+
     fn wanted(&self, _ctx: &BridgeContext, ui: &CloudStream, bounds: WindowBounds) -> Wanted {
         icons_wanted(ui, self.0, Some(bounds))
     }

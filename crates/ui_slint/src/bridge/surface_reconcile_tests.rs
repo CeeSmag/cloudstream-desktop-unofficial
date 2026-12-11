@@ -66,6 +66,10 @@ impl ViewSurface for FakeSurface {
 
     fn clear_outside(&self, _ui: &CloudStream, _bounds: WindowBounds) {}
 
+    fn clear_all(&self, _ui: &CloudStream) {
+        self.shown.lock().expect("shown").clear();
+    }
+
     fn wanted(&self, _ctx: &BridgeContext, _ui: &CloudStream, _bounds: WindowBounds) -> Wanted {
         Wanted {
             keep: self
