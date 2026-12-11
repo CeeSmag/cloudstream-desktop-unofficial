@@ -20,6 +20,7 @@ import okio.buffer
 import okio.sink
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.zip.ZipInputStream
 
 /**
@@ -34,8 +35,10 @@ class SubtitleResource {
         return File(base, "subtitles_tmp").apply { mkdirs() }
     }
 
+    // Files.createTempFile: File.createTempFile fails with "Access is denied" inside the Windows
+    // plugin sandbox (AppContainer), even in a folder the sandbox may write.
     private fun createTempSubtitleFile(prefix: String): File =
-        File.createTempFile(prefix, ".tmp", tempRoot()).apply { deleteOnExit() }
+        Files.createTempFile(tempRoot().toPath(), prefix, ".tmp").toFile().apply { deleteOnExit() }
 
     fun downloadFile(source: BufferedSource): File {
         val file = createTempSubtitleFile("temp-subtitle")

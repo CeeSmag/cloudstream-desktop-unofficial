@@ -21,6 +21,11 @@ import java.security.MessageDigest
  * Crash safety: the stamp is removed before a jar is rewritten and written (temporary file, then
  * atomic rename) only after the new jar is complete, so an interrupted conversion leaves no stamp
  * and the next load converts again. A jar without a stamp (made before this change) is rebuilt.
+ *
+ * The temporary file comes from `Files.createTempFile`, never `File.createTempFile`: inside the
+ * Windows plugin sandbox (AppContainer) the latter fails with "Access is denied" in a folder the
+ * sandbox may write, so no stamp was ever written and every load converted the plugin again
+ * (proved by `extension_runtime`'s live test `a_sandboxed_plugin_loader_can_stamp_its_converted_jar`).
  */
 object PluginJarStamp {
     /** Suffix of the stamp file written next to a converted jar. */
@@ -121,7 +126,7 @@ object PluginJarStamp {
         var temporary: File? = null
         try {
             folder.mkdirs()
-            val written = File.createTempFile(target.name, ".tmp", folder)
+            val written = Files.createTempFile(folder.toPath(), target.name, ".tmp").toFile()
             temporary = written
             written.writeText(sourceDigest, Charsets.US_ASCII)
             moveIntoPlace(written, target)

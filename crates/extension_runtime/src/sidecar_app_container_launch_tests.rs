@@ -152,3 +152,49 @@ fn closing_a_socket_during_connect_does_not_end_a_sandboxed_jvm() {
         "no connect was cut by a close, so the race was not exercised (no network route?):\n{output}"
     );
 }
+
+/// Calls the installed sidecar's own `PluginJarStamp.record` from inside the sandbox, the way the
+/// plugin loader does after converting a plugin, and prints whether the stamp was written. A stamp
+/// that cannot be written makes every load convert the plugin again (about 12 s for a large one).
+const STAMP_IN_SANDBOX: &str = r#"
+import java.io.File;
+import com.lagradost.runtime.loader.PluginJarStamp;
+
+public class StampInSandbox {
+    public static void main(String[] args) throws Exception {
+        File folder = new File(args[0], "cache/plugins");
+        folder.mkdirs();
+        File jar = new File(folder, "SampleCine-jvm.jar");
+        java.nio.file.Files.write(jar.toPath(), new byte[] {1, 2, 3});
+        String digest = "ab".repeat(32);
+        PluginJarStamp.INSTANCE.record(jar, digest);
+        System.out.println("stamped=" + PluginJarStamp.INSTANCE.matches(jar, digest));
+    }
+}
+"#;
+
+#[test]
+#[ignore = "needs CS_SIDECAR_HOME and a JDK 21 home"]
+fn a_sandboxed_plugin_loader_can_stamp_its_converted_jar() {
+    let data = data_dir("jar_stamp");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let source = data.join("StampInSandbox.java");
+    std::fs::write(&source, STAMP_IN_SANDBOX).expect("program");
+    let classpath = sidecar_home().join("lib").join("*");
+    let config = config(&data);
+    let arguments = [
+        "-cp",
+        &classpath.to_string_lossy(),
+        &source.to_string_lossy(),
+        &data.to_string_lossy(),
+    ];
+    let mut started = start_java_in_app_container(&config, &arguments).expect("sandboxed java");
+    let mut output = String::new();
+    let _ = started.stdout.read_to_string(&mut output);
+    drop(started);
+    remove(&data);
+    assert!(
+        output.contains("stamped=true"),
+        "the converted jar's stamp could not be written inside the sandbox:\n{output}"
+    );
+}
