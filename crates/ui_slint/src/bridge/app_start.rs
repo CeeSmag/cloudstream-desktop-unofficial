@@ -51,6 +51,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         prompts: Rc::new(RefCell::new(PromptQueue::default())),
         images: SharedAssetStore::new(pool),
         picture_batch: PictureDeliveryBatch::default(),
+        picture_pool_bytes: pool,
         gl: Rc::new(GlVideoState::default()),
     };
     install_gl_video(&ctx, &ui);

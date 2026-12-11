@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use slint::{ComponentHandle, Image, Model};
+use slint::{ComponentHandle, Model};
 
 use crate::ui_events::{IconList, PosterKind};
 use crate::{
@@ -15,15 +15,12 @@ use asset_residency::{
     compute_window, is_top_band_visible, row_window_to_items, ViewportMetrics, WindowBounds,
 };
 
-use super::artwork_suspend::{
-    clear_available_icons, clear_plugin_icons, clear_poster_model, clear_repo_icons,
-    resume_extensions,
-};
 use super::bridge_context::BridgeContext;
 use super::details_viewport_hydration::{wire_details_viewport_events, DetailsViewportState};
 use super::home_hero_surface::{hide_hero_pictures, show_hero_pictures};
-use super::icon_hydrate::{hydrate_icons, release_icons};
-use super::poster_hydrate::{hydrate_poster_images, release_poster_images};
+use super::icon_hydrate::hydrate_icons;
+use super::poster_hydrate::hydrate_poster_images;
+use super::surface_registry::reconcile_all_surfaces;
 use super::viewport_pitches::{
     Pitches, BROWSE_GRID_TOP, CATALOG_TOP, EXPANDED_GRID_TOP, INSTALLED_TOP, REPOSITORIES_TOP,
     REPOSITORY_DETAIL_TOP, RESULTS_GRID_TOP,
@@ -269,59 +266,14 @@ pub(crate) fn sync_home_hero_visibility(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-/// Releases decoded artwork and holds of a tab that is no longer visible, and immediately frees
-/// every pooled picture so inactive tabs retain 0 decoded pixels in RAM.
-pub(crate) fn release_tab_artwork(ctx: &BridgeContext, ui: &CloudStream, tab: i32) {
-    match tab {
-        0 => release_home_artwork(ctx, ui),
-        1 => release_poster_surface(ctx, PosterKind::Browse, &ui.get_browse_items()),
-        2 => release_poster_surface(ctx, PosterKind::Search, &ui.get_search_items()),
-        3 => release_poster_surface(ctx, PosterKind::Library, &ui.get_library_items()),
-        4 => release_all_extension_icons(ctx, ui),
-        _ => {}
-    }
-    let freed = ctx.images.with(|store| store.evict_pool());
-    tracing::debug!(tab, freed, "left a tab: pooled pictures freed");
-}
-
-/// Clears a single Extensions icon list's decoded images and unpins its URLs.
-pub(crate) fn release_icon_list(ctx: &BridgeContext, ui: &CloudStream, list: IconList) {
-    match list {
-        IconList::Repositories => clear_repo_icons(&ui.get_repositories()),
-        IconList::Catalog => clear_available_icons(&ui.get_available_plugins()),
-        IconList::Installed => clear_plugin_icons(&ui.get_plugins()),
-        IconList::RepositoryDetail => {
-            let detail = ui.global::<RepoDetail>();
-            clear_available_icons(&detail.get_plugins());
-            if detail.get_has_icon() {
-                detail.set_icon(Image::default());
-                detail.set_has_icon(false);
-            }
-        }
-    }
-    release_icons(ctx, list);
-    ctx.session.borrow_mut().viewports.clear_icon_bound(list);
-}
-
-/// Called when switching Settings side-nav pages (`2` = Extensions).
-pub(crate) fn on_settings_page_changed(ctx: &BridgeContext, ui: &CloudStream, page: i32) {
-    if page == 2 {
-        resume_extensions(ctx, ui);
-    } else {
-        release_all_extension_icons(ctx, ui);
-    }
+/// Called when switching Settings side-nav pages (`2` = Extensions): the icon lists follow.
+pub(crate) fn on_settings_page_changed(ctx: &BridgeContext, _ui: &CloudStream, _page: i32) {
+    reconcile_all_surfaces(ctx);
 }
 
 /// Called when switching Extensions sub-tabs (`0` = Repositories, `1` = Plugins).
-pub(crate) fn on_extensions_tab_changed(ctx: &BridgeContext, ui: &CloudStream, ext_tab: i32) {
-    if ext_tab == 1 {
-        release_icon_list(ctx, ui, IconList::Repositories);
-        release_icon_list(ctx, ui, IconList::RepositoryDetail);
-    } else {
-        release_icon_list(ctx, ui, IconList::Installed);
-        release_icon_list(ctx, ui, IconList::Catalog);
-    }
-    resume_extensions(ctx, ui);
+pub(crate) fn on_extensions_tab_changed(ctx: &BridgeContext, _ui: &CloudStream, _ext_tab: i32) {
+    reconcile_all_surfaces(ctx);
 }
 
 /// Notifies the layer lifecycle when Details (`Layer 3`) opens over the current Layer 2 tab
@@ -412,50 +364,6 @@ impl super::session::Session {
 
     fn icon_bounds_changed(&self, list: IconList, next: WindowBounds) -> bool {
         self.viewports.icon_bounds.get(&list).copied() != Some(next)
-    }
-}
-
-fn release_home_artwork(ctx: &BridgeContext, ui: &CloudStream) {
-    release_poster_surface(ctx, PosterKind::Continue, &ui.get_continue_items());
-    for shelf in ui.get_home_shelves().iter() {
-        clear_poster_model(&shelf.items);
-    }
-    release_poster_images(ctx, PosterKind::Shelf);
-    ctx.session
-        .borrow_mut()
-        .viewports
-        .clear_poster_bound(PosterKind::Shelf);
-    release_poster_surface(
-        ctx,
-        PosterKind::HomeExpanded,
-        &ui.global::<HomeExpanded>().get_items(),
-    );
-    release_poster_surface(
-        ctx,
-        PosterKind::Channel,
-        &ui.global::<LiveGuide>().get_channels(),
-    );
-    hide_hero_pictures(ctx);
-}
-
-fn release_poster_surface(
-    ctx: &BridgeContext,
-    kind: PosterKind,
-    model: &slint::ModelRc<crate::PosterItem>,
-) {
-    clear_poster_model(model);
-    release_poster_images(ctx, kind);
-    ctx.session.borrow_mut().viewports.clear_poster_bound(kind);
-}
-
-fn release_all_extension_icons(ctx: &BridgeContext, ui: &CloudStream) {
-    for list in [
-        IconList::Repositories,
-        IconList::RepositoryDetail,
-        IconList::Installed,
-        IconList::Catalog,
-    ] {
-        release_icon_list(ctx, ui, list);
     }
 }
 

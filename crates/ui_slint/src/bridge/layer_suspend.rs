@@ -18,11 +18,11 @@ use super::layer_snapshots::{
     SettingsPageSnapshot,
 };
 use super::live_guide::clear_guide_state;
+use super::surface_registry::hide_tab_surfaces;
 use super::title_search::SearchSummary;
-use super::viewport_hydration::release_tab_artwork;
 
 /// Suspends `tab` to `page_cache` (where applicable), clears all of its `Session` vectors and
-/// Slint models from RAM, and evicts all unpinned pixels from `ImageStore`.
+/// Slint models from RAM, and lets go of its pictures (kept in the pool only as its budget allows).
 pub(crate) fn suspend_main_tab(ctx: &BridgeContext, ui: &CloudStream, tab: MainTab) {
     match tab {
         MainTab::Home => suspend_home(ctx, ui),
@@ -31,7 +31,7 @@ pub(crate) fn suspend_main_tab(ctx: &BridgeContext, ui: &CloudStream, tab: MainT
         MainTab::Library => suspend_library(ctx, ui),
         MainTab::Settings => suspend_settings(ctx, ui),
     }
-    release_tab_artwork(ctx, ui, tab.index());
+    hide_tab_surfaces(ctx, tab.index());
     let mut session = ctx.session.borrow_mut();
     if session.layer2_residency.holds(tab) {
         session.layer2_residency = Layer2Residency::Suspended;
@@ -68,7 +68,7 @@ pub(crate) fn drop_tab_ram_without_saving(ctx: &BridgeContext, ui: &CloudStream,
             clear_settings_ui(ui);
         }
     }
-    release_tab_artwork(ctx, ui, tab.index());
+    hide_tab_surfaces(ctx, tab.index());
     let mut session = ctx.session.borrow_mut();
     if session.layer2_residency.holds(tab) {
         session.layer2_residency = Layer2Residency::Suspended;

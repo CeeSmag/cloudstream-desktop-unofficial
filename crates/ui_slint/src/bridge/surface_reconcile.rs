@@ -102,7 +102,7 @@ pub(crate) fn reconcile_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) 
     };
     let holder = surface.holder();
     let Some(bounds) = surface.window(ctx, &ui) else {
-        surface.clear_all(&ui);
+        surface.clear_all(ctx, &ui);
         let _ = release_surface(ctx, holder);
         return;
     };
@@ -143,7 +143,7 @@ pub(crate) fn release_surface(ctx: &BridgeContext, holder: AssetHolder) -> usize
 /// Takes `surface`'s pictures off screen and lets go of them, whether or not it is on screen.
 pub(crate) fn hide_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) -> usize {
     if let Some(ui) = ctx.window() {
-        surface.clear_all(&ui);
+        surface.clear_all(ctx, &ui);
     }
     release_surface(ctx, surface.holder())
 }

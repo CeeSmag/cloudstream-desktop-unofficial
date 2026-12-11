@@ -150,35 +150,6 @@ fn an_empty_reconcile_is_the_same_as_a_release() {
 }
 
 #[test]
-fn a_newer_lease_takes_over_and_the_older_one_can_change_nothing() {
-    let mut cache = cache_with(0);
-    let first = cache.start_lease(LIST);
-    assert_eq!(cache.reconcile_leased(LIST, first, ["a"]), Some(vec!["a"]));
-    cache.insert("a", Asset(10));
-    let second = cache.start_lease(LIST);
-    assert!(cache.is_empty(), "a new lease starts from nothing");
-    assert_eq!(cache.reconcile_leased(LIST, second, ["b"]), Some(vec!["b"]));
-    assert_eq!(cache.reconcile_leased(LIST, first, ["c"]), None);
-    assert!(
-        !cache.end_lease(&LIST, first),
-        "a stale end changes nothing"
-    );
-    assert!(cache.is_held_by(&LIST, &"b"));
-    assert!(cache.end_lease(&LIST, second));
-    assert_eq!(cache.held_count(&LIST), 0);
-    cache.check_invariants();
-}
-
-#[test]
-fn an_ended_lease_cannot_reconcile_again() {
-    let mut cache = cache_with(0);
-    let lease = cache.start_lease(LIST);
-    assert!(cache.end_lease(&LIST, lease));
-    assert_eq!(cache.reconcile_leased(LIST, lease, ["a"]), None);
-    assert!(!cache.end_lease(&LIST, lease));
-}
-
-#[test]
 fn when_every_slot_is_held_a_new_asset_is_shown_but_not_kept() {
     let mut cache: ResidencyCache<usize, u8, Asset> = ResidencyCache::new(0);
     cache.reconcile(LIST, 0..=MAX_ENTRIES);
@@ -229,16 +200,15 @@ fn release_all_holders_then_evict_pool_empties_the_cache() {
     cache.reconcile(OTHER, ["b"]);
     cache.insert("a", Asset(10));
     cache.insert("b", Asset(10));
-    let lease = cache.start_lease(3);
-    cache.reconcile_leased(3, lease, ["c"]);
+    cache.reconcile(3, ["c"]);
     cache.release_all_holders();
     assert_eq!(cache.held_bytes(), 0);
     assert_eq!(cache.evict_pool(), 2);
     assert!(cache.is_empty());
     assert_eq!(
-        cache.reconcile_leased(3, lease, ["c"]),
-        Some(vec!["c"]),
-        "the lease is still current"
+        cache.reconcile(3, ["c"]),
+        vec!["c"],
+        "a holder can show again"
     );
     cache.check_invariants();
 }

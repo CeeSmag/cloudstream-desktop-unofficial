@@ -4,10 +4,6 @@
 //! among the keys it shows. An asset no holder lists goes to the recently-used pool, which keeps at
 //! most `pool_budget_bytes`, least recently used out first. Held assets are never evicted, so what
 //! the viewer sees never vanishes; a pool of 0 frees an asset the moment its last holder lets go.
-//!
-//! A holder can also be leased ([`ResidencyCache::start_lease`]): every lease gets a generation,
-//! and only the current one may change or end the holder's set, so a late release of an older
-//! lease can never wipe a newer one.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -34,11 +30,9 @@ pub struct ResidencyCache<K, H, V> {
     stored_bytes: usize,
     held_bytes: usize,
     clock: u64,
-    next_generation: u64,
     entries: HashMap<K, Entry<V>>,
     holders: HashMap<H, HashSet<K>>,
     holder_counts: HashMap<K, usize>,
-    generations: HashMap<H, u64>,
 }
 
 impl<K, H, V> ResidencyCache<K, H, V>
@@ -54,11 +48,9 @@ where
             stored_bytes: 0,
             held_bytes: 0,
             clock: 0,
-            next_generation: 0,
             entries: HashMap::new(),
             holders: HashMap::new(),
             holder_counts: HashMap::new(),
-            generations: HashMap::new(),
         }
     }
 
@@ -95,7 +87,7 @@ where
         self.trim_pool();
     }
 
-    /// Lets go of what every holder shows (current leases stay current, with nothing held).
+    /// Lets go of what every holder shows.
     pub fn release_all_holders(&mut self) {
         let holders: Vec<H> = self.holders.keys().cloned().collect();
         for holder in &holders {
@@ -114,41 +106,6 @@ where
             self.entries.shrink_to_fit();
         }
         freed
-    }
-
-    /// Starts a new lease on `holder`: whatever it held is let go, and older leases lose the right
-    /// to change it. Returns the lease's generation.
-    pub fn start_lease(&mut self, holder: H) -> u64 {
-        self.next_generation = self.next_generation.saturating_add(1);
-        let generation = self.next_generation;
-        self.release_holder(&holder);
-        self.generations.insert(holder, generation);
-        generation
-    }
-
-    /// [`ResidencyCache::reconcile`] for the lease `generation` of `holder`; `None` (and nothing
-    /// changed) when a newer lease replaced it or it ended.
-    pub fn reconcile_leased(
-        &mut self,
-        holder: H,
-        generation: u64,
-        keys: impl IntoIterator<Item = K>,
-    ) -> Option<Vec<K>> {
-        if self.generations.get(&holder) != Some(&generation) {
-            return None;
-        }
-        Some(self.reconcile(holder, keys))
-    }
-
-    /// Ends the lease `generation` of `holder`, letting go of what it shows. Returns whether it was
-    /// the current lease (a stale one changes nothing).
-    pub fn end_lease(&mut self, holder: &H, generation: u64) -> bool {
-        if self.generations.get(holder) != Some(&generation) {
-            return false;
-        }
-        self.generations.remove(holder);
-        self.release_holder(holder);
-        true
     }
 
     /// The asset under `key`, marked as just used.

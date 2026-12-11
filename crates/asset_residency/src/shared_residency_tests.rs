@@ -21,7 +21,7 @@ const JOIN_DEADLINE: Duration = Duration::from_secs(10);
 const THREADS: u32 = 8;
 const ROUNDS: u32 = 600;
 const KEYS: u32 = 24;
-/// A holder every thread leases, so leases replace each other across threads.
+/// A holder every thread changes, so their reconciles and releases of it interleave.
 const SHARED_HOLDER: u32 = 1_000;
 
 /// Joins every thread, failing on a panic or when they are not done by the deadline.
@@ -55,9 +55,8 @@ impl Steps {
 
 fn hammer(store: &Store, own_holder: u32, seed: u64) {
     let mut steps = Steps(seed);
-    let mut lease = None;
     for _ in 0..ROUNDS {
-        match steps.next(6) {
+        match steps.next(7) {
             0 => {
                 let keys = steps.keys();
                 store.with(|cache| cache.reconcile(own_holder, keys));
@@ -67,20 +66,22 @@ fn hammer(store: &Store, own_holder: u32, seed: u64) {
                 store.with(|cache| cache.insert(key, Asset(1 + key as usize)));
             }
             2 => store.with(|cache| cache.set_pool_budget(steps.next(64) as usize)),
-            3 => lease = Some(store.lease(SHARED_HOLDER)),
-            4 => {
-                if let Some(lease) = &lease {
-                    lease.reconcile(steps.keys());
-                }
+            3 => {
+                let keys = steps.keys();
+                store.with(|cache| cache.reconcile(SHARED_HOLDER, keys));
             }
-            _ => lease = None,
+            4 => store.with(|cache| cache.release_holder(&SHARED_HOLDER)),
+            5 => store.with(|cache| cache.release_holder(&own_holder)),
+            _ => {
+                let _ = store.with(|cache| cache.evict_pool());
+            }
         }
         store.with(|cache| cache.check_invariants());
     }
 }
 
 #[test]
-fn concurrent_reconciles_inserts_budgets_and_leases_keep_every_count_exact() {
+fn concurrent_reconciles_inserts_budgets_and_releases_keep_every_count_exact() {
     let store = Store::new(32);
     let handles = (0..THREADS)
         .map(|thread_index| {
@@ -93,14 +94,10 @@ fn concurrent_reconciles_inserts_budgets_and_leases_keep_every_count_exact() {
     join_all(handles);
     store.with(|cache| {
         cache.check_invariants();
-        for holder in 0..THREADS {
+        for holder in (0..THREADS).chain([SHARED_HOLDER]) {
             cache.release_holder(&holder);
         }
-        assert_eq!(
-            cache.held_count(&SHARED_HOLDER),
-            0,
-            "every lease was dropped"
-        );
+        assert_eq!(cache.held_bytes(), 0);
         cache.set_pool_budget(0);
         assert!(
             cache.is_empty(),
@@ -108,68 +105,6 @@ fn concurrent_reconciles_inserts_budgets_and_leases_keep_every_count_exact() {
         );
         cache.check_invariants();
     });
-}
-
-#[test]
-fn a_lease_dropped_inside_with_ends_when_that_with_finishes() {
-    let store = Store::new(0);
-    let lease = store.lease(1);
-    lease.reconcile([7]);
-    store.with(|cache| cache.insert(7, Asset(10)));
-    store.with(|cache| {
-        drop(lease);
-        assert!(
-            cache.is_held(&7),
-            "the cache is locked here, so the end waits"
-        );
-    });
-    store.with(|cache| assert!(cache.is_empty()));
-}
-
-#[test]
-fn an_old_lease_ending_while_a_new_one_starts_on_another_thread_changes_nothing() {
-    let store = Store::new(0);
-    let old_lease = store.lease(1);
-    old_lease.reconcile([5]);
-    let (locked_tx, locked_rx) = mpsc::channel();
-    let (dropped_tx, dropped_rx) = mpsc::channel::<()>();
-    let replacer = {
-        let store = store.clone();
-        thread::spawn(move || {
-            store.with(|cache| {
-                locked_tx.send(()).expect("signal locked");
-                dropped_rx.recv().expect("wait for the drop");
-                let generation = cache.start_lease(1);
-                cache.reconcile_leased(1, generation, [6]);
-            });
-        })
-    };
-    locked_rx.recv().expect("replacer holds the cache");
-    drop(old_lease);
-    dropped_tx.send(()).expect("signal dropped");
-    join_all(vec![replacer]);
-    store.with(|cache| {
-        assert!(
-            cache.is_held_by(&1, &6),
-            "the old lease's late end left the new set alone"
-        );
-        assert!(!cache.is_held(&5));
-        cache.check_invariants();
-    });
-}
-
-#[test]
-fn a_replaced_lease_can_no_longer_change_what_its_holder_shows() {
-    let store = Store::new(0);
-    let first = store.lease(1);
-    let second = store.lease(1);
-    assert_eq!(second.reconcile([3]), vec![3]);
-    assert!(first.reconcile([4]).is_empty());
-    drop(first);
-    store.with(|cache| assert!(cache.is_held_by(&1, &3)));
-    assert_eq!(second.holder(), &1);
-    drop(second);
-    store.with(|cache| assert_eq!(cache.held_count(&1), 0));
 }
 
 #[test]

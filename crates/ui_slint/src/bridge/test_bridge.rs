@@ -155,6 +155,7 @@ impl TestBridge {
             prompts: Rc::new(RefCell::new(PromptQueue::default())),
             images: SharedAssetStore::new(TEST_POOL_BYTES),
             picture_batch: PictureDeliveryBatch::default(),
+            picture_pool_bytes: TEST_POOL_BYTES,
             gl: Rc::new(GlVideoState::default()),
         };
         Self {

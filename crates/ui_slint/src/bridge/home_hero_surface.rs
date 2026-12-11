@@ -31,7 +31,8 @@ impl ViewSurface for HeroSurface {
 
     fn clear_outside(&self, _ui: &CloudStream, _bounds: WindowBounds) {}
 
-    fn clear_all(&self, ui: &CloudStream) {
+    fn clear_all(&self, ctx: &BridgeContext, ui: &CloudStream) {
+        ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
         let preview = ui.global::<HomePreview>();
         if preview.get_backdrop().size().width > 0 {
             preview.set_backdrop(Image::default());
@@ -89,8 +90,7 @@ pub(crate) fn show_hero_pictures(ctx: &BridgeContext) {
 
 /// Takes the hero's pictures off screen and lets go of them.
 pub(crate) fn hide_hero_pictures(ctx: &BridgeContext) {
-    hide_surface(ctx, &HeroSurface);
-    ctx.session.borrow_mut().viewports.home_hero_hydrated = false;
+    let _ = hide_surface(ctx, &HeroSurface);
 }
 
 /// Where a hero picture goes: the slide it was asked for (the carousel may have moved on).

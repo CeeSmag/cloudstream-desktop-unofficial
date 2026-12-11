@@ -9,7 +9,7 @@ mod viewport_window;
 
 pub use load_order::{nearest_centre_last, nearest_centre_last_by};
 pub use residency_cache::{ResidencyCache, Weighed, MAX_ENTRIES};
-pub use shared_residency::{SharedResidency, ViewLeases};
+pub use shared_residency::SharedResidency;
 pub use viewport_window::{
     compute_window, is_top_band_visible, row_window_to_items, ViewportMetrics, WindowBounds,
 };

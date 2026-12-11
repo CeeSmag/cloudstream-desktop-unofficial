@@ -43,8 +43,8 @@ pub(crate) trait ViewSurface {
     fn window(&self, ctx: &BridgeContext, ui: &CloudStream) -> Option<WindowBounds>;
     /// Takes the pictures off the spots outside the keep band.
     fn clear_outside(&self, ui: &CloudStream, bounds: WindowBounds);
-    /// Takes the pictures off every spot (the surface left the screen).
-    fn clear_all(&self, ui: &CloudStream);
+    /// Takes the pictures off every spot and forgets the window (the surface left the screen).
+    fn clear_all(&self, ctx: &BridgeContext, ui: &CloudStream);
     /// What the window keeps and still needs.
     fn wanted(&self, ctx: &BridgeContext, ui: &CloudStream, bounds: WindowBounds) -> Wanted;
     /// Where downloads are kept on disk: the long-lived artwork cache unless the surface's

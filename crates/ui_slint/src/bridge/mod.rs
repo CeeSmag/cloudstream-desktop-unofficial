@@ -2,7 +2,6 @@
 
 mod app_extras;
 mod app_start;
-mod artwork_suspend;
 mod asset_delivery;
 mod asset_store;
 mod bridge_context;
@@ -81,6 +80,7 @@ mod subtitle_delivery;
 mod subtitle_language_change;
 mod subtitle_languages;
 mod surface_reconcile;
+mod surface_registry;
 mod title_extras_view;
 mod title_search;
 mod trailer_playback;

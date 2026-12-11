@@ -14,11 +14,11 @@ use crate::layer_stack::{
 use crate::request_tickets::RequestKind;
 use crate::CloudStream;
 
-use super::artwork_suspend::{resume_active_screen_artwork, suspend_background_artwork};
 use super::bridge_context::BridgeContext;
 use super::layer_preload::preload_main_tab_async;
 use super::layer_restore::{restore_main_tab, resume_warm_main_tab};
 use super::layer_suspend::{drop_tab_ram_without_saving, suspend_main_tab};
+use super::surface_registry::{enter_player_artwork, reconcile_all_surfaces};
 
 /// True only when `target` is the foreground Layer 2 Main-page (no Details or Player above it).
 pub(crate) fn is_tab_foreground(ui: &CloudStream, target: MainTab) -> bool {
@@ -120,7 +120,7 @@ pub(crate) fn on_layer4_enter(ctx: &BridgeContext, ui: &CloudStream) {
         ?residency,
         "entered Layer 4 video player"
     );
-    suspend_background_artwork(ctx, ui);
+    enter_player_artwork(ctx);
 }
 
 /// Called after Layer 4 (`Video-player`) exits and clears all player RAM + disk caches:
@@ -131,7 +131,7 @@ pub(crate) fn on_layer4_enter(ctx: &BridgeContext, ui: &CloudStream) {
 pub(crate) fn on_layer4_exit(ctx: &BridgeContext, ui: &CloudStream) {
     match active_layer_of(false, !ui.get_details_title().is_empty(), ui.get_tab()) {
         ActiveLayer::Details { under } => {
-            resume_active_screen_artwork(ctx, ui);
+            reconcile_all_surfaces(ctx);
             preload_main_tab_async(ctx, under);
         }
         ActiveLayer::Main(tab) => {

@@ -417,7 +417,7 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
 
 #### `crates/asset_residency`
 - **Location**: `crates/asset_residency/` (no dependencies; pure, generic, no I/O or logging; README lists every part)
-- **Responsibility**: Which decoded assets stay in memory. A holder (one view) reconciles the keys it shows (`ResidencyCache::reconcile` returns those still to load); held assets are never evicted; unheld ones go to a pool with a byte budget (least recently used out first; 0 frees at once); `insert` drops a load whose view moved on; at most `MAX_ENTRIES`. `SharedResidency` (lock) + `ViewLeases` (`#[must_use]` RAII lease with generations: a late end of an older lease never touches a newer one). Also `viewport_window` (which items of a scroll area to load / keep) and `nearest_centre_last` (request order for the newest-first artwork loader). Race tests: `shared_residency_tests.rs`.
+- **Responsibility**: Which decoded assets stay in memory. A holder (one view) reconciles the keys it shows (`ResidencyCache::reconcile` returns those still to load); held assets are never evicted; unheld ones go to a pool with a byte budget (least recently used out first; 0 frees at once); `insert` drops a load whose view moved on; at most `MAX_ENTRIES`. `SharedResidency` (the cache behind one lock, shared with the threads that finish loads). Also `viewport_window` (which items of a scroll area to load / keep) and `nearest_centre_last` / `nearest_centre_last_by` (request order for the newest-first artwork loader: the centre first). Race tests: `shared_residency_tests.rs`.
 - **Wiring**: `ui_slint::bridge::asset_store` (`SharedAssetStore`, pool from `MemoryBudget::image_pool_mib` at start).
 
 #### `crates/content_policy`

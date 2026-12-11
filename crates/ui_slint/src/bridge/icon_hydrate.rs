@@ -86,7 +86,6 @@ impl ViewSurface for IconSurface {
     fn window(&self, ctx: &BridgeContext, ui: &CloudStream) -> Option<WindowBounds> {
         let list = self.0;
         if !is_icon_list_visible(ui, list) {
-            ctx.session.borrow_mut().viewports.clear_icon_bound(list);
             return None;
         }
         let bounds = icon_window(ui, &ctx.session.borrow().viewports, list);
@@ -101,7 +100,8 @@ impl ViewSurface for IconSurface {
         evict_icons_outside(ui, self.0, bounds);
     }
 
-    fn clear_all(&self, ui: &CloudStream) {
+    fn clear_all(&self, ctx: &BridgeContext, ui: &CloudStream) {
+        ctx.session.borrow_mut().viewports.clear_icon_bound(self.0);
         // An empty window keeps no row.
         evict_icons_outside(ui, self.0, WindowBounds::default());
         if self.0 == IconList::RepositoryDetail {

@@ -2,8 +2,10 @@
 //! loads, stored pictures shown at once, delivered pictures filed only while their surface holds
 //! them, including while other threads keep delivering.
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use asset_residency::WindowBounds;
 use slint::{Rgb8Pixel, SharedPixelBuffer};
@@ -66,7 +68,7 @@ impl ViewSurface for FakeSurface {
 
     fn clear_outside(&self, _ui: &CloudStream, _bounds: WindowBounds) {}
 
-    fn clear_all(&self, _ui: &CloudStream) {
+    fn clear_all(&self, _ctx: &BridgeContext, _ui: &CloudStream) {
         self.shown.lock().expect("shown").clear();
     }
 
@@ -182,6 +184,8 @@ fn deliveries_racing_holder_changes_only_show_what_the_surface_holds() {
     let ctx = &bridge.ctx;
     let violations = Arc::new(Mutex::new(0_usize));
     let shown = Arc::new(Mutex::new(0_usize));
+    let finished = Arc::new(AtomicUsize::new(0));
+    let start = Arc::new(Barrier::new(5));
     ctx.images
         .with(|store| store.reconcile(SEARCH, (5..10).map(|i| tile_key(&address(i)))));
     let producers: Vec<_> = (0..4)
@@ -190,7 +194,9 @@ fn deliveries_racing_holder_changes_only_show_what_the_surface_holds() {
             let images = ctx.images.clone();
             let violations = Arc::clone(&violations);
             let shown = Arc::clone(&shown);
+            let (finished, start) = (Arc::clone(&finished), Arc::clone(&start));
             thread::spawn(move || {
+                start.wait();
                 for round in 0..300_usize {
                     let key = tile_key(&address((round + thread_index) % 10));
                     let checked = key.clone();
@@ -204,12 +210,19 @@ fn deliveries_racing_holder_changes_only_show_what_the_surface_holds() {
                     });
                     let _ = batch.push(ready(LIBRARY, key, apply));
                 }
+                finished.fetch_add(1, Ordering::Release);
             })
         })
         .collect();
-    for round in 0..400_usize {
-        let start = round % 10;
-        let held: Vec<_> = (start..(start + 4).min(10))
+    start.wait();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut round = 0_usize;
+    // Keeps changing holders and draining until every producer is done (and at least 400 times).
+    while finished.load(Ordering::Acquire) < 4 || round < 400 {
+        assert!(Instant::now() < deadline, "producers did not finish");
+        round += 1;
+        let first = round % 10;
+        let held: Vec<_> = (first..(first + 4).min(10))
             .map(|i| tile_key(&address(i)))
             .collect();
         ctx.images.with(|store| store.reconcile(LIBRARY, held));

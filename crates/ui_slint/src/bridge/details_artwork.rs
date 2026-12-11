@@ -13,6 +13,7 @@ use crate::{CastItem, CloudStream, EpisodeItem, PosterItem, TitlePageExtras};
 
 use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
 use super::bridge_context::BridgeContext;
+use super::details_viewport_hydration::sync_details_viewport;
 use super::poster_hydrate::{artwork_headers, provider_referer};
 use super::surface_reconcile::{cancel_surface_loads, hide_surface, reconcile_surface};
 use super::view_surface::{ViewSurface, Wanted, WantedPicture, SINGLE_ITEM};
@@ -31,7 +32,7 @@ impl ViewSurface for DetailsHeadSurface {
 
     fn clear_outside(&self, _ui: &CloudStream, _bounds: WindowBounds) {}
 
-    fn clear_all(&self, ui: &CloudStream) {
+    fn clear_all(&self, _ctx: &BridgeContext, ui: &CloudStream) {
         for spot in [HeadSpot::Poster, HeadSpot::Backdrop, HeadSpot::Logo] {
             if spot.shows(ui) {
                 spot.set(ui, Image::default());
@@ -199,7 +200,7 @@ impl<T: PictureRow> ViewSurface for DetailsRowSurface<T> {
         clear_rows_outside(&(self.list.model)(ui), bounds);
     }
 
-    fn clear_all(&self, ui: &CloudStream) {
+    fn clear_all(&self, _ctx: &BridgeContext, ui: &CloudStream) {
         clear_rows_outside(&(self.list.model)(ui), WindowBounds::default());
     }
 
@@ -350,6 +351,16 @@ pub(crate) fn hide_details_pictures(ctx: &BridgeContext) -> usize {
         + hide_surface(ctx, &episodes_surface(None))
         + hide_surface(ctx, &cast_surface(None))
         + hide_surface(ctx, &recommendations_surface(None))
+}
+
+/// Shows the Details pictures when the page is on screen, hides them all otherwise.
+pub(crate) fn reconcile_details_surfaces(ctx: &BridgeContext, ui: &CloudStream) {
+    if is_details_on_screen(ui) {
+        sync_details_viewport(ctx, ui);
+        show_details_head(ctx);
+    } else {
+        let _ = hide_details_pictures(ctx);
+    }
 }
 
 fn is_details_on_screen(ui: &CloudStream) -> bool {

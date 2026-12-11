@@ -17,9 +17,10 @@ use crate::{CloudStream, RepoDetail, RepoList, RepositoryItem};
 
 use super::bridge_context::BridgeContext;
 use super::extension_catalog::available_row;
+use super::icon_hydrate::IconSurface;
 use super::icon_hydrate::{hydrate_icons, release_icons};
 use super::plugin_list::sort_of;
-use super::viewport_hydration::release_icon_list;
+use super::surface_reconcile::hide_surface;
 
 /// Plugins shown at first inside a repository and added by each "Show more".
 const PAGE: usize = 50;
@@ -106,7 +107,7 @@ pub(crate) fn open_repo_detail(ctx: &BridgeContext, url: String) {
     detail.set_sort("Sort: Name".into());
     detail.set_view(0);
     ctx.session.borrow_mut().repo_detail_page = PAGE;
-    release_icon_list(ctx, &ui, IconList::Repositories);
+    let _ = hide_surface(ctx, &IconSurface(IconList::Repositories));
     show_repo_detail(ctx);
 }
 

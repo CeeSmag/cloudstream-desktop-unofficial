@@ -10,10 +10,10 @@ use crate::ui_events::PosterKind;
 use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 use asset_residency::WindowBounds;
 
-use super::artwork_suspend::clear_poster_model;
 use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
 use super::bridge_context::BridgeContext;
 use super::surface_reconcile::{reconcile_surface, release_surface};
+use super::surface_registry::clear_poster_model;
 use super::view_surface::{ViewSurface, Wanted, WantedPicture};
 use super::viewport_hydration::{is_poster_kind_visible, poster_window};
 
@@ -51,7 +51,6 @@ impl ViewSurface for PosterSurface {
     fn window(&self, ctx: &BridgeContext, ui: &CloudStream) -> Option<WindowBounds> {
         let kind = self.0;
         if !is_poster_kind_visible(ui, kind) {
-            ctx.session.borrow_mut().viewports.clear_poster_bound(kind);
             return None;
         }
         let bounds = poster_window(ui, &ctx.session.borrow().viewports, kind);
@@ -66,7 +65,11 @@ impl ViewSurface for PosterSurface {
         evict_posters_outside(ui, self.0, bounds);
     }
 
-    fn clear_all(&self, ui: &CloudStream) {
+    fn clear_all(&self, ctx: &BridgeContext, ui: &CloudStream) {
+        ctx.session
+            .borrow_mut()
+            .viewports
+            .clear_poster_bound(self.0);
         match flat_poster_model(ui, self.0) {
             Some(model) => clear_poster_model(&model),
             None => {

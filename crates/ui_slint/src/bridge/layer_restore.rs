@@ -10,7 +10,6 @@ use crate::posters::{posters_from_browse, shelves_from_sections};
 use crate::ui_events::PosterKind;
 use crate::{BrowseFilter, CloudStream, HomeLayout, LiveGuide};
 
-use super::artwork_suspend::resume_active_screen_artwork;
 use super::bridge_context::BridgeContext;
 use super::catalog_callbacks::load_browse_if_empty;
 use super::catalog_events::{
@@ -28,6 +27,7 @@ use super::plugin_list::show_new_catalog;
 use super::poster_hydrate::hydrate_poster_images;
 use super::repo_list::{show_repositories, sync_open_repo_detail};
 use super::storage_usage_view::measure_storage_usage;
+use super::surface_registry::reconcile_all_surfaces;
 
 /// Restores `tab` synchronously from `page_cache` (or SQLite), marks it `Full` in RAM, and
 /// hydrates only its visible viewport.
@@ -52,9 +52,9 @@ pub(crate) fn resume_warm_main_tab(ctx: &BridgeContext, ui: &CloudStream, tab: M
         MainTab::Settings => {
             measure_storage_usage(ctx);
             refresh_plugins(ctx, ui);
-            resume_active_screen_artwork(ctx, ui);
+            reconcile_all_surfaces(ctx);
         }
-        MainTab::Browse | MainTab::Search => resume_active_screen_artwork(ctx, ui),
+        MainTab::Browse | MainTab::Search => reconcile_all_surfaces(ctx),
     }
 }
 
@@ -62,7 +62,7 @@ fn resume_warm_home(ctx: &BridgeContext, ui: &CloudStream) {
     refresh_continue_watching_data(ctx, ui);
     if ui.get_home_layout() == HomeLayout::LiveGuide {
         show_channel(ctx, ui);
-        resume_active_screen_artwork(ctx, ui);
+        reconcile_all_surfaces(ctx);
         return;
     }
     let needs_preview = {
@@ -74,7 +74,7 @@ fn resume_warm_home(ctx: &BridgeContext, ui: &CloudStream) {
         let shelves = ctx.session.borrow().home_shelves.clone();
         start_home_preview(ctx, ui, &provider, &shelves);
     }
-    resume_active_screen_artwork(ctx, ui);
+    reconcile_all_surfaces(ctx);
 }
 
 /// Applies a Home snapshot's metadata/models into RAM without hydrating artwork (data-only).
@@ -176,7 +176,7 @@ fn restore_home(ctx: &BridgeContext, ui: &CloudStream) {
         return;
     }
     if ui.get_home_shelves().row_count() > 0 {
-        resume_active_screen_artwork(ctx, ui);
+        reconcile_all_surfaces(ctx);
         return;
     }
     hydrate_poster_images(ctx, PosterKind::Continue);
@@ -209,7 +209,7 @@ fn apply_home_snapshot(ctx: &BridgeContext, ui: &CloudStream, snap: HomePageSnap
     } else {
         start_home_preview(ctx, ui, &snap.provider, &snap.shelves);
     }
-    resume_active_screen_artwork(ctx, ui);
+    reconcile_all_surfaces(ctx);
 }
 
 fn restore_live_guide_state(ctx: &BridgeContext, ui: &CloudStream, snap: &HomePageSnapshot) {

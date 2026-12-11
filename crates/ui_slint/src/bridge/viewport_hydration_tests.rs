@@ -206,9 +206,16 @@ fn switching_tabs_clears_departing_tab_and_hydrates_active_tab() {
         .images
         .with(|s| s.is_held(&tile_key("https://img.test/shelf-0-0.jpg"))));
     assert_eq!(
-        bridge.ctx.images.with(|s| s.stored_bytes()),
+        bridge.ctx.images.with(|s| s.held_bytes()),
         0,
-        "departing tab pixels are evicted from ImageStore RAM immediately"
+        "the departing tab holds nothing"
+    );
+    assert!(
+        bridge
+            .ctx
+            .images
+            .with(|s| s.pooled_bytes() <= s.pool_budget_bytes()),
+        "what it showed stays only within the tier's pool"
     );
     assert!(bridge
         .ctx

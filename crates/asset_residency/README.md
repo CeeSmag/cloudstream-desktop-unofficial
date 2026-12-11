@@ -13,19 +13,15 @@ logging, no UI types; the UI wraps it (`ui_slint::bridge::asset_store`).
   sets the pool per PC tier: `image_pool_mib`).
 - `insert` stores a finished load only while some holder still wants it, so a load that finishes
   after its view moved on is dropped. At most `MAX_ENTRIES` assets are kept.
-- A view that opens and closes holds a **lease** (`SharedResidency::lease` -> `ViewLeases`,
-  `#[must_use]`): dropping it lets go of everything it shows. Each lease has a generation, so a
-  late end of an older lease never touches a newer one.
 
 ## Parts
 
 - `residency_cache.rs`: `ResidencyCache<K, H, V: Weighed>`, the rule above (single-threaded).
-- `shared_residency.rs`: `SharedResidency` (the cache behind a `Mutex`, `with(|cache| ...)`) and
-  `ViewLeases`. Lock order: cache, then pending lease ends. A lease dropped while its thread
-  holds the cache leaves its end pending; every `with` applies pending ends before and after
-  its action.
+- `shared_residency.rs`: `SharedResidency`, the cache behind one `Mutex` (`with(|cache| ...)`),
+  shared by the UI thread and the threads that finish loads.
 - `viewport_window.rs`: which items of a scroll area to load (`hydrate`) and to keep (`keep`).
-- `load_order.rs`: `nearest_centre_last`, the request order for a newest-first loader.
+- `load_order.rs`: `nearest_centre_last` / `nearest_centre_last_by`, the request order for a
+  newest-first loader (the centre of the visible area is served first).
 
 ## Invariants
 
@@ -36,4 +32,5 @@ logging, no UI types; the UI wraps it (`ui_slint::bridge::asset_store`).
 ## Test
 
 `cargo test -p asset_residency`: unit tests per module and race tests (`shared_residency_tests.rs`:
-8-thread stress with a deadlock deadline, deterministic interleavings of lease ends and late loads).
+8-thread stress with a deadlock deadline, a load finishing on another thread after its view moved
+on).
