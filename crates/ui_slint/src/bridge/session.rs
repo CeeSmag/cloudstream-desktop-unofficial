@@ -13,7 +13,7 @@ use crate::repository_discovery::RepositoryDiscovery;
 use crate::seek_scheduler::SeekScheduler;
 use crate::source_menu::SourceFilter;
 
-use super::details_lifecycle::{ArtworkScopeSlot, ClearedDetailsCounts};
+use super::details_lifecycle::ClearedDetailsCounts;
 use super::focus_screens::FocusScreen;
 use super::home_expanded::ExpandedShelfState;
 use super::home_loading::HomeShelf;
@@ -142,10 +142,6 @@ pub(crate) struct Session {
     pub(crate) playback_helper_parker: crate::playback_plugin_parker::PlaybackPluginParker,
     /// Scroll viewports and active hydration windows across every scrollable screen.
     pub(crate) viewports: super::viewport_hydration::ViewportState,
-    /// Scoped artwork cancellation handle for the open Details page (poster, backdrop, logo, cast, recs).
-    pub(crate) details_artwork: ArtworkScopeSlot,
-    /// Scoped artwork cancellation handle for the currently shown 20-episode chunk's thumbnails.
-    pub(crate) episode_chunk_artwork: ArtworkScopeSlot,
     /// The loading scope of each picture surface (`surface_reconcile`).
     pub(crate) surface_scopes: super::surface_reconcile::SurfaceScopes,
     /// Which Layer 2 Main-page (if any) currently holds RAM (`Suspended`, `DataOnly`, or `Full`).

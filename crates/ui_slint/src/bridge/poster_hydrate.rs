@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use poster_artwork::{ArtworkRequest, ArtworkSize};
+use poster_artwork::ArtworkSize;
 use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::posters::decode_poster_headers;
@@ -13,7 +13,6 @@ use asset_residency::WindowBounds;
 use super::artwork_suspend::clear_poster_model;
 use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
 use super::bridge_context::BridgeContext;
-use super::details_lifecycle::ScopedArtworkGuard;
 use super::surface_reconcile::{reconcile_surface, release_surface};
 use super::view_surface::{ViewSurface, Wanted, WantedPicture};
 use super::viewport_hydration::{is_poster_kind_visible, poster_window};
@@ -157,83 +156,6 @@ pub(crate) fn artwork_headers(
         headers.push(("Referer".to_owned(), referer.to_owned()));
     }
     headers
-}
-
-/// Header list carrying `Referer` when `referer` is present and non-empty.
-pub(crate) fn referer_headers(referer: Option<&str>) -> Vec<(String, String)> {
-    referer
-        .filter(|value| !value.is_empty())
-        .map(|value| vec![("Referer".to_owned(), value.to_owned())])
-        .unwrap_or_default()
-}
-
-struct ScopedRequestSpec<'a> {
-    request: ArtworkRequest<'a>,
-    guard: ScopedArtworkGuard,
-    tier: poster_artwork::DiskCacheTier,
-}
-
-/// Loads one Layer 3 ephemeral Details image backed exclusively by `<data>/cache/details_artwork/`
-/// without touching Layer 2's persistent disk cache or `ArtworkLoader` RAM.
-pub(crate) fn request_scoped_ephemeral(
-    ctx: &BridgeContext,
-    request: ArtworkRequest<'_>,
-    guard: ScopedArtworkGuard,
-    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
-) {
-    request_scoped_with_tier(
-        ctx,
-        ScopedRequestSpec {
-            request,
-            guard,
-            tier: poster_artwork::DiskCacheTier::Ephemeral,
-        },
-        on_ready,
-    );
-}
-
-fn request_scoped_with_tier(
-    ctx: &BridgeContext,
-    spec: ScopedRequestSpec<'_>,
-    on_ready: impl FnOnce(&CloudStream, slint::Image) + Send + 'static,
-) {
-    if spec.request.raw_url.is_empty() || !spec.guard.is_current() {
-        return;
-    }
-    if ctx.window().is_some_and(|ui| ui.get_player_open()) {
-        return;
-    }
-    let weak = ctx.ui.clone();
-    let scope = spec.guard.scope;
-    let guard = spec.guard;
-    let callback: poster_artwork::ArtworkCallback = Box::new(move |result| {
-        let Ok(artwork) = result else {
-            return;
-        };
-        if !guard.is_current() {
-            return;
-        }
-        let pixels = StoredPixels::from_artwork(&artwork);
-        let shown = weak.upgrade_in_event_loop(move |ui| {
-            if !ui.get_player_open() && guard.is_current() {
-                on_ready(&ui, pixels.to_image());
-            }
-        });
-        if shown.is_err() {
-            tracing::debug!("window closed before an image arrived");
-        }
-    });
-    match spec.tier {
-        poster_artwork::DiskCacheTier::Ephemeral => ctx
-            .services
-            .artwork
-            .request_scoped_ephemeral_disk(spec.request, scope, callback),
-        _ => {
-            ctx.services
-                .artwork
-                .request_scoped_without_memory_cache(spec.request, scope, callback)
-        }
-    }
 }
 
 /// Site `Referer` for a single provider, if known.

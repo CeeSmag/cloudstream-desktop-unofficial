@@ -20,8 +20,7 @@ use core_model::WatchProgress;
 use slint::{ComponentHandle, Model, ModelRc};
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::show_details_artwork;
-use super::details_lifecycle::cancel_details_artwork;
+use super::details_artwork::{hide_details_pictures, show_details_head};
 use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
 use super::details_viewport_hydration::sync_details_viewport;
@@ -295,7 +294,7 @@ fn apply_browse_ui(
 const MAX_TAGS: usize = 8;
 
 pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsPage) {
-    cancel_details_artwork(ctx);
+    hide_details_pictures(ctx);
     let bookmarked = ctx
         .services
         .library
@@ -326,8 +325,8 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     ui.set_details_cast_items(cast_model);
     ctx.session.borrow_mut().viewports.details.reset();
     show_episode_list(ctx, ui);
-    show_details_artwork(ctx, ui);
     show_title_extras(ctx, ui);
+    show_details_head(ctx);
     sync_details_viewport(ctx, ui);
 }
 

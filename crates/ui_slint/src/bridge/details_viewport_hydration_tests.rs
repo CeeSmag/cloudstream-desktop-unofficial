@@ -9,11 +9,12 @@ use poster_artwork::{ArtworkError, ArtworkFetcher, ArtworkLoader, ArtworkLoaderC
 use slint::{ComponentHandle, Image, Model, Rgb8Pixel, SharedPixelBuffer};
 
 use super::*;
+use crate::bridge::asset_store::AssetHolder;
 use crate::bridge::catalog_events::show_details;
-use crate::bridge::details_lifecycle::episode_chunk_artwork_guard;
 use crate::bridge::details_page::details_page;
 use crate::bridge::details_view::show_episode_list;
 use crate::bridge::session::DetailsTarget;
+use crate::bridge::surface_reconcile::surface_guard;
 use crate::bridge::test_bridge::TestBridge;
 
 struct RecordingFetcher(Mutex<Vec<String>>);
@@ -209,7 +210,7 @@ fn scrolling_recommendations_horizontally_hydrates_right_tiles_and_evicts_left_t
 fn switching_episode_chunk_invalidates_previous_chunk_artwork_guard() {
     let (bridge, _fetcher) = bridge_with_recorder("details_chunk_cancel");
     open_big_series(&bridge);
-    let old_guard = episode_chunk_artwork_guard(&bridge.ctx);
+    let old_guard = surface_guard(&bridge.ctx, AssetHolder::Episodes);
     assert!(old_guard.is_current());
 
     bridge.ctx.session.borrow_mut().details.episode_chunk = 1;

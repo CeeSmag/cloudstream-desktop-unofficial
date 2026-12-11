@@ -11,12 +11,13 @@ use poster_artwork::{
 use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 
 use super::*;
-use crate::bridge::asset_store::{seed_pooled, tile_key, StoredPixels};
+use crate::bridge::asset_store::{seed_pooled, tile_key, AssetHolder, StoredPixels};
 use crate::bridge::catalog_events::show_details;
 use crate::bridge::details_callbacks::close_details;
 use crate::bridge::details_loading::{load_details, show_details_failed};
 use crate::bridge::details_page::details_page;
 use crate::bridge::poster_hydrate::hydrate_poster_images;
+use crate::bridge::surface_reconcile::surface_guard;
 use crate::bridge::test_bridge::TestBridge;
 use crate::ui_events::PosterKind;
 use crate::{PosterItem, ShelfSection};
@@ -285,7 +286,7 @@ fn switching_recommendations_drops_previous_episodes_and_cancels_previous_scope(
     let bridge = bridge_with_fetcher("details_rec_switch", Arc::clone(&fetcher));
     open_heavy(&bridge, 10, 40, 15);
     fetcher.wait_entered(1);
-    let old_guard = details_artwork_guard(&bridge.ctx);
+    let old_guard = surface_guard(&bridge.ctx, AssetHolder::DetailsHead);
     assert!(old_guard.is_current());
 
     let next_item = PosterItem {
@@ -365,8 +366,8 @@ fn stale_details_artwork_guard_rejects_callbacks_after_close() {
     let bridge = bridge_with_fetcher("details_stale_cb", Arc::clone(&fetcher));
     open_heavy(&bridge, 99, 5, 2);
     fetcher.wait_entered(1);
-    let page_guard = details_artwork_guard(&bridge.ctx);
-    let chunk_guard = episode_chunk_artwork_guard(&bridge.ctx);
+    let page_guard = surface_guard(&bridge.ctx, AssetHolder::DetailsHead);
+    let chunk_guard = surface_guard(&bridge.ctx, AssetHolder::Episodes);
 
     close_details(&bridge.ctx);
     assert!(!page_guard.is_current());

@@ -1,10 +1,8 @@
-//! Canonical Details page lifecycle: scoped artwork cancellation, full Session/UI teardown,
+//! Canonical Details page lifecycle: hiding its pictures, full Session/UI teardown,
 //! and clean transitions between titles or load failures.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use poster_artwork::{ArtworkLoader, ArtworkScope};
 use slint::{ComponentHandle, Image, ModelRc};
 
 use crate::background_work::spawn_work;
@@ -12,66 +10,9 @@ use crate::request_tickets::RequestKind;
 use crate::{CloudStream, DetailsMeta, DubChoice, TitlePageExtras};
 
 use super::bridge_context::BridgeContext;
+use super::details_artwork::hide_details_pictures;
 use super::focus_screens::FocusScreen;
 use super::session::DetailsTarget;
-
-/// Lock-free generation guard paired with an [`ArtworkScope`] so late worker completions skip
-/// pixel copying and UI updates the moment a screen closes or switches titles.
-#[derive(Clone)]
-pub(crate) struct ScopedArtworkGuard {
-    pub(crate) scope: ArtworkScope,
-    counter: Arc<AtomicU64>,
-    expected: u64,
-}
-
-impl ScopedArtworkGuard {
-    pub(crate) fn new(scope: ArtworkScope, counter: Arc<AtomicU64>, expected: u64) -> Self {
-        Self {
-            scope,
-            counter,
-            expected,
-        }
-    }
-
-    /// True while the owning screen generation is still active.
-    pub(crate) fn is_current(&self) -> bool {
-        self.counter.load(Ordering::Acquire) == self.expected
-    }
-}
-
-/// Tracks an active [`ArtworkScope`] and monotonic atomic generation for one UI surface.
-#[derive(Debug)]
-pub(crate) struct ArtworkScopeSlot {
-    scope: Option<ArtworkScope>,
-    counter: Arc<AtomicU64>,
-    generation: u64,
-}
-
-impl Default for ArtworkScopeSlot {
-    fn default() -> Self {
-        Self {
-            scope: None,
-            counter: Arc::new(AtomicU64::new(0)),
-            generation: 0,
-        }
-    }
-}
-
-impl ArtworkScopeSlot {
-    /// Returns a guard for the current generation, allocating a scope on first use.
-    pub(crate) fn guard(&mut self, loader: &ArtworkLoader) -> ScopedArtworkGuard {
-        let scope = *self.scope.get_or_insert_with(|| loader.next_scope());
-        ScopedArtworkGuard::new(scope, Arc::clone(&self.counter), self.generation)
-    }
-
-    /// Advances the generation immediately and returns the previous scope for cancellation outside
-    /// any `Session` borrow.
-    pub(crate) fn rotate(&mut self) -> Option<ArtworkScope> {
-        self.generation += 1;
-        self.counter.store(self.generation, Ordering::Release);
-        self.scope.take()
-    }
-}
 
 /// Counts of Details heap collections released during teardown (for debug logs).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -81,51 +22,10 @@ pub(crate) struct ClearedDetailsCounts {
     pub(crate) recommendations: usize,
 }
 
-/// Guard for the currently open Details page's artwork (poster, backdrop, logo, cast, recs).
-pub(crate) fn details_artwork_guard(ctx: &BridgeContext) -> ScopedArtworkGuard {
-    ctx.session
-        .borrow_mut()
-        .details_artwork
-        .guard(&ctx.services.artwork)
-}
-
-/// Guard for the currently displayed 20-episode chunk's thumbnails.
-pub(crate) fn episode_chunk_artwork_guard(ctx: &BridgeContext) -> ScopedArtworkGuard {
-    ctx.session
-        .borrow_mut()
-        .episode_chunk_artwork
-        .guard(&ctx.services.artwork)
-}
-
-/// Cancels all queued/in-flight artwork for the Details page and active episode chunk.
-pub(crate) fn cancel_details_artwork(ctx: &BridgeContext) -> usize {
-    let (page_scope, chunk_scope) = {
-        let mut session = ctx.session.borrow_mut();
-        (
-            session.details_artwork.rotate(),
-            session.episode_chunk_artwork.rotate(),
-        )
-    };
-    let mut cancelled = 0;
-    if let Some(scope) = page_scope {
-        cancelled += ctx.services.artwork.cancel_scope(scope);
-    }
-    if let Some(scope) = chunk_scope {
-        cancelled += ctx.services.artwork.cancel_scope(scope);
-    }
-    cancelled
-}
-
-/// Cancels queued/in-flight thumbnails for the previous episode chunk when switching season/range.
-pub(crate) fn cancel_episode_chunk_artwork(ctx: &BridgeContext) -> usize {
-    let old_scope = ctx.session.borrow_mut().episode_chunk_artwork.rotate();
-    old_scope.map_or(0, |scope| ctx.services.artwork.cancel_scope(scope))
-}
-
 /// Drops any previous title's session vectors and cancels its artwork/trailer lookups before
 /// starting a new Details load (including recommendation-to-recommendation navigation).
 pub(crate) fn prepare_details_load(ctx: &BridgeContext, target: DetailsTarget) {
-    let cancelled_artwork = cancel_details_artwork(ctx);
+    let cancelled_artwork = hide_details_pictures(ctx);
     ctx.services.artwork.begin_ephemeral_session();
     purge_ephemeral_details_artwork(ctx);
     let cleared = {
@@ -159,7 +59,7 @@ pub(crate) fn teardown_details(ctx: &BridgeContext, ui: &CloudStream) {
         session.focus.remove(&FocusScreen::Details);
         session.clear_details_state()
     };
-    let cancelled_artwork = cancel_details_artwork(ctx);
+    let cancelled_artwork = hide_details_pictures(ctx);
     ctx.services.artwork.begin_ephemeral_clear();
     purge_ephemeral_details_artwork(ctx);
     reset_details_ui(ui);

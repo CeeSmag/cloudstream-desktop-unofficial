@@ -8,9 +8,11 @@
 //! call; the delivery queue is never locked while the store is (`asset_delivery`).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use asset_residency::nearest_centre_last_by;
-use poster_artwork::{ArtworkCallback, ArtworkRequest, ArtworkScope, DiskCacheTier};
+use poster_artwork::{ArtworkCallback, ArtworkLoader, ArtworkRequest, ArtworkScope, DiskCacheTier};
 use slint::Weak;
 
 use crate::CloudStream;
@@ -18,19 +20,72 @@ use crate::CloudStream;
 use super::asset_delivery::{PictureDeliveryBatch, ReadyPicture};
 use super::asset_store::{AssetHolder, SharedAssetStore, StoredPixels};
 use super::bridge_context::BridgeContext;
-use super::details_lifecycle::{ArtworkScopeSlot, ScopedArtworkGuard};
 use super::view_surface::{ViewSurface, Wanted, WantedPicture};
+
+/// Lock-free generation guard paired with an [`ArtworkScope`] so late worker completions skip
+/// pixel copying and UI updates the moment a screen closes or switches titles.
+#[derive(Clone)]
+pub(crate) struct ScopedArtworkGuard {
+    pub(crate) scope: ArtworkScope,
+    counter: Arc<AtomicU64>,
+    expected: u64,
+}
+
+impl ScopedArtworkGuard {
+    pub(crate) fn new(scope: ArtworkScope, counter: Arc<AtomicU64>, expected: u64) -> Self {
+        Self {
+            scope,
+            counter,
+            expected,
+        }
+    }
+
+    /// True while the owning screen generation is still active.
+    pub(crate) fn is_current(&self) -> bool {
+        self.counter.load(Ordering::Acquire) == self.expected
+    }
+}
+
+/// Tracks an active [`ArtworkScope`] and monotonic atomic generation for one UI surface.
+#[derive(Debug)]
+pub(crate) struct ArtworkScopeSlot {
+    scope: Option<ArtworkScope>,
+    counter: Arc<AtomicU64>,
+    generation: u64,
+}
+
+impl Default for ArtworkScopeSlot {
+    fn default() -> Self {
+        Self {
+            scope: None,
+            counter: Arc::new(AtomicU64::new(0)),
+            generation: 0,
+        }
+    }
+}
+
+impl ArtworkScopeSlot {
+    /// Returns a guard for the current generation, allocating a scope on first use.
+    pub(crate) fn guard(&mut self, loader: &ArtworkLoader) -> ScopedArtworkGuard {
+        let scope = *self.scope.get_or_insert_with(|| loader.next_scope());
+        ScopedArtworkGuard::new(scope, Arc::clone(&self.counter), self.generation)
+    }
+
+    /// Advances the generation immediately and returns the previous scope for cancellation outside
+    /// any `Session` borrow.
+    pub(crate) fn rotate(&mut self) -> Option<ArtworkScope> {
+        self.generation += 1;
+        self.counter.store(self.generation, Ordering::Release);
+        self.scope.take()
+    }
+}
 
 /// The loading scope of each surface that asked for pictures.
 #[derive(Debug, Default)]
 pub(crate) struct SurfaceScopes(HashMap<AssetHolder, ArtworkScopeSlot>);
 
 impl SurfaceScopes {
-    fn guard(
-        &mut self,
-        holder: AssetHolder,
-        loader: &poster_artwork::ArtworkLoader,
-    ) -> ScopedArtworkGuard {
+    fn guard(&mut self, holder: AssetHolder, loader: &ArtworkLoader) -> ScopedArtworkGuard {
         self.0.entry(holder).or_default().guard(loader)
     }
 
@@ -48,7 +103,7 @@ pub(crate) fn reconcile_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) 
     let holder = surface.holder();
     let Some(bounds) = surface.window(ctx, &ui) else {
         surface.clear_all(&ui);
-        release_surface(ctx, holder);
+        let _ = release_surface(ctx, holder);
         return;
     };
     surface.clear_outside(&ui, bounds);
@@ -79,30 +134,41 @@ pub(crate) fn reconcile_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) 
 
 /// Lets go of every picture `holder` showed and cancels its queued downloads; the pictures stay
 /// in the pool only as the budget allows, for a quick return.
-pub(crate) fn release_surface(ctx: &BridgeContext, holder: AssetHolder) {
+/// Returns how many queued downloads were cancelled.
+pub(crate) fn release_surface(ctx: &BridgeContext, holder: AssetHolder) -> usize {
     ctx.images.with(|store| store.release_holder(&holder));
-    cancel_surface_loads(ctx, holder);
+    cancel_surface_loads(ctx, holder)
 }
 
 /// Takes `surface`'s pictures off screen and lets go of them, whether or not it is on screen.
-pub(crate) fn hide_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) {
+pub(crate) fn hide_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) -> usize {
     if let Some(ui) = ctx.window() {
         surface.clear_all(&ui);
     }
-    release_surface(ctx, surface.holder());
+    release_surface(ctx, surface.holder())
 }
 
 /// Cancels `holder`'s queued downloads and drops the answers still on their way, keeping what it
 /// holds (the hero moved to another slide).
-pub(crate) fn cancel_surface_loads(ctx: &BridgeContext, holder: AssetHolder) {
+pub(crate) fn cancel_surface_loads(ctx: &BridgeContext, holder: AssetHolder) -> usize {
     let scope = ctx.session.borrow_mut().surface_scopes.end(holder);
     let Some(scope) = scope else {
-        return;
+        return 0;
     };
     let cancelled = ctx.services.artwork.cancel_scope(scope);
     if cancelled > 0 {
         tracing::debug!(?holder, cancelled, "queued pictures cancelled");
     }
+    cancelled
+}
+
+/// The guard `holder`'s next downloads would carry (tests check it goes stale).
+#[cfg(test)]
+pub(crate) fn surface_guard(ctx: &BridgeContext, holder: AssetHolder) -> ScopedArtworkGuard {
+    ctx.session
+        .borrow_mut()
+        .surface_scopes
+        .guard(holder, &ctx.services.artwork)
 }
 
 fn request_picture(

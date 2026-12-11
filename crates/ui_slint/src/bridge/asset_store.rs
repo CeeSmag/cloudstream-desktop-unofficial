@@ -99,6 +99,14 @@ pub(crate) enum AssetHolder {
     Icons(IconList),
     /// The Home hero's backdrop and title logo.
     HomeHero,
+    /// The open title page's poster, backdrop and title logo.
+    DetailsHead,
+    /// The stills of the shown episode chunk.
+    Episodes,
+    /// The cast portraits.
+    Cast,
+    /// The recommended titles.
+    Recommendations,
     /// Holds pictures a test plants in the store.
     #[cfg(test)]
     TestSeed,

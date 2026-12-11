@@ -8,10 +8,7 @@ use crate::details_viewport::{
 use crate::{CloudStream, TitlePageExtras, ViewportEvents};
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::{
-    evict_cast_portraits, hydrate_cast_portraits, hydrate_episode_thumbnails_in_window,
-};
-use super::title_extras_view::hydrate_recommendations_in_window;
+use super::details_artwork::{show_details_rows, show_episode_stills};
 use super::viewport_pitches::Pitches;
 
 /// Scroll state and last applied visibility window for the open Details page.
@@ -65,7 +62,7 @@ pub(crate) fn sync_details_episodes(ctx: &BridgeContext, ui: &CloudStream) {
     }
     let vis = current_visibility(ctx, ui);
     ctx.session.borrow_mut().viewports.details.last_visibility = Some(vis);
-    hydrate_episode_thumbnails_in_window(ctx, ui, vis.episodes);
+    show_episode_stills(ctx, vis);
 }
 
 fn on_details_scroll(ctx: &BridgeContext, scroll_y: f32, viewport_height: f32) {
@@ -146,13 +143,7 @@ fn current_visibility(ctx: &BridgeContext, ui: &CloudStream) -> DetailsVisibilit
 }
 
 fn apply_details_visibility(ctx: &BridgeContext, ui: &CloudStream, vis: DetailsVisibility) {
-    hydrate_episode_thumbnails_in_window(ctx, ui, vis.episodes);
-    if !vis.keep_cast {
-        evict_cast_portraits(ui);
-    } else if vis.hydrate_cast {
-        hydrate_cast_portraits(ctx, ui);
-    }
-    hydrate_recommendations_in_window(ctx, ui, vis.recommendations);
+    show_details_rows(ctx, ui, vis);
 }
 
 #[cfg(test)]

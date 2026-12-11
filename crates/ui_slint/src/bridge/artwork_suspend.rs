@@ -10,13 +10,11 @@ use crate::{
 };
 
 use super::bridge_context::BridgeContext;
-use super::details_artwork::show_details_artwork;
-use super::details_lifecycle::cancel_details_artwork;
+use super::details_artwork::{hide_details_pictures, show_details_head};
 use super::details_viewport_hydration::sync_details_viewport;
 use super::home_hero_surface::hide_hero_pictures;
 use super::icon_hydrate::hydrate_icons;
 use super::poster_hydrate::hydrate_poster_images;
-use super::title_extras_view::rehydrate_title_extras_logo;
 use super::viewport_hydration::sync_home_hero_visibility;
 
 /// The UI screen behind the video player that should be re-hydrated when playback closes.
@@ -58,7 +56,7 @@ pub(crate) fn suspend_background_artwork(ctx: &BridgeContext, ui: &CloudStream) 
         store.evict_pool();
     });
     ctx.session.borrow_mut().viewports.reset_bounds();
-    let cancelled = cancel_details_artwork(ctx) + ctx.services.artwork.cancel_pending();
+    let cancelled = hide_details_pictures(ctx) + ctx.services.artwork.cancel_pending();
     hide_hero_pictures(ctx);
     ctx.services.artwork.clear_memory();
     tracing::debug!(cancelled, "suspended background UI artwork for playback");
@@ -84,8 +82,7 @@ pub(crate) fn resume_active_screen_artwork(ctx: &BridgeContext, ui: &CloudStream
 }
 
 fn resume_details(ctx: &BridgeContext, ui: &CloudStream) {
-    show_details_artwork(ctx, ui);
-    rehydrate_title_extras_logo(ctx);
+    show_details_head(ctx);
     sync_details_viewport(ctx, ui);
 }
 

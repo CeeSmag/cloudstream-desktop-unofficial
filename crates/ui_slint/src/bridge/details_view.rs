@@ -15,12 +15,12 @@ use crate::ui_events::EpisodeRow;
 use crate::{CloudStream, EpisodeItem};
 
 use super::bridge_context::BridgeContext;
-use super::details_lifecycle::cancel_episode_chunk_artwork;
+use super::details_artwork::cancel_episode_stills;
 use super::details_viewport_hydration::sync_details_episodes;
 
 /// Rebuilds the visible episode cards, range pills, and Play/Resume button visibility.
 pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
-    cancel_episode_chunk_artwork(ctx);
+    cancel_episode_stills(ctx);
     let season = ui.get_season_filter();
     let (ascending, chunk, resume_key, episodes) = {
         let session = ctx.session.borrow();
