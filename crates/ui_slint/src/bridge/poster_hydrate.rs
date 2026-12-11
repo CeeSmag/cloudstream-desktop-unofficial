@@ -7,8 +7,8 @@ use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::posters::decode_poster_headers;
 use crate::ui_events::PosterKind;
-use crate::viewport_window::WindowBounds;
 use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
+use asset_residency::WindowBounds;
 
 use super::artwork_suspend::clear_poster_model;
 use super::bridge_context::BridgeContext;

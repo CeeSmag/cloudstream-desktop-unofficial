@@ -8,11 +8,11 @@ use std::collections::HashMap;
 use slint::{ComponentHandle, Image, Model};
 
 use crate::ui_events::{IconList, PosterKind};
-use crate::viewport_window::{
-    compute_window, is_top_band_visible, row_window_to_items, ViewportMetrics, WindowBounds,
-};
 use crate::{
     CloudStream, HomeExpanded, HomeLayout, HomePreview, LiveGuide, RepoDetail, ViewportEvents,
+};
+use asset_residency::{
+    compute_window, is_top_band_visible, row_window_to_items, ViewportMetrics, WindowBounds,
 };
 
 use super::artwork_suspend::{

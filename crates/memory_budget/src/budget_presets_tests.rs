@@ -95,3 +95,9 @@ fn low_end_and_balanced_park_idle_plugins_during_playback_while_high_end_keeps_t
     assert!(preset(MemoryTier::Balanced).park_plugins_during_playback);
     assert!(!preset(MemoryTier::HighEnd).park_plugins_during_playback);
 }
+
+#[test]
+fn low_end_frees_pictures_off_screen_at_once_while_bigger_pcs_keep_a_pool() {
+    let pools = TIERS.map(|tier| preset(tier).image_pool_mib);
+    assert_eq!(pools, [0, 32, 64]);
+}

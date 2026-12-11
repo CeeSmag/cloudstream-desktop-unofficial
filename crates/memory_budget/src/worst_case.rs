@@ -24,6 +24,7 @@ pub fn estimate_worst_case_mib(budget: &MemoryBudget, installed_plugins: usize) 
     APP_BASELINE_MIB
         .saturating_add(resident.saturating_mul(PLUGIN_PROCESS_MIB))
         .saturating_add(u64::from(budget.video_cache_mib))
+        .saturating_add(u64::from(budget.image_pool_mib))
         .saturating_add(helper_windows.saturating_mul(HELPER_WINDOW_MIB))
 }
 

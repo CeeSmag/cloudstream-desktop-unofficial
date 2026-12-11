@@ -7,8 +7,8 @@
 use poster_artwork::{ArtworkRequest, ArtworkSize};
 use slint::{Image, Model};
 
-use crate::viewport_window::WindowBounds;
 use crate::CloudStream;
+use asset_residency::WindowBounds;
 
 use super::bridge_context::BridgeContext;
 use super::details_lifecycle::{details_artwork_guard, episode_chunk_artwork_guard};

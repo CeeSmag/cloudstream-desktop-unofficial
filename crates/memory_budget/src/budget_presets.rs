@@ -3,7 +3,8 @@
 use crate::{HelperIdle, HelperWindows, MemoryBudget, MemoryTier, ResidentPlugins, VideoRenderer};
 
 /// The limits a PC of `tier` starts with. Values come from the S1 measurement in
-/// `docs/MEMORY.md`: a plugin process costs about 230 MiB, the video cache is read as written.
+/// `docs/MEMORY.md`: a plugin process costs about 230 MiB, the video cache is read as written. The
+/// picture pool is 0 on a low-end PC: pictures that leave the screen are freed at once there.
 pub(crate) fn preset(tier: MemoryTier) -> MemoryBudget {
     match tier {
         MemoryTier::LowEnd => MemoryBudget {
@@ -15,6 +16,7 @@ pub(crate) fn preset(tier: MemoryTier) -> MemoryBudget {
             helper_windows: HelperWindows::new(2),
             video_renderer: VideoRenderer::Gpu,
             park_plugins_during_playback: true,
+            image_pool_mib: 0,
         },
         MemoryTier::Balanced => MemoryBudget {
             resident_plugins: ResidentPlugins::Limit(2),
@@ -25,6 +27,7 @@ pub(crate) fn preset(tier: MemoryTier) -> MemoryBudget {
             helper_windows: HelperWindows::new(4),
             video_renderer: VideoRenderer::Gpu,
             park_plugins_during_playback: true,
+            image_pool_mib: 32,
         },
         MemoryTier::HighEnd => MemoryBudget {
             resident_plugins: ResidentPlugins::Limit(4),
@@ -35,6 +38,7 @@ pub(crate) fn preset(tier: MemoryTier) -> MemoryBudget {
             helper_windows: HelperWindows::new(8),
             video_renderer: VideoRenderer::Gpu,
             park_plugins_during_playback: false,
+            image_pool_mib: 64,
         },
     }
 }

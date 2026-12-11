@@ -7,8 +7,8 @@ use slint::{ComponentHandle, Image, Model};
 use crate::posters::posters_from_search;
 use crate::title_facts::next_airing_text;
 use crate::ui_events::TitleExtras;
-use crate::viewport_window::WindowBounds;
 use crate::{CloudStream, TitlePageExtras};
+use asset_residency::WindowBounds;
 
 use super::bridge_context::BridgeContext;
 use super::details_lifecycle::details_artwork_guard;

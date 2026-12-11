@@ -1,0 +1,11 @@
+[package]
+name = "asset_residency"
+description = "Which decoded assets stay in memory: the ones a view shows, plus a small recently-used pool. Pure, generic, no I/O."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -25,6 +25,9 @@ pub struct MemoryBudget {
     pub video_renderer: VideoRenderer,
     /// Park idle plugin processes shortly after playback starts to free JVM RAM while watching.
     pub park_plugins_during_playback: bool,
+    /// Decoded pictures kept after they leave the screen, MiB (0 = freed as soon as they leave).
+    /// A preset only, never a viewer setting (owner decision, `docs/MEMORY.md` M10).
+    pub image_pool_mib: u32,
 }
 
 impl MemoryBudget {
@@ -64,6 +67,7 @@ impl MemoryBudget {
             park_plugins_during_playback: overrides
                 .park_plugins_during_playback
                 .unwrap_or(base.park_plugins_during_playback),
+            image_pool_mib: base.image_pool_mib,
         }
     }
 }

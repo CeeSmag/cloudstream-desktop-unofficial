@@ -8,6 +8,7 @@ fn budget(plugins: ResidentPlugins, video_cache_mib: u32) -> MemoryBudget {
         resident_plugins: plugins,
         video_cache_mib,
         helper_windows: HelperWindows::new(1),
+        image_pool_mib: 0,
         ..MemoryBudget::resolve(MemoryTier::Balanced, &Default::default())
     }
 }
@@ -57,4 +58,17 @@ fn each_kept_helper_window_adds_a_browser_process() {
         1,
     );
     assert_eq!(four - one, 3 * HELPER_WINDOW_MIB);
+}
+
+#[test]
+fn the_picture_pool_counts_toward_the_estimate() {
+    let without = estimate_worst_case_mib(&budget(ResidentPlugins::Limit(1), 128), 1);
+    let with_pool = estimate_worst_case_mib(
+        &MemoryBudget {
+            image_pool_mib: 64,
+            ..budget(ResidentPlugins::Limit(1), 128)
+        },
+        1,
+    );
+    assert_eq!(with_pool - without, 64);
 }

@@ -134,3 +134,18 @@ fn park_plugins_during_playback_follows_profile_unless_overridden() {
     };
     assert!(MemoryBudget::resolve(MemoryTier::HighEnd, &overrides).park_plugins_during_playback);
 }
+
+#[test]
+fn the_picture_pool_follows_the_tier_whatever_the_overrides_say() {
+    let overrides = BudgetOverrides {
+        video_cache_mib: Some(128),
+        ..BudgetOverrides::default()
+    };
+    for (tier, pool) in [
+        (MemoryTier::LowEnd, 0),
+        (MemoryTier::Balanced, 32),
+        (MemoryTier::HighEnd, 64),
+    ] {
+        assert_eq!(MemoryBudget::resolve(tier, &overrides).image_pool_mib, pool);
+    }
+}

@@ -4,7 +4,7 @@
 //! recommendation rows unhydrated until the viewer scrolls near them, and evicts them when
 //! scrolled far outside the keep band.
 
-use crate::viewport_window::{compute_window, row_window_to_items, ViewportMetrics, WindowBounds};
+use asset_residency::{compute_window, row_window_to_items, ViewportMetrics, WindowBounds};
 
 /// Approximate vertical offset from the top of Details to the start of the Episodes section
 /// (top padding + Back pill + 315px poster hero + section spacing).

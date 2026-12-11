@@ -2,8 +2,9 @@
 //! viewer's own choices. Pure: no I/O, no logging, no clock. See `docs/MEMORY.md`.
 //!
 //! Resolution is layered: `preset of the tier <- the viewer's overrides`, into one immutable
-//! [`MemoryBudget`] that the app hands to each component by constructor. Poster and picture limits
-//! are deliberately not here: they are fixed for every PC.
+//! [`MemoryBudget`] that the app hands to each component by constructor. The pool of decoded
+//! pictures kept after they leave the screen follows the tier only (no override); how many posters
+//! a row shows stays fixed for every PC (`ui_slint::poster_limits`).
 #![forbid(unsafe_code)]
 
 mod budget_choices;

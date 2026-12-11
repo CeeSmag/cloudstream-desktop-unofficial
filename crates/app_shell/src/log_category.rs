@@ -287,6 +287,7 @@ mod tests {
     const CRATES_WITHOUT_LOGS: &[&str] = &[
         "portable_launcher",
         "memory_budget",
+        "asset_residency",
         "content_policy",
         // A test-only helper: it captures other crates' logs and writes none of its own.
         "log_capture",

@@ -1,4 +1,4 @@
-//! Pure viewport window calculations for strict viewport-only image hydration and eviction.
+//! Pure viewport window calculations: which items of a scroll area to load and which to keep.
 //!
 //! Computes two nested index ranges from a scrollable container's `(scroll_y, viewport_height)`:
 //! - `hydrate`: visible items plus a small overscan buffer ahead/behind the viewport.
@@ -9,58 +9,62 @@ use std::ops::Range;
 
 /// Inclusive-start, exclusive-end bounds for hydration and retention along one scroll axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct WindowBounds {
-    pub(crate) hydrate_start: usize,
-    pub(crate) hydrate_end: usize,
-    pub(crate) keep_start: usize,
-    pub(crate) keep_end: usize,
+pub struct WindowBounds {
+    /// First item to load.
+    pub hydrate_start: usize,
+    /// One past the last item to load.
+    pub hydrate_end: usize,
+    /// First item whose picture is kept.
+    pub keep_start: usize,
+    /// One past the last item whose picture is kept.
+    pub keep_end: usize,
 }
 
 impl WindowBounds {
     /// Range of indices that should be hydrated (loaded / applied if missing).
-    pub(crate) fn hydrate_range(self) -> Range<usize> {
+    pub fn hydrate_range(self) -> Range<usize> {
         self.hydrate_start..self.hydrate_end
     }
 
     /// Range of indices whose decoded artwork should remain pinned and attached.
-    pub(crate) fn keep_range(self) -> Range<usize> {
+    pub fn keep_range(self) -> Range<usize> {
         self.keep_start..self.keep_end
     }
 
     /// Whether `index` lies inside the retention band.
-    pub(crate) fn contains_keep(self, index: usize) -> bool {
+    pub fn contains_keep(self, index: usize) -> bool {
         index >= self.keep_start && index < self.keep_end
     }
 
     /// Whether `index` lies inside the hydration band.
-    pub(crate) fn contains_hydrate(self, index: usize) -> bool {
+    pub fn contains_hydrate(self, index: usize) -> bool {
         index >= self.hydrate_start && index < self.hydrate_end
     }
 }
 
 /// Geometry of a vertical scrollable list or grid row stack.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ViewportMetrics {
+pub struct ViewportMetrics {
     /// Slint `content-y` (0 at top, negative when scrolled down).
-    pub(crate) scroll_y: f32,
+    pub scroll_y: f32,
     /// Slint `visible-height` (`<= 0` before layout completes or in headless tests).
-    pub(crate) viewport_height: f32,
+    pub viewport_height: f32,
     /// Pixels of header content above item 0 inside the same scroll container.
-    pub(crate) header_offset: f32,
+    pub header_offset: f32,
     /// Vertical pitch of one item or grid row in logical pixels.
-    pub(crate) item_pitch: f32,
+    pub item_pitch: f32,
     /// Total number of items or grid rows.
-    pub(crate) total_items: usize,
+    pub total_items: usize,
     /// Extra items/rows beyond the visible viewport to hydrate proactively.
-    pub(crate) overscan: usize,
+    pub overscan: usize,
     /// Extra items/rows beyond the visible viewport to keep before evicting.
-    pub(crate) keep_margin: usize,
+    pub keep_margin: usize,
     /// Items/rows treated as visible when `viewport_height <= 0` (before layout).
-    pub(crate) fallback_visible: usize,
+    pub fallback_visible: usize,
 }
 
 /// Computes the hydrate and keep windows for `metrics`.
-pub(crate) fn compute_window(metrics: &ViewportMetrics) -> WindowBounds {
+pub fn compute_window(metrics: &ViewportMetrics) -> WindowBounds {
     if metrics.total_items == 0 || !metrics.item_pitch.is_finite() || metrics.item_pitch <= 0.0 {
         return WindowBounds::default();
     }
@@ -77,11 +81,7 @@ pub(crate) fn compute_window(metrics: &ViewportMetrics) -> WindowBounds {
 }
 
 /// Converts a row-level [`WindowBounds`] into flat item-index bounds for a `columns`-wide grid.
-pub(crate) fn row_window_to_items(
-    rows: WindowBounds,
-    columns: usize,
-    total_items: usize,
-) -> WindowBounds {
+pub fn row_window_to_items(rows: WindowBounds, columns: usize, total_items: usize) -> WindowBounds {
     let cols = columns.max(1);
     WindowBounds {
         hydrate_start: rows.hydrate_start.saturating_mul(cols).min(total_items),
@@ -93,7 +93,7 @@ pub(crate) fn row_window_to_items(
 
 /// True when the top band of height `band_height` is still near enough to the viewport to keep
 /// its artwork hydrated (always true before layout when `viewport_height <= 0`).
-pub(crate) fn is_top_band_visible(
+pub fn is_top_band_visible(
     scroll_y: f32,
     viewport_height: f32,
     band_height: f32,

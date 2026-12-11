@@ -18,6 +18,7 @@ members = [
     "crates/playback_session",
     "crates/poster_artwork",
     "crates/memory_budget",
+    "crates/asset_residency",
     "crates/content_policy",
     "crates/log_capture",
     "crates/ui_slint",

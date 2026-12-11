@@ -40,6 +40,7 @@ LEAF_CRATES = {
     "page_cache",
     "poster_artwork",
     "memory_budget",
+    "asset_residency",
     "content_policy",
     "app_updater",
     "cloudflare_bridge",

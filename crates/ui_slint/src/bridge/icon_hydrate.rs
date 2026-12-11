@@ -9,8 +9,8 @@ use poster_artwork::{ArtworkRequest, ArtworkSize, DecodedArtwork};
 use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::ui_events::IconList;
-use crate::viewport_window::WindowBounds;
 use crate::{AvailablePlugin, CloudStream, PluginItem, RepoDetail, RepositoryItem};
+use asset_residency::WindowBounds;
 
 use super::bridge_context::BridgeContext;
 use super::image_store::{SharedImageStore, StoredPixels};
