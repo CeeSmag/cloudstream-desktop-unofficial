@@ -52,7 +52,7 @@ pub(crate) fn suspend_background_artwork(ctx: &BridgeContext, ui: &CloudStream) 
     clear_poster_models(ui);
     clear_details_and_preview_images(ui);
     clear_extension_icons(ui);
-    ctx.poster_batch.clear();
+    ctx.picture_batch.clear();
     ctx.images.with(|store| {
         store.release_all_holders();
         store.evict_pool();

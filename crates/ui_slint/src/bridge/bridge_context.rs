@@ -11,9 +11,9 @@ use crate::request_tickets::{RequestKind, Ticket};
 use crate::CloudStream;
 
 use super::app_extras::AppExtras;
+use super::asset_delivery::PictureDeliveryBatch;
 use super::asset_store::SharedAssetStore;
 use super::gl_video::GlVideoState;
-use super::poster_batch::PosterDeliveryBatch;
 use super::session::Session;
 
 /// Shared handles of the UI thread. Cloning is cheap (reference counts only).
@@ -29,7 +29,7 @@ pub(crate) struct BridgeContext {
     /// The decoded posters on screen, one picture per address.
     pub(crate) images: SharedAssetStore,
     /// Coalesced queue delivering decoded worker posters to the UI thread in one frame pass.
-    pub(crate) poster_batch: PosterDeliveryBatch,
+    pub(crate) picture_batch: PictureDeliveryBatch,
     /// Zero-copy video: what the rendering notifier and the frame timer share.
     pub(crate) gl: Rc<GlVideoState>,
 }

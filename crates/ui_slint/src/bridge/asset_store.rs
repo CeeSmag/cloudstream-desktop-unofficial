@@ -80,6 +80,16 @@ impl AssetKey {
             size,
         }
     }
+
+    /// The address the picture is loaded from.
+    pub(crate) fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// The size the picture is decoded at.
+    pub(crate) fn size(&self) -> ArtworkSize {
+        self.size
+    }
 }
 
 /// A view that keeps pictures on screen.

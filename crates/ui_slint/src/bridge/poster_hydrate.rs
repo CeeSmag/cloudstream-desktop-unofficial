@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use poster_artwork::{ArtworkRequest, ArtworkSize, DecodedArtwork};
+use poster_artwork::{ArtworkRequest, ArtworkSize};
 use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::posters::decode_poster_headers;
@@ -11,10 +11,11 @@ use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 use asset_residency::WindowBounds;
 
 use super::artwork_suspend::clear_poster_model;
-use super::asset_store::{AssetHolder, AssetKey, SharedAssetStore, StoredPixels};
+use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
 use super::bridge_context::BridgeContext;
 use super::details_lifecycle::ScopedArtworkGuard;
-use super::poster_batch::{PosterDeliveryBatch, ReadyPoster};
+use super::surface_reconcile::{reconcile_surface, release_surface};
+use super::view_surface::{ViewSurface, Wanted, WantedPicture};
 use super::viewport_hydration::{is_poster_kind_visible, poster_window};
 
 /// Where one poster sits: the model, the shelf (0 outside Home), the row and its address.
@@ -40,114 +41,90 @@ fn poster_store_key(kind: PosterKind, url: &str) -> AssetKey {
     AssetKey::new(url, poster_size(kind))
 }
 
-/// Shows the artwork of visible posters in the `kind` model (plus overscan) and evicts decoded
-/// images far outside the viewport. Offscreen screens release their pins immediately.
-pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
-    let Some(ui) = ctx.window() else {
-        return;
-    };
-    if !is_poster_kind_visible(&ui, kind) {
-        release_poster_images(ctx, kind);
-        ctx.session.borrow_mut().viewports.clear_poster_bound(kind);
-        return;
+/// One poster model as a surface: a grid, a row, the Home shelves or the channel list.
+pub(crate) struct PosterSurface(pub(crate) PosterKind);
+
+impl ViewSurface for PosterSurface {
+    fn holder(&self) -> AssetHolder {
+        self.0.into()
     }
-    let bounds = poster_window(&ui, &ctx.session.borrow().viewports, kind);
-    ctx.session
-        .borrow_mut()
-        .viewports
-        .update_poster_bound(kind, bounds);
-    evict_posters_outside(&ui, kind, bounds);
-    let keep_keys = keep_poster_keys(&ui, kind, bounds);
-    ctx.images
-        .with(|store| store.reconcile(kind.into(), keep_keys));
-    let rows = order_rows_for_lifo(hydrate_poster_rows(&ui, kind, bounds));
-    if rows.is_empty() {
-        return;
+
+    fn window(&self, ctx: &BridgeContext, ui: &CloudStream) -> Option<WindowBounds> {
+        let kind = self.0;
+        if !is_poster_kind_visible(ui, kind) {
+            ctx.session.borrow_mut().viewports.clear_poster_bound(kind);
+            return None;
+        }
+        let bounds = poster_window(ui, &ctx.session.borrow().viewports, kind);
+        ctx.session
+            .borrow_mut()
+            .viewports
+            .update_poster_bound(kind, bounds);
+        Some(bounds)
     }
-    let referers = provider_referers(ctx);
-    for (shelf, index, item) in rows {
-        let slot = PosterSlot {
-            kind,
-            shelf,
-            index,
-            url: item.poster.to_string(),
+
+    fn clear_outside(&self, ui: &CloudStream, bounds: WindowBounds) {
+        evict_posters_outside(ui, self.0, bounds);
+    }
+
+    fn wanted(&self, ctx: &BridgeContext, ui: &CloudStream, bounds: WindowBounds) -> Wanted {
+        let kind = self.0;
+        let rows = hydrate_poster_rows(ui, kind, bounds);
+        let referers = if rows.is_empty() {
+            HashMap::new()
+        } else {
+            provider_referers(ctx)
         };
-        let key = poster_store_key(kind, &slot.url);
-        if let Some(pixels) = ctx.images.with(|store| store.get(&key)) {
-            apply_image(&ui, &slot, &pixels);
-            continue;
+        let missing = rows
+            .into_iter()
+            .map(|(shelf, index, item)| {
+                let referer = referers.get(item.provider.as_str()).map(String::as_str);
+                wanted_poster(kind, (shelf, index), &item, referer)
+            })
+            .collect();
+        Wanted {
+            keep: keep_poster_keys(ui, kind, bounds),
+            missing,
         }
-        let referer = referers.get(item.provider.as_str()).map(String::as_str);
-        request_tile(ctx, slot, &item, referer);
     }
 }
 
-/// Lets go of every picture `kind` showed (its model was cleared); they stay only as long as the
-/// budget allows, for a quick return.
-pub(crate) fn release_poster_images(ctx: &BridgeContext, kind: PosterKind) {
-    ctx.images.with(|store| store.release_holder(&kind.into()));
-}
-
-/// Reverses top-to-bottom / left-to-right poster rows so `ArtworkLoader`'s LIFO stack pops the
-/// top-left visible posters first instead of bottom-right overscan rows.
-pub(crate) fn order_rows_for_lifo<T>(mut rows: Vec<T>) -> Vec<T> {
-    rows.reverse();
-    rows
-}
-
-fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, referer: Option<&str>) {
-    let headers = poster_request_headers(&item.poster_headers, referer);
-    let weak = ctx.ui.clone();
-    let images = ctx.images.clone();
-    let batch = ctx.poster_batch.clone();
-    let url = slot.url.clone();
-    let key = poster_store_key(slot.kind, &slot.url);
-    let request = ArtworkRequest {
-        raw_url: &url,
-        size: poster_size(slot.kind),
-        headers,
+/// The picture of row `index` of shelf `shelf` (0 outside Home).
+fn wanted_poster(
+    kind: PosterKind,
+    (shelf, index): (usize, usize),
+    item: &PosterItem,
+    referer: Option<&str>,
+) -> WantedPicture {
+    let slot = PosterSlot {
+        kind,
+        shelf,
+        index,
+        url: item.poster.to_string(),
     };
-    ctx.services.artwork.request_without_memory_cache(
-        request,
-        Box::new(move |result| {
-            let Ok(artwork) = result else {
-                return; // the loader logged why; the tile keeps its placeholder
-            };
-            // Copy into a Slint pixel buffer off the UI thread, then coalesce UI application.
-            let pixels = StoredPixels::from_artwork(&artwork);
-            let should_wake = batch.push(ReadyPoster { slot, key, pixels });
-            if !should_wake {
-                return;
-            }
-            let batch_for_ui = batch.clone();
-            let shown = weak.upgrade_in_event_loop(move |ui| {
-                drain_ready_posters(&ui, &images, &batch_for_ui);
-            });
-            if let Err(error) = shown {
-                batch.cancel_wake();
-                tracing::debug!(%error, "window closed before a poster arrived");
-            }
-        }),
-    );
+    WantedPicture {
+        key: poster_store_key(kind, &slot.url),
+        // The shelves scroll as rows of posters; each flat model as rows of one item.
+        position: if kind == PosterKind::Shelf {
+            shelf
+        } else {
+            index
+        },
+        headers: poster_request_headers(&item.poster_headers, referer),
+        apply: Box::new(move |ui, pixels| apply_image(ui, &slot, pixels)),
+    }
 }
 
-fn drain_ready_posters(ui: &CloudStream, images: &SharedAssetStore, batch: &PosterDeliveryBatch) {
-    let ready = batch.drain();
-    for item in ready {
-        if !is_poster_kind_visible(ui, item.slot.kind) {
-            continue;
-        }
-        // Drop stale answers whose row scrolled out of the active keep window.
-        let pixels = images.with(|store| {
-            if !store.is_held_by(&AssetHolder::from(item.slot.kind), &item.key) {
-                return None;
-            }
-            store.insert(item.key, item.pixels)
-        });
-        if let Some(pixels) = pixels {
-            apply_image(ui, &item.slot, &pixels);
-        }
-    }
+/// Shows the artwork of visible posters in the `kind` model (plus overscan) and clears decoded
+/// images far outside the viewport. A screen off view lets go of all of them.
+pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
+    reconcile_surface(ctx, &PosterSurface(kind));
+}
+
+/// Lets go of every picture `kind` showed (its model was cleared) and cancels its queued
+/// downloads; they stay only as long as the budget allows, for a quick return.
+pub(crate) fn release_poster_images(ctx: &BridgeContext, kind: PosterKind) {
+    release_surface(ctx, kind.into());
 }
 
 /// The provider's own poster headers, plus its site as `Referer` when it named none.
@@ -286,10 +263,6 @@ fn provider_referers(ctx: &BridgeContext) -> HashMap<String, String> {
             )
         })
         .collect()
-}
-
-pub(crate) fn stored_pixels(artwork: &DecodedArtwork) -> StoredPixels {
-    StoredPixels::from_artwork(artwork)
 }
 
 fn evict_posters_outside(ui: &CloudStream, kind: PosterKind, bounds: WindowBounds) {
@@ -453,9 +426,20 @@ mod tests {
     }
 
     #[test]
-    fn order_rows_for_lifo_puts_top_left_last_so_workers_pop_it_first() {
-        let visual = vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
-        let ordered = order_rows_for_lifo(visual);
-        assert_eq!(ordered, vec![(1, 1), (1, 0), (0, 2), (0, 1), (0, 0)]);
+    fn shelf_posters_load_by_shelf_and_flat_models_by_row() {
+        let item = PosterItem {
+            poster: "https://img.test/a.jpg".into(),
+            ..PosterItem::default()
+        };
+        let shelf = wanted_poster(PosterKind::Shelf, (3, 7), &item, None);
+        assert_eq!(shelf.position, 3);
+        assert_eq!(
+            shelf.key,
+            AssetKey::new("https://img.test/a.jpg", ArtworkSize::Tile)
+        );
+        let grid = wanted_poster(PosterKind::Browse, (0, 7), &item, None);
+        assert_eq!(grid.position, 7);
+        let channel = wanted_poster(PosterKind::Channel, (0, 2), &item, None);
+        assert_eq!(channel.key.size(), ArtworkSize::Icon);
     }
 }

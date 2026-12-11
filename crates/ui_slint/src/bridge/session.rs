@@ -146,6 +146,8 @@ pub(crate) struct Session {
     pub(crate) details_artwork: ArtworkScopeSlot,
     /// Scoped artwork cancellation handle for the currently shown 20-episode chunk's thumbnails.
     pub(crate) episode_chunk_artwork: ArtworkScopeSlot,
+    /// The loading scope of each picture surface (`surface_reconcile`).
+    pub(crate) surface_scopes: super::surface_reconcile::SurfaceScopes,
     /// Which Layer 2 Main-page (if any) currently holds RAM (`Suspended`, `DataOnly`, or `Full`).
     pub(crate) layer2_residency: crate::layer_stack::Layer2Residency,
 }

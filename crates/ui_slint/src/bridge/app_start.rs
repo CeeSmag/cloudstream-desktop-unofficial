@@ -14,6 +14,7 @@ use crate::ui_events::UiEvent;
 use crate::CloudStream;
 
 use super::app_extras::AppExtras;
+use super::asset_delivery::PictureDeliveryBatch;
 use super::asset_store::{pool_bytes, SharedAssetStore};
 use super::bridge_context::BridgeContext;
 use super::callback_wiring::wire_callbacks;
@@ -27,7 +28,6 @@ use super::initial_settings::apply_settings_to_ui;
 use super::keep_awake_sync::release_keep_awake;
 use super::player_exit::{tick_playback_helper_parker, tick_playback_plugin_parker};
 use super::player_polling::{poll_player, show_latest_frame};
-use super::poster_batch::PosterDeliveryBatch;
 use super::session::Session;
 
 /// How often the UI thread picks up background results and reads the player's status.
@@ -50,7 +50,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         extras: Rc::new(RefCell::new(extras)),
         prompts: Rc::new(RefCell::new(PromptQueue::default())),
         images: SharedAssetStore::new(pool),
-        poster_batch: PosterDeliveryBatch::default(),
+        picture_batch: PictureDeliveryBatch::default(),
         gl: Rc::new(GlVideoState::default()),
     };
     install_gl_video(&ctx, &ui);

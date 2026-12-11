@@ -1,41 +1,47 @@
-//! Coalesced single-frame delivery queue for decoded poster tiles.
+//! Coalesced single-frame delivery queue for decoded pictures of every surface.
 //!
 //! `ArtworkLoader` workers build `StoredPixels` off the UI thread and push into this bounded queue.
 //! At most one `upgrade_in_event_loop` wakeup is ever in flight at a time, so a burst of 20-40 fast
 //! `.px` disk hits applies onto Slint models in 1-2 frames instead of 30+ staggered repaints.
+//!
+//! Lock order: the asset store is never locked while this queue is (`drain` returns before any
+//! item touches the store).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::asset_store::{AssetKey, StoredPixels};
-use super::poster_hydrate::PosterSlot;
+use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
+use super::view_surface::ApplyPicture;
 
-/// Hard upper bound on queued decoded posters awaiting the next UI-thread drain.
-pub(crate) const MAX_PENDING_POSTERS: usize = 256;
+/// Hard upper bound on queued decoded pictures awaiting the next UI-thread drain.
+pub(crate) const MAX_PENDING_PICTURES: usize = 256;
 
-/// One decoded poster ready to apply on the UI thread.
-pub(crate) struct ReadyPoster {
-    pub(crate) slot: PosterSlot,
+/// One decoded picture ready to apply on the UI thread.
+pub(crate) struct ReadyPicture {
+    /// The surface that asked; the picture is dropped if it no longer holds `key`.
+    pub(crate) holder: AssetHolder,
     pub(crate) key: AssetKey,
     pub(crate) pixels: StoredPixels,
+    /// Shows the picture where the surface wanted it.
+    pub(crate) apply: ApplyPicture,
 }
 
 #[derive(Default)]
 struct BatchInner {
-    items: VecDeque<ReadyPoster>,
+    items: VecDeque<ReadyPicture>,
     wake_scheduled: bool,
 }
 
 /// Thread-safe coalescing queue shared between `ArtworkLoader` callbacks and the UI thread.
 #[derive(Clone, Default)]
-pub(crate) struct PosterDeliveryBatch(Arc<Mutex<BatchInner>>);
+pub(crate) struct PictureDeliveryBatch(Arc<Mutex<BatchInner>>);
 
-impl PosterDeliveryBatch {
-    /// Queues `ready` (evicting the oldest item if at [`MAX_PENDING_POSTERS`]) and returns `true`
+impl PictureDeliveryBatch {
+    /// Queues `ready` (evicting the oldest item if at [`MAX_PENDING_PICTURES`]) and returns `true`
     /// only when the caller must schedule a UI-thread drain callback.
-    pub(crate) fn push(&self, ready: ReadyPoster) -> bool {
+    pub(crate) fn push(&self, ready: ReadyPicture) -> bool {
         let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if inner.items.len() >= MAX_PENDING_POSTERS {
+        if inner.items.len() >= MAX_PENDING_PICTURES {
             let _ = inner.items.pop_front();
         }
         inner.items.push_back(ready);
@@ -47,8 +53,8 @@ impl PosterDeliveryBatch {
         }
     }
 
-    /// Resets the wake flag and returns every queued poster in arrival order.
-    pub(crate) fn drain(&self) -> Vec<ReadyPoster> {
+    /// Resets the wake flag and returns every queued picture in arrival order.
+    pub(crate) fn drain(&self) -> Vec<ReadyPicture> {
         let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         inner.wake_scheduled = false;
         inner.items.drain(..).collect()
@@ -60,7 +66,7 @@ impl PosterDeliveryBatch {
         inner.wake_scheduled = false;
     }
 
-    /// Drops every queued poster immediately (used when suspending artwork for playback).
+    /// Drops every queued picture immediately (used when suspending artwork for playback).
     pub(crate) fn clear(&self) {
         let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         inner.items.clear();
@@ -79,34 +85,33 @@ mod tests {
     use super::*;
     use crate::ui_events::PosterKind;
 
-    fn sample_ready(index: usize) -> ReadyPoster {
+    fn sample_ready(index: usize) -> ReadyPicture {
         let pixel = StoredPixels::Rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
             &[10, 20, 30],
             1,
             1,
         ));
-        ReadyPoster {
-            slot: PosterSlot {
-                kind: PosterKind::Shelf,
-                shelf: 0,
-                index,
-                url: format!("https://img.test/{index}.jpg"),
-            },
+        ReadyPicture {
+            holder: PosterKind::Shelf.into(),
             key: crate::bridge::asset_store::tile_key(&format!("https://img.test/{index}.jpg")),
             pixels: pixel,
+            apply: Box::new(|_, _| {}),
         }
     }
 
     #[test]
     fn push_coalesces_multiple_arrivals_into_one_wake_and_caps_queue() {
-        let batch = PosterDeliveryBatch::default();
+        let batch = PictureDeliveryBatch::default();
         assert!(batch.push(sample_ready(0)), "first push schedules wake");
-        for idx in 1..(MAX_PENDING_POSTERS + 20) {
+        for idx in 1..(MAX_PENDING_PICTURES + 20) {
             assert!(!batch.push(sample_ready(idx)), "subsequent pushes coalesce");
         }
         let drained = batch.drain();
-        assert_eq!(drained.len(), MAX_PENDING_POSTERS);
-        assert_eq!(drained.first().expect("first").slot.index, 20);
+        assert_eq!(drained.len(), MAX_PENDING_PICTURES);
+        assert_eq!(
+            drained.first().expect("first").key.address(),
+            "https://img.test/20.jpg"
+        );
         assert!(batch.push(sample_ready(999)), "next push re-arms wake");
         batch.clear();
         assert!(batch.drain().is_empty());
@@ -114,7 +119,7 @@ mod tests {
 
     #[test]
     fn concurrent_producers_and_draining_consumer_never_lose_a_wakeup() {
-        let batch = PosterDeliveryBatch::default();
+        let batch = PictureDeliveryBatch::default();
         let wakes = Arc::new((Mutex::new(0usize), Condvar::new()));
         let delivered = Arc::new(AtomicUsize::new(0));
         let done_producers = Arc::new(AtomicUsize::new(0));

@@ -10,26 +10,48 @@ pub fn nearest_centre_last(
     indices: impl IntoIterator<Item = usize>,
     visible: Range<usize>,
 ) -> Vec<usize> {
+    nearest_centre_last_by(indices.into_iter().collect(), |index| *index, visible)
+}
+
+/// Orders `items` like [`nearest_centre_last`] by the position `position_of` gives each one.
+/// Items at the same position (the posters of one shelf) keep reading order too: the earlier one
+/// is served first.
+pub fn nearest_centre_last_by<T>(
+    mut items: Vec<T>,
+    position_of: impl Fn(&T) -> usize,
+    visible: Range<usize>,
+) -> Vec<T> {
     // Doubled to stay in whole numbers: the centre of 0..3 is 1.5.
     let centre_twice = visible.start.saturating_add(visible.end);
-    let distance = |index: usize| {
-        index
+    let distance = |position: usize| {
+        position
             .saturating_mul(2)
             .saturating_add(1)
             .abs_diff(centre_twice)
     };
-    let mut ordered: Vec<usize> = indices.into_iter().collect();
-    ordered.sort_unstable_by(|left, right| {
-        distance(*right)
-            .cmp(&distance(*left))
-            .then_with(|| right.cmp(left))
+    // Reversed first so the stable sort leaves equal positions last-to-first: served first-first.
+    items.reverse();
+    items.sort_by(|left, right| {
+        let (left, right) = (position_of(left), position_of(right));
+        distance(right)
+            .cmp(&distance(left))
+            .then_with(|| right.cmp(&left))
     });
-    ordered
+    items
 }
 
 #[cfg(test)]
 mod tests {
-    use super::nearest_centre_last;
+    use super::{nearest_centre_last, nearest_centre_last_by};
+
+    #[test]
+    fn items_at_one_position_are_served_in_reading_order() {
+        // Shelf 1 is at the centre; its posters a, b, c come last, so a is served first.
+        let items = vec![(0, 'x'), (1, 'a'), (1, 'b'), (1, 'c'), (2, 'y')];
+        let ordered = nearest_centre_last_by(items, |item| item.0, 0..3);
+        let names: String = ordered.iter().map(|item| item.1).collect();
+        assert_eq!(names, "yxcba");
+    }
 
     #[test]
     fn the_centre_comes_last_and_the_edges_first() {

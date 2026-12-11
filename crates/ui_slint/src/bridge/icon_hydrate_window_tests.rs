@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use poster_artwork::PixelFormat;
+use poster_artwork::{DecodedArtwork, PixelFormat};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{PhysicalSize, PlatformError, Rgba8Pixel, SharedPixelBuffer, VecModel};
@@ -243,7 +243,7 @@ fn unpin_icons_lets_go_of_one_list_only() {
     }])));
     let _ = show_stored_icons(&ui, &images, IconList::Catalog);
     let _ = show_stored_icons(&ui, &images, IconList::Installed);
-    unpin_icons(&images, IconList::Catalog);
+    images.with(|store| store.release_holder(&IconList::Catalog.into()));
     assert!(!images.with(|store| store.is_held(&store_key(STORED))));
     assert!(images.with(|store| store.is_held(&store_key(MISSING))));
 }

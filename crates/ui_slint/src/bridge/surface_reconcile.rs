@@ -1,0 +1,183 @@
+//! The one path every surface's pictures take (`view_surface::ViewSurface`): work out the window,
+//! clear the spots that left it, tell the shared asset store what the surface holds now, show
+//! what the store already has and ask the artwork loader for the rest, centre first. A surface off
+//! screen holds nothing and its queued downloads are cancelled (each surface loads in its own
+//! `ArtworkScope`); answers that arrive after it moved on are dropped before any pixel is copied.
+//!
+//! Locks: the store is locked only for one call at a time, never across a loader call or a Slint
+//! call; the delivery queue is never locked while the store is (`asset_delivery`).
+
+use std::collections::HashMap;
+
+use asset_residency::nearest_centre_last_by;
+use poster_artwork::{ArtworkCallback, ArtworkRequest, ArtworkScope, DiskCacheTier};
+use slint::Weak;
+
+use crate::CloudStream;
+
+use super::asset_delivery::{PictureDeliveryBatch, ReadyPicture};
+use super::asset_store::{AssetHolder, SharedAssetStore, StoredPixels};
+use super::bridge_context::BridgeContext;
+use super::details_lifecycle::{ArtworkScopeSlot, ScopedArtworkGuard};
+use super::view_surface::{ViewSurface, Wanted, WantedPicture};
+
+/// The loading scope of each surface that asked for pictures.
+#[derive(Debug, Default)]
+pub(crate) struct SurfaceScopes(HashMap<AssetHolder, ArtworkScopeSlot>);
+
+impl SurfaceScopes {
+    fn guard(
+        &mut self,
+        holder: AssetHolder,
+        loader: &poster_artwork::ArtworkLoader,
+    ) -> ScopedArtworkGuard {
+        self.0.entry(holder).or_default().guard(loader)
+    }
+
+    /// Makes every answer still on its way to `holder` stale; returns its scope to cancel.
+    fn end(&mut self, holder: AssetHolder) -> Option<ArtworkScope> {
+        self.0.get_mut(&holder).and_then(ArtworkScopeSlot::rotate)
+    }
+}
+
+/// Brings `surface`'s pictures in line with what it shows now.
+pub(crate) fn reconcile_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) {
+    let Some(ui) = ctx.window() else {
+        return;
+    };
+    let holder = surface.holder();
+    let Some(bounds) = surface.window(ctx, &ui) else {
+        release_surface(ctx, holder);
+        return;
+    };
+    surface.clear_outside(&ui, bounds);
+    let Wanted { keep, missing } = surface.wanted(ctx, &ui, bounds);
+    ctx.images.with(|store| store.reconcile(holder, keep));
+    let missing =
+        nearest_centre_last_by(missing, |picture| picture.position, bounds.hydrate_range());
+    let mut guard = None;
+    let mut requested = 0_usize;
+    for picture in missing {
+        if let Some(pixels) = ctx.images.with(|store| store.get(&picture.key)) {
+            (picture.apply)(&ui, &pixels);
+            continue;
+        }
+        let guard = guard.get_or_insert_with(|| {
+            ctx.session
+                .borrow_mut()
+                .surface_scopes
+                .guard(holder, &ctx.services.artwork)
+        });
+        request_picture(ctx, guard.clone(), holder, picture, surface.disk_tier());
+        requested += 1;
+    }
+    if requested > 0 {
+        tracing::debug!(?holder, requested, "pictures requested");
+    }
+}
+
+/// Lets go of every picture `holder` showed and cancels its queued downloads; the pictures stay
+/// in the pool only as the budget allows, for a quick return.
+pub(crate) fn release_surface(ctx: &BridgeContext, holder: AssetHolder) {
+    ctx.images.with(|store| store.release_holder(&holder));
+    let scope = ctx.session.borrow_mut().surface_scopes.end(holder);
+    let Some(scope) = scope else {
+        return;
+    };
+    let cancelled = ctx.services.artwork.cancel_scope(scope);
+    if cancelled > 0 {
+        tracing::debug!(?holder, cancelled, "queued pictures cancelled");
+    }
+}
+
+fn request_picture(
+    ctx: &BridgeContext,
+    guard: ScopedArtworkGuard,
+    holder: AssetHolder,
+    picture: WantedPicture,
+    tier: DiskCacheTier,
+) {
+    let WantedPicture {
+        key,
+        headers,
+        apply,
+        ..
+    } = picture;
+    let asked = key.clone();
+    let request = ArtworkRequest {
+        raw_url: asked.address(),
+        size: asked.size(),
+        headers,
+    };
+    let scope = guard.scope;
+    let weak = ctx.ui.clone();
+    let images = ctx.images.clone();
+    let batch = ctx.picture_batch.clone();
+    let callback: ArtworkCallback = Box::new(move |result| {
+        let Ok(artwork) = result else {
+            return; // the loader logged why; the spot keeps its placeholder
+        };
+        if !guard.is_current() {
+            return; // the surface left the screen while this was loading
+        }
+        // Copied into a Slint pixel buffer here, off the UI thread.
+        let pixels = StoredPixels::from_artwork(&artwork);
+        let ready = ReadyPicture {
+            holder,
+            key,
+            pixels,
+            apply,
+        };
+        if batch.push(ready) {
+            wake_ui(&weak, images, batch);
+        }
+    });
+    let loader = &ctx.services.artwork;
+    match tier {
+        DiskCacheTier::Ephemeral => loader.request_scoped_ephemeral_disk(request, scope, callback),
+        _ => loader.request_scoped_without_memory_cache(request, scope, callback),
+    }
+}
+
+/// Schedules one UI-thread drain of the delivery queue.
+fn wake_ui(weak: &Weak<CloudStream>, images: SharedAssetStore, batch: PictureDeliveryBatch) {
+    let for_ui = batch.clone();
+    let woken = weak.upgrade_in_event_loop(move |ui| {
+        drain_ready_pictures(&ui, &images, &for_ui);
+    });
+    if let Err(error) = woken {
+        batch.cancel_wake();
+        tracing::debug!(%error, "window closed before a picture arrived");
+    }
+}
+
+/// Files and shows every delivered picture its surface still holds; drops the others (their spot
+/// scrolled away or the surface closed while they loaded). Runs on the UI thread.
+pub(crate) fn drain_ready_pictures(
+    ui: &CloudStream,
+    images: &SharedAssetStore,
+    batch: &PictureDeliveryBatch,
+) {
+    for ready in batch.drain() {
+        let ReadyPicture {
+            holder,
+            key,
+            pixels,
+            apply,
+        } = ready;
+        let stored = images.with(|store| {
+            if store.is_held_by(&holder, &key) {
+                store.insert(key, pixels)
+            } else {
+                None
+            }
+        });
+        if let Some(pixels) = stored {
+            apply(ui, &pixels);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "surface_reconcile_tests.rs"]
+mod tests;

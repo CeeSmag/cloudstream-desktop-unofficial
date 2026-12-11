@@ -1,20 +1,24 @@
 //! Fills the Extensions lists with repository and plugin icons, loaded off the UI thread at
-//! `ArtworkSize::Icon` and shared through the picture store (pinned per list while shown).
+//! `ArtworkSize::Icon` and shared through the asset store; each list is a surface
+//! (`surface_reconcile`) holding the icons of its visible rows.
 //!
 //! An icon answer is applied on the UI thread, and only to a row that still carries the address
 //! it was loaded for: lists are rebuilt whenever a search, filter or install changes them, so an
 //! answer may arrive for a row that now shows another plugin.
 
-use poster_artwork::{ArtworkRequest, ArtworkSize, DecodedArtwork};
+use poster_artwork::ArtworkSize;
 use slint::{ComponentHandle, Model, ModelRc};
 
 use crate::ui_events::IconList;
 use crate::{AvailablePlugin, CloudStream, PluginItem, RepoDetail, RepositoryItem};
 use asset_residency::WindowBounds;
 
-use super::asset_store::{AssetHolder, AssetKey, SharedAssetStore, StoredPixels};
+#[cfg(test)]
+use super::asset_store::SharedAssetStore;
+use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
 use super::bridge_context::BridgeContext;
-use super::poster_hydrate::stored_pixels;
+use super::surface_reconcile::{reconcile_surface, release_surface};
+use super::view_surface::{ViewSurface, Wanted, WantedPicture};
 use super::viewport_hydration::{icon_window, is_icon_list_visible};
 
 type Pixels = StoredPixels;
@@ -71,61 +75,87 @@ struct IconSlot {
     url: String,
 }
 
-/// Shows the icons of visible rows in `list` (plus overscan) and evicts rows outside the keep
-/// window. Offscreen lists release their pins immediately.
+/// One Extensions list as a surface.
+pub(crate) struct IconSurface(pub(crate) IconList);
+
+impl ViewSurface for IconSurface {
+    fn holder(&self) -> AssetHolder {
+        self.0.into()
+    }
+
+    fn window(&self, ctx: &BridgeContext, ui: &CloudStream) -> Option<WindowBounds> {
+        let list = self.0;
+        if !is_icon_list_visible(ui, list) {
+            ctx.session.borrow_mut().viewports.clear_icon_bound(list);
+            return None;
+        }
+        let bounds = icon_window(ui, &ctx.session.borrow().viewports, list);
+        ctx.session
+            .borrow_mut()
+            .viewports
+            .update_icon_bound(list, bounds);
+        Some(bounds)
+    }
+
+    fn clear_outside(&self, ui: &CloudStream, bounds: WindowBounds) {
+        evict_icons_outside(ui, self.0, bounds);
+    }
+
+    fn wanted(&self, _ctx: &BridgeContext, ui: &CloudStream, bounds: WindowBounds) -> Wanted {
+        icons_wanted(ui, self.0, Some(bounds))
+    }
+}
+
+/// Shows the icons of visible rows in `list` (plus overscan) and clears rows outside the keep
+/// window. A list off screen lets go of all of them.
 pub(crate) fn hydrate_icons(ctx: &BridgeContext, list: IconList) {
-    let Some(ui) = ctx.window() else {
-        return;
-    };
-    if !is_icon_list_visible(&ui, list) {
-        release_icons(ctx, list);
-        ctx.session.borrow_mut().viewports.clear_icon_bound(list);
-        return;
-    }
-    let bounds = icon_window(&ui, &ctx.session.borrow().viewports, list);
-    ctx.session
-        .borrow_mut()
-        .viewports
-        .update_icon_bound(list, bounds);
-    evict_icons_outside(&ui, list, bounds);
-    for slot in show_stored_icons_in_window(&ui, &ctx.images, list, Some(bounds)) {
-        request_icon(ctx, slot);
-    }
+    reconcile_surface(ctx, &IconSurface(list));
 }
 
-/// Pins the icons of `list` and shows those the store already holds; returns the ones still
-/// to be loaded.
-#[cfg(test)]
-fn show_stored_icons(ui: &CloudStream, images: &SharedAssetStore, list: IconList) -> Vec<IconSlot> {
-    show_stored_icons_in_window(ui, images, list, None)
-}
-
-fn show_stored_icons_in_window(
-    ui: &CloudStream,
-    images: &SharedAssetStore,
-    list: IconList,
-    bounds: Option<WindowBounds>,
-) -> Vec<IconSlot> {
+/// What `list` keeps within `bounds` (all of it without bounds) and the icons it still needs.
+fn icons_wanted(ui: &CloudStream, list: IconList, bounds: Option<WindowBounds>) -> Wanted {
     let slots = icon_slots(ui, list);
-    images.with(|store| {
-        store.reconcile(
-            list.into(),
-            slots
-                .iter()
-                .filter(|slot| slot_in_keep(slot.target, bounds))
-                .map(|slot| store_key(&slot.url)),
-        );
-    });
-    slots
+    let keep = slots
+        .iter()
+        .filter(|slot| slot_in_keep(slot.target, bounds))
+        .map(|slot| store_key(&slot.url))
+        .collect();
+    let missing = slots
         .into_iter()
         .filter(|slot| slot_in_hydrate(slot.target, bounds) && !slot_already_loaded(ui, slot))
-        .filter_map(
+        .map(wanted_icon)
+        .collect();
+    Wanted { keep, missing }
+}
+
+fn wanted_icon(slot: IconSlot) -> WantedPicture {
+    WantedPicture {
+        key: store_key(&slot.url),
+        position: match slot.target {
+            IconTarget::Row(index) => index,
+            IconTarget::Header => 0,
+        },
+        headers: Vec::new(),
+        apply: Box::new(move |ui, pixels| apply_icon(ui, &slot, pixels)),
+    }
+}
+
+/// Holds the icons of the whole `list` and shows those the store already has; returns the ones
+/// still to be loaded.
+#[cfg(test)]
+fn show_stored_icons(ui: &CloudStream, images: &SharedAssetStore, list: IconList) -> Vec<IconSlot> {
+    let wanted = icons_wanted(ui, list, None);
+    images.with(|store| store.reconcile(list.into(), wanted.keep));
+    icon_slots(ui, list)
+        .into_iter()
+        .filter(|slot| !slot_already_loaded(ui, slot))
+        .filter(
             |slot| match images.with(|store| store.get(&store_key(&slot.url))) {
                 Some(pixels) => {
-                    apply_icon(ui, &slot, &pixels);
-                    None
+                    apply_icon(ui, slot, &pixels);
+                    false
                 }
-                None => Some(slot),
+                None => true,
             },
         )
         .collect()
@@ -195,13 +225,10 @@ fn evict_rows_outside<T: IconRow + Clone + 'static>(model: &ModelRc<T>, bounds: 
     }
 }
 
-/// Lets go of the icons `list` showed (it was closed); they stay only as the budget allows.
+/// Lets go of the icons `list` showed (it was closed) and cancels its queued downloads; they stay
+/// only as the budget allows.
 pub(crate) fn release_icons(ctx: &BridgeContext, list: IconList) {
-    unpin_icons(&ctx.images, list);
-}
-
-fn unpin_icons(images: &SharedAssetStore, list: IconList) {
-    images.with(|store| store.release_holder(&list.into()));
+    release_surface(ctx, list.into());
 }
 
 /// Icons are filed apart from poster tiles of the same address, which are decoded larger.
@@ -245,48 +272,18 @@ fn row_urls<T: IconRow + Clone + 'static>(model: &ModelRc<T>) -> Vec<(usize, Str
         .collect()
 }
 
-fn request_icon(ctx: &BridgeContext, slot: IconSlot) {
-    let weak = ctx.ui.clone();
-    let images = ctx.images.clone();
-    let url = slot.url.clone();
-    let request = ArtworkRequest {
-        raw_url: &url,
-        size: ArtworkSize::Icon,
-        headers: Vec::new(),
-    };
-    ctx.services.artwork.request_without_memory_cache(
-        request,
-        Box::new(move |result| {
-            let Ok(artwork) = result else {
-                return; // the loader logged why; the row keeps its fallback glyph
-            };
-            let shown = weak.upgrade_in_event_loop(move |ui| {
-                if !is_icon_list_visible(&ui, slot.list) {
-                    return;
-                }
-                let holder = AssetHolder::from(slot.list);
-                if !images.with(|store| store.is_held_by(&holder, &store_key(&slot.url))) {
-                    return;
-                }
-                show_loaded_icon(&ui, &images, &slot, &artwork);
-            });
-            if let Err(error) = shown {
-                tracing::debug!(%error, "window closed before an icon arrived");
-            }
-        }),
-    );
-}
-
 /// Files a loaded icon in the store (one buffer per address, however many rows asked) and shows
-/// it, if its row still carries that address. Runs on the UI thread.
+/// it, if its row still carries that address: what a delivered icon goes through.
+#[cfg(test)]
 fn show_loaded_icon(
     ui: &CloudStream,
     images: &SharedAssetStore,
     slot: &IconSlot,
-    artwork: &DecodedArtwork,
+    artwork: &poster_artwork::DecodedArtwork,
 ) {
     let key = store_key(&slot.url);
-    let Some(pixels) = images.with(|store| store.insert(key, stored_pixels(artwork))) else {
+    let pixels = StoredPixels::from_artwork(artwork);
+    let Some(pixels) = images.with(|store| store.insert(key, pixels)) else {
         return; // the list let go of this icon while it was loading
     };
     apply_icon(ui, slot, &pixels);
