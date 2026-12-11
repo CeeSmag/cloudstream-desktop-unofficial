@@ -255,25 +255,6 @@ pub(crate) enum IconList {
     RepositoryDetail,
 }
 
-/// Who keeps a picture on screen: a poster model or an Extensions icon list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum ImageOwner {
-    Posters(PosterKind),
-    Icons(IconList),
-}
-
-impl From<PosterKind> for ImageOwner {
-    fn from(kind: PosterKind) -> Self {
-        Self::Posters(kind)
-    }
-}
-
-impl From<IconList> for ImageOwner {
-    fn from(list: IconList) -> Self {
-        Self::Icons(list)
-    }
-}
-
 /// Snapshot of the Settings > App updates card and top-bar update pill.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct UpdateViewState {

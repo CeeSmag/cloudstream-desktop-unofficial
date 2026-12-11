@@ -12,15 +12,12 @@ use crate::ui_events::IconList;
 use crate::{AvailablePlugin, CloudStream, PluginItem, RepoDetail, RepositoryItem};
 use asset_residency::WindowBounds;
 
+use super::asset_store::{AssetHolder, AssetKey, SharedAssetStore, StoredPixels};
 use super::bridge_context::BridgeContext;
-use super::image_store::{SharedImageStore, StoredPixels};
 use super::poster_hydrate::stored_pixels;
 use super::viewport_hydration::{icon_window, is_icon_list_visible};
 
 type Pixels = StoredPixels;
-
-/// Icons are filed apart from poster tiles of the same address, which are decoded larger.
-const STORE_KEY_PREFIX: &str = "icon|";
 
 /// A list row that can show an icon.
 pub(crate) trait IconRow {
@@ -99,20 +96,20 @@ pub(crate) fn hydrate_icons(ctx: &BridgeContext, list: IconList) {
 /// Pins the icons of `list` and shows those the store already holds; returns the ones still
 /// to be loaded.
 #[cfg(test)]
-fn show_stored_icons(ui: &CloudStream, images: &SharedImageStore, list: IconList) -> Vec<IconSlot> {
+fn show_stored_icons(ui: &CloudStream, images: &SharedAssetStore, list: IconList) -> Vec<IconSlot> {
     show_stored_icons_in_window(ui, images, list, None)
 }
 
 fn show_stored_icons_in_window(
     ui: &CloudStream,
-    images: &SharedImageStore,
+    images: &SharedAssetStore,
     list: IconList,
     bounds: Option<WindowBounds>,
 ) -> Vec<IconSlot> {
     let slots = icon_slots(ui, list);
     images.with(|store| {
-        store.set_pins(
-            list,
+        store.reconcile(
+            list.into(),
             slots
                 .iter()
                 .filter(|slot| slot_in_keep(slot.target, bounds))
@@ -203,12 +200,13 @@ pub(crate) fn release_icons(ctx: &BridgeContext, list: IconList) {
     unpin_icons(&ctx.images, list);
 }
 
-fn unpin_icons(images: &SharedImageStore, list: IconList) {
-    images.with(|store| store.set_pins(list, std::iter::empty()));
+fn unpin_icons(images: &SharedAssetStore, list: IconList) {
+    images.with(|store| store.release_holder(&list.into()));
 }
 
-fn store_key(url: &str) -> String {
-    format!("{STORE_KEY_PREFIX}{url}")
+/// Icons are filed apart from poster tiles of the same address, which are decoded larger.
+fn store_key(url: &str) -> AssetKey {
+    AssetKey::new(url, ArtworkSize::Icon)
 }
 
 fn icon_slots(ui: &CloudStream, list: IconList) -> Vec<IconSlot> {
@@ -266,7 +264,8 @@ fn request_icon(ctx: &BridgeContext, slot: IconSlot) {
                 if !is_icon_list_visible(&ui, slot.list) {
                     return;
                 }
-                if !images.with(|store| store.is_pinned_by(slot.list, &store_key(&slot.url))) {
+                let holder = AssetHolder::from(slot.list);
+                if !images.with(|store| store.is_held_by(&holder, &store_key(&slot.url))) {
                     return;
                 }
                 show_loaded_icon(&ui, &images, &slot, &artwork);
@@ -282,15 +281,14 @@ fn request_icon(ctx: &BridgeContext, slot: IconSlot) {
 /// it, if its row still carries that address. Runs on the UI thread.
 fn show_loaded_icon(
     ui: &CloudStream,
-    images: &SharedImageStore,
+    images: &SharedAssetStore,
     slot: &IconSlot,
     artwork: &DecodedArtwork,
 ) {
     let key = store_key(&slot.url);
-    let pixels = images.with(|store| match store.get(&key) {
-        Some(stored) => stored,
-        None => store.insert(&key, stored_pixels(artwork)),
-    });
+    let Some(pixels) = images.with(|store| store.insert(key, stored_pixels(artwork))) else {
+        return; // the list let go of this icon while it was loading
+    };
     apply_icon(ui, slot, &pixels);
 }
 

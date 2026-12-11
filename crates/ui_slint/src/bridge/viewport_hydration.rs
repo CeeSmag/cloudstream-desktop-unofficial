@@ -267,8 +267,8 @@ pub(crate) fn sync_home_hero_visibility(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-/// Releases decoded artwork and pins of a tab that is no longer visible, and immediately evicts
-/// all unpinned pixel buffers from `ImageStore` so inactive tabs retain 0 decoded pixels in RAM.
+/// Releases decoded artwork and holds of a tab that is no longer visible, and immediately frees
+/// every pooled picture so inactive tabs retain 0 decoded pixels in RAM.
 pub(crate) fn release_tab_artwork(ctx: &BridgeContext, ui: &CloudStream, tab: i32) {
     match tab {
         0 => release_home_artwork(ctx, ui),
@@ -278,7 +278,8 @@ pub(crate) fn release_tab_artwork(ctx: &BridgeContext, ui: &CloudStream, tab: i3
         4 => release_all_extension_icons(ctx, ui),
         _ => {}
     }
-    let _ = ctx.images.with(|store| store.evict_unpinned());
+    let freed = ctx.images.with(|store| store.evict_pool());
+    tracing::debug!(tab, freed, "left a tab: pooled pictures freed");
 }
 
 /// Clears a single Extensions icon list's decoded images and unpins its URLs.

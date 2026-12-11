@@ -14,6 +14,7 @@ use crate::layer_stack::{Layer2Residency, MainTab};
 use crate::{HomeLayout, LiveGuide};
 
 use super::on_layer4_enter;
+use crate::bridge::asset_store::{seed_pooled, tile_key, StoredPixels};
 use crate::bridge::catalog_events::{show_browse, show_home, show_search};
 use crate::bridge::details_callbacks::close_details;
 use crate::bridge::details_loading::show_details_pending;
@@ -23,7 +24,6 @@ use crate::bridge::home_callbacks::select_tab;
 use crate::bridge::home_expanded::open_expanded_shelf;
 use crate::bridge::home_loading::{HomeContent, HomeShelf};
 use crate::bridge::home_preview::HomePreviewItem;
-use crate::bridge::image_store::StoredPixels;
 use crate::bridge::layer_snapshots::HomePageSnapshot;
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::test_bridge::TestBridge;
@@ -131,7 +131,7 @@ fn seed_home_image(bridge: &TestBridge, key: &str) {
         1,
         1,
     ));
-    bridge.ctx.images.with(|store| store.insert(key, pixel));
+    seed_pooled(&bridge.ctx.images, tile_key(key), pixel);
 }
 
 fn wait_until_residency(bridge: &TestBridge, expected: Layer2Residency) {
@@ -214,7 +214,7 @@ fn opening_details_keeps_home_warm_and_closing_purges_details_without_disk_read(
     assert!(bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/h0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/h0.jpg"))));
 
     // 3 -> 2: Details is purged; Home resumes immediately from RAM without touching page_cache.
     close_details(&bridge.ctx);
@@ -224,7 +224,7 @@ fn opening_details_keeps_home_warm_and_closing_purges_details_without_disk_read(
     assert!(bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/h0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/h0.jpg"))));
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn entering_player_suspends_layer2_and_exit_to_details_warms_layer2_data_only() 
         bridge.ctx.session.borrow().layer2_residency,
         Layer2Residency::Suspended
     );
-    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.stored_bytes()), 0);
     assert!(!bridge.ui.get_details_title().is_empty());
 
     // 4 -> 3: Layer 4 purges; background worker warms Home DataOnly (0 Home pixels in ImageStore).
@@ -258,7 +258,7 @@ fn entering_player_suspends_layer2_and_exit_to_details_warms_layer2_data_only() 
     wait_until_residency(&bridge, Layer2Residency::DataOnly(MainTab::Home));
     assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
     assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
-    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.stored_bytes()), 0);
 
     // 3 -> 2: Details purges; Home promotes DataOnly -> Full without disk read.
     bridge.ctx.services.page_cache.invalidate(PageId::Home);
@@ -366,7 +366,7 @@ fn live_tv_direct_layer2_to_layer4_keeps_guide_metadata_and_drops_pixels() {
         &sample_home_content("SampleLive", HomeLayout::LiveGuide),
     );
     assert!(bridge.ui.global::<LiveGuide>().get_channels().row_count() > 0);
-    assert!(bridge.ctx.images.with(|s| s.used_bytes()) > 0);
+    assert!(bridge.ctx.images.with(|s| s.stored_bytes()) > 0);
 
     // 2 -> 4 (Live TV): LiveGuide metadata (N-1) stays warm DataOnly; pixels drop to 0.
     bridge.ui.set_player_open(true);
@@ -377,7 +377,7 @@ fn live_tv_direct_layer2_to_layer4_keeps_guide_metadata_and_drops_pixels() {
     );
     assert_eq!(bridge.ctx.session.borrow().home_shelves.len(), 1);
     assert!(bridge.ui.global::<LiveGuide>().get_channels().row_count() > 0);
-    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.stored_bytes()), 0);
 
     // 4 -> 2: promotes DataOnly -> Full without disk read and re-pins channel logos.
     exit_player(&bridge.ctx, &bridge.ui, None);
@@ -502,14 +502,14 @@ fn exiting_player_preloads_continue_watching_data_only_before_home_mounts() {
     bridge.ui.set_player_open(true);
     on_layer4_enter(&bridge.ctx, &bridge.ui);
     assert_eq!(bridge.ui.get_continue_items().row_count(), 0);
-    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.stored_bytes()), 0);
 
     // 4 -> 3: Background warm-up populates both home_shelves and continue_items data-only (0 px).
     exit_player(&bridge.ctx, &bridge.ui, None);
     wait_until_residency(&bridge, Layer2Residency::DataOnly(MainTab::Home));
     assert_eq!(bridge.ui.get_home_shelves().row_count(), 1);
     assert_eq!(bridge.ui.get_continue_items().row_count(), 1);
-    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.stored_bytes()), 0);
 
     // 3 -> 2: Details closes with continue_items already attached (no post-mount reflow).
     close_details(&bridge.ctx);
@@ -593,7 +593,7 @@ fn playing_trailer_from_details_keeps_home_in_memory_without_caching_to_disk() {
             .is_none(),
         "trailer must not serialize Home to page_cache"
     );
-    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.stored_bytes()), 0);
 
     // 4 -> 3 -> 2: Home stays warm without any page_cache disk read.
     exit_player(&bridge.ctx, &bridge.ui, None);

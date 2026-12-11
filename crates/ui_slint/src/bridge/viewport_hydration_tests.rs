@@ -1,10 +1,10 @@
 use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 
 use super::*;
+use crate::bridge::asset_store::{icon_key, seed_pooled, tile_key, StoredPixels};
 use crate::bridge::details_callbacks::close_details;
 use crate::bridge::details_loading::show_details_pending;
 use crate::bridge::home_callbacks::select_tab;
-use crate::bridge::image_store::StoredPixels;
 use crate::bridge::test_bridge::TestBridge;
 use crate::{AvailablePlugin, PluginItem, PosterItem, RepositoryItem, ShelfSection};
 
@@ -24,12 +24,15 @@ fn poster(url: &str) -> PosterItem {
     }
 }
 
+/// Plants a picture per key in the pool: `icon|<address>` for a logo, else a poster tile.
 fn seed_images(bridge: &TestBridge, keys: impl IntoIterator<Item = String>) {
-    bridge.ctx.images.with(|store| {
-        for key in keys {
-            store.insert(&key, stored_rgb());
-        }
-    });
+    for key in keys {
+        let asset = match key.strip_prefix("icon|") {
+            Some(address) => icon_key(address),
+            None => tile_key(&key),
+        };
+        seed_pooled(&bridge.ctx.images, asset, stored_rgb());
+    }
 }
 
 fn make_shelves(count: usize) -> ModelRc<ShelfSection> {
@@ -79,10 +82,10 @@ fn startup_on_home_never_pins_library_or_extension_icons() {
     }
 
     bridge.ctx.images.with(|store| {
-        assert!(!store.is_pinned("https://img.test/lib-0.jpg"));
-        assert!(!store.is_pinned("icon|https://img.test/inst-0.png"));
-        assert!(!store.is_pinned("icon|https://img.test/repo-0.png"));
-        assert!(!store.is_pinned("icon|https://img.test/cat-0.png"));
+        assert!(!store.is_held(&tile_key("https://img.test/lib-0.jpg")));
+        assert!(!store.is_held(&icon_key("https://img.test/inst-0.png")));
+        assert!(!store.is_held(&icon_key("https://img.test/repo-0.png")));
+        assert!(!store.is_held(&icon_key("https://img.test/cat-0.png")));
     });
 }
 
@@ -115,18 +118,18 @@ fn live_guide_with_500_channels_hydrates_only_viewport_and_evicts_on_scroll() {
     assert!(!bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("icon|https://img.test/ch-100.png")));
+        .with(|s| s.is_held(&icon_key("https://img.test/ch-100.png"))));
 
     on_poster_viewport(&bridge.ctx, PosterKind::Channel, -6000.0, 600.0);
     assert!(!channel_has_image(ui, 0) && channel_has_image(ui, 100));
     assert!(bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("icon|https://img.test/ch-100.png")));
+        .with(|s| s.is_held(&icon_key("https://img.test/ch-100.png"))));
     assert!(!bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("icon|https://img.test/ch-0.png")));
+        .with(|s| s.is_held(&icon_key("https://img.test/ch-0.png"))));
 }
 
 #[test]
@@ -154,7 +157,7 @@ fn home_with_12_shelves_hydrates_only_visible_shelves_and_evicts_far_ones() {
     assert!(!bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/shelf-10-0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/shelf-10-0.jpg"))));
 
     on_home_viewport(
         &bridge.ctx,
@@ -168,7 +171,7 @@ fn home_with_12_shelves_hydrates_only_visible_shelves_and_evicts_far_ones() {
     assert!(!bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/shelf-0-0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/shelf-0-0.jpg"))));
 }
 
 #[test]
@@ -194,27 +197,27 @@ fn switching_tabs_clears_departing_tab_and_hydrates_active_tab() {
 
     hydrate_poster_images(&bridge.ctx, PosterKind::Shelf);
     assert!(shelf_has_image(&ui.get_home_shelves(), 0));
-    assert!(bridge.ctx.images.with(|s| s.used_bytes()) > 0);
+    assert!(bridge.ctx.images.with(|s| s.stored_bytes()) > 0);
 
     select_tab(&bridge.ctx, 1);
     assert!(!shelf_has_image(&ui.get_home_shelves(), 0));
     assert!(!bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/shelf-0-0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/shelf-0-0.jpg"))));
     assert_eq!(
-        bridge.ctx.images.with(|s| s.used_bytes()),
+        bridge.ctx.images.with(|s| s.stored_bytes()),
         0,
         "departing tab pixels are evicted from ImageStore RAM immediately"
     );
     assert!(bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/browse-0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/browse-0.jpg"))));
     assert!(!bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/browse-39.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/browse-39.jpg"))));
 }
 
 #[test]
@@ -233,12 +236,12 @@ fn opening_details_keeps_parent_tab_warm_and_entering_player_drops_all_pixels() 
     assert!(bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/shelf-0-0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/shelf-0-0.jpg"))));
 
     // Layer 3 -> Layer 4: Layer 2 (`N-2`) suspends and all decoded pixels drop to 0 for libmpv.
     ui.set_player_open(true);
     crate::bridge::layer_lifecycle::on_layer4_enter(&bridge.ctx, ui);
-    assert_eq!(bridge.ctx.images.with(|s| s.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|s| s.stored_bytes()), 0);
 
     // Exiting Layer 4 -> Layer 3 -> Layer 2 restores viewport pins cleanly.
     ui.set_player_open(false);
@@ -246,7 +249,7 @@ fn opening_details_keeps_parent_tab_warm_and_entering_player_drops_all_pixels() 
     assert!(bridge
         .ctx
         .images
-        .with(|s| s.is_pinned("https://img.test/shelf-0-0.jpg")));
+        .with(|s| s.is_held(&tile_key("https://img.test/shelf-0-0.jpg"))));
 }
 
 fn shelf_has_image(shelves: &ModelRc<ShelfSection>, shelf_index: usize) -> bool {

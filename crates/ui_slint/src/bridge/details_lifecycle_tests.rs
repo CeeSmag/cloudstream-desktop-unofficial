@@ -11,11 +11,11 @@ use poster_artwork::{
 use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 
 use super::*;
+use crate::bridge::asset_store::{seed_pooled, tile_key, StoredPixels};
 use crate::bridge::catalog_events::show_details;
 use crate::bridge::details_callbacks::close_details;
 use crate::bridge::details_loading::{load_details, show_details_failed};
 use crate::bridge::details_page::details_page;
-use crate::bridge::image_store::StoredPixels;
 use crate::bridge::poster_hydrate::hydrate_poster_images;
 use crate::bridge::test_bridge::TestBridge;
 use crate::ui_events::PosterKind;
@@ -319,9 +319,7 @@ fn seed_home_shelf(bridge: &TestBridge, home_url: &str) -> usize {
         1,
         1,
     ));
-    bridge.ctx.images.with(|store| {
-        store.insert(home_url, pixels);
-    });
+    seed_pooled(&bridge.ctx.images, tile_key(home_url), pixels);
     let shelf = ShelfSection {
         title: "Trending".into(),
         items: ModelRc::new(VecModel::from(vec![PosterItem {
@@ -334,11 +332,11 @@ fn seed_home_shelf(bridge: &TestBridge, home_url: &str) -> usize {
         .ui
         .set_home_shelves(ModelRc::new(VecModel::from(vec![shelf])));
     hydrate_poster_images(&bridge.ctx, PosterKind::Shelf);
-    bridge.ctx.images.with(|store| store.used_bytes())
+    bridge.ctx.images.with(|store| store.stored_bytes())
 }
 
 #[test]
-fn fifty_open_close_title_cycles_leave_zero_details_allocations_and_flat_image_store() {
+fn fifty_open_close_title_cycles_leave_zero_details_allocations_and_a_flat_asset_store() {
     let bridge = bridge_with_fetcher("details_50_cycles", ControlledFetcher::instant());
     let baseline_store_bytes = seed_home_shelf(&bridge, "https://img.test/home-shelf-0.jpg");
 
@@ -349,7 +347,7 @@ fn fifty_open_close_title_cycles_leave_zero_details_allocations_and_flat_image_s
 
     assert_details_completely_empty(&bridge);
     assert_eq!(
-        bridge.ctx.images.with(|store| store.used_bytes()),
+        bridge.ctx.images.with(|store| store.stored_bytes()),
         baseline_store_bytes,
         "ImageStore did not grow across 50 Details open/close cycles"
     );

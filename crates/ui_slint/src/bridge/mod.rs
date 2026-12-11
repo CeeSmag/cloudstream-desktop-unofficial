@@ -3,6 +3,7 @@
 mod app_extras;
 mod app_start;
 mod artwork_suspend;
+mod asset_store;
 mod bridge_context;
 mod browse_filter_callbacks;
 mod browse_loading;
@@ -35,7 +36,6 @@ mod home_expanded;
 mod home_loading;
 mod home_preview;
 mod icon_hydrate;
-mod image_store;
 mod initial_settings;
 mod keep_awake_sync;
 mod layer_lifecycle;

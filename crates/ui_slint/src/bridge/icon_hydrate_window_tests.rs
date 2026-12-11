@@ -10,8 +10,9 @@ use slint::platform::{Platform, WindowAdapter};
 use slint::{PhysicalSize, PlatformError, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use super::*;
+use crate::bridge::asset_store::seed_pooled;
 
-/// Picture store budget for the tests: far above what they file.
+/// Picture pool for the tests: far above what they file.
 const TEST_BUDGET_BYTES: usize = 1 << 20;
 
 struct HeadlessPlatform(Rc<MinimalSoftwareWindow>);
@@ -48,13 +49,16 @@ fn artwork() -> DecodedArtwork {
     }
 }
 
-fn store_with(urls: &[&str]) -> SharedImageStore {
-    let images = SharedImageStore::new(TEST_BUDGET_BYTES);
-    images.with(|store| {
-        for url in urls {
-            store.insert(&store_key(url), pixels());
-        }
-    });
+/// Holds `urls` for `list`, as the list does while it asks for them.
+fn hold(images: &SharedAssetStore, list: IconList, urls: &[&str]) {
+    images.with(|store| store.reconcile(list.into(), urls.iter().map(|url| store_key(url))));
+}
+
+fn store_with(urls: &[&str]) -> SharedAssetStore {
+    let images = SharedAssetStore::new(TEST_BUDGET_BYTES);
+    for url in urls {
+        seed_pooled(&images, store_key(url), pixels());
+    }
     images
 }
 
@@ -95,8 +99,8 @@ fn show_stored_icons_shows_stored_ones_and_returns_the_rest_for_every_list() {
         .map(|row| row.has_icon)
         .collect();
     assert_eq!(flags, [true, false, false]);
-    assert!(images.with(|store| store.is_pinned(&store_key(STORED))));
-    assert!(images.with(|store| store.is_pinned(&store_key(MISSING))));
+    assert!(images.with(|store| store.is_held(&store_key(STORED))));
+    assert!(images.with(|store| store.is_held(&store_key(MISSING))));
 
     let catalog = ModelRc::new(VecModel::from(vec![plugin(MISSING), plugin(STORED)]));
     ui.set_available_plugins(catalog.clone());
@@ -149,6 +153,7 @@ fn show_loaded_icon_files_one_buffer_and_shows_it_in_every_row_of_that_address()
         plugin(MISSING),
         plugin(MISSING),
     ])));
+    hold(&images, IconList::Catalog, &[MISSING]);
     for index in 0..2 {
         let slot = IconSlot {
             list: IconList::Catalog,
@@ -184,6 +189,7 @@ fn show_loaded_icon_reaches_installed_repository_and_detail_rows() {
         IconList::Installed,
         IconList::RepositoryDetail,
     ] {
+        hold(&images, list, &[MISSING]);
         let slot = IconSlot {
             list,
             target: IconTarget::Row(0),
@@ -210,6 +216,7 @@ fn show_loaded_icon_header_of_another_repository_is_skipped() {
     let images = store_with(&[]);
     let detail = ui.global::<RepoDetail>();
     detail.set_icon_url(STORED.into());
+    hold(&images, IconList::RepositoryDetail, &[MISSING, STORED]);
     let stale = IconSlot {
         list: IconList::RepositoryDetail,
         target: IconTarget::Header,
@@ -237,6 +244,6 @@ fn unpin_icons_lets_go_of_one_list_only() {
     let _ = show_stored_icons(&ui, &images, IconList::Catalog);
     let _ = show_stored_icons(&ui, &images, IconList::Installed);
     unpin_icons(&images, IconList::Catalog);
-    assert!(!images.with(|store| store.is_pinned(&store_key(STORED))));
-    assert!(images.with(|store| store.is_pinned(&store_key(MISSING))));
+    assert!(!images.with(|store| store.is_held(&store_key(STORED))));
+    assert!(images.with(|store| store.is_held(&store_key(MISSING))));
 }

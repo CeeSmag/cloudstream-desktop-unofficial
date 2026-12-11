@@ -11,8 +11,8 @@ use crate::request_tickets::{RequestKind, Ticket};
 use crate::CloudStream;
 
 use super::app_extras::AppExtras;
+use super::asset_store::SharedAssetStore;
 use super::gl_video::GlVideoState;
-use super::image_store::SharedImageStore;
 use super::poster_batch::PosterDeliveryBatch;
 use super::session::Session;
 
@@ -27,7 +27,7 @@ pub(crate) struct BridgeContext {
     /// The Cloudflare checks the banner shows, one at a time.
     pub(crate) prompts: Rc<RefCell<PromptQueue>>,
     /// The decoded posters on screen, one picture per address.
-    pub(crate) images: SharedImageStore,
+    pub(crate) images: SharedAssetStore,
     /// Coalesced queue delivering decoded worker posters to the UI thread in one frame pass.
     pub(crate) poster_batch: PosterDeliveryBatch,
     /// Zero-copy video: what the rendering notifier and the frame timer share.

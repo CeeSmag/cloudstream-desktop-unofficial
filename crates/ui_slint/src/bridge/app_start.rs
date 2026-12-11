@@ -14,6 +14,7 @@ use crate::ui_events::UiEvent;
 use crate::CloudStream;
 
 use super::app_extras::AppExtras;
+use super::asset_store::{pool_bytes, SharedAssetStore};
 use super::bridge_context::BridgeContext;
 use super::callback_wiring::wire_callbacks;
 use super::cloudflare_drain::drain_cloudflare;
@@ -22,14 +23,12 @@ use super::debug_logging::apply_saved_debug_logging;
 use super::event_dispatch::drain_events;
 use super::focus_screens::follow_window_width;
 use super::gl_video::{install as install_gl_video, GlVideoState};
-use super::image_store::SharedImageStore;
 use super::initial_settings::apply_settings_to_ui;
 use super::keep_awake_sync::release_keep_awake;
 use super::player_exit::{tick_playback_helper_parker, tick_playback_plugin_parker};
 use super::player_polling::{poll_player, show_latest_frame};
 use super::poster_batch::PosterDeliveryBatch;
 use super::session::Session;
-use crate::poster_limits::IMAGE_STORE_BYTES;
 
 /// How often the UI thread picks up background results and reads the player's status.
 const UI_TICK: Duration = Duration::from_millis(200);
@@ -42,6 +41,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
     // Flags first: Segoe UI Emoji, appended next, would draw the flag letters as plain letters.
     crate::flag_font::register_flag_font();
     crate::windows_fonts::register_windows_fallback_fonts();
+    let pool = picture_pool_bytes(&services);
     let ctx = BridgeContext {
         ui: ui.as_weak(),
         services: Rc::new(services),
@@ -49,7 +49,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         pump: Rc::new(EventPump::new()),
         extras: Rc::new(RefCell::new(extras)),
         prompts: Rc::new(RefCell::new(PromptQueue::default())),
-        images: SharedImageStore::new(IMAGE_STORE_BYTES),
+        images: SharedAssetStore::new(pool),
         poster_batch: PosterDeliveryBatch::default(),
         gl: Rc::new(GlVideoState::default()),
     };
@@ -81,6 +81,18 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
 }
 
 /// One UI tick: background results, the player's status, the pointer, Cloudflare prompts.
+/// The pool of pictures kept after they leave the screen, from the PC tier. When the settings
+/// cannot be read the pool is empty: the lowest memory, at the cost of reloading on return.
+fn picture_pool_bytes(services: &UiServices) -> usize {
+    match services.settings.performance_budget() {
+        Ok(budget) => pool_bytes(budget.image_pool_mib),
+        Err(error) => {
+            tracing::warn!(%error, "performance settings unreadable; keeping no picture pool");
+            0
+        }
+    }
+}
+
 fn ui_tick(ctx: &BridgeContext) {
     let Some(ui) = ctx.window() else {
         return;

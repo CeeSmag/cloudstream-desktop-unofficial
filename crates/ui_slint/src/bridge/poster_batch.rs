@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::image_store::StoredPixels;
+use super::asset_store::{AssetKey, StoredPixels};
 use super::poster_hydrate::PosterSlot;
 
 /// Hard upper bound on queued decoded posters awaiting the next UI-thread drain.
@@ -16,7 +16,7 @@ pub(crate) const MAX_PENDING_POSTERS: usize = 256;
 /// One decoded poster ready to apply on the UI thread.
 pub(crate) struct ReadyPoster {
     pub(crate) slot: PosterSlot,
-    pub(crate) key: String,
+    pub(crate) key: AssetKey,
     pub(crate) pixels: StoredPixels,
 }
 
@@ -92,7 +92,7 @@ mod tests {
                 index,
                 url: format!("https://img.test/{index}.jpg"),
             },
-            key: format!("https://img.test/{index}.jpg"),
+            key: crate::bridge::asset_store::tile_key(&format!("https://img.test/{index}.jpg")),
             pixels: pixel,
         }
     }

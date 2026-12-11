@@ -95,6 +95,27 @@ where
         self.trim_pool();
     }
 
+    /// Lets go of what every holder shows (current leases stay current, with nothing held).
+    pub fn release_all_holders(&mut self) {
+        let holders: Vec<H> = self.holders.keys().cloned().collect();
+        for holder in &holders {
+            self.release_holder(holder);
+        }
+    }
+
+    /// Frees every pooled asset now, whatever the pool's budget; held ones stay. Returns how many
+    /// were freed.
+    pub fn evict_pool(&mut self) -> usize {
+        let mut freed = 0;
+        while self.evict_least_recently_pooled() {
+            freed += 1;
+        }
+        if self.entries.is_empty() {
+            self.entries.shrink_to_fit();
+        }
+        freed
+    }
+
     /// Starts a new lease on `holder`: whatever it held is let go, and older leases lose the right
     /// to change it. Returns the lease's generation.
     pub fn start_lease(&mut self, holder: H) -> u64 {

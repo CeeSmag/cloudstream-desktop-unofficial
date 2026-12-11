@@ -11,9 +11,9 @@ use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 use asset_residency::WindowBounds;
 
 use super::artwork_suspend::clear_poster_model;
+use super::asset_store::{AssetHolder, AssetKey, SharedAssetStore, StoredPixels};
 use super::bridge_context::BridgeContext;
 use super::details_lifecycle::ScopedArtworkGuard;
-use super::image_store::{SharedImageStore, StoredPixels};
 use super::poster_batch::{PosterDeliveryBatch, ReadyPoster};
 use super::viewport_hydration::{is_poster_kind_visible, poster_window};
 
@@ -36,11 +36,8 @@ fn poster_size(kind: PosterKind) -> ArtworkSize {
 }
 
 /// Store key for `url` at `kind`'s size so channel icons do not collide with tile posters.
-fn poster_store_key(kind: PosterKind, url: &str) -> String {
-    match kind {
-        PosterKind::Channel => format!("icon|{url}"),
-        _ => url.to_owned(),
-    }
+fn poster_store_key(kind: PosterKind, url: &str) -> AssetKey {
+    AssetKey::new(url, poster_size(kind))
 }
 
 /// Shows the artwork of visible posters in the `kind` model (plus overscan) and evicts decoded
@@ -61,7 +58,8 @@ pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
         .update_poster_bound(kind, bounds);
     evict_posters_outside(&ui, kind, bounds);
     let keep_keys = keep_poster_keys(&ui, kind, bounds);
-    ctx.images.with(|store| store.set_pins(kind, keep_keys));
+    ctx.images
+        .with(|store| store.reconcile(kind.into(), keep_keys));
     let rows = order_rows_for_lifo(hydrate_poster_rows(&ui, kind, bounds));
     if rows.is_empty() {
         return;
@@ -87,8 +85,7 @@ pub(crate) fn hydrate_poster_images(ctx: &BridgeContext, kind: PosterKind) {
 /// Lets go of every picture `kind` showed (its model was cleared); they stay only as long as the
 /// budget allows, for a quick return.
 pub(crate) fn release_poster_images(ctx: &BridgeContext, kind: PosterKind) {
-    ctx.images
-        .with(|store| store.set_pins(kind, std::iter::empty()));
+    ctx.images.with(|store| store.release_holder(&kind.into()));
 }
 
 /// Reverses top-to-bottom / left-to-right poster rows so `ArtworkLoader`'s LIFO stack pops the
@@ -134,7 +131,7 @@ fn request_tile(ctx: &BridgeContext, slot: PosterSlot, item: &PosterItem, refere
     );
 }
 
-fn drain_ready_posters(ui: &CloudStream, images: &SharedImageStore, batch: &PosterDeliveryBatch) {
+fn drain_ready_posters(ui: &CloudStream, images: &SharedAssetStore, batch: &PosterDeliveryBatch) {
     let ready = batch.drain();
     for item in ready {
         if !is_poster_kind_visible(ui, item.slot.kind) {
@@ -142,13 +139,10 @@ fn drain_ready_posters(ui: &CloudStream, images: &SharedImageStore, batch: &Post
         }
         // Drop stale answers whose row scrolled out of the active keep window.
         let pixels = images.with(|store| {
-            if !store.is_pinned_by(item.slot.kind, &item.key) {
+            if !store.is_held_by(&AssetHolder::from(item.slot.kind), &item.key) {
                 return None;
             }
-            Some(match store.get(&item.key) {
-                Some(stored) => stored,
-                None => store.insert(&item.key, item.pixels),
-            })
+            store.insert(item.key, item.pixels)
         });
         if let Some(pixels) = pixels {
             apply_image(ui, &item.slot, &pixels);
@@ -324,7 +318,7 @@ fn evict_posters_outside(ui: &CloudStream, kind: PosterKind, bounds: WindowBound
     }
 }
 
-fn keep_poster_keys(ui: &CloudStream, kind: PosterKind, bounds: WindowBounds) -> Vec<String> {
+fn keep_poster_keys(ui: &CloudStream, kind: PosterKind, bounds: WindowBounds) -> Vec<AssetKey> {
     if kind == PosterKind::Shelf {
         let shelves = ui.get_home_shelves();
         return bounds

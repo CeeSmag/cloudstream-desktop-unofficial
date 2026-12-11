@@ -203,3 +203,42 @@ fn when_full_a_pooled_asset_makes_room_for_a_held_one() {
     assert!(cache.get(&0).is_none(), "the pooled one made room");
     cache.check_invariants();
 }
+
+#[test]
+fn evict_pool_frees_every_pooled_asset_and_keeps_the_held_ones() {
+    let mut cache = cache_with(1_000);
+    cache.reconcile(LIST, ["a", "b", "c"]);
+    for key in ["a", "b", "c"] {
+        cache.insert(key, Asset(10));
+    }
+    cache.reconcile(LIST, ["a"]);
+    assert_eq!(cache.evict_pool(), 2);
+    assert_eq!(cache.len(), 1);
+    assert_eq!(
+        cache.pool_budget_bytes(),
+        1_000,
+        "the budget itself is unchanged"
+    );
+    cache.check_invariants();
+}
+
+#[test]
+fn release_all_holders_then_evict_pool_empties_the_cache() {
+    let mut cache = cache_with(1_000);
+    cache.reconcile(LIST, ["a"]);
+    cache.reconcile(OTHER, ["b"]);
+    cache.insert("a", Asset(10));
+    cache.insert("b", Asset(10));
+    let lease = cache.start_lease(3);
+    cache.reconcile_leased(3, lease, ["c"]);
+    cache.release_all_holders();
+    assert_eq!(cache.held_bytes(), 0);
+    assert_eq!(cache.evict_pool(), 2);
+    assert!(cache.is_empty());
+    assert_eq!(
+        cache.reconcile_leased(3, lease, ["c"]),
+        Some(vec!["c"]),
+        "the lease is still current"
+    );
+    cache.check_invariants();
+}

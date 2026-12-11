@@ -53,7 +53,10 @@ pub(crate) fn suspend_background_artwork(ctx: &BridgeContext, ui: &CloudStream) 
     clear_details_and_preview_images(ui);
     clear_extension_icons(ui);
     ctx.poster_batch.clear();
-    ctx.images.with(|store| store.clear_all());
+    ctx.images.with(|store| {
+        store.release_all_holders();
+        store.evict_pool();
+    });
     ctx.session.borrow_mut().viewports.reset_bounds();
     let cancelled = cancel_details_artwork(ctx) + ctx.services.artwork.cancel_pending();
     cancel_home_preview_artwork(ctx);

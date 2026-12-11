@@ -1,7 +1,7 @@
 use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 
 use super::*;
-use crate::bridge::image_store::StoredPixels;
+use crate::bridge::asset_store::{tile_key, StoredPixels};
 use crate::bridge::test_bridge::TestBridge;
 
 fn solid_image() -> Image {
@@ -39,7 +39,7 @@ fn active_screen_of_prioritizes_details_over_tab_and_distinguishes_live_home() {
 }
 
 #[test]
-fn suspend_background_artwork_clears_ui_images_and_empties_image_store() {
+fn suspend_background_artwork_clears_ui_images_and_empties_the_asset_store() {
     let bridge = TestBridge::new("suspend_artwork");
     let ui = &bridge.ui;
     ui.set_browse_items(ModelRc::new(VecModel::from(vec![sample_poster(
@@ -49,14 +49,17 @@ fn suspend_background_artwork_clears_ui_images_and_empties_image_store() {
     ui.set_details_backdrop(solid_image());
     ui.global::<HomePreview>().set_backdrop(solid_image());
     bridge.ctx.images.with(|store| {
-        store.set_pins(PosterKind::Browse, ["https://img.test/a.jpg".to_owned()]);
-        store.insert("https://img.test/a.jpg", stored_rgb());
+        store.reconcile(
+            PosterKind::Browse.into(),
+            [tile_key("https://img.test/a.jpg")],
+        );
+        store.insert(tile_key("https://img.test/a.jpg"), stored_rgb());
     });
 
     suspend_background_artwork(&bridge.ctx, ui);
 
     assert_eq!(bridge.ctx.images.with(|store| store.len()), 0);
-    assert_eq!(bridge.ctx.images.with(|store| store.used_bytes()), 0);
+    assert_eq!(bridge.ctx.images.with(|store| store.stored_bytes()), 0);
     assert_eq!(ui.get_details_poster().size().width, 0);
     assert_eq!(ui.get_details_backdrop().size().width, 0);
     assert_eq!(ui.global::<HomePreview>().get_backdrop().size().width, 0);
@@ -84,7 +87,7 @@ fn hydrate_poster_images_is_skipped_while_player_is_open() {
         !bridge
             .ctx
             .images
-            .with(|store| store.is_pinned("https://img.test/hidden.jpg")),
+            .with(|store| store.is_held(&tile_key("https://img.test/hidden.jpg"))),
         "no pins or loads while fullscreen playback is active"
     );
 }

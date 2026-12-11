@@ -73,7 +73,14 @@ fn is_same_icon_needs_the_same_non_empty_address() {
 
 #[test]
 fn store_key_keeps_icons_apart_from_posters() {
-    assert_eq!(store_key("https://a/1.png"), "icon|https://a/1.png");
+    assert_eq!(
+        store_key("https://a/1.png"),
+        AssetKey::new("https://a/1.png", ArtworkSize::Icon)
+    );
+    assert_ne!(
+        store_key("https://a/1.png"),
+        AssetKey::new("https://a/1.png", ArtworkSize::Tile)
+    );
 }
 
 const ROWS: usize = 24;

@@ -36,14 +36,14 @@ use crate::cloudflare_prompts::PromptQueue;
 use crate::CloudStream;
 
 use super::app_extras::AppExtras;
+use super::asset_store::SharedAssetStore;
 use super::bridge_context::BridgeContext;
 use super::gl_video::GlVideoState;
-use super::image_store::SharedImageStore;
 use super::poster_batch::PosterDeliveryBatch;
 use super::session::Session;
 
-/// Picture store budget for tests: far above what they show.
-const TEST_IMAGE_BYTES: usize = 1 << 20;
+/// Picture pool for tests: far above what they show.
+const TEST_POOL_BYTES: usize = 1 << 20;
 
 struct HeadlessPlatform(Rc<MinimalSoftwareWindow>);
 
@@ -153,7 +153,7 @@ impl TestBridge {
             pump: Rc::new(EventPump::new()),
             extras: Rc::new(RefCell::new(AppExtras::default())),
             prompts: Rc::new(RefCell::new(PromptQueue::default())),
-            images: SharedImageStore::new(TEST_IMAGE_BYTES),
+            images: SharedAssetStore::new(TEST_POOL_BYTES),
             poster_batch: PosterDeliveryBatch::default(),
             gl: Rc::new(GlVideoState::default()),
         };
