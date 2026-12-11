@@ -105,7 +105,11 @@ run_gradle_sidecar() {
     # or dual-stack IPv6 stalls; retry with --refresh-dependencies so negative cache entries
     # from a failed attempt are bypassed, and keep --stacktrace so any failure logs its cause.
     while [ "$attempt" -le "$max_attempts" ]; do
-        if [ "$attempt" -gt 1 ]; then
+        if [ "$attempt" -eq "$max_attempts" ]; then
+            # Gradle swallows repository HTTP status codes inside UnknownPluginException
+            # unless --info is enabled; turn it on for the final attempt only.
+            extra_args=(--refresh-dependencies --info)
+        elif [ "$attempt" -gt 1 ]; then
             extra_args=(--refresh-dependencies)
         fi
         if (

@@ -111,6 +111,7 @@ try {
             "-Dorg.gradle.internal.http.socketTimeout=$GradleHttpTimeoutMs"
         )
         if ($attempt -gt 1) { $gradleArgs += "--refresh-dependencies" }
+        if ($attempt -eq $MaxGradleAttempts) { $gradleArgs += "--info" }
         $gradleArgs += ":cs-sidecar:installDist"
 
         & .\gradlew.bat @gradleArgs
