@@ -13,8 +13,11 @@ use crate::test_support::{FakeGateway, FixedClock};
 use crate::Clock;
 
 const REPOSITORY: &str = "https://plugins.example.test/repo.json";
-/// Longest a race test may take before it counts as a deadlock.
-const JOIN_LIMIT: Duration = Duration::from_secs(20);
+/// Longest a race test may take before it counts as a deadlock. Generous: every round of the
+/// stress test writes and syncs real files (and on Linux their folder too), so its time follows the
+/// disk: 5 s on Windows, 5 to 17 s on WSL 2's virtual disk, where 20 s timed out one run in six.
+/// A deadlock never finishes, so a longer limit only makes it slower to report.
+const JOIN_LIMIT: Duration = Duration::from_secs(60);
 
 /// Serves `PK v<n>` for `…/SampleLive-v<n>.cs3`, so a file's bytes tell which version it is;
 /// fails every download while `offline` is set.
