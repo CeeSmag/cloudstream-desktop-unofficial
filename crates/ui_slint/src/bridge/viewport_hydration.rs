@@ -24,19 +24,11 @@ use super::details_viewport_hydration::{wire_details_viewport_events, DetailsVie
 use super::home_preview::{cancel_home_preview_artwork, rehydrate_current_slide_artwork};
 use super::icon_hydrate::{hydrate_icons, release_icons};
 use super::poster_hydrate::{hydrate_poster_images, release_poster_images};
+use super::viewport_pitches::{
+    Pitches, BROWSE_GRID_TOP, CATALOG_TOP, EXPANDED_GRID_TOP, INSTALLED_TOP, REPOSITORIES_TOP,
+    REPOSITORY_DETAIL_TOP, RESULTS_GRID_TOP,
+};
 
-/// Home shelf vertical pitch (36px header + 8px gap + 294px PosterRow + 28px layout spacing).
-const HOME_SHELF_PITCH: f32 = 366.0;
-/// Continue-watching band height on Home (header + PosterRow + spacing).
-const HOME_CONTINUE_HEIGHT: f32 = 364.0;
-/// Poster grid row pitch (`TileMetrics.row-step` in `ui/poster.slint`).
-const GRID_ROW_PITCH: f32 = 286.0;
-/// Live guide channel row pitch (`channel-step` in `ui/live_guide.slint`).
-const CHANNEL_ROW_PITCH: f32 = 60.0;
-/// Extensions list row pitches (card height + 6px spacing).
-const REPO_ROW_PITCH: f32 = 68.0;
-const INSTALLED_ROW_PITCH: f32 = 66.0;
-const CATALOG_ROW_PITCH: f32 = 72.0;
 /// Hysteresis margin for top Home bands (Hero / Continue watching).
 const HOME_TOP_MARGIN: f32 = 240.0;
 
@@ -187,20 +179,29 @@ pub(crate) fn poster_window(
         PosterKind::Continue => continue_window(ui, state),
         PosterKind::Shelf => home_shelf_window(ui, state),
         PosterKind::HomeExpanded => home_expanded_window(ui, state),
-        PosterKind::Browse => {
-            grid_window(state.browse, 200.0, ui.get_browse_items().row_count(), ui)
-        }
-        PosterKind::Search => {
-            grid_window(state.search, 10.0, ui.get_search_items().row_count(), ui)
-        }
-        PosterKind::Library => {
-            grid_window(state.library, 10.0, ui.get_library_items().row_count(), ui)
-        }
+        PosterKind::Browse => grid_window(
+            state.browse,
+            BROWSE_GRID_TOP,
+            ui.get_browse_items().row_count(),
+            ui,
+        ),
+        PosterKind::Search => grid_window(
+            state.search,
+            RESULTS_GRID_TOP,
+            ui.get_search_items().row_count(),
+            ui,
+        ),
+        PosterKind::Library => grid_window(
+            state.library,
+            RESULTS_GRID_TOP,
+            ui.get_library_items().row_count(),
+            ui,
+        ),
         PosterKind::Channel => compute_window(&ViewportMetrics {
             scroll_y: state.live_guide.scroll_y,
             viewport_height: state.live_guide.viewport_height,
             header_offset: 0.0,
-            item_pitch: CHANNEL_ROW_PITCH,
+            item_pitch: Pitches::of(ui).channel_row,
             total_items: ui.global::<LiveGuide>().get_channels().row_count(),
             overscan: 10,
             keep_margin: 30,
@@ -211,20 +212,29 @@ pub(crate) fn poster_window(
 
 /// Computes the hydrate/keep row window for an Extensions icon list.
 pub(crate) fn icon_window(ui: &CloudStream, state: &ViewportState, list: IconList) -> WindowBounds {
+    let pitches = Pitches::of(ui);
     let (header_offset, item_pitch, total_items) = match list {
-        IconList::Repositories => (340.0, REPO_ROW_PITCH, ui.get_repositories().row_count()),
+        IconList::Repositories => (
+            REPOSITORIES_TOP,
+            pitches.repository_row,
+            ui.get_repositories().row_count(),
+        ),
         IconList::RepositoryDetail => (
-            380.0,
-            CATALOG_ROW_PITCH,
+            REPOSITORY_DETAIL_TOP,
+            pitches.catalog_row,
             ui.global::<RepoDetail>().get_plugins().row_count(),
         ),
-        IconList::Installed => (180.0, INSTALLED_ROW_PITCH, ui.get_plugins().row_count()),
+        IconList::Installed => (
+            INSTALLED_TOP,
+            pitches.installed_row,
+            ui.get_plugins().row_count(),
+        ),
         IconList::Catalog => {
             #[allow(clippy::cast_precision_loss)]
-            let installed_h = (ui.get_plugins().row_count() as f32) * INSTALLED_ROW_PITCH;
+            let installed_h = (ui.get_plugins().row_count() as f32) * pitches.installed_row;
             (
-                400.0 + installed_h,
-                CATALOG_ROW_PITCH,
+                CATALOG_TOP + installed_h,
+                pitches.catalog_row,
                 ui.get_available_plugins().row_count(),
             )
         }
@@ -480,7 +490,7 @@ fn home_header_before_shelves(ui: &CloudStream, viewport_height: f32) -> f32 {
     let hero_h = home_hero_height(ui, viewport_height);
     let top_pad = if hero_h > 0.0 { 4.0 } else { 76.0 };
     let continue_h = if ui.get_continue_items().row_count() > 0 {
-        HOME_CONTINUE_HEIGHT
+        Pitches::of(ui).home_continue
     } else {
         0.0
     };
@@ -516,7 +526,7 @@ fn home_shelf_window(ui: &CloudStream, state: &ViewportState) -> WindowBounds {
         scroll_y: state.home.scroll_y,
         viewport_height: state.home.viewport_height,
         header_offset,
-        item_pitch: HOME_SHELF_PITCH,
+        item_pitch: Pitches::of(ui).home_shelf,
         total_items: ui.get_home_shelves().row_count(),
         overscan: 1,
         keep_margin: 2,
@@ -528,9 +538,10 @@ fn home_expanded_window(ui: &CloudStream, state: &ViewportState) -> WindowBounds
     let expanded = ui.global::<HomeExpanded>();
     let shelf_index = usize::try_from(expanded.get_shelf_index()).unwrap_or(0);
     #[allow(clippy::cast_precision_loss)]
-    let shelf_offset = (shelf_index as f32) * HOME_SHELF_PITCH;
-    let header_offset =
-        home_header_before_shelves(ui, state.home.viewport_height) + shelf_offset + 44.0;
+    let shelf_offset = (shelf_index as f32) * Pitches::of(ui).home_shelf;
+    let header_offset = home_header_before_shelves(ui, state.home.viewport_height)
+        + shelf_offset
+        + EXPANDED_GRID_TOP;
     grid_window(
         state.home,
         header_offset,
@@ -554,7 +565,7 @@ fn grid_window(
         scroll_y: viewport.scroll_y,
         viewport_height: viewport.viewport_height,
         header_offset,
-        item_pitch: GRID_ROW_PITCH,
+        item_pitch: Pitches::of(ui).grid_row,
         total_items: total_rows,
         overscan: 1,
         keep_margin: 3,

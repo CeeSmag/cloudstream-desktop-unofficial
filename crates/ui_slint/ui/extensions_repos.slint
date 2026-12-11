@@ -5,6 +5,7 @@ import { TvBadge, TvButton, TvSelect, TvTextInput } from "controls.slint";
 import { Card, MutedLabel, SettingDivider } from "widgets.slint";
 import { PluginCatalogCard } from "extensions_plugins.slint";
 import { ExtensionIcon } from "extension_icon.slint";
+import { ViewportLayout } from "viewport_layout.slint";
 
 /// The Repositories tab's search, sort and open callback.
 export global RepoList {
@@ -127,10 +128,10 @@ export component RepositoriesTab inherits VerticalLayout {
         }
 
         if root.repositories.length > 0: VerticalLayout {
-            spacing: 6px;
+            spacing: ViewportLayout.extension-row-spacing;
             padding-top: 2px;
             for repository in root.repositories: Rectangle {
-                min-height: 62px;
+                min-height: ViewportLayout.repository-row-height;
                 border-radius: 12px;
                 background: open-touch.has-hover ? #ffffff11 : #ffffff06;
                 border-width: 1px;

@@ -7,6 +7,7 @@ import { Icons, TvIcon } from "icons.slint";
 import { TvButton, TvTextInput } from "controls.slint";
 import { PosterItem } from "types.slint";
 import { ViewportEvents } from "viewport_events.slint";
+import { ViewportLayout } from "viewport_layout.slint";
 
 export global LiveGuide {
     /// Group titles: "★ Favourites" first, then one per Home row of the provider (a country).
@@ -262,7 +263,7 @@ export component LiveGuidePage inherits Rectangle {
     in property <bool> focus-visible;
 
     /// Height of one channel row plus the list's spacing.
-    property <length> channel-step: 60px;
+    property <length> channel-step: ViewportLayout.channel-step;
     property <int> shown-group: LiveGuide.group-index;
     property <int> search-request: LiveGuide.search-focus-request;
     property <string> shown-title: LiveGuide.list-title;

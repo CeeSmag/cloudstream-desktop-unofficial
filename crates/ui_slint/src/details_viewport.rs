@@ -11,14 +11,10 @@ use asset_residency::{compute_window, row_window_to_items, ViewportMetrics, Wind
 const DETAILS_HERO_HEIGHT: f32 = 430.0;
 /// Section heading + divider height before episode card row 0.
 const EPISODES_HEADER_HEIGHT: f32 = 98.0;
-/// Vertical pitch of one episode card row (`104px` card + `14px` FlexboxLayout spacing).
-const EPISODE_ROW_PITCH: f32 = 118.0;
 /// Total vertical height of the Cast section (top padding + heading + 140px portrait strip).
 const CAST_BAND_HEIGHT: f32 = 220.0;
 /// Total vertical height of the Recommendations section (top padding + heading + 294px PosterRow).
 const RECS_BAND_HEIGHT: f32 = 372.0;
-/// Horizontal pitch of one recommendation poster tile (`TileMetrics.step` in `ui/poster.slint`).
-const REC_TILE_STEP: f32 = 172.0;
 /// Fallback vertical viewport height before Slint reports the first layout size.
 const FALLBACK_VIEWPORT_HEIGHT: f32 = 800.0;
 /// Fallback horizontal width for the Recommendations row before first layout.
@@ -47,6 +43,10 @@ pub(crate) struct DetailsLayoutMetrics {
     pub(crate) rec_scroll_x: f32,
     /// Horizontal visible width of the Recommendations `PosterRow` (`<= 0` before layout).
     pub(crate) rec_viewport_width: f32,
+    /// Vertical pitch of one row of episode cards (`ui/viewport_layout.slint`).
+    pub(crate) episode_row_pitch: f32,
+    /// Horizontal pitch of one recommendation tile (`ui/viewport_layout.slint`).
+    pub(crate) tile_step: f32,
 }
 
 /// Which Details artwork rows should be hydrated and kept for the current viewport.
@@ -69,8 +69,12 @@ pub(crate) fn compute_details_visibility(metrics: &DetailsLayoutMetrics) -> Deta
     let cols = metrics.episode_columns.max(1);
     let episode_rows = metrics.episode_count.div_ceil(cols);
     let episodes = episode_window(metrics, viewport_h, cols, episode_rows);
-    let cast_top =
-        DETAILS_HERO_HEIGHT + episodes_section_height(metrics.episode_count, episode_rows);
+    let cast_top = DETAILS_HERO_HEIGHT
+        + episodes_section_height(
+            metrics.episode_count,
+            episode_rows,
+            metrics.episode_row_pitch,
+        );
     let cast_h = if metrics.cast_count > 0 {
         CAST_BAND_HEIGHT
     } else {
@@ -97,13 +101,13 @@ pub(crate) fn compute_details_visibility(metrics: &DetailsLayoutMetrics) -> Deta
     }
 }
 
-fn episodes_section_height(episode_count: usize, episode_rows: usize) -> f32 {
+fn episodes_section_height(episode_count: usize, episode_rows: usize, row_pitch: f32) -> f32 {
     if episode_count == 0 {
         return 0.0;
     }
     #[allow(clippy::cast_precision_loss)]
     {
-        EPISODES_HEADER_HEIGHT + (episode_rows as f32) * EPISODE_ROW_PITCH
+        EPISODES_HEADER_HEIGHT + (episode_rows as f32) * row_pitch
     }
 }
 
@@ -135,7 +139,7 @@ fn episode_window(
         scroll_y: metrics.scroll_y,
         viewport_height: viewport_h,
         header_offset: DETAILS_HERO_HEIGHT + EPISODES_HEADER_HEIGHT,
-        item_pitch: EPISODE_ROW_PITCH,
+        item_pitch: metrics.episode_row_pitch,
         total_items: episode_rows,
         overscan: 1,
         keep_margin: 2,
@@ -161,7 +165,7 @@ fn recommendation_window(
         scroll_y: metrics.rec_scroll_x,
         viewport_height: effective_rec_width(metrics.rec_viewport_width),
         header_offset: 10.0,
-        item_pitch: REC_TILE_STEP,
+        item_pitch: metrics.tile_step,
         total_items: metrics.recommendation_count,
         overscan: 3,
         keep_margin: 6,
@@ -216,6 +220,10 @@ fn band_intersects(scroll_top: f32, viewport_h: f32, band: (f32, f32), margin: f
 mod tests {
     use super::*;
 
+    /// The layout's episode row and tile pitches (`ui/viewport_layout.slint`).
+    const LAYOUT_EPISODE_ROW: f32 = 118.0;
+    const LAYOUT_TILE: f32 = 172.0;
+
     fn series_metrics(scroll_y: f32) -> DetailsLayoutMetrics {
         DetailsLayoutMetrics {
             scroll_y,
@@ -226,6 +234,8 @@ mod tests {
             recommendation_count: 50,
             rec_scroll_x: 0.0,
             rec_viewport_width: 1100.0,
+            episode_row_pitch: LAYOUT_EPISODE_ROW,
+            tile_step: LAYOUT_TILE,
         }
     }
 
@@ -281,6 +291,8 @@ mod tests {
             recommendation_count: 30,
             rec_scroll_x: 0.0,
             rec_viewport_width: 1100.0,
+            episode_row_pitch: LAYOUT_EPISODE_ROW,
+            tile_step: LAYOUT_TILE,
         };
         let vis = compute_details_visibility(&metrics);
         assert_eq!(vis.episodes, WindowBounds::default());

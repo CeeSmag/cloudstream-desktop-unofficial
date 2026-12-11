@@ -9,6 +9,7 @@ import { LoadingLine } from "browse.slint";
 import { SimplePager } from "pagination.slint";
 import { HomeHero, HomeHeroBackdrop, HomePreview } from "home_hero.slint";
 import { ViewportEvents } from "viewport_events.slint";
+import { ViewportLayout } from "viewport_layout.slint";
 
 /// Inline expansion state for a Home shelf (`shelf-index < 0` when none is expanded).
 /// When expanded, the shelf unrolls downward in place and all shelves below it hide until collapsed.
@@ -69,7 +70,7 @@ component ExpandableShelfHeader inherits Rectangle {
     in property <bool> expanded: false;
     callback toggle();
 
-    height: 36px;
+    height: ViewportLayout.shelf-header-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: 10px;
@@ -246,10 +247,10 @@ export component HomePage inherits ScrollView {
                 padding-right: Theme.page-pad;
                 padding-top: root.has-hero ? 4px : Theme.top-controls-pad;
                 padding-bottom: Theme.page-pad;
-                spacing: 28px;
+                spacing: ViewportLayout.home-band-spacing;
 
                 if root.continue-items.length > 0: VerticalLayout {
-            spacing: 6px;
+            spacing: ViewportLayout.continue-header-gap;
             ShelfHeader {
                 title: "Continue watching";
                 if root.asking-clear: Text {
@@ -339,7 +340,7 @@ export component HomePage inherits ScrollView {
 
         for shelf[s] in root.shelves: VerticalLayout {
             if HomeExpanded.shelf-index < 0 || s <= HomeExpanded.shelf-index: VerticalLayout {
-                spacing: 8px;
+                spacing: ViewportLayout.shelf-header-gap;
 
                 HorizontalLayout {
                     alignment: start;

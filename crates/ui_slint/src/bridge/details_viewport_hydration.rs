@@ -12,6 +12,7 @@ use super::details_artwork::{
     evict_cast_portraits, hydrate_cast_portraits, hydrate_episode_thumbnails_in_window,
 };
 use super::title_extras_view::hydrate_recommendations_in_window;
+use super::viewport_pitches::Pitches;
 
 /// Scroll state and last applied visibility window for the open Details page.
 #[derive(Debug, Default)]
@@ -124,6 +125,7 @@ fn current_visibility(ctx: &BridgeContext, ui: &CloudStream) -> DetailsVisibilit
         .max(1);
     let cast_count = ui.get_details_cast_items().row_count();
     let recommendation_count = extras.get_recommendations().row_count();
+    let pitches = Pitches::of(ui);
     let metrics = {
         let session = ctx.session.borrow();
         let state = &session.viewports.details;
@@ -136,6 +138,8 @@ fn current_visibility(ctx: &BridgeContext, ui: &CloudStream) -> DetailsVisibilit
             recommendation_count,
             rec_scroll_x: state.rec_scroll_x,
             rec_viewport_width: state.rec_viewport_width,
+            episode_row_pitch: pitches.episode_row,
+            tile_step: pitches.tile,
         }
     };
     compute_details_visibility(&metrics)

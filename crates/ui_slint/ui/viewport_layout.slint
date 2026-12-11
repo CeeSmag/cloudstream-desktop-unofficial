@@ -1,0 +1,35 @@
+/// The fixed sizes Rust's scroll windows count items with (`bridge::viewport_hydration`,
+/// `details_viewport.rs`). The layouts use these same values, so changing one here moves the
+/// layout and Rust's arithmetic together. A wrong pitch puts an item in the wrong place more the
+/// deeper a list scrolls; heights that depend on content (headers above a list) are estimated in
+/// Rust instead, where overscan absorbs their constant error.
+export global ViewportLayout {
+    /// One poster tile plus its gap, sideways (rows and grids).
+    out property <length> tile-step: 172px;
+    /// One poster grid row plus its gap.
+    out property <length> grid-row-step: 286px;
+    /// A horizontal poster row.
+    out property <length> poster-row-height: 294px;
+    /// A Home shelf heading.
+    out property <length> shelf-header-height: 36px;
+    /// Between a shelf heading and its row.
+    out property <length> shelf-header-gap: 8px;
+    /// Between the Continue watching heading and its row.
+    out property <length> continue-header-gap: 6px;
+    /// Between Home bands (Continue watching, each shelf).
+    out property <length> home-band-spacing: 28px;
+    /// One live channel row.
+    out property <length> channel-step: 60px;
+    /// One repository row (Extensions).
+    out property <length> repository-row-height: 62px;
+    /// One installed plugin row (Extensions).
+    out property <length> installed-row-height: 60px;
+    /// One catalog plugin row with a description (Extensions); rows without one are shorter.
+    out property <length> catalog-row-height: 70px;
+    /// Between Extensions rows.
+    out property <length> extension-row-spacing: 6px;
+    /// One episode card (Details).
+    out property <length> episode-card-height: 104px;
+    /// Between episode cards.
+    out property <length> episode-gap: 14px;
+}

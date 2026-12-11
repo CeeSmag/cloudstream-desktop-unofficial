@@ -3,6 +3,7 @@ import { Icons, TvIcon } from "icons.slint";
 import { CastItem, EpisodeItem } from "types.slint";
 import { TvSelect } from "controls.slint";
 import { DubChoice } from "dub_choice.slint";
+import { ViewportLayout } from "viewport_layout.slint";
 
 /// Compact pill for season tabs and episode range pagination.
 component FilterPill inherits Rectangle {
@@ -53,7 +54,7 @@ component EpisodeCard inherits Rectangle {
     property <image> thumb-src: root.episode.image.width > 1 ? root.episode.image : root.fallback-poster;
     property <bool> has-progress: root.episode.watched || root.episode.progress > 0.01;
 
-    height: 104px;
+    height: ViewportLayout.episode-card-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: Theme.radius-lg;
@@ -281,7 +282,7 @@ export component EpisodeSection inherits VerticalLayout {
     /// Dub / Sub pills come first in the picker row (`episode_pickers.rs`).
     property <int> dub-pills: DubChoice.labels.length > 1 ? DubChoice.labels.length : 0;
     property <int> cols: max(1, root.columns);
-    property <length> gap: 14px;
+    property <length> gap: ViewportLayout.episode-gap;
     property <length> card-width: max(
         260px,
         floor(((root.container-width - (root.cols - 1) * root.gap - 2px) / root.cols) / 1px) * 1px

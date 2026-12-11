@@ -8,6 +8,7 @@ import { TvBadge, TvButton, TvSegmented, TvSelect, TvSwitch, TvTextInput } from 
 import { Card, MutedLabel } from "widgets.slint";
 import { PluginSettingsDialog } from "plugin_settings_dialog.slint";
 import { ExtensionIcon } from "extension_icon.slint";
+import { ViewportLayout } from "viewport_layout.slint";
 
 /// The Plugins tab's search, filters, sort and paging (read by the app when `changed` fires).
 export global PluginList {
@@ -110,9 +111,9 @@ export component PluginCatalogCard inherits Card {
     }
 
     if root.items.length > 0: VerticalLayout {
-        spacing: 6px;
+        spacing: ViewportLayout.extension-row-spacing;
         for plugin in root.items: Rectangle {
-            min-height: plugin.description != "" ? 70px : 56px;
+            min-height: plugin.description != "" ? ViewportLayout.catalog-row-height : 56px;
             border-radius: 10px;
             background: avail-hover.has-hover ? #ffffff0f : #ffffff06;
             border-width: 1px;
@@ -240,10 +241,10 @@ export component PluginsTab inherits VerticalLayout {
         }
 
         if root.plugins.length > 0: VerticalLayout {
-            spacing: 6px;
+            spacing: ViewportLayout.extension-row-spacing;
             for plugin in root.plugins: Rectangle {
                 property <bool> outdated: plugin.update == PluginUpdateState.outdated;
-                min-height: 60px;
+                min-height: ViewportLayout.installed-row-height;
                 border-radius: 10px;
                 // An outdated plugin stands out (listed first) until it is updated.
                 background: self.outdated ? Theme.accent-soft

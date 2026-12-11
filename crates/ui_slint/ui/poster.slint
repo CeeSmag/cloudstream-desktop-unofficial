@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { PosterItem } from "types.slint";
 import { PreferredDub } from "dub_choice.slint";
+import { ViewportLayout } from "viewport_layout.slint";
 
 /// Compact Dub / Sub corner badge rendered on anime poster tiles (matching official CloudStream).
 component PosterCornerBadge inherits Rectangle {
@@ -183,8 +184,8 @@ export component PosterTile inherits Rectangle {
 
 /// The width and height a tile takes in a row or grid, gap included.
 export global TileMetrics {
-    out property <length> step: 172px;
-    out property <length> row-step: 286px;
+    out property <length> step: ViewportLayout.tile-step;
+    out property <length> row-step: ViewportLayout.grid-row-step;
 }
 
 export component PosterRow inherits Flickable {
@@ -205,7 +206,7 @@ export component PosterRow inherits Flickable {
     /// False until `start-x` is applied, so the restore jumps instead of animating.
     property <bool> start-applied: false;
 
-    height: 294px;
+    height: ViewportLayout.poster-row-height;
 
     init => {
         self.content-x = root.start-x;
