@@ -3,6 +3,7 @@
 mod app_extras;
 mod app_start;
 mod asset_delivery;
+mod asset_placeholders;
 mod asset_store;
 mod bridge_context;
 mod browse_filter_callbacks;

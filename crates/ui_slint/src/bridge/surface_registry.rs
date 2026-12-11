@@ -98,10 +98,12 @@ fn tab_surfaces(tab: i32) -> Vec<Box<dyn ViewSurface>> {
 pub(crate) fn enter_player_artwork(ctx: &BridgeContext) {
     reconcile_all_surfaces(ctx);
     ctx.picture_batch.clear();
+    let preview_bytes = ctx.placeholders.bytes();
+    ctx.placeholders.clear();
     ctx.session.borrow_mut().viewports.reset_bounds();
     let cancelled = ctx.services.artwork.cancel_pending();
     ctx.services.artwork.clear_memory();
-    tracing::debug!(cancelled, "player opened: every picture let go");
+    tracing::debug!(cancelled, preview_bytes, "player opened: every picture let go");
 }
 
 /// Takes the pictures off every row of `model`.

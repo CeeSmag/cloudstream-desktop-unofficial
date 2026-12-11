@@ -158,3 +158,40 @@ fn nothing_is_held_or_loaded_while_the_player_is_open() {
         "no holds or loads while fullscreen playback is active"
     );
 }
+
+#[test]
+fn a_poster_shown_again_gets_its_preview_until_the_full_picture_is_back() {
+    let bridge = TestBridge::new("registry_preview");
+    let ui = &bridge.ui;
+    ui.set_tab(1);
+    ui.set_browse_items(one_poster(BROWSE, Image::default()));
+    let full = StoredPixels::Rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+        &[10, 20, 30].repeat(240 * 360),
+        240,
+        360,
+    ));
+    bridge.ctx.placeholders.remember(&tile_key(BROWSE), &full);
+
+    reconcile_all_surfaces(&bridge.ctx);
+    let row = ui.get_browse_items().row_data(0).expect("row");
+    assert_eq!(row.image.size().width, 16, "the preview stands in");
+
+    bridge.ctx.images.with(|store| {
+        store.insert(tile_key(BROWSE), full.clone());
+    });
+    reconcile_all_surfaces(&bridge.ctx);
+    let row = ui.get_browse_items().row_data(0).expect("row");
+    assert_eq!(
+        row.image.size().width,
+        240,
+        "a preview never hides that the picture is missing"
+    );
+
+    ui.set_player_open(true);
+    enter_player_artwork(&bridge.ctx);
+    assert_eq!(
+        bridge.ctx.placeholders.bytes(),
+        0,
+        "the player frees the previews too"
+    );
+}

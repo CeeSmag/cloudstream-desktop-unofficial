@@ -15,6 +15,7 @@ use crate::CloudStream;
 
 use super::app_extras::AppExtras;
 use super::asset_delivery::PictureDeliveryBatch;
+use super::asset_placeholders::PlaceholderStore;
 use super::asset_store::{pool_bytes, SharedAssetStore};
 use super::bridge_context::BridgeContext;
 use super::callback_wiring::wire_callbacks;
@@ -51,6 +52,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         prompts: Rc::new(RefCell::new(PromptQueue::default())),
         images: SharedAssetStore::new(pool),
         picture_batch: PictureDeliveryBatch::default(),
+        placeholders: PlaceholderStore::default(),
         picture_pool_bytes: pool,
         gl: Rc::new(GlVideoState::default()),
     };

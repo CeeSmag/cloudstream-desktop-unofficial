@@ -23,6 +23,9 @@ pub(crate) struct WantedPicture {
     /// Request headers (the provider's poster headers and site).
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) apply: ApplyPicture,
+    /// Shows a tiny preview (`asset_placeholders`) while the picture loads; `None` for surfaces
+    /// without previews. Must leave a spot that already shows a picture alone.
+    pub(crate) preview: Option<ApplyPicture>,
 }
 
 /// What a surface wants for its current window.

@@ -70,6 +70,7 @@ impl ViewSurface for HeroSurface {
             wanted.keep.push(key.clone());
             if shown.size().width == 0 {
                 wanted.missing.push(WantedPicture {
+                    preview: None,
                     key,
                     position: 0,
                     headers: headers.clone(),

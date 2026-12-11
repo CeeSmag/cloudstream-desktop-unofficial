@@ -51,6 +51,7 @@ impl ViewSurface for DetailsHeadSurface {
             wanted.keep.push(key.clone());
             if !spot.shows(ui) {
                 wanted.missing.push(WantedPicture {
+                    preview: None,
                     key,
                     position: 0,
                     headers: headers.clone(),
@@ -241,6 +242,7 @@ fn wanted_row<T: PictureRow>(
 ) -> WantedPicture {
     let expected = key.address().to_owned();
     WantedPicture {
+        preview: None,
         key,
         position: index,
         headers,

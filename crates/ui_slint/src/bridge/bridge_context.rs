@@ -12,6 +12,7 @@ use crate::CloudStream;
 
 use super::app_extras::AppExtras;
 use super::asset_delivery::PictureDeliveryBatch;
+use super::asset_placeholders::PlaceholderStore;
 use super::asset_store::SharedAssetStore;
 use super::gl_video::GlVideoState;
 use super::session::Session;
@@ -30,6 +31,8 @@ pub(crate) struct BridgeContext {
     pub(crate) images: SharedAssetStore,
     /// Coalesced queue delivering decoded worker posters to the UI thread in one frame pass.
     pub(crate) picture_batch: PictureDeliveryBatch,
+    /// Tiny previews of poster tiles, shown while a tile reloads.
+    pub(crate) placeholders: PlaceholderStore,
     /// The picture pool for this PC's tier, in bytes (0 while the player is open).
     pub(crate) picture_pool_bytes: usize,
     /// Zero-copy video: what the rendering notifier and the frame timer share.

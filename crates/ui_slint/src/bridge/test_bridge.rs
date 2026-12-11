@@ -37,6 +37,7 @@ use crate::CloudStream;
 
 use super::app_extras::AppExtras;
 use super::asset_delivery::PictureDeliveryBatch;
+use super::asset_placeholders::PlaceholderStore;
 use super::asset_store::SharedAssetStore;
 use super::bridge_context::BridgeContext;
 use super::gl_video::GlVideoState;
@@ -155,6 +156,7 @@ impl TestBridge {
             prompts: Rc::new(RefCell::new(PromptQueue::default())),
             images: SharedAssetStore::new(TEST_POOL_BYTES),
             picture_batch: PictureDeliveryBatch::default(),
+            placeholders: PlaceholderStore::default(),
             picture_pool_bytes: TEST_POOL_BYTES,
             gl: Rc::new(GlVideoState::default()),
         };

@@ -92,6 +92,7 @@ fn wanted(index: usize, shown: &Shown) -> WantedPicture {
     let shown = Arc::clone(shown);
     let url = address(index);
     WantedPicture {
+        preview: None,
         key: tile_key(&url),
         position: index,
         headers: Vec::new(),

@@ -113,18 +113,25 @@ pub(crate) fn reconcile_surface(ctx: &BridgeContext, surface: &dyn ViewSurface) 
         nearest_centre_last_by(missing, |picture| picture.position, bounds.hydrate_range());
     let mut guard = None;
     let mut requested = 0_usize;
-    for picture in missing {
+    for mut picture in missing {
         if let Some(pixels) = ctx.images.with(|store| store.get(&picture.key)) {
             (picture.apply)(&ui, &pixels);
             continue;
         }
+        let previewed = show_preview(ctx, &ui, &mut picture);
         let guard = guard.get_or_insert_with(|| {
             ctx.session
                 .borrow_mut()
                 .surface_scopes
                 .guard(holder, &ctx.services.artwork)
         });
-        request_picture(ctx, guard.clone(), holder, picture, surface.disk_tier());
+        let load = Load {
+            guard: guard.clone(),
+            holder,
+            tier: surface.disk_tier(),
+            previewed,
+        };
+        request_picture(ctx, load, picture);
         requested += 1;
     }
     if requested > 0 {
@@ -171,13 +178,34 @@ pub(crate) fn surface_guard(ctx: &BridgeContext, holder: AssetHolder) -> ScopedA
         .guard(holder, &ctx.services.artwork)
 }
 
-fn request_picture(
-    ctx: &BridgeContext,
+/// Shows the preview kept for `picture`, if its surface uses previews and one was kept. Returns
+/// whether the surface uses previews (then the loaded picture leaves one for next time).
+fn show_preview(ctx: &BridgeContext, ui: &CloudStream, picture: &mut WantedPicture) -> bool {
+    let Some(show) = picture.preview.take() else {
+        return false;
+    };
+    if let Some(small) = ctx.placeholders.get(&picture.key) {
+        show(ui, &small);
+    }
+    true
+}
+
+/// How one picture of a surface is loaded.
+struct Load {
     guard: ScopedArtworkGuard,
     holder: AssetHolder,
-    picture: WantedPicture,
     tier: DiskCacheTier,
-) {
+    /// Keep a preview of the loaded picture (`asset_placeholders`).
+    previewed: bool,
+}
+
+fn request_picture(ctx: &BridgeContext, load: Load, picture: WantedPicture) {
+    let Load {
+        guard,
+        holder,
+        tier,
+        previewed,
+    } = load;
     let WantedPicture {
         key,
         headers,
@@ -194,6 +222,7 @@ fn request_picture(
     let weak = ctx.ui.clone();
     let images = ctx.images.clone();
     let batch = ctx.picture_batch.clone();
+    let placeholders = previewed.then(|| ctx.placeholders.clone());
     let callback: ArtworkCallback = Box::new(move |result| {
         let Ok(artwork) = result else {
             return; // the loader logged why; the spot keeps its placeholder
@@ -203,6 +232,9 @@ fn request_picture(
         }
         // Copied into a Slint pixel buffer here, off the UI thread.
         let pixels = StoredPixels::from_artwork(&artwork);
+        if let Some(placeholders) = &placeholders {
+            placeholders.remember(&key, &pixels);
+        }
         let ready = ReadyPicture {
             holder,
             key,

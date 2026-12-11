@@ -142,6 +142,7 @@ fn icons_wanted(ui: &CloudStream, list: IconList, bounds: Option<WindowBounds>) 
 
 fn wanted_icon(slot: IconSlot) -> WantedPicture {
     WantedPicture {
+        preview: None,
         key: store_key(&slot.url),
         position: match slot.target {
             IconTarget::Row(index) => index,

@@ -10,6 +10,7 @@ use crate::ui_events::PosterKind;
 use crate::{CloudStream, HomeExpanded, LiveGuide, PosterItem};
 use asset_residency::WindowBounds;
 
+use super::asset_placeholders::is_full_picture;
 use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
 use super::bridge_context::BridgeContext;
 use super::surface_reconcile::{reconcile_surface, release_surface};
@@ -124,6 +125,10 @@ fn wanted_poster(
             index
         },
         headers: poster_request_headers(&item.poster_headers, referer),
+        preview: Some(Box::new({
+            let slot = slot.clone();
+            move |ui, pixels| apply_preview(ui, &slot, pixels)
+        })),
         apply: Box::new(move |ui, pixels| apply_image(ui, &slot, pixels)),
     }
 }
@@ -254,7 +259,7 @@ fn hydrate_poster_rows(
     bounds
         .hydrate_range()
         .filter_map(|index| model.row_data(index).map(|item| (0, index, item)))
-        .filter(|(_, _, item)| !item.poster.is_empty() && item.image.size().width == 0)
+        .filter(|(_, _, item)| !item.poster.is_empty() && !is_full_picture(&item.image))
         .collect()
 }
 
@@ -277,7 +282,7 @@ fn missing_model_rows(
     model
         .iter()
         .enumerate()
-        .filter(|(_, item)| !item.poster.is_empty() && item.image.size().width == 0)
+        .filter(|(_, item)| !item.poster.is_empty() && !is_full_picture(&item.image))
         .map(|(index, item)| (shelf, index, item))
         .collect()
 }
@@ -306,6 +311,22 @@ fn apply_image(ui: &CloudStream, slot: &PosterSlot, pixels: &StoredPixels) {
         return;
     };
     if !is_same_poster(item.poster.as_str(), &slot.url) {
+        return;
+    }
+    item.image = pixels.to_image();
+    model.set_row_data(slot.index, item);
+}
+
+/// Shows a tile's preview while its picture loads, only on a row that shows no picture yet (so
+/// the next reconcile does not redraw it).
+fn apply_preview(ui: &CloudStream, slot: &PosterSlot, pixels: &StoredPixels) {
+    let Some(model) = model_of(ui, slot) else {
+        return;
+    };
+    let Some(mut item) = model.row_data(slot.index) else {
+        return;
+    };
+    if !is_same_poster(item.poster.as_str(), &slot.url) || item.image.size().width > 0 {
         return;
     }
     item.image = pixels.to_image();
