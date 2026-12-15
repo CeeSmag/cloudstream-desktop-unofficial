@@ -30,7 +30,43 @@ fn make_paths(root: &Path) -> SandboxPaths {
         sidecar_home,
         data_dir,
         extensions_dir,
+        dns_config_dirs: Vec::new(),
     }
+}
+
+/// Runs `script` under `sh` with the allow-list applied; returns its stdout.
+fn run_sandboxed(paths: SandboxPaths, script: String) -> String {
+    let output = unsafe {
+        Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .pre_exec(move || restrict_in_child(&paths))
+            .output()
+            .expect("run sandboxed sh")
+    };
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn landlock_keeps_dns_config_readable() {
+    if abi_version().is_err() || !Path::new("/etc/resolv.conf").exists() {
+        return;
+    }
+    let root = PathBuf::from(format!("/tmp/cs_landlock_dns_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mut paths = make_paths(&root);
+    paths.dns_config_dirs = crate::sidecar_linux_paths::dns_config_dirs();
+    let script =
+        "if cat /etc/resolv.conf >/dev/null 2>&1; then echo DNS_OK; else echo DNS_DENY; fi"
+            .to_owned();
+    let text = run_sandboxed(paths, script);
+    let _ = fs::remove_dir_all(&root);
+    assert!(
+        text.contains("DNS_OK"),
+        "resolv.conf (and where it links to) must stay readable: {text}"
+    );
 }
 
 fn secret_file() -> (PathBuf, PathBuf) {

@@ -58,6 +58,11 @@ pub(crate) struct FakeGateway {
     pub(crate) refused_contents: Mutex<Option<Vec<u8>>>,
     /// The bytes of every plugin file loaded now, by path (read at load, dropped at unload).
     pub(crate) loaded_bytes: Mutex<HashMap<String, Vec<u8>>>,
+    /// How long each `search` takes (a slow site), so tests can see searches overlap.
+    pub(crate) search_delay: Mutex<Option<Duration>>,
+    /// Searches running right now, and the most that ever ran at once.
+    pub(crate) searches_in_flight: std::sync::atomic::AtomicUsize,
+    pub(crate) most_searches_at_once: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeGateway {
@@ -231,10 +236,22 @@ impl ProviderGateway for FakeGateway {
     }
 
     fn search(&self, provider: &str, _query: &str, _page: u32) -> Result<SearchPage, GatewayError> {
+        use std::sync::atomic::Ordering;
         self.searched
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(provider.to_owned());
+        let running = self.searches_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_searches_at_once
+            .fetch_max(running, Ordering::SeqCst);
+        let delay = *self
+            .search_delay
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
+        }
+        self.searches_in_flight.fetch_sub(1, Ordering::SeqCst);
         let replies = self
             .search_replies
             .lock()

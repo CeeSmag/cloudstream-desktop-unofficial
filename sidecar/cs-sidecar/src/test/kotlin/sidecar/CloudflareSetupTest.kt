@@ -9,9 +9,11 @@ import java.io.File
 import java.io.PrintStream
 import java.nio.file.Files
 import java.security.Security
+import java.util.Locale
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -74,6 +76,29 @@ class CloudflareSetupTest {
             assertEquals("", secondLog)
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `withRootLocale names libraries the same under Turkish and puts the locale back`() {
+        val original = Locale.getDefault()
+        val turkish = Locale.forLanguageTag("tr-TR")
+        try {
+            Locale.setDefault(turkish)
+            // The bug: Conscrypt lowers the OS name with the default locale, and under tr the
+            // capital I becomes a dotless ı ("conscrypt_openjdk_jni-lınux-x86_64" in the log).
+            assertEquals("lınux", "LINUX".lowercase(Locale.getDefault()))
+
+            val inside = CloudflareSetup.withRootLocale { "LINUX".lowercase(Locale.getDefault()) }
+            assertEquals("linux", inside)
+            assertEquals(turkish, Locale.getDefault(), "the viewer's locale is restored")
+
+            assertFailsWith<IllegalStateException> {
+                CloudflareSetup.withRootLocale { error("load failed") }
+            }
+            assertEquals(turkish, Locale.getDefault(), "restored even when loading throws")
+        } finally {
+            Locale.setDefault(original)
         }
     }
 

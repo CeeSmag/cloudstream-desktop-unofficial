@@ -1,9 +1,14 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use core_model::{HomePage, LoadDetails, MainPageEntry, ProviderInfo, SearchPage};
 use extension_api::{GatewayError, ProviderGateway};
 
 use crate::ServiceError;
+
+/// Providers one search asks at the same time. Each plugin is a JVM of its own (~230 MiB to
+/// start), so this matches the default resident limit rather than starting every plugin at once.
+const SEARCH_WORKERS: usize = 4;
 
 /// The outcome of searching one provider; a failing provider never hides the others.
 #[derive(Debug)]
@@ -26,22 +31,43 @@ impl CatalogService {
         Self { gateway }
     }
 
-    /// Searches every given provider (page 1) and reports each outcome separately.
+    /// Searches every given provider (page 1) and reports each outcome separately, in the
+    /// providers' order. Up to [`SEARCH_WORKERS`] providers are asked at once: one at a time, a
+    /// search waited for every plugin in turn, and each slow or Cloudflare-checked site held up
+    /// all the others.
     #[tracing::instrument(level = "debug", skip_all, fields(query = ?query))]
     pub fn search(&self, providers: &[ProviderInfo], query: &str) -> Vec<ProviderSearchOutcome> {
-        providers
-            .iter()
-            .map(|provider| {
-                let result = self.gateway.search(&provider.name, query, 1);
-                if let Err(error) = &result {
-                    tracing::warn!(provider = %provider.name, %error, "search failed");
-                }
-                ProviderSearchOutcome {
-                    provider: provider.name.clone(),
-                    result,
-                }
-            })
-            .collect()
+        let next = AtomicUsize::new(0);
+        let found: Mutex<Vec<(usize, ProviderSearchOutcome)>> = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..SEARCH_WORKERS.min(providers.len()) {
+                scope.spawn(|| loop {
+                    let position = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(provider) = providers.get(position) else {
+                        break;
+                    };
+                    let outcome = self.search_one(provider, query);
+                    found
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((position, outcome));
+                });
+            }
+        });
+        let mut found = found.into_inner().unwrap_or_else(PoisonError::into_inner);
+        found.sort_by_key(|(position, _)| *position);
+        found.into_iter().map(|(_, outcome)| outcome).collect()
+    }
+
+    fn search_one(&self, provider: &ProviderInfo, query: &str) -> ProviderSearchOutcome {
+        let result = self.gateway.search(&provider.name, query, 1);
+        if let Err(error) = &result {
+            tracing::warn!(provider = %provider.name, %error, "search failed");
+        }
+        ProviderSearchOutcome {
+            provider: provider.name.clone(),
+            result,
+        }
     }
 
     /// Loads the first page of one home page category of a provider.
@@ -120,6 +146,42 @@ mod tests {
             outcomes[1].result.as_ref().expect("good works").items[0].name,
             "Apollo 11"
         );
+    }
+
+    #[test]
+    fn search_asks_several_providers_at_once_and_keeps_their_order() {
+        let gateway = Arc::new(FakeGateway::with_search("P3", &["Dune"]));
+        *gateway.search_delay.lock().expect("lock") = Some(std::time::Duration::from_millis(150));
+        let service = CatalogService::new(gateway.clone());
+        let names = ["P0", "P1", "P2", "P3", "P4", "P5"];
+        let providers: Vec<ProviderInfo> = names.iter().map(|name| provider(name)).collect();
+
+        let started = std::time::Instant::now();
+        let outcomes = service.search(&providers, "dune");
+        let elapsed = started.elapsed();
+
+        let order: Vec<&str> = outcomes.iter().map(|o| o.provider.as_str()).collect();
+        assert_eq!(order, names, "results keep the providers' order");
+        assert_eq!(
+            outcomes[3].result.as_ref().expect("P3 answers").items[0].name,
+            "Dune"
+        );
+        let most = gateway.most_searches_at_once.load(Ordering::SeqCst);
+        assert!(
+            (2..=SEARCH_WORKERS).contains(&most),
+            "searches overlap, never past the cap: {most}"
+        );
+        // One at a time, six 150 ms searches take 900 ms; four at once take two rounds.
+        assert!(
+            elapsed < std::time::Duration::from_millis(700),
+            "searches ran one after another: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn search_with_no_providers_finds_nothing() {
+        let service = CatalogService::new(Arc::new(FakeGateway::default()));
+        assert!(service.search(&[], "dune").is_empty());
     }
 
     #[test]

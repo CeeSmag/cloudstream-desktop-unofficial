@@ -96,6 +96,10 @@ pub(crate) fn restrict_in_child(paths: &SandboxPaths) -> io::Result<()> {
     for system in ["/bin", "/usr", "/lib", "/lib64", "/etc", "/proc"] {
         add_ro_if_present(&ruleset, Path::new(system), handled)?;
     }
+    // Where /etc/resolv.conf and /etc/hosts really live (e.g. /run/systemd/resolve), or DNS fails.
+    for dir in &paths.dns_config_dirs {
+        add_ro_if_present(&ruleset, dir, handled)?;
+    }
     // Path walks need READ_DIR on every ancestor of the allow-list roots (not READ_FILE).
     for root in [
         paths.java_home.as_path(),

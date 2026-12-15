@@ -17,6 +17,10 @@ pub(crate) struct SandboxPaths {
     pub(crate) data_dir: PathBuf,
     /// Sibling `<data>/extensions` — read-only `.cs3` load path.
     pub(crate) extensions_dir: PathBuf,
+    /// Read-only folders outside `/etc` holding the real DNS files when `/etc/resolv.conf` or
+    /// `/etc/hosts` links out (systemd-resolved, NetworkManager and resolvconf keep resolv.conf
+    /// under `/run`): without them the JVM finds no DNS server and every lookup fails.
+    pub(crate) dns_config_dirs: Vec<PathBuf>,
 }
 
 impl SandboxPaths {
@@ -31,8 +35,31 @@ impl SandboxPaths {
             sidecar_home,
             data_dir,
             extensions_dir,
+            dns_config_dirs: dns_config_dirs(),
         })
     }
+}
+
+/// The folders `/etc/resolv.conf` and `/etc/hosts` really live in, when that is outside `/etc`.
+/// Resolved in the parent: the child applies Landlock after `fork`, where it must not allocate.
+pub(crate) fn dns_config_dirs() -> Vec<PathBuf> {
+    dns_config_dirs_for(&[Path::new("/etc/resolv.conf"), Path::new("/etc/hosts")])
+}
+
+fn dns_config_dirs_for(files: &[&Path]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for file in files {
+        let Ok(real) = std::fs::canonicalize(file) else {
+            continue;
+        };
+        let Some(dir) = real.parent() else {
+            continue;
+        };
+        if !dir.starts_with("/etc") && !dirs.iter().any(|known| known == dir) {
+            dirs.push(dir.to_path_buf());
+        }
+    }
+    dirs
 }
 
 fn java_home_from_config(config: &SidecarLaunchConfig) -> Result<PathBuf, GatewayError> {
@@ -133,5 +160,34 @@ mod tests {
         assert_eq!(paths.java_home, jre);
         assert_eq!(paths.sidecar_home, home);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dns_config_dirs_follow_links_out_of_etc_once() {
+        let root = std::env::temp_dir().join(format!("cs_linux_dns_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let real_dir = root.join("run").join("resolve");
+        fs::create_dir_all(&real_dir).expect("real dir");
+        fs::write(
+            real_dir.join("stub-resolv.conf"),
+            b"nameserver 127.0.0.53\n",
+        )
+        .expect("conf");
+        fs::write(real_dir.join("hosts"), b"127.0.0.1 localhost\n").expect("hosts");
+        let resolv = root.join("resolv.conf");
+        let hosts = root.join("hosts");
+        std::os::unix::fs::symlink(real_dir.join("stub-resolv.conf"), &resolv).expect("link");
+        std::os::unix::fs::symlink(real_dir.join("hosts"), &hosts).expect("link");
+        let missing = root.join("missing.conf");
+        let dirs = dns_config_dirs_for(&[&resolv, &hosts, &missing]);
+        let expected = fs::canonicalize(&real_dir).expect("canonical");
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(dirs, vec![expected], "one folder, missing files skipped");
+    }
+
+    #[test]
+    fn dns_config_dirs_skip_files_already_under_etc() {
+        let dirs = dns_config_dirs_for(&[Path::new("/etc/hostname")]);
+        assert!(dirs.is_empty(), "/etc is already allowed: {dirs:?}");
     }
 }

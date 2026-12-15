@@ -10,6 +10,7 @@ import com.lagradost.runtime.loader.stubs.PageResolve
 import org.conscrypt.Conscrypt
 import java.io.File
 import java.security.Security
+import java.util.Locale
 
 /**
  * Turns on Cloudflare verification for every HTTP client plugins reach through `app`: the folder the
@@ -37,12 +38,28 @@ object CloudflareSetup {
             }
         }
         return runCatching {
-            Security.insertProviderAt(Conscrypt.newProvider(), 1)
+            withRootLocale { Security.insertProviderAt(Conscrypt.newProvider(), 1) }
             CloudflareSolver.log("INFO", "TLS provider: Conscrypt (BoringSSL)")
             true
         }.getOrElse { error ->
             CloudflareSolver.log("WARN", "Conscrypt TLS provider unavailable; falling back to JVM JSSE: ${error.javaClass.simpleName}: ${error.message}")
             false
+        }
+    }
+
+    /**
+     * Runs [block] with the default locale set to [Locale.ROOT], then puts the old one back.
+     * Conscrypt names its native library from `os.name.toLowerCase()` with the default locale, and
+     * under Turkish (`tr_TR`) "Linux" lowers to "lınux" (dotless ı): the library is never found and
+     * every plugin falls back to JSSE, whose TLS Cloudflare refuses the verification cookies over.
+     */
+    internal fun <T> withRootLocale(block: () -> T): T {
+        val previous = Locale.getDefault()
+        Locale.setDefault(Locale.ROOT)
+        try {
+            return block()
+        } finally {
+            Locale.setDefault(previous)
         }
     }
 
