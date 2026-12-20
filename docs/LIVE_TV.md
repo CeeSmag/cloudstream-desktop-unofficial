@@ -69,7 +69,9 @@ gives the stream data (`dataUrl` of a `LiveStreamLoadResponse`), then the usual 
 `PlaybackItem::is_live = true`, which means:
 
 - it starts on the **first working source** (`OpenControl::skip` is set before the open). The other
-  sources are still checked and listed in Sources.
+  sources are still checked and listed in Sources. A channel host that refuses the browser
+  User-Agent with 403 is asked again as a media player, and the channel plays with the agent that
+  worked (`app_services` README, Stream check).
 - no progress or resume pointer is saved, and resume is always 0
   (`PlaybackService::save_progress` / `resume_position_ms`). Channels never reach Continue watching
   or the Home banner.

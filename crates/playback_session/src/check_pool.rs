@@ -189,10 +189,19 @@ impl SharedPool {
         }
     }
 
-    fn record_check(&mut self, index: usize, health: LinkHealth, skip: bool) -> Emit {
+    /// Stores a finished check. `checked` replaces the queued link because the check may have
+    /// changed it (the User-Agent its host accepts), and that is the link the player must open.
+    fn record_check(
+        &mut self,
+        index: usize,
+        checked: PlayableLink,
+        health: LinkHealth,
+        skip: bool,
+    ) -> Emit {
         // A source the viewer turned off (can't skip ahead) does not count as working.
         let playable = self.state.rules.can_play(&health);
-        if let Some((_, slot)) = self.state.ordered.get_mut(index) {
+        if let Some((link, slot)) = self.state.ordered.get_mut(index) {
+            *link = checked;
             *slot = Some(health);
         }
         self.state.checked += 1;
@@ -445,14 +454,14 @@ fn worker_loop(sync: &PoolSync, config: &PoolConfig<'_>) {
         if !config.gate.wait_until_runnable(config.grace) {
             break;
         }
-        let Some((index, link)) = next_job(&sync.shared, &sync.wake, config.hooks) else {
+        let Some((index, mut link)) = next_job(&sync.shared, &sync.wake, config.hooks) else {
             break;
         };
-        let health = config.checker.check(&link);
+        let health = config.checker.check(&mut link);
         let skip = config.hooks.skip.load(Ordering::SeqCst);
         let emit = {
             let mut guard = sync.shared.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.record_check(index, health, skip)
+            guard.record_check(index, link, health, skip)
         };
         sync.emitter.emit(&emit, config.hooks);
     }

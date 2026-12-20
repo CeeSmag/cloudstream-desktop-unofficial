@@ -174,13 +174,16 @@ fn stream_checker_probes_intercepted_link_through_gateway_and_closes_interceptor
         Arc::new(FailingProbe),
         Arc::clone(&gw) as Arc<dyn ProviderGateway>,
     );
-    let link = PlayableLink {
+    let mut link = PlayableLink {
         source: "SampleCine".to_owned(),
         url: "https://cdn.example/master.m3u8".to_owned(),
         link_type: "M3U8".to_owned(),
         ..PlayableLink::default()
     };
-    assert!(matches!(checker.check(&link), LinkHealth::Working { .. }));
+    assert!(matches!(
+        checker.check(&mut link),
+        LinkHealth::Working { .. }
+    ));
     assert_eq!(
         gw.closed_interceptors.load(Ordering::SeqCst),
         1,

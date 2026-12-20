@@ -52,6 +52,6 @@ pub use resume_pointer::ResumePointer;
 pub use score::Score;
 pub use search_result::{SearchPage, SearchResult};
 pub use stable_key::stable_key;
-pub use stream_user_agent::DEFAULT_STREAM_USER_AGENT;
+pub use stream_user_agent::{DEFAULT_STREAM_USER_AGENT, FALLBACK_STREAM_USER_AGENT};
 pub use title_extras::{NextAiring, SeasonName, ShowStatus, Trailer};
 pub use watch_progress::WatchProgress;

@@ -40,4 +40,10 @@ home provider; preferred anime group (`dub_setting.rs`, Subbed by default — ow
 the size, embedded subtitle languages and `SeekSupport` (`FromStartOnly` when the host ignored the
 range, so it can only be read from its start; `seek_support.rs`); `Broken` is a log-ready reason.
 
+`check` takes the link mutably. When the host answers HTTP 403 to the browser User-Agent and the
+link names none of its own, it asks once more as a media player (`FALLBACK_STREAM_USER_AGENT`);
+if that works, the link keeps that User-Agent, so the player and stream proxy send it too (some
+live-TV hosts refuse every `Mozilla/5.0` agent). CloudStream Android always sends the browser
+one: an owner-approved deviation.
+
 Test: `cargo test -p app_services`.

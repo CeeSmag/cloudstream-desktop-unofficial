@@ -551,3 +551,44 @@ fn plant_playing_keeps_that_the_playing_stream_cant_skip_ahead() {
         Some(app_services::SeekSupport::FromStartOnly)
     );
 }
+
+/// A host that refuses browser User-Agents (403) and serves a playlist to anything else.
+struct BrowserRefusingProbe;
+
+impl HttpProbe for BrowserRefusingProbe {
+    fn probe(&self, _: &str, headers: &[(String, String)]) -> Result<ProbeResponse, RepoError> {
+        let browser = headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("user-agent") && value.starts_with("Mozilla/")
+        });
+        Ok(ProbeResponse {
+            status: if browser { 403 } else { 200 },
+            content_type: "application/vnd.apple.mpegurl".into(),
+            head: b"#EXTM3U\n".to_vec(),
+            ..ProbeResponse::default()
+        })
+    }
+}
+
+#[test]
+fn check_one_keeps_the_user_agent_a_refusing_host_accepted_on_the_link_to_play() {
+    let (skip, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
+    let hooks = OpenHooks {
+        on_progress: &|_| {},
+        on_update: &|_| {},
+        on_ready: &|_| {},
+        skip: &skip,
+        cancel: &cancel,
+    };
+    let checker = StreamChecker::new(Arc::new(BrowserRefusingProbe));
+    let mut channel = link(720, "http://live.test/channel/index.m3u8");
+    channel.link_type = "M3U8".into();
+    let mut state = OpenState::new();
+    state.ordered = vec![(channel, None)];
+    check_one(&mut state, &checker, &hooks);
+    assert_eq!(state.play_index, Some(0));
+    let (checked, _) = &state.snapshot().links[0];
+    assert_eq!(
+        checked.headers.get("User-Agent").map(String::as_str),
+        Some(core_model::FALLBACK_STREAM_USER_AGENT)
+    );
+}

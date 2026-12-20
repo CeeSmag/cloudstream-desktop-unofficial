@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use core_model::{PlayableLink, DEFAULT_STREAM_USER_AGENT};
+use core_model::{PlayableLink, DEFAULT_STREAM_USER_AGENT, FALLBACK_STREAM_USER_AGENT};
 use extension_api::ProviderGateway;
 use extension_repo::{HttpProbe, ProbeResponse};
 
@@ -17,6 +17,8 @@ use crate::subtitle_scan::subtitle_languages;
 const MAX_WORKERS: usize = 12;
 /// Floor so a single-core reading still overlaps a little I/O.
 const MIN_WORKERS: usize = 2;
+/// The status with which hosts refuse a User-Agent (or anything else they dislike).
+const HTTP_FORBIDDEN: u16 = 403;
 
 /// How many check workers to run for `available_parallelism` (clamped to 2…12).
 pub fn check_worker_count(parallelism: usize) -> usize {
@@ -80,23 +82,51 @@ impl StreamChecker {
     }
 
     /// Asks the host of one stream for its first bytes.
+    ///
+    /// Takes the link mutably: when the host accepts only another User-Agent, the link is
+    /// changed to send it, so the player and stream proxy send what the check sent.
     #[tracing::instrument(level = "debug", skip_all, fields(host = link.url.split('/').nth(2).unwrap_or_default()))]
-    pub fn check(&self, link: &PlayableLink) -> LinkHealth {
-        let headers = request_headers(link);
-        let outcome = self.probe_link(link, &headers);
-        let health = match outcome {
-            Ok(response) => classify(&link.link_type, &response),
-            Err(error) => LinkHealth::Broken(error.to_string()),
+    pub fn check(&self, link: &mut PlayableLink) -> LinkHealth {
+        let first = self.probe_link(link, &request_headers(link, DEFAULT_STREAM_USER_AGENT));
+        let health = match self.retry_with_player_agent(link, &first) {
+            Some(rescued) => rescued,
+            None => judge(link, first),
         };
         log_check_verdict(link, &health);
         health
     }
 
-    fn probe_link(
+    /// When the host refused the browser User-Agent and the link names none of its own, asks
+    /// once more as a media player. If that works, the link keeps the player User-Agent so the
+    /// player and stream proxy send it too. `None` keeps the first verdict.
+    fn retry_with_player_agent(
         &self,
-        link: &PlayableLink,
-        headers: &[(String, String)],
-    ) -> Result<ProbeResponse, extension_repo::RepoError> {
+        link: &mut PlayableLink,
+        first: &ProbeOutcome,
+    ) -> Option<LinkHealth> {
+        let refused = matches!(first, Ok(response) if response.status == HTTP_FORBIDDEN);
+        if !refused || has_header(&link.headers, "user-agent") {
+            return None;
+        }
+        let url = core_model::redact_url(&link.url);
+        let retry = self.probe_link(link, &request_headers(link, FALLBACK_STREAM_USER_AGENT));
+        let health = judge(link, retry);
+        if !health.is_working() {
+            tracing::debug!(%url, "the host refused the player User-Agent too");
+            return None;
+        }
+        tracing::debug!(
+            %url,
+            "the host refused the browser User-Agent; the stream keeps the player User-Agent"
+        );
+        link.headers.insert(
+            "User-Agent".to_owned(),
+            FALLBACK_STREAM_USER_AGENT.to_owned(),
+        );
+        Some(health)
+    }
+
+    fn probe_link(&self, link: &PlayableLink, headers: &[(String, String)]) -> ProbeOutcome {
         if let Some(gateway) = self.gateway.as_ref() {
             if let Some(intercepted) = probe_via_interceptor(gateway, link, headers) {
                 return intercepted;
@@ -104,9 +134,9 @@ impl StreamChecker {
         }
         let plain = self.probe.probe(&link.url, headers);
         match (&plain, self.gateway.as_ref()) {
-            (Ok(resp), Some(gateway)) if resp.status == 403 => {
+            (Ok(resp), Some(gateway)) if resp.status == HTTP_FORBIDDEN => {
                 if let Some(Ok(tls_resp)) = probe_via_direct_tls(gateway, &link.url, headers) {
-                    if tls_resp.status != 403 {
+                    if tls_resp.status != HTTP_FORBIDDEN {
                         return Ok(tls_resp);
                     }
                 }
@@ -147,25 +177,40 @@ fn log_check_verdict(link: &PlayableLink, health: &LinkHealth) {
     }
 }
 
-/// The headers the player would send: the link's own, plus its referer and a user agent.
-fn request_headers(link: &PlayableLink) -> Vec<(String, String)> {
+/// What one probe of a stream gave.
+type ProbeOutcome = Result<ProbeResponse, extension_repo::RepoError>;
+
+/// Judges a probe's outcome for `link`.
+fn judge(link: &PlayableLink, outcome: ProbeOutcome) -> LinkHealth {
+    match outcome {
+        Ok(response) => classify(&link.link_type, &response),
+        Err(error) => LinkHealth::Broken(error.to_string()),
+    }
+}
+
+/// Whether `headers` has `wanted`, whatever its case.
+fn has_header<'a>(
+    headers: impl IntoIterator<Item = (&'a String, &'a String)>,
+    wanted: &str,
+) -> bool {
+    headers
+        .into_iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
+}
+
+/// The headers the player would send: the link's own, plus its referer and, when the link
+/// names no User-Agent, `user_agent`.
+fn request_headers(link: &PlayableLink, user_agent: &str) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> = link
         .headers
         .iter()
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
-    let has = |wanted: &str, list: &[(String, String)]| {
-        list.iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
-    };
-    if !link.referer.is_empty() && !has("referer", &headers) {
+    if !link.referer.is_empty() && !has_header(&link.headers, "referer") {
         headers.push(("Referer".to_owned(), link.referer.clone()));
     }
-    if !has("user-agent", &headers) {
-        headers.push((
-            "User-Agent".to_owned(),
-            DEFAULT_STREAM_USER_AGENT.to_owned(),
-        ));
+    if !has_header(&link.headers, "user-agent") {
+        headers.push(("User-Agent".to_owned(), user_agent.to_owned()));
     }
     headers
 }

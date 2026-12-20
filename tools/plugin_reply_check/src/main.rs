@@ -55,12 +55,16 @@ fn check(links: Value, best: usize, checker: &StreamChecker) -> Value {
         Err(error) => return json!({ "ok": false, "reason": error.to_string() }),
     };
     let playable = playable_links_best_first(links);
+    let playable_count = playable.len();
     let checked: Vec<Value> = playable
-        .iter()
+        .into_iter()
         .take(best)
-        .map(|link| describe(link, &checker.check(link)))
+        .map(|mut link| {
+            let health = checker.check(&mut link);
+            describe(&link, &health)
+        })
         .collect();
-    json!({ "ok": true, "playable": playable.len(), "checked": checked })
+    json!({ "ok": true, "playable": playable_count, "checked": checked })
 }
 
 fn describe(link: &PlayableLink, health: &LinkHealth) -> Value {

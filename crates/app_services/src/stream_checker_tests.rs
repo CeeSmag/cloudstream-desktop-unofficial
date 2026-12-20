@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use core_model::FALLBACK_STREAM_USER_AGENT;
+
 use super::*;
 
 fn answer(status: u16, content_type: &str, body: &[u8]) -> ProbeResponse {
@@ -106,7 +108,7 @@ fn request_headers_add_referer_and_user_agent_unless_the_link_has_them() {
         headers: HashMap::from([("User-Agent".to_owned(), "MovieBlast".to_owned())]),
         ..PlayableLink::default()
     };
-    let headers = request_headers(&link);
+    let headers = request_headers(&link, DEFAULT_STREAM_USER_AGENT);
     assert!(headers.contains(&("Referer".to_owned(), "https://site.test".to_owned())));
     assert!(headers.contains(&("User-Agent".to_owned(), "MovieBlast".to_owned())));
     assert_eq!(headers.len(), 2);
@@ -114,7 +116,7 @@ fn request_headers_add_referer_and_user_agent_unless_the_link_has_them() {
 
 #[test]
 fn request_headers_default_user_agent_matches_cloudstream_chrome() {
-    let headers = request_headers(&PlayableLink::default());
+    let headers = request_headers(&PlayableLink::default(), DEFAULT_STREAM_USER_AGENT);
     assert!(headers.contains(&(
         "User-Agent".to_owned(),
         core_model::DEFAULT_STREAM_USER_AGENT.to_owned()
@@ -191,7 +193,7 @@ fn stream_check_working_logs_source_quality_and_redacted_url() {
         b"#EXTM3U\n",
     )));
     let (health, logged) =
-        log_capture::captured(|| StreamChecker::new(probe).check(&sample_secret_link()));
+        log_capture::captured(|| StreamChecker::new(probe).check(&mut sample_secret_link()));
     assert!(health.is_working());
     assert!(logged.text.contains("stream check working"), "{logged:?}");
     assert!(logged.text.contains("source=SampleMirror"), "{logged:?}");
@@ -204,7 +206,7 @@ fn stream_check_working_logs_source_quality_and_redacted_url() {
 fn stream_check_broken_logs_reason_and_redacts_url() {
     let probe = Arc::new(StubProbe(answer(403, "text/plain", b"denied")));
     let (health, logged) =
-        log_capture::captured(|| StreamChecker::new(probe).check(&sample_secret_link()));
+        log_capture::captured(|| StreamChecker::new(probe).check(&mut sample_secret_link()));
     assert!(!health.is_working());
     assert!(logged.text.contains("stream check broken"), "{logged:?}");
     assert!(logged.text.contains("HTTP 403"), "{logged:?}");
@@ -353,7 +355,7 @@ fn http_403_on_plain_probe_falls_back_to_direct_tls_and_closes_handle() {
         b"#EXTM3U\n#EXT-X-VERSION:3\n",
     ));
     let checker = StreamChecker::with_gateway(probe, Arc::clone(&gw) as Arc<dyn ProviderGateway>);
-    let health = checker.check(&sample_secret_link());
+    let health = checker.check(&mut sample_secret_link());
     assert!(
         health.is_working(),
         "expected working via direct TLS: {health:?}"
@@ -374,11 +376,176 @@ fn non_403_and_working_probes_never_open_direct_tls_client() {
         let gw = Arc::new(DirectTlsStubGateway::replying(200, b"#EXTM3U\n"));
         let checker =
             StreamChecker::with_gateway(probe, Arc::clone(&gw) as Arc<dyn ProviderGateway>);
-        let _ = checker.check(&sample_secret_link());
+        let _ = checker.check(&mut sample_secret_link());
         assert_eq!(
             gw.opened.load(std::sync::atomic::Ordering::SeqCst),
             0,
             "status {status} must not touch direct TLS fallback"
         );
+    }
+}
+
+/// A host that refuses some User-Agents with 403 (live-TV hosts refuse browsers) and records
+/// every User-Agent it was sent.
+struct AgentPickyProbe {
+    refuses: fn(&str) -> bool,
+    sent_agents: std::sync::Mutex<Vec<String>>,
+}
+
+impl AgentPickyProbe {
+    fn refusing(refuses: fn(&str) -> bool) -> Self {
+        Self {
+            refuses,
+            sent_agents: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn sent_agents(&self) -> Vec<String> {
+        self.sent_agents.lock().expect("agents").clone()
+    }
+}
+
+impl HttpProbe for AgentPickyProbe {
+    fn probe(
+        &self,
+        _url: &str,
+        headers: &[(String, String)],
+    ) -> Result<ProbeResponse, extension_repo::RepoError> {
+        let agent = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        let refused = (self.refuses)(&agent);
+        self.sent_agents.lock().expect("agents").push(agent);
+        if refused {
+            return Ok(answer(403, "text/html", b"<html>403 Forbidden</html>"));
+        }
+        Ok(answer(200, "application/vnd.apple.mpegurl", b"#EXTM3U\n"))
+    }
+}
+
+fn refuses_browsers(agent: &str) -> bool {
+    agent.starts_with("Mozilla/")
+}
+
+fn refuses_everyone(_: &str) -> bool {
+    true
+}
+
+fn sample_live_link() -> PlayableLink {
+    PlayableLink {
+        source: "SampleLive".into(),
+        name: "Sample Sports 1 (720p)".into(),
+        url: "http://live.example.test/sports1/index.m3u8".into(),
+        quality: 720,
+        link_type: "M3U8".into(),
+        ..PlayableLink::default()
+    }
+}
+
+fn user_agent_of(link: &PlayableLink) -> Option<&str> {
+    link.headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, value)| value.as_str())
+}
+
+#[test]
+fn check_a_host_refusing_browsers_works_with_the_player_user_agent_and_keeps_it() {
+    let probe = Arc::new(AgentPickyProbe::refusing(refuses_browsers));
+    let mut link = sample_live_link();
+    let health = StreamChecker::new(Arc::clone(&probe) as Arc<dyn HttpProbe>).check(&mut link);
+    assert!(health.is_working(), "{health:?}");
+    assert_eq!(user_agent_of(&link), Some(FALLBACK_STREAM_USER_AGENT));
+    assert_eq!(
+        probe.sent_agents(),
+        vec![
+            DEFAULT_STREAM_USER_AGENT.to_owned(),
+            FALLBACK_STREAM_USER_AGENT.to_owned()
+        ]
+    );
+}
+
+#[test]
+fn check_keeps_the_link_unchanged_when_the_host_refuses_the_player_user_agent_too() {
+    let probe = Arc::new(AgentPickyProbe::refusing(refuses_everyone));
+    let mut link = sample_live_link();
+    let health = StreamChecker::new(Arc::clone(&probe) as Arc<dyn HttpProbe>).check(&mut link);
+    assert_eq!(health, LinkHealth::Broken("HTTP 403".to_owned()));
+    assert_eq!(link, sample_live_link());
+    assert_eq!(probe.sent_agents().len(), 2);
+}
+
+#[test]
+fn check_never_replaces_a_user_agent_the_link_names() {
+    let probe = Arc::new(AgentPickyProbe::refusing(refuses_browsers));
+    let mut link = sample_live_link();
+    link.headers
+        .insert("User-Agent".to_owned(), "Mozilla/5.0 (Plugin)".to_owned());
+    let expected = link.clone();
+    let health = StreamChecker::new(Arc::clone(&probe) as Arc<dyn HttpProbe>).check(&mut link);
+    assert_eq!(health, LinkHealth::Broken("HTTP 403".to_owned()));
+    assert_eq!(link, expected);
+    assert_eq!(probe.sent_agents(), vec!["Mozilla/5.0 (Plugin)".to_owned()]);
+}
+
+#[test]
+fn check_asks_once_when_the_host_accepts_the_browser_user_agent_or_fails_otherwise() {
+    for status in [200_u16, 404, 500] {
+        let probe = Arc::new(CountingStubProbe::replying(answer(
+            status,
+            "application/vnd.apple.mpegurl",
+            b"#EXTM3U\n",
+        )));
+        let mut link = sample_live_link();
+        let _ = StreamChecker::new(Arc::clone(&probe) as Arc<dyn HttpProbe>).check(&mut link);
+        assert_eq!(probe.calls(), 1, "status {status} must not retry");
+        assert_eq!(
+            link,
+            sample_live_link(),
+            "status {status} must not change the link"
+        );
+    }
+}
+
+#[test]
+fn check_logs_when_the_player_user_agent_rescued_a_stream_without_its_address() {
+    let probe = Arc::new(AgentPickyProbe::refusing(refuses_browsers));
+    let mut link = sample_live_link();
+    link.url = "http://live.example.test/sports1/index.m3u8?token=secret_live_token".to_owned();
+    let (health, logged) = log_capture::captured(|| StreamChecker::new(probe).check(&mut link));
+    assert!(health.is_working(), "{health:?}");
+    assert!(logged.text.contains("player User-Agent"), "{logged:?}");
+    assert!(!logged.text.contains("secret_live_token"), "{logged:?}");
+}
+
+/// Always gives the same answer and counts the requests.
+struct CountingStubProbe {
+    reply: ProbeResponse,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl CountingStubProbe {
+    fn replying(reply: ProbeResponse) -> Self {
+        Self {
+            reply,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl HttpProbe for CountingStubProbe {
+    fn probe(
+        &self,
+        _url: &str,
+        _headers: &[(String, String)],
+    ) -> Result<ProbeResponse, extension_repo::RepoError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.reply.clone())
     }
 }

@@ -994,3 +994,86 @@ fn emit_gate_drops_stale_or_duplicate_updates_while_delivering_ready() {
     assert_eq!(*updates.lock().expect("update"), vec![Some(1), Some(2)]);
     assert_eq!(*readies.lock().expect("ready"), vec![0]);
 }
+
+/// A live-TV host that refuses browser User-Agents (403) and serves anything else; every few
+/// answers yield so workers interleave.
+struct BrowserRefusingProbe {
+    answers: AtomicUsize,
+}
+
+impl HttpProbe for BrowserRefusingProbe {
+    fn probe(&self, _: &str, headers: &[(String, String)]) -> Result<ProbeResponse, RepoError> {
+        if self
+            .answers
+            .fetch_add(1, Ordering::SeqCst)
+            .is_multiple_of(3)
+        {
+            std::thread::yield_now();
+        }
+        let browser = headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("user-agent") && value.starts_with("Mozilla/")
+        });
+        Ok(if browser {
+            ProbeResponse {
+                status: 403,
+                content_type: "text/html".into(),
+                head: b"<html>403</html>".to_vec(),
+                ..ProbeResponse::default()
+            }
+        } else {
+            ok_video()
+        })
+    }
+}
+
+fn user_agent_of(link: &PlayableLink) -> Option<&str> {
+    link.headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, value)| value.as_str())
+}
+
+#[test]
+fn race_concurrent_checks_record_the_user_agent_each_refusing_host_accepted() {
+    let checker = StreamChecker::new(Arc::new(BrowserRefusingProbe {
+        answers: AtomicUsize::new(0),
+    }));
+    for _ in 0..60 {
+        let links: Vec<PlayableLink> = (0..12)
+            .map(|n| link(720, &format!("https://live.test/channel-{n}.mp4")))
+            .collect();
+        let search = ScriptedGateway::search(vec![
+            ScriptedBatch::ok(Duration::ZERO, links[..6].to_vec(), vec![], false),
+            ScriptedBatch::ok(Duration::ZERO, links[6..].to_vec(), vec![], true),
+        ]);
+        let gate = CheckGate::default();
+        let (skip, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
+        let hooks = OpenHooks {
+            on_progress: &|_| {},
+            on_update: &|_| {},
+            on_ready: &|_| {},
+            skip: &skip,
+            cancel: &cancel,
+        };
+        let opened = run_with_hooks(search, &checker, &gate, &hooks);
+        assert_eq!(opened.links.len(), 12);
+        for (link, health) in &opened.links {
+            assert!(
+                health.as_ref().is_some_and(LinkHealth::is_working),
+                "{} {health:?}",
+                link.url
+            );
+            assert_eq!(
+                user_agent_of(link),
+                Some(core_model::FALLBACK_STREAM_USER_AGENT),
+                "{}",
+                link.url
+            );
+        }
+        let chosen = opened.play_index.expect("a working stream is chosen");
+        assert_eq!(
+            user_agent_of(&opened.links[chosen].0),
+            Some(core_model::FALLBACK_STREAM_USER_AGENT)
+        );
+    }
+}
