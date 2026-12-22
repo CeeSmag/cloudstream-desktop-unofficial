@@ -44,6 +44,7 @@ mod plugin_update_outcome;
 mod plugin_updates;
 mod plugin_worker_setting;
 mod preferred_resolution_setting;
+mod progress_writer;
 mod regenerable_cleanup;
 mod repository_service;
 mod request_router;

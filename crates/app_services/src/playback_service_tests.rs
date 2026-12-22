@@ -25,6 +25,12 @@ fn setup() -> (
     (service, player, progress, resume, clock)
 }
 
+/// A round of the player timer, with the disk having taken what it handed over.
+fn tick(service: &PlaybackService) {
+    let _ = service.tick();
+    service.flush_progress();
+}
+
 fn item() -> PlaybackItem {
     PlaybackItem {
         provider: "P".into(),
@@ -88,14 +94,14 @@ fn progress_is_saved_only_after_it_moved_enough() {
     let (service, player, progress, _, clock) = setup();
     service.start(item(), &link(), &[]).expect("starts");
     player.report(status(PlaybackState::Playing, 2_000));
-    service.tick();
+    tick(&service);
     assert!(
         progress.get("P", "ep1").expect("get").is_none(),
         "2s is below the save threshold"
     );
     clock.set(7_000);
     player.report(status(PlaybackState::Playing, 6_000));
-    service.tick();
+    tick(&service);
     assert_eq!(
         progress
             .get("P", "ep1")
@@ -112,7 +118,7 @@ fn under_90_percent_keeps_current_episode_as_resume_pointer() {
     service.start(item(), &link(), &[]).expect("starts");
     clock.set(10_000);
     player.report(status(PlaybackState::Playing, 89_000));
-    service.tick();
+    tick(&service);
 
     let pointer = resume
         .get("P", "https://show/1")
@@ -129,7 +135,7 @@ fn at_or_over_90_percent_advances_to_next_episode() {
     service.start(item(), &link(), &[]).expect("starts");
     clock.set(10_000);
     player.report(status(PlaybackState::Playing, 90_000));
-    service.tick();
+    tick(&service);
 
     let pointer = resume
         .get("P", "https://show/1")
@@ -149,12 +155,12 @@ fn movie_or_last_episode_at_90_percent_removes_resume_pointer() {
 
     clock.set(5_000);
     player.report(status(PlaybackState::Playing, 50_000));
-    service.tick();
+    tick(&service);
     assert!(resume.get("P", "https://show/1").expect("get").is_some());
 
     clock.set(10_000);
     player.report(status(PlaybackState::Playing, 91_000));
-    service.tick();
+    tick(&service);
     assert!(
         resume.get("P", "https://show/1").expect("get").is_none(),
         "finished show without next episode leaves continue watching"
@@ -198,7 +204,7 @@ fn restarting_resumes_from_the_saved_position() {
     let (service, player, _, _, _) = setup();
     service.start(item(), &link(), &[]).expect("starts");
     player.report(status(PlaybackState::Playing, 42_000));
-    service.tick();
+    tick(&service);
     service.start(item(), &link(), &[]).expect("starts again");
     assert_eq!(
         player.requests.lock().expect("lock")[1].start_position_ms,
@@ -211,7 +217,7 @@ fn finished_items_restart_from_the_beginning() {
     let (service, player, _, _, _) = setup();
     service.start(item(), &link(), &[]).expect("starts");
     player.report(status(PlaybackState::Ended, 100_000));
-    service.tick();
+    tick(&service);
     assert_eq!(service.resume_position_ms(&item()).expect("resume"), 0);
 }
 
@@ -322,7 +328,7 @@ fn stopping_saves_where_the_viewer_stopped_and_forgets_the_stream() {
 
     clock.set(60_000);
     player.report(status(PlaybackState::Playing, 50_000));
-    service.tick();
+    tick(&service);
     assert_eq!(
         saved(&progress),
         3_000,
@@ -406,13 +412,13 @@ fn resuming_partway_saves_again_only_once_it_moved_enough_from_there() {
     service.start_at(item(), &stream).expect("starts");
     clock.set(2_000);
     player.report(status(PlaybackState::Playing, 31_000));
-    service.tick();
+    tick(&service);
     assert!(
         progress.get("P", "ep1").expect("get").is_none(),
         "one second after the resume point is not worth a save"
     );
     player.report(status(PlaybackState::Playing, 36_000));
-    service.tick();
+    tick(&service);
     assert_eq!(
         progress
             .get("P", "ep1")
@@ -448,7 +454,7 @@ fn live_channel_progress_is_never_saved() {
     service.start(live_channel(), &link(), &[]).expect("starts");
     clock.set(60_000);
     player.report(live_status(PlaybackState::Playing, 60_000));
-    service.tick();
+    tick(&service);
     service.stop().expect("stops");
     assert!(progress.get("P", "channel-7").expect("get").is_none());
     assert!(resume.get("P", "https://live/7").expect("get").is_none());
@@ -493,7 +499,7 @@ fn trailer_progress_and_resume_point_are_never_saved() {
         .expect("starts");
     clock.set(60_000);
     player.report(status(PlaybackState::Playing, 50_000));
-    service.tick();
+    tick(&service);
     service.stop().expect("stops");
     assert!(progress
         .get(&trailer.provider, &trailer.media_key)

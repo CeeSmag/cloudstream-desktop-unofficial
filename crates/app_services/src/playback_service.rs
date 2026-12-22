@@ -5,8 +5,9 @@ use player_api::{PlaybackState, PlaybackStatus, PlayerNotice, Seeking, VideoPlay
 use storage::{ResumeStore, WatchProgressStore};
 
 use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
-use crate::playback_resume::{is_over_watch_threshold, resume_change, ResumeChange};
+use crate::playback_resume::{is_over_watch_threshold, resume_change};
 use crate::playback_types::{build_request, subtitle_sources, PlaybackItem, StreamSelection};
+use crate::progress_writer::{ProgressUpdate, ProgressWriter, StoreSink};
 use crate::video_interception::{NoOpPlaybackLinkHooks, PlaybackLinkHooks};
 use crate::{Clock, ServiceError};
 
@@ -22,7 +23,7 @@ pub(crate) struct ActivePlayback {
 pub struct PlaybackService {
     pub(crate) player: Arc<dyn VideoPlayer>,
     progress: WatchProgressStore,
-    resume: ResumeStore,
+    writer: ProgressWriter,
     clock: Arc<dyn Clock>,
     hooks: Arc<dyn PlaybackLinkHooks>,
     hook_state: ActiveHooksState,
@@ -37,10 +38,14 @@ impl PlaybackService {
         resume: ResumeStore,
         clock: Arc<dyn Clock>,
     ) -> Self {
+        let sink = StoreSink {
+            progress: progress.clone(),
+            resume,
+        };
         Self {
             player,
             progress,
-            resume,
+            writer: ProgressWriter::start(Box::new(sink)),
             clock,
             hooks: Arc::new(NoOpPlaybackLinkHooks),
             hook_state: ActiveHooksState::default(),
@@ -60,6 +65,8 @@ impl PlaybackService {
         if !item.kind.keeps_progress() {
             return Ok(0);
         }
+        // The last position of this very episode may still be on its way to the disk.
+        self.writer.flush();
         let saved = self.progress.get(&item.provider, &item.media_key)?;
         Ok(saved
             .filter(|e| !is_over_watch_threshold(e.position_ms, e.duration_ms))
@@ -178,22 +185,26 @@ impl PlaybackService {
         self.player.set_preferred_subtitles(languages);
     }
 
-    /// Stops the current stream.
+    /// Stops the current stream. The place it stopped at is on the disk when this returns.
     #[tracing::instrument(level = "debug", skip_all, err)]
     pub fn stop(&self) -> Result<(), ServiceError> {
         let status = self.player.status();
         {
             let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(current) = active.as_mut() {
-                if let Err(error) = self.save_progress(current, &status) {
-                    tracing::warn!(%error, "could not save watch progress on stop");
-                }
+                self.save_progress(current, &status);
             }
             *active = None;
         }
+        self.writer.flush();
         let stopped = self.player.stop();
         self.hook_state.release_all(&*self.hooks);
         Ok(stopped?)
+    }
+
+    /// Waits until the watch position handed over so far is on the disk (before the app closes).
+    pub fn flush_progress(&self) {
+        self.writer.flush();
     }
 
     /// Releases the idle underlying player engine to reclaim memory; the next playback rebuilds it.
@@ -255,40 +266,30 @@ impl PlaybackService {
         self.player.status()
     }
 
-    /// Polls the player; call about once a second. Saves progress when due and returns the snapshot.
+    /// Polls the player; call about once a second. Hands the position to the writing thread when
+    /// due and returns the snapshot: the disk is never waited for.
     pub fn tick(&self) -> PlaybackStatus {
         let status = self.player.status();
         let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(current) = active.as_mut() {
-            if let Err(error) = self.save_if_due(current, &status) {
-                tracing::warn!(%error, "could not save watch progress");
-            }
+            self.save_if_due(current, &status);
         }
         status
     }
 
-    fn save_if_due(
-        &self,
-        current: &mut ActivePlayback,
-        status: &PlaybackStatus,
-    ) -> Result<(), ServiceError> {
+    fn save_if_due(&self, current: &mut ActivePlayback, status: &PlaybackStatus) {
         let watching = matches!(status.state, PlaybackState::Playing | PlaybackState::Paused);
         let finished = status.state == PlaybackState::Ended;
         let moved = (status.position_ms - current.last_saved_ms).abs() >= SAVE_EVERY_MS;
-        if !(finished || (watching && moved)) {
-            return Ok(());
+        if finished || (watching && moved) {
+            self.save_progress(current, status);
         }
-        self.save_progress(current, status)
     }
 
-    pub(crate) fn save_progress(
-        &self,
-        current: &mut ActivePlayback,
-        status: &PlaybackStatus,
-    ) -> Result<(), ServiceError> {
+    pub(crate) fn save_progress(&self, current: &mut ActivePlayback, status: &PlaybackStatus) {
         if !current.item.kind.keeps_progress() {
             // A live channel has no place to come back to, and a trailer is never remembered.
-            return Ok(());
+            return;
         }
         let position_ms = if status.state == PlaybackState::Ended {
             status.duration_ms
@@ -296,7 +297,7 @@ impl PlaybackService {
             status.position_ms
         };
         let now_ms = self.clock.now_ms();
-        self.progress.save(&WatchProgress {
+        let progress = WatchProgress {
             provider: current.item.provider.clone(),
             media_key: current.item.media_key.clone(),
             title: current.item.title.clone(),
@@ -307,27 +308,12 @@ impl PlaybackService {
             updated_at_ms: now_ms,
             season: current.item.season,
             episode: current.item.episode,
-        })?;
+        };
+        self.writer.submit(ProgressUpdate {
+            progress,
+            resume: resume_change(&current.item, status, now_ms),
+        });
         current.last_saved_ms = position_ms;
-        self.update_resume_pointer(&current.item, status)?;
-        Ok(())
-    }
-
-    fn update_resume_pointer(
-        &self,
-        item: &PlaybackItem,
-        status: &PlaybackStatus,
-    ) -> Result<(), ServiceError> {
-        match resume_change(item, status, self.clock.now_ms()) {
-            ResumeChange::Nothing => {}
-            ResumeChange::Save(pointer) => {
-                self.resume.save(&pointer)?;
-            }
-            ResumeChange::Remove => {
-                self.resume.remove(&item.provider, &item.detail_url)?;
-            }
-        }
-        Ok(())
     }
 }
 

@@ -84,6 +84,9 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
     });
     ui.run().map_err(|error| error.to_string())?;
     release_keep_awake(&ctx);
+    if let Some(playback) = ctx.services.playback.as_ref() {
+        playback.flush_progress();
+    }
     ctx.session.borrow().repository_discovery.stop();
     drop(frames);
     drop(timer);
