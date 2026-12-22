@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app_services::UiServices;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -28,7 +28,7 @@ use super::initial_settings::apply_settings_to_ui;
 use super::keep_awake_sync::release_keep_awake;
 use super::player_exit::{tick_playback_helper_parker, tick_playback_plugin_parker};
 use super::player_polling::{poll_player, show_latest_frame};
-use super::plugin_startup::start_extensions;
+use super::plugin_startup::{start_extensions, stop_waiting_when_late};
 use super::session::Session;
 
 /// How often the UI thread reads the player's status, and picks up background results whose wake
@@ -143,6 +143,7 @@ fn ui_tick(ctx: &BridgeContext) {
     sync_cursor(ctx, &ui);
     drain_cloudflare(ctx, &ui);
     follow_window_width(&ui);
+    stop_waiting_when_late(ctx, &ui, Instant::now());
 }
 
 fn set_empty_models(ui: &CloudStream) {

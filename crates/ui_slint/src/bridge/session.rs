@@ -90,6 +90,8 @@ pub(crate) struct Session {
     pub(crate) unfinished_home: Option<UnfinishedHome>,
     /// Stops the Home load under way from asking for more rows once another one replaces it.
     pub(crate) home_stop: Arc<AtomicBool>,
+    /// When the launch stops waiting for a slow Home; none once it stopped (`plugin_startup`).
+    pub(crate) home_deadline: Option<std::time::Instant>,
     /// Plugins still to load once Home has arrived (`plugin_startup`).
     pub(crate) pending_plugins: Option<app_services::KnownPlugins>,
     /// Featured title preview carousel at the top of Home.

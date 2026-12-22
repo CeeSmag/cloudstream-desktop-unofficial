@@ -14,7 +14,7 @@ use slint::Model;
 use storage::InstalledExtensionStore;
 
 use crate::bridge::event_dispatch::drain_events;
-use crate::bridge::plugin_startup::start_extensions;
+use crate::bridge::plugin_startup::{show_known_home, start_extensions, stop_waiting_when_late};
 use crate::bridge::session::Session;
 use crate::bridge::test_bridge::TestBridge;
 
@@ -243,4 +243,40 @@ fn a_later_launch_shows_the_saved_home_even_offline() {
     }
     assert_eq!(ui.get_home_shelves().row_count(), 1);
     assert!(ui.get_notice().contains("Could not refresh Home"));
+}
+
+#[test]
+fn a_slow_home_stops_holding_the_start_up_screen_once() {
+    let (bridge, _gateway) = installed("launch_slow", &["SampleCine"]);
+    let (ctx, ui) = (&bridge.ctx, &bridge.ui);
+    ctx.services.extensions.load_installed().expect("loads");
+    ui.set_starting(true);
+    // Its answer is never picked up: Home stays on its way.
+    show_known_home(ctx, ui, app_services::KnownPlugins::default(), None);
+    let started = Instant::now();
+    stop_waiting_when_late(ctx, ui, started);
+    assert!(ui.get_starting(), "not late yet");
+    assert!(ctx.session.borrow().pending_plugins.is_some());
+
+    let late = started + Duration::from_secs(21);
+    stop_waiting_when_late(ctx, ui, late);
+    assert!(!ui.get_starting());
+    assert!(
+        ctx.session.borrow().pending_plugins.is_none(),
+        "the other plugins load"
+    );
+    ui.set_starting(true);
+    stop_waiting_when_late(ctx, ui, late);
+    assert!(ui.get_starting(), "only once per launch");
+}
+
+#[test]
+fn a_launch_leaves_nothing_behind_that_outlives_the_window() {
+    let (bridge, gateway) = installed("launch_close", &["SampleCine"]);
+    let owners = || std::rc::Rc::strong_count(&bridge.ctx.services);
+    let before = owners();
+    launch(&bridge, &gateway, "home SampleCine");
+    // A waiting timer would keep the services until the process ends, when their threads are
+    // gone already: the app then crashed while closing.
+    assert_eq!(owners(), before);
 }

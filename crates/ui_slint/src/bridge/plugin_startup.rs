@@ -4,7 +4,7 @@
 //! Home shows at once (`home_refresh`) and the fresh one loads, starting only that plugin; the plugins that still have to run load beside it afterwards.
 //! Otherwise every plugin that is not known loads first, with its progress on screen.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app_services::{home_providers, KnownPlugins, UiServices};
 use page_cache::PageId;
@@ -124,18 +124,28 @@ fn begin_home(ctx: &BridgeContext, ui: &CloudStream, saved: Option<Box<HomePageS
     load_home(ctx);
 }
 
-/// A slow Home may not hold the start-up screen, the cleanup or the other plugins forever.
+/// Notes until when Home may take. Read by the UI tick rather than a timer of its own: a timer
+/// still waiting when the app closes keeps every service alive past the shutdown.
 fn stop_waiting_later(ctx: &BridgeContext) {
-    let ctx = ctx.clone();
-    slint::Timer::single_shot(STARTUP_HOME_WAIT, move || {
-        if let Some(ui) = ctx.window() {
-            ui.set_starting(false);
-        }
-        if let Some(cleanup) = ctx.extras.borrow().cleanup.as_ref() {
-            cleanup.notify_home_ready();
-        }
-        load_pending_plugins(&ctx);
-    });
+    ctx.session.borrow_mut().home_deadline = Some(Instant::now() + STARTUP_HOME_WAIT);
+}
+
+/// A slow Home may not hold the start-up screen, the cleanup or the other plugins forever.
+pub(crate) fn stop_waiting_when_late(ctx: &BridgeContext, ui: &CloudStream, now: Instant) {
+    let is_late = ctx
+        .session
+        .borrow_mut()
+        .home_deadline
+        .take_if(|deadline| now >= *deadline)
+        .is_some();
+    if !is_late {
+        return;
+    }
+    ui.set_starting(false);
+    if let Some(cleanup) = ctx.extras.borrow().cleanup.as_ref() {
+        cleanup.notify_home_ready();
+    }
+    load_pending_plugins(ctx);
 }
 
 /// Loads the plugins that were left out so Home could come first; once per launch.
