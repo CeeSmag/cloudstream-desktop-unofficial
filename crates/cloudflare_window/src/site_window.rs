@@ -47,6 +47,7 @@ pub(crate) struct SiteWindow {
     requested: bool,
     shown: bool,
     /// Where the card was last put: left, top, width and height.
+    #[cfg(windows)]
     spot: Option<(i32, i32, u32, u32)>,
     foreground: bool,
     committed: Option<(DocumentId, Origin)>,
@@ -100,6 +101,7 @@ impl SiteWindow {
             headers: Vec::new(),
             requested: present,
             shown: false,
+            #[cfg(windows)]
             spot: None,
             foreground: false,
             committed: None,
