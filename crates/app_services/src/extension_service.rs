@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use content_policy::{ContentPolicy, Verdict};
@@ -11,6 +11,7 @@ use storage::InstalledExtensionStore;
 
 use crate::clock::Clock;
 use crate::content_support::{judge_by_providers, judge_installed, judge_listing, listing_label};
+use crate::extension_on_demand::LoadPlace;
 use crate::extension_update::build_install_record;
 use crate::plugin_change_claims::{ChangeClaim, ChangeClaims, ClaimWaits};
 use crate::security_block::{SecurityBlock, SecurityRefusal};
@@ -36,6 +37,16 @@ pub struct ExtensionService {
     /// Installed files kept from loading, with why: quarantined (`plugin_recovery`) or their
     /// recovery failed.
     pub(crate) held_back: Arc<Mutex<HashMap<String, String>>>,
+    /// The plugin file running beside the others right now (`extension_on_demand`).
+    pub(crate) aside: Arc<Mutex<Option<PathBuf>>>,
+}
+
+/// Which plugin file to load, how, and where.
+#[derive(Clone, Copy)]
+pub(crate) struct LoadTarget<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) trusted: bool,
+    pub(crate) place: LoadPlace,
 }
 
 impl ExtensionService {
@@ -57,6 +68,7 @@ impl ExtensionService {
             claims: Arc::default(),
             claim_waits: ClaimWaits::STANDARD,
             held_back: Arc::default(),
+            aside: Arc::default(),
         }
     }
 
@@ -79,10 +91,13 @@ impl ExtensionService {
 
     /// Providers loaded so far.
     pub fn providers(&self) -> Vec<ProviderInfo> {
+        self.lock_providers().clone()
+    }
+
+    pub(crate) fn lock_providers(&self) -> MutexGuard<'_, Vec<ProviderInfo>> {
         self.providers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
     }
 
     /// Extensions recorded as installed.
@@ -161,6 +176,7 @@ impl ExtensionService {
         self.installer.uninstall_file(&extension.file_name)?;
         self.rollback_store().remove(&extension.file_name);
         self.installed.remove(&extension.file_name)?;
+        self.forget_providers(&extension.file_name);
         self.unregister(&extension.file_name);
         // Leftovers of an interrupted change (a quarantined plugin keeps them) go with it.
         if let Err(error) = self.forget_change_files(&extension.file_name) {
@@ -177,9 +193,7 @@ impl ExtensionService {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(file_name)
             .unwrap_or_default();
-        self.providers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_providers()
             .retain(|provider| !names.contains(&provider.name));
     }
 
@@ -299,7 +313,9 @@ impl ExtensionService {
                 reason,
             });
         }
-        self.load_record(updated, path, verdict.as_ref()).map(drop)
+        self.load_record(updated, path, verdict.as_ref())?;
+        self.remember_loaded(&updated.file_name);
+        Ok(())
     }
 
     /// Loads `record` from `path`: judged by `verdict`, or by its providers' types when `None`.
@@ -309,9 +325,14 @@ impl ExtensionService {
         path: &Path,
         verdict: Option<&Verdict>,
     ) -> Result<Vec<ProviderInfo>, ServiceError> {
+        let target = LoadTarget {
+            path,
+            trusted: record.trusted,
+            place: LoadPlace::Resident,
+        };
         match verdict {
-            Some(verdict) => self.load_judged(path, record.trusted, verdict),
-            None => match self.load_unjudged(record, path) {
+            Some(verdict) => self.load_judged(target, verdict),
+            None => match self.load_unjudged(record, target) {
                 LoadOutcome::Loaded(providers) => Ok(providers),
                 LoadOutcome::Failed(error) => Err(error),
                 LoadOutcome::NotVideo(reason) => Err(ServiceError::NotVideo {
@@ -349,12 +370,21 @@ impl ExtensionService {
     /// Loads an extension whose verdict is known and offers the providers the policy shows.
     pub(crate) fn load_judged(
         &self,
-        path: &Path,
-        trusted: bool,
+        target: LoadTarget<'_>,
         verdict: &Verdict,
     ) -> Result<Vec<ProviderInfo>, ServiceError> {
-        let loaded = self.load_raw(path, trusted)?;
-        let (shown, hidden): (Vec<ProviderInfo>, Vec<ProviderInfo>) = loaded
+        let loaded = self.load_raw(target)?;
+        Ok(self.offer(target.path, loaded, verdict))
+    }
+
+    /// Offers those of a plugin's providers the policy shows, and returns them.
+    pub(crate) fn offer(
+        &self,
+        path: &Path,
+        providers: Vec<ProviderInfo>,
+        verdict: &Verdict,
+    ) -> Vec<ProviderInfo> {
+        let (shown, hidden): (Vec<ProviderInfo>, Vec<ProviderInfo>) = providers
             .into_iter()
             .partition(|provider| self.policy.shows_provider(verdict, &provider.types));
         if !hidden.is_empty() {
@@ -362,14 +392,19 @@ impl ExtensionService {
             tracing::info!(extension = %file_name_of(path), hidden = ?names, "providers that are not video are not offered");
         }
         self.register(path, &shown);
-        Ok(shown)
+        shown
     }
 
     /// Loads an extension recorded before content types were (`declared_types` unknown). Its
     /// providers' types decide and are recorded; a refused extension is unloaded again before
     /// any of its providers is offered.
-    pub(crate) fn load_unjudged(&self, extension: &InstalledExtension, path: &Path) -> LoadOutcome {
-        let loaded = match self.load_raw(path, extension.trusted) {
+    pub(crate) fn load_unjudged(
+        &self,
+        extension: &InstalledExtension,
+        target: LoadTarget<'_>,
+    ) -> LoadOutcome {
+        let path = target.path;
+        let loaded = match self.load_raw(target) {
             Ok(loaded) => loaded,
             Err(error) => return LoadOutcome::Failed(error),
         };
@@ -389,20 +424,27 @@ impl ExtensionService {
             }
             return LoadOutcome::NotVideo(refusal.to_string());
         }
-        let shown: Vec<ProviderInfo> = loaded
-            .into_iter()
-            .filter(|provider| self.policy.shows_provider(&verdict, &provider.types))
-            .collect();
-        self.register(path, &shown);
-        LoadOutcome::Loaded(shown)
+        LoadOutcome::Loaded(self.offer(path, loaded, &verdict))
     }
 
     /// Loads the file into the runtime; nothing is offered yet.
-    fn load_raw(&self, path: &Path, trusted: bool) -> Result<Vec<ProviderInfo>, ServiceError> {
+    fn load_raw(&self, target: LoadTarget<'_>) -> Result<Vec<ProviderInfo>, ServiceError> {
+        let LoadTarget {
+            path,
+            trusted,
+            place,
+        } = target;
         let extension = file_name_of(path);
         let started = Instant::now();
         tracing::info!(%extension, trusted, "loading extension");
-        let loaded = self.gateway.load_extension(path, trusted)?;
+        let loaded = match place {
+            LoadPlace::Resident => self.gateway.load_extension(path, trusted)?,
+            LoadPlace::Aside => {
+                let loaded = self.gateway.load_extension_aside(path, trusted)?;
+                self.keep_aside(path);
+                loaded
+            }
+        };
         let names: Vec<&str> = loaded
             .iter()
             .map(|provider| provider.name.as_str())
@@ -436,10 +478,7 @@ impl ExtensionService {
                     .map(|provider| provider.name.clone())
                     .collect(),
             );
-        let mut known = self
-            .providers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut known = self.lock_providers();
         for provider in providers {
             known.retain(|existing| existing.name != provider.name);
             known.push(provider.clone());

@@ -55,6 +55,12 @@ pub(crate) fn load_home(ctx: &BridgeContext) {
         ui.set_home_layout(layout);
     }
     spawn_work("home", move || {
+        // The plugin may have been offered from its last run: ask it what its Home is now.
+        let info = services
+            .extensions
+            .running_provider(&info.name)
+            .unwrap_or(info);
+        let layout = home_layout(&info);
         let shelves = provider_shelves(&services, &info);
         let content = HomeContent {
             provider: info.name,

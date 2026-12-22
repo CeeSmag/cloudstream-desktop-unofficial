@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
 
 use extension_api::GatewayError;
 
@@ -134,41 +133,6 @@ impl PluginWorkerPool {
             pool: self,
             path,
             worker,
-        }
-    }
-
-    /// Starts the parked plugin at `path` again. Returns its worker, already counted as in use by
-    /// this caller, or `None` when another thread had revived it first.
-    fn revive_path(&self, path: &Path) -> Result<Option<Worker>, GatewayError> {
-        let _gate = self
-            .revive_gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // Another thread may have finished reviving while we waited for the gate.
-        if self.lock_maps().by_path_contains(path) {
-            return Ok(None);
-        }
-        let record = self.lock_maps().record(path).cloned().ok_or_else(|| {
-            GatewayError::Unavailable(format!("no record to revive plugin at {}", path.display()))
-        })?;
-        tracing::info!(path = %path.display(), trusted = record.trusted, "reviving parked plugin worker");
-        self.make_room();
-        let worker = (self.spawn)(record.trusted);
-        if self.debug_logging.load(Ordering::SeqCst) {
-            let _ = worker.set_debug_logging(true);
-        }
-        match worker.load_extension(path, record.trusted) {
-            Ok(_providers) => {
-                // Keep the original provider routes so a revive worker cannot rename them.
-                self.lock_maps()
-                    .insert_leased(path.to_path_buf(), Arc::clone(&worker), record);
-                self.enforce_resident_limit(path);
-                Ok(Some(worker))
-            }
-            Err(error) => {
-                worker.shutdown();
-                Err(error)
-            }
         }
     }
 

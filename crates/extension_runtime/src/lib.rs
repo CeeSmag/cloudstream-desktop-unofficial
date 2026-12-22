@@ -19,6 +19,7 @@ mod plugin_worker_maps;
 mod plugin_worker_pool;
 mod plugin_worker_resident;
 mod plugin_worker_settings_ui;
+mod plugin_worker_starts;
 mod reply_router;
 mod reply_wait;
 mod rpc_message;

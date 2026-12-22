@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -58,6 +58,12 @@ pub(crate) struct FakeGateway {
     pub(crate) refused_contents: Mutex<Option<Vec<u8>>>,
     /// The bytes of every plugin file loaded now, by path (read at load, dropped at unload).
     pub(crate) loaded_bytes: Mutex<HashMap<String, Vec<u8>>>,
+    /// Plugins registered without loading them: the path and the provider names.
+    pub(crate) registered_parked: Mutex<Vec<(String, Vec<String>)>>,
+    /// What each load registered, until taken; dropped by an unload.
+    pub(crate) reports: Mutex<HashMap<PathBuf, Vec<ProviderInfo>>>,
+    /// Runs once inside `take_reported_providers`, after the report was taken.
+    pub(crate) on_report_taken: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// How long each `search` takes (a slow site), so tests can see searches overlap.
     pub(crate) search_delay: Mutex<Option<Duration>>,
     /// Searches running right now, and the most that ever ran at once.
@@ -131,36 +137,14 @@ impl FakeGateway {
     }
 }
 
-impl ProviderGateway for FakeGateway {
-    fn plugin_settings(&self, _path: &Path) -> Result<Vec<PluginSetting>, GatewayError> {
-        Ok(self
-            .settings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
-    }
+fn stem_of(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
 
-    fn save_plugin_settings(
-        &self,
-        path: &Path,
-        changes: &[PluginSettingChange],
-    ) -> Result<(), GatewayError> {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        self.saved_settings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((name, changes.to_vec()));
-        Ok(())
-    }
-
-    fn load_extension(
-        &self,
-        path: &Path,
-        trusted: bool,
-    ) -> Result<Vec<ProviderInfo>, GatewayError> {
+impl FakeGateway {
+    fn scripted_load(&self, path: &Path, trusted: bool) -> Result<Vec<ProviderInfo>, GatewayError> {
         self.loaded_paths
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -172,10 +156,7 @@ impl ProviderGateway for FakeGateway {
                 path.to_string_lossy().into_owned(),
                 std::fs::read(path).unwrap_or_default(),
             );
-        let name = path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = stem_of(path);
         if let Some(err) = self.load_refusal(path, &name, trusted) {
             return Err(err);
         }
@@ -214,6 +195,93 @@ impl ProviderGateway for FakeGateway {
             ..ProviderInfo::default()
         }])
     }
+}
+
+impl ProviderGateway for FakeGateway {
+    fn plugin_settings(&self, _path: &Path) -> Result<Vec<PluginSetting>, GatewayError> {
+        Ok(self
+            .settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    fn save_plugin_settings(
+        &self,
+        path: &Path,
+        changes: &[PluginSettingChange],
+    ) -> Result<(), GatewayError> {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.saved_settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((name, changes.to_vec()));
+        Ok(())
+    }
+
+    fn load_extension(
+        &self,
+        path: &Path,
+        trusted: bool,
+    ) -> Result<Vec<ProviderInfo>, GatewayError> {
+        let providers = self.scripted_load(path, trusted)?;
+        self.reports
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf(), providers.clone());
+        Ok(providers)
+    }
+
+    fn load_extension_aside(
+        &self,
+        path: &Path,
+        trusted: bool,
+    ) -> Result<Vec<ProviderInfo>, GatewayError> {
+        self.control(format!("aside {}", stem_of(path)));
+        self.load_extension(path, trusted)
+    }
+
+    fn release_aside(&self, path: &Path) {
+        self.control(format!("release {}", stem_of(path)));
+    }
+
+    fn register_parked(
+        &self,
+        path: &Path,
+        _trusted: bool,
+        providers: &[String],
+    ) -> Result<(), GatewayError> {
+        self.registered_parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((path.to_string_lossy().into_owned(), providers.to_vec()));
+        Ok(())
+    }
+
+    fn plugins_with_reports(&self) -> Vec<PathBuf> {
+        let reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
+        reports.keys().cloned().collect()
+    }
+
+    fn take_reported_providers(&self, path: &Path) -> Option<Vec<ProviderInfo>> {
+        let report = self
+            .reports
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(path);
+        let hook = self
+            .on_report_taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        report
+    }
 
     fn unload_extension(&self, path: &Path) -> Result<(), GatewayError> {
         self.unloaded_paths
@@ -224,6 +292,10 @@ impl ProviderGateway for FakeGateway {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(path.to_string_lossy().as_ref());
+        self.reports
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(path);
         if let Some(hook) = self
             .on_unload
             .lock()

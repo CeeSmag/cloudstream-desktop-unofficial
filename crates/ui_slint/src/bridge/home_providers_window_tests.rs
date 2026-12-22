@@ -14,10 +14,10 @@ use extension_api::{GatewayError, ProviderGateway};
 use slint::Model;
 use storage::InstalledExtensionStore;
 
-use crate::bridge::catalog_events::show_startup_done;
 use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::extension_catalog::refresh_providers;
 use crate::bridge::home_loading::load_home;
+use crate::bridge::plugin_startup::show_startup_done;
 use crate::bridge::test_bridge::TestBridge;
 use crate::bridge::title_search::enabled_providers;
 

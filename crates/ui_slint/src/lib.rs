@@ -24,6 +24,7 @@ mod flag_font;
 mod focus_grid;
 mod from_start_plan;
 pub mod home_scroll;
+mod home_timing;
 mod icon_address;
 mod keep_awake_policy;
 mod language_country;

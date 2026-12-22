@@ -27,6 +27,8 @@ pub(crate) enum DiscoveryUpdate {
         repositories: Vec<RepositoryEntry>,
     },
     ReloadCatalog,
+    /// The plugins had their time to report repositories.
+    Finished,
 }
 
 #[derive(Default)]
@@ -175,6 +177,7 @@ where
                 break;
             }
         }
+        (self.emit)(DiscoveryUpdate::Finished);
         tracing::info!(
             found_any = self.progress.found_any,
             seconds = self.window_started.elapsed().as_secs(),

@@ -1,8 +1,8 @@
 //! One JVM sidecar process per loaded `.cs3`, routed by provider / search id.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use core_model::{
@@ -28,8 +28,17 @@ pub struct PluginWorkerPool {
     pub(crate) debug_logging: AtomicBool,
     /// 0 = unlimited resident workers; otherwise the max live JVMs.
     pub(crate) resident_limit: AtomicUsize,
-    /// Serializes revive so two threads do not rebuild the same parked plugin at once.
-    pub(crate) revive_gate: Mutex<()>,
+    /// Signalled (with the maps lock) whenever the start of a parked plugin ends.
+    pub(crate) start_ended: Condvar,
+}
+
+/// Where a loaded worker lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkerPlace {
+    /// One of the resident workers, under the limit.
+    Resident,
+    /// Beside them for a short job, until released.
+    Aside,
 }
 
 impl PluginWorkerPool {
@@ -61,7 +70,7 @@ impl PluginWorkerPool {
             debug_logging: AtomicBool::new(false),
             // Production [`Self::new`] sets 1; tests leave unlimited until they opt in.
             resident_limit: AtomicUsize::new(0),
-            revive_gate: Mutex::new(()),
+            start_ended: Condvar::new(),
         }
     }
 
@@ -78,10 +87,51 @@ impl PluginWorkerPool {
     }
 
     fn drop_existing(&self, path: &Path) {
-        let old = self.lock_maps().remove(path);
-        if let Some(worker) = old {
+        if let Some(worker) = self.take_out(path) {
             worker.shutdown();
         }
+    }
+
+    /// Starts a worker for the plugin at `path` and makes it live, beside the resident ones or as
+    /// one of them.
+    fn load_worker(
+        &self,
+        path: &Path,
+        trusted: bool,
+        place: WorkerPlace,
+    ) -> Result<Vec<ProviderInfo>, GatewayError> {
+        let worker = (self.spawn)(trusted);
+        if self.debug_logging.load(Ordering::SeqCst) {
+            let _ = worker.set_debug_logging(true);
+        }
+        let providers = match worker.load_extension(path, trusted) {
+            Ok(list) => list,
+            Err(error) => {
+                worker.shutdown();
+                return Err(error);
+            }
+        };
+        let record = PluginRecord {
+            trusted,
+            providers: providers.iter().map(|info| info.name.clone()).collect(),
+        };
+        {
+            let mut maps = self.lock_maps();
+            match place {
+                WorkerPlace::Resident => maps.insert(path.to_path_buf(), worker, record),
+                WorkerPlace::Aside => maps.insert_aside(path.to_path_buf(), worker, record),
+            }
+            maps.report_providers(path, providers.clone());
+        }
+        tracing::info!(
+            path = %path.display(),
+            providers = providers.len(),
+            trusted,
+            os_fs_sandbox = !trusted,
+            ?place,
+            "plugin worker loaded"
+        );
+        Ok(providers)
     }
 }
 
@@ -109,41 +159,55 @@ impl ProviderGateway for PluginWorkerPool {
         self.drop_existing(path);
         // The oldest idle plugin stops before this one starts, so the limit holds while loading.
         self.make_room();
-        let worker = (self.spawn)(trusted);
-        if self.debug_logging.load(Ordering::SeqCst) {
-            let _ = worker.set_debug_logging(true);
-        }
-        let providers = match worker.load_extension(path, trusted) {
-            Ok(list) => list,
-            Err(error) => {
-                worker.shutdown();
-                return Err(error);
-            }
-        };
-        let names: Vec<String> = providers.iter().map(|info| info.name.clone()).collect();
-        let count = names.len();
-        self.lock_maps().insert(
-            path.to_path_buf(),
-            worker,
-            PluginRecord {
-                trusted,
-                providers: names,
-            },
-        );
+        let providers = self.load_worker(path, trusted, WorkerPlace::Resident)?;
         self.enforce_resident_limit(path);
-        tracing::info!(
-            path = %path.display(),
-            providers = count,
-            trusted,
-            os_fs_sandbox = !trusted,
-            "plugin worker loaded"
-        );
         Ok(providers)
     }
 
+    fn load_extension_aside(
+        &self,
+        path: &Path,
+        trusted: bool,
+    ) -> Result<Vec<ProviderInfo>, GatewayError> {
+        self.drop_existing(path);
+        self.load_worker(path, trusted, WorkerPlace::Aside)
+    }
+
+    fn release_aside(&self, path: &Path) {
+        self.lock_maps().release_aside(path);
+        self.enforce_resident_limit(Path::new(""));
+    }
+
+    fn register_parked(
+        &self,
+        path: &Path,
+        trusted: bool,
+        providers: &[String],
+    ) -> Result<(), GatewayError> {
+        self.drop_existing(path);
+        let record = PluginRecord {
+            trusted,
+            providers: providers.to_vec(),
+        };
+        self.lock_maps().insert_parked(path.to_path_buf(), record);
+        tracing::info!(path = %path.display(), providers = providers.len(), "plugin known from its last load; it starts on first use");
+        Ok(())
+    }
+
+    fn start_provider(&self, provider: &str) -> Result<(), GatewayError> {
+        self.live_worker_for_provider(provider).map(drop)
+    }
+
+    fn plugins_with_reports(&self) -> Vec<PathBuf> {
+        self.lock_maps().reporting_paths()
+    }
+
+    fn take_reported_providers(&self, path: &Path) -> Option<Vec<ProviderInfo>> {
+        self.lock_maps().take_report(path)
+    }
+
     fn unload_extension(&self, path: &Path) -> Result<(), GatewayError> {
-        let worker = self.lock_maps().remove(path);
-        match worker {
+        match self.take_out(path) {
             Some(worker) => {
                 let outcome = worker.unload_extension(path);
                 worker.shutdown();

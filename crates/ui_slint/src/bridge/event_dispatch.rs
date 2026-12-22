@@ -5,9 +5,7 @@ use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::browse_loading::show_browse_match;
-use super::catalog_events::{
-    show_browse, show_details, show_home, show_search, show_startup_done, show_startup_progress,
-};
+use super::catalog_events::{show_browse, show_details, show_home, show_search};
 use super::channel_playback::open_resolved_channel;
 use super::details_loading::show_details_failed;
 use super::extension_catalog::{load_extensions_catalog, show_catalog};
@@ -21,6 +19,9 @@ use super::live_guide::show_channel_info;
 use super::player_timeline::show_online_parts;
 use super::plugin_settings_dialog::{show_listed, show_saved};
 use super::plugin_settings_surface::{show_surface_opened, show_surface_update};
+use super::plugin_startup::{
+    show_known_home, show_pending_plugins, show_startup_done, show_startup_progress,
+};
 use super::repository_discovery::show_discovered_repositories;
 use super::storage_usage_view::show_storage_usage;
 use super::stream_events::{
@@ -52,6 +53,8 @@ fn apply_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
         UiEvent::StartupDone { error } => {
             show_startup_done(ctx, ui, error);
         }
+        UiEvent::HomePluginKnown(known) => show_known_home(ctx, ui, *known),
+        UiEvent::PendingPluginsLoaded { error } => show_pending_plugins(ctx, ui, error),
         UiEvent::HomeLoaded(_, content) => show_home(ctx, ui, &content),
         UiEvent::HomePreviewLoaded(_, batch) => show_home_preview_loaded(ctx, ui, batch),
         UiEvent::Live(_, event) => show_live_event(ctx, ui, event),

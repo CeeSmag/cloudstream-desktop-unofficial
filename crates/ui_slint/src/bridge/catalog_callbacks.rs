@@ -70,5 +70,6 @@ pub(crate) fn search_titles(ctx: &BridgeContext, query: String) {
         }
         let summary = search_providers(&services, &providers, &query);
         sender.send(UiEvent::SearchLoaded(ticket, summary));
+        services.extensions.remember_started_plugins();
     });
 }

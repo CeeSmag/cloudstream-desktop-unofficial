@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use app_shell::{
     build_services, build_webview, install_panic_hook, purge_ephemeral_caches_on_startup,
@@ -14,6 +15,7 @@ use app_shell::{
 use ui_slint::{run_desktop_app_with, AppExtras, KeepAwakeSwitch, WipeRequest};
 
 fn main() -> anyhow::Result<()> {
+    let launched_at = Instant::now();
     let paths = AppPaths::from_environment()?;
     // First of all: a fallback start-up wipe runs before anything is opened.
     let wipe = wipe_if_requested(paths.data_dir(), RetryPlan::default());
@@ -43,6 +45,7 @@ fn main() -> anyhow::Result<()> {
         cleanup: Some(cleanup.handle()),
         webview: Some(build_webview(paths.data_dir())),
         keep_awake: Some(keep_awake_switch(&display_awake)),
+        launched_at: Some(launched_at),
     };
     let result = run_desktop_app_with(services, extras)
         .map_err(|error| anyhow::anyhow!("window failed: {error}"));

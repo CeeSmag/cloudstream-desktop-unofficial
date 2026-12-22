@@ -261,6 +261,7 @@ impl Committed<'_> {
         let file_name = change.paths.file_name();
         let kind = change_word(change.journal.kind);
         let from = change.journal.previous.as_ref().map(|p| p.record.version);
+        change.service.remember_loaded(file_name);
         match change.service.reconcile(file_name) {
             Ok(RecoveryOutcome::RolledForward { version, .. }) => {
                 tracing::info!(extension = %file_name, change = kind, ?from, to = version, providers = done.providers.len(), "plugin change finished");
@@ -389,6 +390,7 @@ impl ChangeInProgress<'_> {
             .load_record(&record, self.paths.target(), verdict.as_ref())
         {
             Ok(providers) if providers.len() >= self.previous_providers => {
+                self.service.remember_loaded(self.paths.file_name());
                 RollbackOutcome::Restored
             }
             Ok(providers) => not_loaded(format!(

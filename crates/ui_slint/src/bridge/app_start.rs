@@ -7,10 +7,9 @@ use std::time::Duration;
 use app_services::UiServices;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::background_work::{spawn_work, EventPump};
+use crate::background_work::EventPump;
 use crate::cloudflare_prompts::PromptQueue;
 use crate::posters::{empty_episodes, empty_posters, empty_shelves};
-use crate::ui_events::UiEvent;
 use crate::CloudStream;
 
 use super::app_extras::AppExtras;
@@ -29,6 +28,7 @@ use super::initial_settings::apply_settings_to_ui;
 use super::keep_awake_sync::release_keep_awake;
 use super::player_exit::{tick_playback_helper_parker, tick_playback_plugin_parker};
 use super::player_polling::{poll_player, show_latest_frame};
+use super::plugin_startup::start_extensions;
 use super::session::Session;
 
 /// How often the UI thread picks up background results and reads the player's status.
@@ -122,27 +122,4 @@ fn set_empty_models(ui: &CloudStream) {
     ui.set_sources(ModelRc::new(
         VecModel::from(Vec::<crate::SourceItem>::new()),
     ));
-}
-
-fn start_extensions(ctx: &BridgeContext) {
-    let services = ctx.owned_services();
-    let sender = ctx.sender();
-    spawn_work("load-extensions", move || {
-        let report = services.extensions.load_installed_reporting(&|progress| {
-            sender.send(UiEvent::StartupProgress {
-                finished: progress.finished,
-                total: progress.total,
-                current: progress.current.clone(),
-            });
-        });
-        let done = match report {
-            Ok(report) => UiEvent::StartupDone {
-                error: report.startup_notice(),
-            },
-            Err(error) => UiEvent::StartupDone {
-                error: Some(error.to_string()),
-            },
-        };
-        sender.send(done);
-    });
 }

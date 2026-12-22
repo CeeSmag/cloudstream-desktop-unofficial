@@ -3,7 +3,7 @@ use std::sync::Arc;
 use core_model::{FileDigest, InstalledExtension};
 use rusqlite::params;
 
-use crate::{Database, StorageError};
+use crate::{Database, PluginProviderStore, StorageError};
 
 /// Extension files the user installed.
 #[derive(Clone)]
@@ -15,6 +15,11 @@ impl InstalledExtensionStore {
     /// Creates a store over a shared database.
     pub fn new(database: Arc<Database>) -> Self {
         Self { database }
+    }
+
+    /// The saved providers of the installed extensions, in the same database.
+    pub fn providers(&self) -> PluginProviderStore {
+        PluginProviderStore::new(Arc::clone(&self.database))
     }
 
     /// Inserts or updates an installed extension, keyed by file name.

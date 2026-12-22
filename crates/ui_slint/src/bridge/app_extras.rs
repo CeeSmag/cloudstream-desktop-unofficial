@@ -1,6 +1,7 @@
 //! Optional runtime extras injected by `app_shell` (not part of [`app_services::UiServices`]).
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use app_services::CleanupHandle;
 
@@ -32,4 +33,6 @@ pub struct AppExtras {
     pub webview: Option<WebViewParts>,
     /// OS display/system wake-lock toggle driven by playback state.
     pub keep_awake: Option<KeepAwakeSwitch>,
+    /// When the program started, for the "Home shown" log line.
+    pub launched_at: Option<Instant>,
 }

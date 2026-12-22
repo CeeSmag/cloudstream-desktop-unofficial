@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use core_model::{
@@ -19,6 +19,60 @@ pub trait ProviderGateway: Send + Sync {
     /// Loads an extension file and returns the providers it registered.
     fn load_extension(&self, path: &Path, trusted: bool)
         -> Result<Vec<ProviderInfo>, GatewayError>;
+
+    /// Registers an extension that was loaded in an earlier run, with the names of the providers it
+    /// had then, without starting it: the first call to one of them does.
+    ///
+    /// # Errors
+    /// `Unavailable` from runtimes that cannot start an extension later; load it instead.
+    fn register_parked(
+        &self,
+        path: &Path,
+        trusted: bool,
+        providers: &[String],
+    ) -> Result<(), GatewayError> {
+        let _ = (path, trusted, providers);
+        Err(GatewayError::Unavailable(
+            "this runtime cannot start extensions on first use".to_owned(),
+        ))
+    }
+
+    /// Starts the extension behind `provider` if it is not running, before calls that depend on
+    /// what it registers now. Runtimes that never stop an extension ignore it.
+    ///
+    /// # Errors
+    /// The runtime's error when the extension cannot start.
+    fn start_provider(&self, provider: &str) -> Result<(), GatewayError> {
+        let _ = provider;
+        Ok(())
+    }
+
+    /// Like [`Self::load_extension`], without stopping another extension to make room, until
+    /// [`Self::release_aside`]. Runtimes without a process limit just load it.
+    fn load_extension_aside(
+        &self,
+        path: &Path,
+        trusted: bool,
+    ) -> Result<Vec<ProviderInfo>, GatewayError> {
+        self.load_extension(path, trusted)
+    }
+
+    /// The extension loaded aside from `path` has done its job; the process limit applies to it.
+    fn release_aside(&self, path: &Path) {
+        let _ = path;
+    }
+
+    /// The extensions that loaded since their report was last taken.
+    fn plugins_with_reports(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// What the extension at `path` registered at its latest load, once. Gone after an unload, so
+    /// a report always belongs to the file that is installed now.
+    fn take_reported_providers(&self, path: &Path) -> Option<Vec<ProviderInfo>> {
+        let _ = path;
+        None
+    }
 
     /// Unloads an extension that was loaded earlier so a later install of the same file can
     /// register its providers again. Runtimes that cannot unload ignore it.

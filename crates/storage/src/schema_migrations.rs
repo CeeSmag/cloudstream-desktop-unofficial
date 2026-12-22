@@ -58,6 +58,14 @@ const MIGRATIONS: &[&str] = &[
     // The SHA-256 of each installed plugin file (64 hex characters); NULL means unknown (existing
     // rows), recorded at the next load. The file on disk must match it before the plugin runs.
     "ALTER TABLE installed_extensions ADD COLUMN file_sha256 TEXT;",
+    // The providers each plugin registered at its latest load (JSON), for the file and app version
+    // they came from: offered at the next start without running the plugin.
+    "CREATE TABLE plugin_providers (
+         file_name TEXT PRIMARY KEY,
+         file_sha256 TEXT NOT NULL,
+         app_version TEXT NOT NULL,
+         providers_json TEXT NOT NULL
+     );",
 ];
 
 /// SQLite stores the schema version as a signed integer; one that does not fit is reported as
@@ -281,5 +289,33 @@ mod tests {
             )
             .expect("read");
         assert_eq!(digest, None);
+    }
+
+    #[test]
+    fn migration_8_keeps_installed_plugins_and_knows_no_providers_yet() {
+        let connection = Connection::open_in_memory().expect("memory db");
+        for step in &MIGRATIONS[..7] {
+            connection.execute_batch(step).expect("earlier step");
+        }
+        connection
+            .pragma_update(None, "user_version", 7)
+            .expect("set version");
+        connection
+            .execute(
+                "INSERT INTO installed_extensions (file_name, internal_name, version, trusted)
+                 VALUES ('ExamplePlugin.cs3', 'ExamplePlugin', 3, 0)",
+                [],
+            )
+            .expect("old row");
+        migrate(&connection).expect("upgrade");
+        let count = |table: &str| -> i64 {
+            connection
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .expect("count")
+        };
+        assert_eq!(count("installed_extensions"), 1);
+        assert_eq!(count("plugin_providers"), 0);
     }
 }

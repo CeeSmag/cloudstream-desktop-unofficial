@@ -1,10 +1,13 @@
 //! Path / provider / link-search routing tables for [`crate::PluginWorkerPool`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use core_model::ProviderInfo;
 use extension_api::{GatewayError, ProviderGateway};
+
+use crate::plugin_worker_starts::PluginStarts;
 
 /// One loaded plugin's gateway (its own JVM process in production).
 pub(crate) type Worker = Arc<dyn ProviderGateway>;
@@ -33,6 +36,13 @@ pub(crate) struct WorkerMaps {
     live_order: Vec<PathBuf>,
     /// Calls in progress per plugin; a plugin with any is never parked (see `WorkerLease`).
     in_flight: HashMap<PathBuf, usize>,
+    /// Workers loaded beside the resident ones for a short job: not counted against the limit and
+    /// not parked until released.
+    aside: HashSet<PathBuf>,
+    /// What each plugin registered at its latest load, until someone takes it.
+    reported: HashMap<PathBuf, Vec<ProviderInfo>>,
+    /// Parked plugins being started right now.
+    pub(crate) starts: PluginStarts,
 }
 
 impl WorkerMaps {
@@ -45,6 +55,43 @@ impl WorkerMaps {
         self.records.insert(path.clone(), record);
         self.touch_live(&path);
         self.by_path.insert(path, worker);
+    }
+
+    /// Registers a plugin without starting it, exactly as if it had been loaded and parked.
+    pub(crate) fn insert_parked(&mut self, path: PathBuf, record: PluginRecord) {
+        self.clear_path_routes(&path);
+        for name in &record.providers {
+            self.provider_to_path.insert(name.clone(), path.clone());
+        }
+        self.records.insert(path, record);
+    }
+
+    /// Like [`Self::insert`], for a worker that must not push a resident one out: it is not
+    /// counted against the limit until [`Self::release_aside`], and is then the first to park.
+    pub(crate) fn insert_aside(&mut self, path: PathBuf, worker: Worker, record: PluginRecord) {
+        self.insert(path.clone(), worker, record);
+        self.live_order.retain(|entry| entry != &path);
+        self.live_order.insert(0, path.clone());
+        self.aside.insert(path);
+    }
+
+    /// The short job of the worker at `path` is over: it counts like any other again.
+    pub(crate) fn release_aside(&mut self, path: &Path) {
+        self.aside.remove(path);
+    }
+
+    /// Keeps what the plugin at `path` registered at its latest load.
+    pub(crate) fn report_providers(&mut self, path: &Path, providers: Vec<ProviderInfo>) {
+        self.reported.insert(path.to_path_buf(), providers);
+    }
+
+    /// Plugins with a report nobody took yet.
+    pub(crate) fn reporting_paths(&self) -> Vec<PathBuf> {
+        self.reported.keys().cloned().collect()
+    }
+
+    pub(crate) fn take_report(&mut self, path: &Path) -> Option<Vec<ProviderInfo>> {
+        self.reported.remove(path)
     }
 
     /// Like [`Self::insert`], and counts one call in progress, in the same step: nobody can park
@@ -117,6 +164,8 @@ impl WorkerMaps {
         let worker = self.by_path.remove(path);
         self.live_order.retain(|entry| entry != path);
         self.records.remove(path);
+        self.aside.remove(path);
+        self.reported.remove(path);
         self.clear_path_routes(path);
         worker
     }
@@ -135,21 +184,23 @@ impl WorkerMaps {
         })
     }
 
+    /// Live workers that count against the resident limit.
     pub(crate) fn live_count(&self) -> usize {
-        self.by_path.len()
+        self.by_path.len().saturating_sub(self.aside.len())
     }
 
     pub(crate) fn by_path_contains(&self, path: &Path) -> bool {
         self.by_path.contains_key(path)
     }
 
-    /// Oldest live path that is not `keep`, has no call in progress, no open link search, and
-    /// no open video interceptor, response body, or extractor verifier job.
+    /// Oldest live path that is not `keep` or aside, has no call in progress, no open link search,
+    /// and no open video interceptor, response body, or extractor verifier job.
     pub(crate) fn oldest_live_except(&self, keep: &Path) -> Option<PathBuf> {
         self.live_order
             .iter()
             .find(|path| {
                 path.as_path() != keep
+                    && !self.aside.contains(path.as_path())
                     && !self.is_leased(path)
                     && !self.has_open_search(path)
                     && !self.has_open_hook(path)
@@ -176,9 +227,12 @@ impl WorkerMaps {
         self.live_order.push(path.to_path_buf());
     }
 
-    /// Takes every worker and clears all routes (app shutdown).
+    /// Takes every worker, those still starting included, and clears all routes (app shutdown).
     pub(crate) fn take_all(&mut self) -> Vec<Worker> {
-        let workers: Vec<Worker> = self.by_path.drain().map(|(_, worker)| worker).collect();
+        let mut workers: Vec<Worker> = self.by_path.drain().map(|(_, worker)| worker).collect();
+        workers.extend(self.starts.cancel_all());
+        self.aside.clear();
+        self.reported.clear();
         self.provider_to_path.clear();
         self.search_to_path.clear();
         self.interceptor_to_path.clear();

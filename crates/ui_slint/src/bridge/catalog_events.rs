@@ -1,18 +1,16 @@
 //! Shows start-up progress, Home, search, Browse and title pages.
 
-use std::time::Duration;
-
 use crate::dub_groups::{dub_options, rows_of_group};
 use crate::episode_groups::{chunk_for_resume, initial_season, season_episodes, season_labels};
 use crate::focus_grid::FocusPoint;
 use crate::home_scroll::reset_home_scroll;
+use crate::home_timing::HomeSource;
 use crate::layer_stack::MainTab;
 use crate::pagination::pagination_model;
 use crate::posters::{
     posters_from_bookmarks, posters_from_browse, posters_from_continue, posters_from_search,
     shelves_from_sections, string_model,
 };
-use crate::startup_progress::{home_loading_view, plugin_loading_view, StartupView};
 use crate::ui_events::{DetailsPage, PosterKind};
 use crate::{BrowseFilter, CloudStream, HomeActions, HomeLayout};
 use app_services::BrowsePage;
@@ -25,66 +23,20 @@ use super::details_page::{cast_items_model, format_details_meta};
 use super::details_view::show_episode_list;
 use super::details_viewport_hydration::sync_details_viewport;
 use super::dub_picker::{remember_shown_group, show_dub_picker};
-use super::extension_catalog::sync_home_providers;
 use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
-use super::home_loading::{load_home, HomeContent};
+use super::home_loading::HomeContent;
 use super::home_preview::{clear_home_preview, start_home_preview};
 use super::layer_lifecycle::{is_tab_foreground, mark_tab_resident_full};
 use super::layer_suspend::{
     cache_browse_in_background, cache_home_in_background, cache_search_in_background,
 };
 use super::live_guide::{clear_guide, show_guide};
+use super::plugin_startup::load_pending_plugins;
 use super::poster_hydrate::{hydrate_poster_images, release_poster_images};
-use super::repository_discovery::watch_discovered_repositories;
 use super::session::DetailsTarget;
 use super::title_extras_view::show_title_extras;
 use super::title_search::{filtered_search_summary, search_message, SearchSummary};
-
-/// Longest the start-up screen waits for Home after the plugins loaded; then Home shows its own
-/// loading state.
-const STARTUP_HOME_WAIT: Duration = Duration::from_secs(20);
-
-pub(crate) fn show_startup_progress(
-    ui: &CloudStream,
-    finished: usize,
-    total: usize,
-    current: &str,
-) {
-    show_startup_view(ui, &plugin_loading_view(finished, total, current));
-}
-
-fn show_startup_view(ui: &CloudStream, view: &StartupView) {
-    ui.set_startup_status(view.label.clone().into());
-    ui.set_startup_progress(view.fraction);
-    ui.set_startup_indeterminate(view.indeterminate);
-}
-
-pub(crate) fn show_startup_done(ctx: &BridgeContext, ui: &CloudStream, error: Option<String>) {
-    let chosen = sync_home_providers(ctx, ui);
-    match chosen {
-        Some(first) => {
-            show_startup_view(ui, &home_loading_view(&first));
-            let weak = ctx.ui.clone();
-            let cleanup = ctx.extras.borrow().cleanup.clone();
-            slint::Timer::single_shot(STARTUP_HOME_WAIT, move || {
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_starting(false);
-                }
-                if let Some(cleanup) = cleanup {
-                    cleanup.notify_home_ready();
-                }
-            });
-        }
-        None => mark_home_arrived(ctx, ui),
-    }
-    if let Some(error) = error {
-        ui.set_notice(error.into());
-    }
-    show_continue_watching(ctx, ui);
-    load_home(ctx);
-    watch_discovered_repositories(ctx);
-}
 
 /// Shows the bookmarked titles in the Library.
 pub(crate) fn show_library(ctx: &BridgeContext, ui: &CloudStream) {
@@ -174,13 +126,25 @@ pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeCon
         start_home_preview(ctx, ui, &content.provider, &content.shelves);
     }
     mark_tab_resident_full(ctx, MainTab::Home);
+    report_home_shown(ctx, HomeSource::Fresh);
 }
 
-fn mark_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {
+/// Logs how long after the launch Home first showed shelves from `source`.
+pub(crate) fn report_home_shown(ctx: &BridgeContext, source: HomeSource) {
+    let launched = ctx.extras.borrow().launched_at;
+    let mut session = ctx.session.borrow_mut();
+    let shelves = session.home_shelves.len();
+    if shelves > 0 {
+        session.home_timing.report(source, launched, shelves);
+    }
+}
+
+pub(crate) fn mark_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_starting(false);
     if let Some(cleanup) = ctx.extras.borrow().cleanup.as_ref() {
         cleanup.notify_home_ready();
     }
+    load_pending_plugins(ctx);
     super::webview_dialog::on_home_arrived(ctx, ui);
     super::extension_catalog::check_plugin_updates_at_launch(ctx);
 }

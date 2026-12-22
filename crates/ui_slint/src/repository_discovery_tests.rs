@@ -155,7 +155,7 @@ fn repeated_discoveries_coalesce_into_single_catalog_reload_after_settle() {
         .iter()
         .filter_map(|u| match u {
             DiscoveryUpdate::Added { added, .. } => Some(*added),
-            DiscoveryUpdate::ReloadCatalog => None,
+            DiscoveryUpdate::ReloadCatalog | DiscoveryUpdate::Finished => None,
         })
         .collect();
     let reloads = recorded
@@ -164,6 +164,10 @@ fn repeated_discoveries_coalesce_into_single_catalog_reload_after_settle() {
         .count();
     assert_eq!(added_counts, vec![2, 1]);
     assert_eq!(reloads, 1);
+    assert!(
+        matches!(recorded.last(), Some(DiscoveryUpdate::Finished)),
+        "the end is told last, once the plugins had their time"
+    );
 }
 
 #[test]

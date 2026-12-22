@@ -16,10 +16,15 @@ pub(crate) fn watch_discovered_repositories(ctx: &BridgeContext) {
     let services = ctx.owned_services();
     let sender = ctx.sender();
     let extensions = services.extensions;
+    let background = extensions.clone();
     let repositories = services.repositories;
     ctx.session.borrow().repository_discovery.trigger_with(
         move || poll_and_import(&extensions, &repositories),
-        move |update| send_update(&sender, update),
+        move |update| match update {
+            // Off the UI thread: ending a plugin's process takes a moment.
+            DiscoveryUpdate::Finished => background.release_background_plugin(),
+            update => send_update(&sender, update),
+        },
     );
 }
 
@@ -74,5 +79,6 @@ fn send_update(sender: &UiSender, update: DiscoveryUpdate) {
             repositories,
         }),
         DiscoveryUpdate::ReloadCatalog => sender.send(UiEvent::ReloadExtensionsCatalog),
+        DiscoveryUpdate::Finished => {}
     }
 }

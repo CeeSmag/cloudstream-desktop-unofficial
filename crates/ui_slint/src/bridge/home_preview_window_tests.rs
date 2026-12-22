@@ -15,12 +15,12 @@ use slint::ComponentHandle;
 use storage::InstalledExtensionStore;
 
 use crate::bridge::catalog_callbacks::search_titles;
-use crate::bridge::catalog_events::show_startup_done;
 use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::home_callbacks::{
     open_active_provider_settings, refresh_home, search_active_provider,
 };
 use crate::bridge::home_preview::{format_rating, select_preview_slide, step_preview};
+use crate::bridge::plugin_startup::show_startup_done;
 use crate::bridge::test_bridge::TestBridge;
 use crate::{HomeActions, HomePreview, PluginSettingsDialog, SearchScope};
 

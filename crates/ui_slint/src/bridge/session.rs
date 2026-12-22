@@ -80,6 +80,10 @@ pub(crate) struct Session {
     pub(crate) tickets: RequestTickets,
     /// The Home shelves of the active provider, with their paging metadata.
     pub(crate) home_shelves: Vec<HomeShelf>,
+    /// Which Home arrivals of this launch were logged.
+    pub(crate) home_timing: crate::home_timing::HomeTiming,
+    /// Plugins still to load once Home has arrived (`plugin_startup`).
+    pub(crate) pending_plugins: Option<app_services::KnownPlugins>,
     /// Featured title preview carousel at the top of Home.
     pub(crate) home_preview: HomePreviewState,
     /// The live guide shown instead of the shelves for a live-channel provider.
