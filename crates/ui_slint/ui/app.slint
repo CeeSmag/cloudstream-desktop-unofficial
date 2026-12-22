@@ -160,6 +160,8 @@ export component CloudStream inherits Window {
     in-out property <string> repo-url: "";
     in-out property <bool> player-chrome-visible: true;
     changed player-chrome-visible => { root.chrome-visibility-changed(); }
+    // The player took the keyboard and is gone: give it back, or no key works on the page below.
+    changed player-open => { if !root.player-open { root.focus-main(); } }
     in-out property <int> season-filter: -1;
 
     in property <[ShelfSection]> home-shelves: [];
