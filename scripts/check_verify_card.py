@@ -163,6 +163,9 @@ def check_card(helper, app):
     server.ready["second"].set()
     app.until("no card left", lambda: not visible_windows(helper.proc.pid))
     for name in ("same", "second"):
+        # The card closes first; the answer is written right after.
+        answer = helper.folder / f"result-{name}.txt"
+        app.until(f"the answer for {name}", answer.is_file)
         assert f"cookie=cf_clearance={name}\n" in helper.result(name)
     return speed
 
