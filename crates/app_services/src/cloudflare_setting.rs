@@ -1,9 +1,12 @@
-//! The sites the viewer allowed to open a Cloudflare verification window.
+//! How sites that check their visitors are treated: whether the viewer is asked before a new
+//! site's check starts, the sites they allowed, and how long the check program stays open.
 
 use memory_budget::{HelperIdle, HelperWindows};
 
+use crate::settings_service::ENABLED;
 use crate::{ServiceError, SettingsService};
 
+const ASK_FIRST_KEY: &str = "cloudflare_ask_first";
 const CLOUDFLARE_ALLOWED_KEY: &str = "cloudflare_allowed_hosts";
 pub(crate) const HELPER_IDLE_KEY: &str = "cloudflare_helper_idle";
 pub(crate) const HELPER_WINDOWS_KEY: &str = "cloudflare_helper_windows";
@@ -11,6 +14,16 @@ pub(crate) const HELPER_WINDOWS_KEY: &str = "cloudflare_helper_windows";
 const HOST_SEPARATOR: char = ' ';
 
 impl SettingsService {
+    /// Whether a new site's check waits for the viewer's go-ahead. Off until switched on.
+    pub fn ask_before_check(&self) -> Result<bool, ServiceError> {
+        Ok(self.stored(ASK_FIRST_KEY)?.as_deref() == Some(ENABLED))
+    }
+
+    /// Remembers whether a new site's check waits for the viewer's go-ahead.
+    pub fn set_ask_before_check(&self, ask: bool) -> Result<(), ServiceError> {
+        self.set_flag(ASK_FIRST_KEY, ask)
+    }
+
     /// How long the verification helper may sit idle before it is closed: what the viewer chose,
     /// else the profile's value (2 minutes on a low-end PC, never on a high-end one).
     pub fn helper_idle(&self) -> Result<HelperIdle, ServiceError> {
@@ -93,6 +106,16 @@ mod tests {
     fn service() -> SettingsService {
         let database = Arc::new(Database::open_in_memory().expect("memory db"));
         SettingsService::new(SettingsStore::new(database))
+    }
+
+    #[test]
+    fn a_new_site_is_checked_without_asking_until_the_viewer_wants_to_be_asked() {
+        let service = service();
+        assert!(!service.ask_before_check().expect("read"));
+        service.set_ask_before_check(true).expect("set");
+        assert!(service.ask_before_check().expect("read"));
+        service.set_ask_before_check(false).expect("set");
+        assert!(!service.ask_before_check().expect("read"));
     }
 
     #[test]

@@ -1,0 +1,94 @@
+import { Spinner } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+import { TvButton } from "controls.slint";
+import { CloudflareBannerState } from "cloudflare_banner.slint";
+
+/// The shape of the check card. Rust decides it (`check_card_layout.rs`), because the site's page
+/// is a window of the check program that has to sit exactly inside this frame.
+export global CheckCardState {
+    in property <length> page-width: 420px;
+    in property <length> page-height: 330px;
+    in property <length> margin: 24px;
+    in property <length> bottom-gap: 24px;
+    in property <length> inset: 8px;
+    in property <length> header: 48px;
+    in property <bool> larger: false;
+    callback toggle-size();
+}
+
+/// The frame around a site's check: who asks, what to do, and Skip. The page itself is drawn by
+/// the check program over the empty middle.
+export component CheckCard inherits Rectangle {
+    width: CheckCardState.page-width + 2 * CheckCardState.inset;
+    height: CheckCardState.header + CheckCardState.page-height + CheckCardState.inset;
+    border-radius: Theme.radius;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: CloudflareBannerState.needs-input ? Theme.accent-border : Theme.glass-border;
+    drop-shadow-blur: 28px;
+    drop-shadow-color: #000000b0;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: title.text + " " + hint.text;
+
+    // Clicks on the frame must not reach the page behind it.
+    TouchArea { }
+
+    HorizontalLayout {
+        y: 0;
+        height: CheckCardState.header;
+        padding-left: 14px;
+        padding-right: CheckCardState.inset;
+        spacing: 10px;
+        cross-axis-alignment: center;
+
+        TvIcon {
+            commands: Icons.shield;
+            size: 18px;
+            color: Theme.accent-hi;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            title := Text {
+                text: CloudflareBannerState.host
+                    + (CloudflareBannerState.waiting-count > 0 ? "  +" + CloudflareBannerState.waiting-count + " more" : "");
+                color: Theme.text;
+                font-size: 13.5px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            hint := Text {
+                text: CloudflareBannerState.needs-input ? "Tick the box below to continue" : "Checking that you are human…";
+                color: CloudflareBannerState.needs-input ? Theme.accent-hi : Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        TvButton {
+            text: CheckCardState.larger ? "Smaller" : "Larger";
+            kind: "ghost";
+            compact: true;
+            clicked => { CheckCardState.toggle-size(); }
+        }
+        TvButton {
+            text: "Skip";
+            kind: "secondary";
+            compact: true;
+            clicked => { CloudflareBannerState.dismiss(); }
+        }
+    }
+
+    Rectangle {
+        x: CheckCardState.inset;
+        y: CheckCardState.header;
+        width: CheckCardState.page-width;
+        height: CheckCardState.page-height;
+        background: Theme.card;
+        Spinner {
+            width: 28px;
+            height: 28px;
+            indeterminate: true;
+        }
+    }
+}

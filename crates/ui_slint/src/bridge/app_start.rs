@@ -61,8 +61,10 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
     ui.global::<BackgroundWork>().on_results_ready(move || {
         if let Some(ui) = results_ctx.window() {
             drain_events(&results_ctx, &ui);
+            drain_cloudflare(&results_ctx, &ui);
         }
     });
+    wake_on_checks(&ctx);
     install_gl_video(&ctx, &ui);
     set_empty_models(&ui);
     apply_settings_to_ui(&ui, &ctx.services);
@@ -86,6 +88,14 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
     drop(frames);
     drop(timer);
     Ok(())
+}
+
+/// News about a site's check reaches the UI at once instead of at its next tick.
+fn wake_on_checks(ctx: &BridgeContext) {
+    if let Some(watch) = ctx.extras.borrow().cloudflare.as_ref() {
+        let sender = ctx.sender();
+        watch.wake_with(move || sender.wake());
+    }
 }
 
 /// Looks for video frames only while the player is open: 60 wake-ups a second are not free.

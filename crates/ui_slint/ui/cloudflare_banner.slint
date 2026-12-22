@@ -3,9 +3,10 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvButton } from "controls.slint";
 
-/// Display phase of the Cloudflare verification banner.
+/// What the viewer is told about the Cloudflare checks under way.
 export enum CloudflareBannerPhase {
     hidden,
+    on-card,
     needs-permission,
     needs-input,
     verifying,
@@ -22,16 +23,31 @@ export global CloudflareBannerState {
     in-out property <bool> can-retry: false;
     /// How many more sites wait for their turn behind the displayed check.
     in-out property <int> waiting-count: 0;
+    /// The check in front of the viewer did not pass by itself.
+    in-out property <bool> needs-input: false;
+    /// Checks have windows of their own here, not a card on the app's window (Linux).
+    in-out property <bool> in-window: false;
+    /// Sites that wait for the viewer while a video plays.
+    in-out property <int> player-count: 0;
     /// True when clicking `+N more` can rotate to another active check of the same priority.
     in-out property <bool> can-cycle: false;
     callback verify();
     callback dismiss();
     callback next-waiting();
+    /// Opens the card over the video.
+    callback open-in-player();
+}
+
+/// Settings > General: whether a new site's check waits for a go-ahead.
+export global CheckPreference {
+    in property <bool> ask-first: false;
+    callback changed(bool);
 }
 
 /// A site's Cloudflare check, shown under the top bar without blocking the app.
 export component CloudflareBanner inherits Rectangle {
     property <CloudflareBannerPhase> phase: CloudflareBannerState.phase;
+    property <bool> is-in-window: root.phase == CloudflareBannerPhase.on-card;
     property <bool> is-permission: root.phase == CloudflareBannerPhase.needs-permission;
     property <bool> is-needs-input: root.phase == CloudflareBannerPhase.needs-input;
     property <bool> is-verifying: root.phase == CloudflareBannerPhase.verifying;
@@ -54,12 +70,12 @@ export component CloudflareBanner inherits Rectangle {
         spacing: 12px;
         cross-axis-alignment: center;
 
-        if root.is-verifying: Spinner {
+        if root.is-verifying || root.is-in-window: Spinner {
             width: 18px;
             height: 18px;
             indeterminate: true;
         }
-        if !root.is-verifying: TvIcon {
+        if !root.is-verifying && !root.is-in-window: TvIcon {
             commands: root.is-verified ? Icons.check : (root.is-failed ? Icons.alert : Icons.shield);
             size: 18px;
             color: root.is-verified ? Theme.ok : (root.is-failed ? Theme.danger : Theme.accent-hi);
@@ -67,8 +83,9 @@ export component CloudflareBanner inherits Rectangle {
 
         text := Text {
             text: root.is-permission ? CloudflareBannerState.host + " needs a quick “verify you are human” check before it can be used."
-                : root.is-needs-input ? CloudflareBannerState.host + " needs you to complete the verification check."
-                : root.is-verifying ? "Checking " + CloudflareBannerState.host + ". Open verification if the site needs your input."
+                : root.is-in-window ? (CloudflareBannerState.needs-input ? "Tick the box in the window of " + CloudflareBannerState.host + " to continue." : "Checking " + CloudflareBannerState.host + " in its own window.")
+                : root.is-needs-input ? CloudflareBannerState.host + " needs you to complete the check."
+                : root.is-verifying ? "Checking " + CloudflareBannerState.host + "…"
                 : root.is-verified ? CloudflareBannerState.host + " is verified."
                 : CloudflareBannerState.host + " could not be verified: " + CloudflareBannerState.message;
             color: Theme.text;
@@ -93,14 +110,14 @@ export component CloudflareBanner inherits Rectangle {
             vertical-alignment: center;
         }
 
-        if root.is-permission || root.is-needs-input || root.is-verifying || (root.is-failed && CloudflareBannerState.can-retry): TvButton {
-            text: root.is-permission ? "Verify" : (root.is-needs-input || root.is-verifying ? "Open verification" : "Try again");
+        if root.is-permission || root.is-needs-input || root.is-in-window || (root.is-failed && CloudflareBannerState.can-retry): TvButton {
+            text: root.is-permission ? "Verify" : (root.is-failed ? "Try again" : "Show check");
             kind: "primary";
             compact: true;
             clicked => { CloudflareBannerState.verify(); }
         }
         TvButton {
-            text: root.is-permission ? "Not now" : "Dismiss";
+            text: root.is-permission ? "Not now" : (root.is-in-window || root.is-needs-input || root.is-verifying ? "Skip" : "Dismiss");
             kind: "ghost";
             compact: true;
             clicked => { CloudflareBannerState.dismiss(); }

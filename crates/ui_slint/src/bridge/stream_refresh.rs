@@ -6,11 +6,18 @@ use crate::background_work::{spawn_work, UiSender};
 use crate::ui_events::UiEvent;
 
 use super::bridge_context::BridgeContext;
+use super::cloudflare_callbacks::forget_skipped_checks;
 use super::player_exit::leave_playback_cloudflare_quiet;
 use super::stream_opening::{build_refresh_job, OpenJob, PlayingNow};
 
-/// Searches the playing title's streams again while the current one keeps playing.
+/// The viewer's Refresh: sites whose check they skipped a moment ago get a new try too.
 pub(crate) fn refresh_playing(ctx: &BridgeContext) {
+    forget_skipped_checks(ctx);
+    refetch_sources(ctx);
+}
+
+/// Searches the playing title's streams again while the current one keeps playing.
+pub(crate) fn refetch_sources(ctx: &BridgeContext) {
     ctx.session.borrow_mut().playback_plugin_parker.cancel();
     leave_playback_cloudflare_quiet(ctx);
     let (job, playing_link) = build_refresh_job(ctx);

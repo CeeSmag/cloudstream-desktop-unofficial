@@ -101,11 +101,14 @@ fn describe(event: &CloudflareEvent) -> (Value, Option<&str>) {
             json!({ "event": "verifying", "host": host, "id": id }),
             None,
         ),
+        CloudflareEvent::Shown { id, host } => {
+            (json!({ "event": "shown", "host": host, "id": id }), None)
+        }
         CloudflareEvent::NeedsInput { id, host } => (
             json!({ "event": "needs_input", "host": host, "id": id }),
             None,
         ),
-        CloudflareEvent::Passed { host, id } => {
+        CloudflareEvent::Passed { host, id, .. } => {
             (json!({ "event": "passed", "host": host, "id": id }), None)
         }
         CloudflareEvent::Failed {

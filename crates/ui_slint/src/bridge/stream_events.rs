@@ -49,7 +49,8 @@ pub(crate) fn start_ready_stream(ctx: &BridgeContext, ui: &CloudStream, index: u
         session.on_stream_ready_focus();
         (!session.sources_loading, session.sources_refreshing)
     };
-    if !refreshing {
+    // Sites may still ask for a check until every source was looked for (`on_open_finished`).
+    if settled && !refreshing {
         enter_playback_cloudflare_quiet(ctx);
     }
     if settled {

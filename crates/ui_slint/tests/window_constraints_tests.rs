@@ -209,6 +209,9 @@ fn check_details_and_player_states(ui: &CloudStream, adapter: &RecordingWindowAd
     ui.set_player_audio_only(false);
 
     ui.set_player_waiting("Buffering 45%".into());
+    ui.global::<CloudflareBannerState>().set_player_count(2);
+    assert_unbounded_window(adapter, "player_sites_need_a_check");
+    ui.global::<CloudflareBannerState>().set_player_count(0);
     ui.set_show_sources(true);
     assert_unbounded_window(adapter, "player_sources_and_waiting");
     ui.set_show_sources(false);
@@ -226,6 +229,7 @@ fn check_banner_and_toast_states(ui: &CloudStream, adapter: &RecordingWindowAdap
     for can_cycle in [false, true] {
         banner.set_can_cycle(can_cycle);
         for phase in [
+            CloudflareBannerPhase::OnCard,
             CloudflareBannerPhase::NeedsPermission,
             CloudflareBannerPhase::Verifying,
             CloudflareBannerPhase::Verified,

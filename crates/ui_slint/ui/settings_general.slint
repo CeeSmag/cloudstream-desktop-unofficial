@@ -1,3 +1,4 @@
+import { CheckPreference } from "cloudflare_banner.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
@@ -263,6 +264,15 @@ export component SettingsGeneralPage inherits VerticalLayout {
                 TvSwitch {
                     checked: root.park-plugins-playback;
                     toggled => { root.set-park-plugins-playback(self.checked); }
+                }
+            }
+            SettingDivider { }
+            SettingRow {
+                label: "Ask before checking a new site";
+                description: "Some sites check that you are human. Off: the check opens in a corner of the app at once. On: it waits until you press Verify";
+                TvSwitch {
+                    checked: CheckPreference.ask-first;
+                    toggled => { CheckPreference.changed(self.checked); }
                 }
             }
             SettingDivider { }

@@ -35,6 +35,8 @@ use crate::ui_events::EpisodeRow;
 /// The title page and the opening video on screen right now.
 #[derive(Default)]
 pub(crate) struct Session {
+    /// The card site checks are shown on.
+    pub(crate) check_card: super::check_card::CheckCardSession,
     pub(crate) control: OpenControl,
     pub(crate) live: LiveSources,
     pub(crate) links: Vec<core_model::PlayableLink>,
@@ -227,6 +229,7 @@ impl Session {
     /// Drops all per-video playback vectors, caches, and track state immediately when exiting the
     /// player so nothing from the closed stream lingers in RAM.
     pub(crate) fn clear_playback_state(&mut self) {
+        self.check_card.reset_for_video();
         self.links.clear();
         self.links.shrink_to_fit();
         self.live = LiveSources::new();
@@ -253,6 +256,7 @@ impl Session {
 
     /// Clears per-stream UI state when a different video starts opening.
     pub(crate) fn reset_for_new_open(&mut self) {
+        self.check_card.reset_for_video();
         self.start_over = None;
         if let Some(delivery) = self.subtitle_delivery.take() {
             delivery.stop();

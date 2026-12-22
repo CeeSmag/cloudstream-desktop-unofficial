@@ -7,6 +7,7 @@ use super::bridge_context::BridgeContext;
 use super::browse_filter_callbacks::wire_browse_filters;
 use super::catalog_callbacks::wire_catalog;
 use super::channel_zapping::wire_zapping;
+use super::check_card::wire_check_card;
 use super::cloudflare_callbacks::wire_cloudflare;
 use super::debug_logging::wire_debug_logging;
 use super::details_callbacks::wire_details;
@@ -68,6 +69,7 @@ pub(crate) fn wire_callbacks(ctx: &BridgeContext, ui: &CloudStream) {
     wire_plugin_updates(ctx, ui);
     wire_updates(ctx, ui);
     wire_cloudflare(ctx, ui);
+    wire_check_card(ctx, ui);
     wire_viewport_events(ctx, ui);
     wire_navigation(ctx, ui);
 }

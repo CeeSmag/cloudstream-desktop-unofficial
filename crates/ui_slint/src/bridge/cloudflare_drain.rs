@@ -8,6 +8,7 @@ use crate::cloudflare_prompts::{BannerPhase, BannerSnapshot, PromptQueue};
 use crate::{CloudStream, CloudflareBannerPhase, CloudflareBannerState};
 
 use super::bridge_context::BridgeContext;
+use super::check_card::{refetch_after_late_pass, sync_check_card};
 use super::home_loading::load_home;
 use super::preference_callbacks::saved;
 
@@ -22,6 +23,7 @@ fn apply_snapshot(ui: &CloudStream, snap: &BannerSnapshot) {
     banner.set_host(snap.host.as_str().into());
     banner.set_message(snap.message.as_str().into());
     banner.set_can_retry(snap.can_retry);
+    banner.set_needs_input(snap.needs_input);
     banner.set_waiting_count(i32::try_from(snap.waiting_count).unwrap_or(i32::MAX));
     banner.set_can_cycle(snap.can_cycle);
 }
@@ -29,6 +31,7 @@ fn apply_snapshot(ui: &CloudStream, snap: &BannerSnapshot) {
 fn slint_phase(phase: BannerPhase) -> CloudflareBannerPhase {
     match phase {
         BannerPhase::Hidden => CloudflareBannerPhase::Hidden,
+        BannerPhase::OnCard => CloudflareBannerPhase::OnCard,
         BannerPhase::NeedsPermission => CloudflareBannerPhase::NeedsPermission,
         BannerPhase::NeedsInput => CloudflareBannerPhase::NeedsInput,
         BannerPhase::Verifying => CloudflareBannerPhase::Verifying,
@@ -52,6 +55,9 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
                 granted.push(host);
             }
             any_passed |= outcome.passed;
+            if outcome.passed_late {
+                ctx.session.borrow_mut().check_card.note_late_pass();
+            }
             changed |= outcome.changed;
         }
         if queue.expire(now) {
@@ -79,6 +85,8 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
     if any_passed {
         reload_empty_home(ctx, ui);
     }
+    sync_check_card(ctx, ui);
+    refetch_after_late_pass(ctx, ui);
 }
 
 /// A passed check may unblock a Home that came back empty, or that still is the last session's (the

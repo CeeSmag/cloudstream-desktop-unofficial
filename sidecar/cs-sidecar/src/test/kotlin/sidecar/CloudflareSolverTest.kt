@@ -22,6 +22,7 @@ import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
@@ -49,6 +50,7 @@ class CloudflareSolverTest {
         CloudflareSolver.exchangeDir = exchange
         CloudflareSolver.solveTimeoutMs = 10_000
         CloudflareSolver.declineMemoryMs = 60_000
+        CloudflareSolver.heartbeatMs = 10_000 // one test shortens it
         BrowserFetch.timeoutMs = 3_000
     }
 
@@ -113,6 +115,8 @@ class CloudflareSolverTest {
     ) {
         val verified = AtomicInteger()
         val fetched = AtomicInteger()
+        /** When the last answer was handed over. */
+        val answeredAt = AtomicLong()
         /** The text of every verification request, in the order they were answered. */
         val requests = CopyOnWriteArrayList<String>()
         private val handled = mutableSetOf<String>()
@@ -136,7 +140,11 @@ class CloudflareSolverTest {
             val answers = if (kind.first == "request-") verifications else fetches
             val text = answers[minOf(counter.getAndIncrement(), answers.size - 1)]
             Thread.sleep(delayMs)
-            File(exchange, kind.second + name.removePrefix(kind.first)).writeText(text)
+            // Written whole, then renamed, as the app does: the solver looks often enough to meet half a file.
+            val partial = File(exchange, name.removePrefix(kind.first) + ".part")
+            partial.writeText(text)
+            answeredAt.set(System.nanoTime())
+            check(partial.renameTo(File(exchange, kind.second + name.removePrefix(kind.first))))
         }
 
         fun stop() = worker.interrupt()
@@ -176,6 +184,20 @@ class CloudflareSolverTest {
         assertEquals(200, get(client()).first)
         assertEquals(1, app.verified.get())
         assertTrue(exchange.listFiles().orEmpty().isEmpty(), "request and result files are cleaned up")
+    }
+
+    /** Someone waits for the page while the solver looks for the answer: ten looks cost ten times the wait. */
+    @Test
+    fun `an answer is noticed within a moment`() {
+        val app = FakeApp(exchange, listOf(passed), delayMs = 10)
+        val client = client()
+        val rounds = 10
+        val waitedMs = (1..rounds).sumOf { round ->
+            assertEquals(200, get(client, host = "site$round.test").first)
+            (System.nanoTime() - app.answeredAt.get()) / 1_000_000
+        }
+        app.stop()
+        assertTrue(waitedMs / rounds < 90, "an answer waited ${waitedMs / rounds} ms on average")
     }
 
     @Test

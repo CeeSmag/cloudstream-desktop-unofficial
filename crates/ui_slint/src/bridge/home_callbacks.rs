@@ -66,6 +66,7 @@ pub(crate) fn refresh_home(ctx: &BridgeContext) {
         transition_tab(ctx, &ui, from_tab, was_details);
     }
     tracing::debug!(provider = %provider, "ui home refresh requested");
+    super::cloudflare_callbacks::forget_skipped_checks(ctx);
     close_expanded_shelf(ctx);
     clear_home_preview(ctx, &ui);
     // The viewer asked for a new Home: it is shown from scratch.

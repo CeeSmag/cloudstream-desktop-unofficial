@@ -8,7 +8,7 @@ const DEBUG_LOGGING_KEY: &str = "debug_logging";
 const AUTOPLAY_NEXT_KEY: &str = "autoplay_next";
 const SOURCES_VALID_FROM_KEY: &str = "sources_valid_from";
 const SKIP_LOOKUP_KEY: &str = "skip_lookup";
-const ENABLED: &str = "yes";
+pub(crate) const ENABLED: &str = "yes";
 const DISABLED: &str = "no";
 const LIST_SEPARATOR: char = '\n';
 

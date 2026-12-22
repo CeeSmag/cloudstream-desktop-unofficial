@@ -26,6 +26,32 @@ fn passed(host: &str, id: &str) -> CloudflareEvent {
     CloudflareEvent::Passed {
         host: host.to_owned(),
         id: id.to_owned(),
+        too_late: false,
+    }
+}
+
+fn shown_on_card(host: &str, id: &str) -> CloudflareEvent {
+    CloudflareEvent::Shown {
+        host: host.to_owned(),
+        id: id.to_owned(),
+    }
+}
+
+fn needs_input(host: &str, id: &str) -> CloudflareEvent {
+    CloudflareEvent::NeedsInput {
+        host: host.to_owned(),
+        id: id.to_owned(),
+    }
+}
+
+/// A check the viewer started themself, which is announced while it runs.
+fn start_check(queue: &mut PromptQueue, host: &str, id: &str) -> ApplyOutcome {
+    let before = queue.snapshot();
+    queue.raise_fresh(id.to_owned(), host.to_owned(), PromptPhase::Verifying);
+    queue.reconcile();
+    ApplyOutcome {
+        changed: before != queue.snapshot(),
+        ..ApplyOutcome::default()
     }
 }
 
@@ -59,6 +85,7 @@ fn empty_queue_projects_hidden_snapshot_and_no_actions() {
             host: String::new(),
             message: String::new(),
             can_retry: false,
+            needs_input: false,
             waiting_count: 0,
             can_cycle: false,
         }
@@ -85,6 +112,7 @@ fn permission_granted_reports_host_without_mutating_banner() {
         ApplyOutcome {
             granted_host: Some("vcloud.my".into()),
             passed: false,
+            passed_late: false,
             changed: false,
         }
     );
@@ -132,7 +160,7 @@ fn in_place_update_changes_shown_or_waiting_entry_without_duplicating() {
     let mut queue = PromptQueue::default();
     let now = t0();
     queue.apply_event(needs_permission("a.test", "a"), now);
-    queue.apply_event(verifying("b.test", "b"), now);
+    start_check(&mut queue, "b.test", "b");
     let outcome = queue.apply_event(failed("b.test", "b", "timeout", true), now);
     assert!(
         !outcome.changed,
@@ -140,7 +168,7 @@ fn in_place_update_changes_shown_or_waiting_entry_without_duplicating() {
     );
     assert_eq!(queue.snapshot().waiting_count, 1);
 
-    let update = queue.apply_event(verifying("a.test", "a"), now);
+    let update = start_check(&mut queue, "a.test", "a");
     assert!(update.changed);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verifying);
     assert_eq!(shown_id(&queue), Some("a"));
@@ -151,8 +179,8 @@ fn in_place_update_changes_shown_or_waiting_entry_without_duplicating() {
 fn permission_request_preempts_verifying_and_preserves_original_arrival_order() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("first.test", "v1"), now);
-    queue.apply_event(verifying("second.test", "v2"), now);
+    start_check(&mut queue, "first.test", "v1");
+    start_check(&mut queue, "second.test", "v2");
     queue.apply_event(needs_permission("ask1.test", "p1"), now);
     assert_eq!(shown_id(&queue), Some("p1"));
     assert_eq!(queue.snapshot().waiting_count, 2);
@@ -162,7 +190,7 @@ fn permission_request_preempts_verifying_and_preserves_original_arrival_order() 
     assert_eq!(shown_id(&queue), Some("v1"));
 
     // Preempt v1 again alongside a third verifying check v3; original FIFO order stays v1, v2, v3.
-    queue.apply_event(verifying("third.test", "v3"), now);
+    start_check(&mut queue, "third.test", "v3");
     queue.apply_event(needs_permission("ask2.test", "p2"), now);
     assert_eq!(shown_id(&queue), Some("p2"));
     queue.dismiss_shown();
@@ -178,7 +206,7 @@ fn permission_prompt_is_never_preempted_and_outranks_failed_and_verifying() {
     let mut queue = PromptQueue::default();
     let now = t0();
     queue.apply_event(needs_permission("a.test", "a"), now);
-    queue.apply_event(verifying("b.test", "b"), now);
+    start_check(&mut queue, "b.test", "b");
     queue.apply_event(failed("d.test", "d", "closed", true), now);
     queue.apply_event(needs_permission("c.test", "c"), now);
     assert_eq!(shown_id(&queue), Some("a"));
@@ -196,14 +224,14 @@ fn check_that_ends_before_its_turn_is_dropped_silently() {
     let mut queue = PromptQueue::default();
     let now = t0();
     queue.apply_event(needs_permission("a.test", "a"), now);
-    queue.apply_event(verifying("b.test", "b"), now);
+    start_check(&mut queue, "b.test", "b");
     let pass_outcome = queue.apply_event(passed("b.test", "b"), now);
     assert!(pass_outcome.passed);
     assert!(pass_outcome.changed, "waiting count decreased from 1 to 0");
     assert_eq!(queue.snapshot().waiting_count, 0);
     assert_eq!(shown_id(&queue), Some("a"));
 
-    queue.apply_event(verifying("c.test", "c"), now);
+    start_check(&mut queue, "c.test", "c");
     queue.apply_event(dismissed("c"), now);
     assert_eq!(queue.snapshot().waiting_count, 0);
     assert_eq!(shown_id(&queue), Some("a"));
@@ -213,8 +241,8 @@ fn check_that_ends_before_its_turn_is_dropped_silently() {
 fn passed_banner_immediately_yields_to_waiting_verifying_check() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("vcloud.my", "r1"), now);
-    queue.apply_event(verifying("other.site", "r2"), now);
+    start_check(&mut queue, "vcloud.my", "r1");
+    start_check(&mut queue, "other.site", "r2");
 
     let outcome = queue.apply_event(passed("vcloud.my", "r1"), now);
     assert!(outcome.passed);
@@ -229,7 +257,7 @@ fn passed_banner_immediately_yields_to_waiting_verifying_check() {
 fn passed_banner_immediately_yields_to_waiting_failed_check() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("vcloud.my", "r1"), now);
+    start_check(&mut queue, "vcloud.my", "r1");
     queue.apply_event(failed("other.site", "r2", "closed", true), now);
 
     let outcome = queue.apply_event(passed("vcloud.my", "r1"), now);
@@ -243,7 +271,7 @@ fn passed_banner_immediately_yields_to_waiting_failed_check() {
 fn passed_banner_immediately_yields_to_waiting_permission_check_and_is_not_restored() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("vcloud.my", "r1"), now);
+    start_check(&mut queue, "vcloud.my", "r1");
     queue.apply_event(passed("vcloud.my", "r1"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
     assert_eq!(queue.snapshot().host, "vcloud.my");
@@ -258,12 +286,12 @@ fn passed_banner_immediately_yields_to_waiting_permission_check_and_is_not_resto
 fn incoming_verifying_or_failed_check_immediately_replaces_shown_verified_banner() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("vcloud.my", "r1"), now);
+    start_check(&mut queue, "vcloud.my", "r1");
     queue.apply_event(passed("vcloud.my", "r1"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
 
     // Same host or another host starting a verifying check must immediately replace Verified.
-    queue.apply_event(verifying("vcloud.my", "r2"), now);
+    start_check(&mut queue, "vcloud.my", "r2");
     assert_eq!(shown_id(&queue), Some("r2"));
     assert_eq!(queue.snapshot().phase, BannerPhase::Verifying);
     assert_eq!(queue.snapshot().waiting_count, 0);
@@ -281,7 +309,7 @@ fn incoming_verifying_or_failed_check_immediately_replaces_shown_verified_banner
 fn verified_banner_expires_at_exact_deadline_and_never_sticks() {
     let mut queue = PromptQueue::default();
     let start = t0();
-    queue.apply_event(verifying("vcloud.my", "r1"), start);
+    start_check(&mut queue, "vcloud.my", "r1");
     queue.apply_event(passed("vcloud.my", "r1"), start);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
 
@@ -306,7 +334,7 @@ fn expire_does_nothing_for_active_prompts() {
     let later = start + Duration::from_secs(600);
     for event in [
         needs_permission("a.test", "r1"),
-        verifying("b.test", "r2"),
+        shown_on_card("b.test", "r2"),
         failed("c.test", "r3", "err", true),
     ] {
         let mut q = PromptQueue::default();
@@ -326,7 +354,7 @@ fn new_check_or_pass_for_same_host_clears_stale_failed_prompt() {
     assert_eq!(shown_id(&queue), Some("old"));
 
     // New verifying check for same host (different case) clears stale failure and takes over.
-    queue.apply_event(verifying("vcloud.my", "fresh"), now);
+    start_check(&mut queue, "vcloud.my", "fresh");
     assert_eq!(
         shown_id(&queue),
         Some("other"),
@@ -362,7 +390,7 @@ fn primary_action_maps_each_phase_and_ignores_non_retryable_or_verified() {
         Some(BannerCommand::Verify { id: "r1".into() })
     );
 
-    queue.apply_event(verifying("a.test", "r1"), now);
+    start_check(&mut queue, "a.test", "r1");
     assert_eq!(
         queue.primary_action(),
         Some(BannerCommand::Show { id: "r1".into() })
@@ -377,7 +405,7 @@ fn primary_action_maps_each_phase_and_ignores_non_retryable_or_verified() {
     queue.apply_event(failed("a.test", "r1", "unsupported", false), now);
     assert_eq!(queue.primary_action(), None);
 
-    queue.apply_event(verifying("a.test", "r1"), now);
+    start_check(&mut queue, "a.test", "r1");
     queue.apply_event(passed("a.test", "r1"), now);
     assert_eq!(queue.primary_action(), None);
 }
@@ -386,7 +414,7 @@ fn primary_action_maps_each_phase_and_ignores_non_retryable_or_verified() {
 fn dismissing_verified_banner_emits_no_watcher_command() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("vcloud.my", "r1"), now);
+    start_check(&mut queue, "vcloud.my", "r1");
     queue.apply_event(passed("vcloud.my", "r1"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
 
@@ -438,7 +466,7 @@ fn cycle_next_is_noop_when_only_lower_priority_waits_or_verified_shown() {
     let mut queue = PromptQueue::default();
     let now = t0();
     queue.apply_event(needs_permission("a.test", "p1"), now);
-    queue.apply_event(verifying("b.test", "v1"), now);
+    start_check(&mut queue, "b.test", "v1");
     assert_eq!(
         (queue.snapshot().can_cycle, queue.cycle_next()),
         (false, false)
@@ -453,9 +481,8 @@ fn cycle_next_is_noop_when_only_lower_priority_waits_or_verified_shown() {
 #[test]
 fn cycle_next_rotates_same_priority_tier_round_robin() {
     let mut queue = PromptQueue::default();
-    let now = t0();
     for (host, id) in [("one.test", "v1"), ("two.test", "v2"), ("three.test", "v3")] {
-        queue.apply_event(verifying(host, id), now);
+        start_check(&mut queue, host, id);
     }
     assert!(queue.snapshot().can_cycle);
     let mut seen = vec![shown_id(&queue).unwrap().to_owned()];
@@ -478,6 +505,7 @@ fn snapshot_projects_failed_reason_and_retry_flag() {
             host: "site.test".into(),
             message: "window closed".into(),
             can_retry: true,
+            needs_input: false,
             waiting_count: 0,
             can_cycle: false,
         }
@@ -488,7 +516,7 @@ fn snapshot_projects_failed_reason_and_retry_flag() {
 fn needs_input_preempts_verifying_and_triggers_show_action() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("first.test", "r1"), now);
+    start_check(&mut queue, "first.test", "r1");
     assert_eq!(queue.snapshot().phase, BannerPhase::Verifying);
     let outcome = queue.apply_event(
         CloudflareEvent::NeedsInput {
@@ -505,7 +533,7 @@ fn needs_input_preempts_verifying_and_triggers_show_action() {
         Some(BannerCommand::Show { id: "r2".into() })
     );
     // NeedsInput does not yield to Verifying, and NeedsPermission takes priority over NeedsInput in the queue.
-    queue.apply_event(verifying("third.test", "r3"), now);
+    start_check(&mut queue, "third.test", "r3");
     assert_eq!(shown_id(&queue), Some("r2"));
     queue.apply_event(needs_permission("fourth.test", "r4"), now);
     assert_eq!(
@@ -528,7 +556,7 @@ fn needs_input_preempts_verifying_and_triggers_show_action() {
 fn same_request_upgrades_from_verifying_to_needs_input_in_place_and_settles_on_pass() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(verifying("site.test", "r1"), now);
+    start_check(&mut queue, "site.test", "r1");
     let upgrade = queue.apply_event(
         CloudflareEvent::NeedsInput {
             host: "site.test".into(),
@@ -542,4 +570,91 @@ fn same_request_upgrades_from_verifying_to_needs_input_in_place_and_settles_on_p
     let done = queue.apply_event(passed("site.test", "r1"), now);
     assert!(done.passed);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
+}
+
+#[test]
+fn a_check_that_begins_by_itself_is_not_announced() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    assert!(!queue.apply_event(verifying("a.test", "a"), now).changed);
+    assert_eq!(queue.snapshot(), BannerSnapshot::hidden());
+    assert!(queue.is_checking());
+    let outcome = queue.apply_event(passed("a.test", "a"), now);
+    assert!(outcome.passed);
+    assert!(!outcome.changed, "it passes as quietly as it began");
+    assert!(!queue.is_checking());
+}
+
+#[test]
+fn a_quiet_check_never_hides_what_the_viewer_should_see() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    queue.apply_event(verifying("quiet.test", "q"), now);
+    queue.apply_event(failed("b.test", "b", "closed", true), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Failed);
+    assert_eq!(queue.snapshot().waiting_count, 0);
+    queue.dismiss_shown();
+    start_check(&mut queue, "c.test", "c");
+    queue.apply_event(passed("c.test", "c"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
+    queue.apply_event(verifying("d.test", "d"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
+}
+
+#[test]
+fn the_check_on_the_card_comes_before_everything_else() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    queue.apply_event(needs_permission("ask.test", "p"), now);
+    queue.apply_event(verifying("card.test", "c"), now);
+    queue.apply_event(verifying("next.test", "n"), now);
+    queue.apply_event(shown_on_card("card.test", "c"), now);
+    let card = queue.snapshot();
+    assert_eq!(
+        (card.phase, card.host.as_str()),
+        (BannerPhase::OnCard, "card.test")
+    );
+    assert!(!card.needs_input);
+    assert_eq!(card.waiting_count, 2);
+
+    queue.apply_event(needs_input("card.test", "c"), now);
+    assert!(queue.snapshot().needs_input);
+    queue.apply_event(verifying("card.test", "c"), now);
+    assert!(
+        queue.snapshot().needs_input,
+        "a repeated start changes nothing"
+    );
+
+    queue.apply_event(passed("card.test", "c"), now);
+    assert_eq!(shown_id(&queue), Some("p"));
+}
+
+#[test]
+fn a_check_waits_for_the_viewer_while_the_card_is_closed() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    queue.apply_event(shown_on_card("a.test", "a"), now);
+    queue.apply_event(needs_input("b.test", "b"), now);
+    assert_eq!(queue.needing_viewer(), 2);
+    assert!(queue.card_closed());
+    assert!(!queue.card_closed(), "only once");
+    assert_eq!(queue.snapshot().phase, BannerPhase::NeedsInput);
+    assert_eq!(queue.needing_viewer(), 2);
+
+    queue.apply_event(shown_on_card("a.test", "a"), now);
+    assert!(
+        queue.snapshot().needs_input,
+        "it already waited for the viewer"
+    );
+    queue.apply_event(dismissed("a"), now);
+    queue.apply_event(dismissed("b"), now);
+    assert_eq!(queue.needing_viewer(), 0);
+}
+
+#[test]
+fn a_late_pass_is_reported_as_late() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    let late = CloudflareEvent::Passed {
+        host: "a.test".into(),
+        id: "a".into(),
+        too_late: true,
+    };
+    assert!(queue.apply_event(late, now).passed_late);
+    assert!(!queue.apply_event(passed("a.test", "a"), now).passed_late);
 }

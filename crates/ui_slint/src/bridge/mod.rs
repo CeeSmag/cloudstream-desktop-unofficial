@@ -14,6 +14,7 @@ mod catalog_callbacks;
 mod catalog_events;
 mod channel_playback;
 mod channel_zapping;
+mod check_card;
 mod cloudflare_callbacks;
 mod cloudflare_drain;
 mod cursor_sync;

@@ -1,6 +1,7 @@
+import { CloudflareBannerState } from "cloudflare_banner.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
-import { TvBadge, TvProgressBar } from "controls.slint";
+import { TvBadge, TvButton, TvProgressBar } from "controls.slint";
 import { SeekMark, SeekPreview, SourceItem, SourceMenuInfo, TrackChoice } from "types.slint";
 import {
     ChoicePanel, DragBar, PlayerActionButton, SkipPromptPill, VolumeCapsule
@@ -187,6 +188,7 @@ export component PlayerOverlay inherits Rectangle {
             if root.is-live && event.text == Key.PageDown { root.show-chrome(); root.zap(-1); return accept; }
             if root.is-live && (event.text == "c" || event.text == "C") { root.channels-open = !root.channels-open; return accept; }
             if event.text == "f" { root.toggle-fullscreen(); return accept; }
+            if event.text == "v" && CloudflareBannerState.player-count > 0 { CloudflareBannerState.open-in-player(); return accept; }
             if event.text == "s" && root.skip-label != "" { root.skip-segment(); return accept; }
             if event.text == "N" && root.has-next-episode { root.next-episode(); return accept; }
             if event.text == Key.Escape {
@@ -421,6 +423,14 @@ export component PlayerOverlay inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
+            }
+
+            if CloudflareBannerState.player-count > 0: TvButton {
+                text: CloudflareBannerState.player-count == 1 ? "1 source needs a check" : CloudflareBannerState.player-count + " sources need a check";
+                icon: Icons.shield;
+                kind: "tonal";
+                compact: true;
+                clicked => { CloudflareBannerState.open-in-player(); }
             }
 
             HorizontalLayout {

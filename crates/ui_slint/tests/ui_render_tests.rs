@@ -908,6 +908,18 @@ fn verify_cloudflare_banner_states(ui: &CloudStream, window: &MinimalSoftwareWin
         banner.set_phase(phase);
         assert_non_blank(&render_frame(window, name), name);
     }
+    banner.set_phase(CloudflareBannerPhase::OnCard);
+    for (needs_input, in_window, name) in [
+        (false, false, "12e_check_card"),
+        (true, false, "12f_check_card_needs_input"),
+        (true, true, "12g_check_in_its_own_window"),
+    ] {
+        banner.set_needs_input(needs_input);
+        banner.set_in_window(in_window);
+        assert_non_blank(&render_frame(window, name), name);
+    }
+    banner.set_needs_input(false);
+    banner.set_in_window(false);
     banner.set_phase(CloudflareBannerPhase::Hidden);
     banner.set_waiting_count(0);
     banner.set_can_cycle(false);

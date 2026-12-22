@@ -84,6 +84,11 @@ impl UiSender {
         self.waker.wake_once();
     }
 
+    /// Makes the UI look at everything that is waiting for it, soon.
+    pub(crate) fn wake(&self) {
+        self.waker.wake_once();
+    }
+
     /// Shows a one-line notice.
     pub(crate) fn notice(&self, text: impl Into<String>) {
         self.send(UiEvent::Notice(text.into()));

@@ -86,6 +86,7 @@ fn describe_outcomes_returns_lines_and_approves_nothing() {
     let passed = CloudflareEvent::Passed {
         host: "ak.test".to_owned(),
         id: "r1".to_owned(),
+        too_late: false,
     };
     let failed = CloudflareEvent::Failed {
         host: "ak.test".to_owned(),

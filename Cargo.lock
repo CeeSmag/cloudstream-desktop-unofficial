@@ -5801,6 +5801,7 @@ dependencies = [
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "vtable",
 ]
@@ -6856,6 +6857,7 @@ dependencies = [
  "playback_session",
  "player_api",
  "poster_artwork",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "skip_times",

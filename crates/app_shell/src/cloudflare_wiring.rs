@@ -54,6 +54,11 @@ pub fn start_cloudflare_watch(data_dir: &Path, settings: &SettingsService) -> Wa
             None
         });
     watch.set_helper_idle(idle);
+    let ask = settings.ask_before_check().unwrap_or_else(|error| {
+        tracing::warn!(%error, "the choice to ask before site checks was not read; asking");
+        true
+    });
+    watch.set_ask_first(ask);
     match settings.helper_windows() {
         Ok(windows) => watch.set_helper_windows(windows.count()),
         Err(error) => {

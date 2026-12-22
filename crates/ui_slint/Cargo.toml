@@ -47,9 +47,15 @@ slint = { version = "1.19", default-features = false, features = [
     "accessibility",
     "compat-1-2",
     "unstable-fontique-012",
+    # The app window's handle, which the check card of `cloudstream-verify` attaches itself to.
+    "raw-window-handle-06",
 ] }
 tracing.workspace = true
 webview_runtime = { path = "../webview_runtime" }
+
+[target.'cfg(windows)'.dependencies]
+# Reads the handle Slint hands out (already in the lock file through Slint).
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 # For the headless bridge harness (`src/bridge/test_bridge.rs`): real services over an
