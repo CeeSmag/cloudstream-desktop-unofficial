@@ -127,7 +127,7 @@ fn routing_loader(scratch: &Scratch, blocked_host: &str) -> Arc<SubtitleLoader> 
 fn failing_host_refunds_budget_and_promotes_working_reserve_tracks() {
     let scratch = Scratch::new();
     let loader = routing_loader(&scratch, "dead.test");
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut tickets = RequestTickets::default();
     let ticket = tickets.issue(RequestKind::Open);
     let handle = start_english(&loader, "prov\nrefund", ticket, &pump);
@@ -161,7 +161,7 @@ fn failing_host_refunds_budget_and_promotes_working_reserve_tracks() {
 fn pausing_delivery_holds_downloads_until_resumed() {
     let scratch = Scratch::new();
     let (loader, fetcher) = loader_in(&scratch, Duration::ZERO);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut tickets = RequestTickets::default();
     let ticket = tickets.issue(RequestKind::Open);
     let handle = start_english(&loader, "prov\npause", ticket, &pump);
@@ -181,7 +181,7 @@ fn pausing_delivery_holds_downloads_until_resumed() {
 fn empty_and_post_stop_submits_are_ignored_and_late_failures_do_not_promote() {
     let scratch = Scratch::new();
     let loader = routing_loader(&scratch, "dead.test");
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut tickets = RequestTickets::default();
     let ticket = tickets.issue(RequestKind::Open);
     let handle = start_english(&loader, "prov\nnoop", ticket, &pump);
@@ -215,7 +215,7 @@ fn start_english(
 fn downloads_save_to_cache_and_reopening_title_offers_cached_immediately() {
     let scratch = Scratch::new();
     let (loader, fetcher) = loader_in(&scratch, Duration::ZERO);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut tickets = RequestTickets::default();
     let t1 = tickets.issue(RequestKind::Open);
 
@@ -257,7 +257,7 @@ fn downloads_save_to_cache_and_reopening_title_offers_cached_immediately() {
 fn refresh_skips_already_delivered_urls_and_downloads_new_ones() {
     let scratch = Scratch::new();
     let (loader, fetcher) = loader_in(&scratch, Duration::ZERO);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut tickets = RequestTickets::default();
     let t2 = tickets.issue(RequestKind::Open);
 
@@ -300,7 +300,7 @@ fn refresh_skips_already_delivered_urls_and_downloads_new_ones() {
 fn concurrent_submit_and_stop_across_rapid_video_switches_stays_clean() {
     let scratch = Scratch::new();
     let (loader, _) = loader_in(&scratch, Duration::from_millis(2));
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut tickets = RequestTickets::default();
 
     for round in 0..20 {
@@ -380,7 +380,7 @@ fn arabic() -> player_api::Language {
 fn english_listed_first_does_not_take_arabic_share_before_discovery_ends() {
     let scratch = Scratch::new();
     let (loader, _) = loader_in(&scratch, Duration::ZERO);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let handle = start_with(&loader, "prov\norder", vec![ENGLISH, arabic()], &pump);
     handle.submit(&tracks_of("English", 200));
     let mut ready = Vec::new();
@@ -408,7 +408,7 @@ fn english_listed_first_does_not_take_arabic_share_before_discovery_ends() {
 fn arabic_in_the_last_update_keeps_its_whole_share() {
     let scratch = Scratch::new();
     let (loader, _) = loader_in(&scratch, Duration::ZERO);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let handle = start_with(&loader, "prov\nlast", vec![ENGLISH, arabic()], &pump);
     handle.submit(&tracks_of("English", 100));
     handle.submit(&tracks_of("Arabic", 50));
@@ -450,7 +450,7 @@ fn concurrent_submits_failures_and_leftovers_never_exceed_the_cap() {
     let scratch = Scratch::new();
     let loader = routing_loader(&scratch, "dead.test");
     for round in 0..15 {
-        let pump = EventPump::new();
+        let pump = EventPump::new(|| false);
         let key = format!(
             "prov
 race-{round}"

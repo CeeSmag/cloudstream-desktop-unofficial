@@ -68,7 +68,7 @@ fn click_player_back(ui: &CloudStream) {
 }
 
 fn verify_back_cancels_queued_and_late_open_ready(ui: &CloudStream, session: &RefCell<Session>) {
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let ticket = session.borrow_mut().tickets.issue(RequestKind::Open);
     pump.sender().send(UiEvent::OpenReady(ticket, 0));
 

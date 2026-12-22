@@ -1,5 +1,5 @@
 //! How long the viewer waits for Home after starting the app: one log line per launch for the
-//! saved Home and one for the fresh one (docs/MEMORY.md compares them between versions).
+//! saved Home, one for the first fresh rows and one for the whole fresh Home (docs/MEMORY.md compares them between versions).
 
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 pub(crate) enum HomeSource {
     /// The last session's Home, read from disk.
     Saved,
-    /// The provider's answer.
+    /// The first rows of the provider's answer (only without a saved Home).
+    FirstRows,
+    /// The provider's whole answer.
     Fresh,
 }
 
@@ -16,6 +18,7 @@ impl HomeSource {
     fn label(self) -> &'static str {
         match self {
             Self::Saved => "saved",
+            Self::FirstRows => "first rows",
             Self::Fresh => "fresh",
         }
     }
@@ -25,6 +28,7 @@ impl HomeSource {
 #[derive(Debug, Default)]
 pub(crate) struct HomeTiming {
     saved_reported: bool,
+    first_rows_reported: bool,
     fresh_reported: bool,
 }
 
@@ -38,6 +42,7 @@ impl HomeTiming {
     ) -> Option<Duration> {
         let reported = match source {
             HomeSource::Saved => &mut self.saved_reported,
+            HomeSource::FirstRows => &mut self.first_rows_reported,
             HomeSource::Fresh => &mut self.fresh_reported,
         };
         if std::mem::replace(reported, true) {

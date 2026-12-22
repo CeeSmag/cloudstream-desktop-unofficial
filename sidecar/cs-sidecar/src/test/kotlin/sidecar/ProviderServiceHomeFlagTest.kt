@@ -80,6 +80,23 @@ class ProviderServiceHomeFlagTest {
     }
 
     @Test
+    fun `describe reports a provider that wants its rows one after the other`() {
+        val sequential = object : MainAPI() {
+            override var name = "SampleCineSequentialTest"
+            override var sequentialMainPage = true
+            override var sequentialMainPageDelay = 250L
+        }
+        val usual = object : MainAPI() {
+            override var name = "SampleCineParallelTest"
+        }
+        val service = ProviderService()
+        assertTrue(service.describe(sequential).sequentialMainPage)
+        assertEquals(250L, service.describe(sequential).sequentialMainPageDelay)
+        assertFalse(service.describe(usual).sequentialMainPage)
+        assertEquals(0L, service.describe(usual).sequentialMainPageDelay)
+    }
+
+    @Test
     fun `describe reports hasSettings matching plugin openSettings`() {
         val withPath = "/plugins/SampleWithSettings.cs3"
         val withoutPath = "/plugins/SampleWithoutSettings.cs3"

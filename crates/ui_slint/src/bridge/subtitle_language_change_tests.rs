@@ -153,7 +153,7 @@ fn restart_delivery_without_an_open_video_starts_nothing() {
 fn restart_delivery_reuses_the_ticket_and_resubmits_known_subtitles() {
     let scratch = Scratch::new();
     let loader = open_host(&scratch);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut session = open_session();
     let ticket = session.open_ticket.expect("open");
     session.provider_subtitles = vec![
@@ -177,7 +177,7 @@ fn restart_delivery_reuses_the_ticket_and_resubmits_known_subtitles() {
 fn restart_delivery_with_no_language_turns_downloads_off() {
     let scratch = Scratch::new();
     let loader = open_host(&scratch);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut session = open_session();
     restart_delivery(&mut session, starter(&loader, &pump, vec![ENGLISH]));
     assert!(session.subtitle_delivery.is_some());
@@ -196,7 +196,7 @@ fn removed_language_file_in_flight_is_dropped_not_delivered() {
     let scratch = Scratch::new();
     let host = Arc::new(GatedHost::default());
     let loader = loader_with(&scratch, Arc::clone(&host));
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut session = open_session();
     let ticket = session.open_ticket.expect("open");
     restart_delivery(&mut session, starter(&loader, &pump, vec![arabic()]));
@@ -225,7 +225,7 @@ fn removed_language_file_in_flight_is_dropped_not_delivered() {
 fn restart_after_the_open_ended_shares_leftovers_over_every_known_subtitle() {
     let scratch = Scratch::new();
     let loader = open_host(&scratch);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut session = open_session();
     let ticket = session.open_ticket.expect("open");
     let mut known: Vec<SubtitleTrack> = (0..100)
@@ -254,7 +254,7 @@ fn restart_after_the_open_ended_shares_leftovers_over_every_known_subtitle() {
 fn rapid_language_changes_while_downloading_stay_clean() {
     let scratch = Scratch::new();
     let loader = open_host(&scratch);
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let mut session = open_session();
     let ticket = session.open_ticket.expect("open");
     session.provider_subtitles = (0..30)

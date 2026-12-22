@@ -67,7 +67,7 @@ fn request_set_trusted(ctx: &BridgeContext, file: String, trusted: bool) {
 fn set_provider(ctx: &BridgeContext, name: SharedString) {
     super::layer_lifecycle::invalidate_page(ctx, page_cache::PageId::Home);
     // Coming back to this provider later shows it from scratch, not over the saved Home.
-    ctx.session.borrow_mut().home_from_last_run = None;
+    ctx.session.borrow_mut().unfinished_home = None;
     close_expanded_shelf(ctx);
     if let Some(ui) = ctx.window() {
         ui.set_selected_provider(name.clone());

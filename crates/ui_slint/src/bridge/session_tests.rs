@@ -156,7 +156,7 @@ fn attach_instant_delivery(session: &mut Session, dir: &std::path::Path) {
             backoff: Duration::from_millis(1),
         },
     ));
-    let pump = crate::background_work::EventPump::new();
+    let pump = crate::background_work::EventPump::new(|| false);
     let ticket = session.tickets.issue(RequestKind::Open);
     let delivery =
         SubtitleDeliveryHandle::start(super::super::subtitle_delivery::DeliveryRequest {

@@ -103,7 +103,7 @@ fn race_try_again_right_after_a_failure_always_finds_the_gate_open() {
     let data = std::env::temp_dir().join(format!("cs_wv2_bridge_{}", std::process::id()));
     let gate = InstallGate::new();
     let board = Arc::new(StatusBoard::new());
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     for round in 0..300 {
         let job = InstallJob {
             installer: installer(data.clone()),
@@ -144,7 +144,7 @@ fn a_successful_install_records_the_installers_own_registry_read() {
         probe: Arc::new(FixedProbe(installed())),
     };
     let board = Arc::new(StatusBoard::new());
-    let pump = EventPump::new();
+    let pump = EventPump::new(|| false);
     let gate = InstallGate::new();
     let job = InstallJob {
         installer: RuntimeInstaller::new(parts, data.clone()),

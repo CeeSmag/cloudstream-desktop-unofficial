@@ -1,0 +1,5 @@
+/// Lets a worker thread's result reach the UI thread at once (`src/background_work.rs`).
+export global BackgroundWork {
+    /// Results are waiting: Rust shows them.
+    callback results-ready();
+}

@@ -28,6 +28,8 @@ pub(crate) enum UiEvent {
         error: Option<String>,
     },
     HomeLoaded(Ticket, HomeContent),
+    /// The next rows of a Home that is still loading, in the provider's order.
+    HomeRowsArrived(Ticket, HomeContent),
     HomePreviewLoaded(Ticket, HomePreviewBatch),
     /// Answers for the live guide and for watching a channel.
     Live(Ticket, LiveEvent),
@@ -95,6 +97,7 @@ impl UiEvent {
     pub(crate) fn ticket(&self) -> Option<Ticket> {
         match self {
             Self::HomeLoaded(ticket, _)
+            | Self::HomeRowsArrived(ticket, _)
             | Self::HomePreviewLoaded(ticket, _)
             | Self::HomeSectionPageLoaded(ticket, _)
             | Self::SearchLoaded(ticket, _)

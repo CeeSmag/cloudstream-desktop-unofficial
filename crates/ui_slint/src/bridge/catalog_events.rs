@@ -27,7 +27,7 @@ use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
 use super::home_loading::HomeContent;
 use super::home_preview::{clear_home_preview, start_home_preview};
-use super::home_refresh::{background_shelves, refresh_saved_home};
+use super::home_refresh::{background_shelves, complete_home};
 use super::layer_lifecycle::{is_tab_foreground, mark_tab_resident_full};
 use super::layer_suspend::{
     cache_browse_in_background, cache_home_in_background, cache_search_in_background, save_home,
@@ -108,11 +108,18 @@ pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeCon
         keep_background_home(ctx, content);
         return;
     }
-    if refresh_saved_home(ctx, ui, content) {
+    if complete_home(ctx, ui, content) {
         save_home(ctx, ui);
         return;
     }
-    ctx.session.borrow_mut().home_from_last_run = None;
+    replace_home(ctx, ui, content);
+    report_home_shown(ctx, HomeSource::Fresh);
+    save_home(ctx, ui);
+}
+
+/// Shows `content` from scratch, in place of whatever Home shows now.
+pub(crate) fn replace_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeContent) {
+    ctx.session.borrow_mut().unfinished_home = None;
     close_expanded_shelf(ctx);
     // New shelves: an old position would point somewhere else in them.
     reset_home_scroll(ui);
@@ -132,8 +139,6 @@ pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeCon
         start_home_preview(ctx, ui, &content.provider, &content.shelves);
     }
     mark_tab_resident_full(ctx, MainTab::Home);
-    report_home_shown(ctx, HomeSource::Fresh);
-    save_home(ctx, ui);
 }
 
 /// Home arrived while the viewer is elsewhere: it waits on disk.
@@ -141,7 +146,7 @@ fn keep_background_home(ctx: &BridgeContext, content: &HomeContent) {
     let Some(shelves) = background_shelves(ctx, content) else {
         return;
     };
-    ctx.session.borrow_mut().home_from_last_run = None;
+    ctx.session.borrow_mut().unfinished_home = None;
     cache_home_in_background(ctx, content, shelves);
 }
 

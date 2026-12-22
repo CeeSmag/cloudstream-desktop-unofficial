@@ -38,6 +38,12 @@ pub struct ProviderInfo {
     /// Whether the provider's plugin declares custom settings (`Plugin.openSettings != null`).
     #[serde(default)]
     pub has_settings: bool,
+    /// Whether the site wants its home page rows asked for one after the other.
+    #[serde(default)]
+    pub sequential_main_page: bool,
+    /// Milliseconds to wait between those rows.
+    #[serde(default)]
+    pub sequential_main_page_delay: i64,
 }
 
 #[cfg(test)]
@@ -58,5 +64,12 @@ mod tests {
         let with_settings = r#"{"name":"SampleCine","hasMainPage":true,"hasSettings":true}"#;
         let info: ProviderInfo = serde_json::from_str(with_settings).expect("valid JSON");
         assert!(info.has_settings);
+        assert!(!info.sequential_main_page);
+
+        let sequential = r#"{"name":"SampleCine","sequentialMainPage":true,
+            "sequentialMainPageDelay":250}"#;
+        let info: ProviderInfo = serde_json::from_str(sequential).expect("valid JSON");
+        assert!(info.sequential_main_page);
+        assert_eq!(info.sequential_main_page_delay, 250);
     }
 }

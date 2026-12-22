@@ -10,7 +10,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::background_work::EventPump;
 use crate::cloudflare_prompts::PromptQueue;
 use crate::posters::{empty_episodes, empty_posters, empty_shelves};
-use crate::CloudStream;
+use crate::{BackgroundWork, CloudStream};
 
 use super::app_extras::AppExtras;
 use super::asset_delivery::PictureDeliveryBatch;
@@ -31,7 +31,8 @@ use super::player_polling::{poll_player, show_latest_frame};
 use super::plugin_startup::start_extensions;
 use super::session::Session;
 
-/// How often the UI thread picks up background results and reads the player's status.
+/// How often the UI thread reads the player's status, and picks up background results whose wake
+/// did not reach it.
 const UI_TICK: Duration = Duration::from_millis(200);
 /// How often a new video frame is looked for (60 per second).
 const FRAME_TICK: Duration = Duration::from_millis(16);
@@ -47,7 +48,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         ui: ui.as_weak(),
         services: Rc::new(services),
         session: Rc::new(RefCell::new(Session::default())),
-        pump: Rc::new(EventPump::new()),
+        pump: Rc::new(waking_pump(&ui)),
         extras: Rc::new(RefCell::new(extras)),
         prompts: Rc::new(RefCell::new(PromptQueue::default())),
         images: SharedAssetStore::new(pool),
@@ -56,6 +57,12 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         picture_pool_bytes: pool,
         gl: Rc::new(GlVideoState::default()),
     };
+    let results_ctx = ctx.clone();
+    ui.global::<BackgroundWork>().on_results_ready(move || {
+        if let Some(ui) = results_ctx.window() {
+            drain_events(&results_ctx, &ui);
+        }
+    });
     install_gl_video(&ctx, &ui);
     set_empty_models(&ui);
     apply_settings_to_ui(&ui, &ctx.services);
@@ -83,7 +90,17 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
     Ok(())
 }
 
-/// One UI tick: background results, the player's status, the pointer, Cloudflare prompts.
+/// The channel for background results, each of which wakes the UI thread.
+fn waking_pump(ui: &CloudStream) -> EventPump {
+    let weak = ui.as_weak();
+    EventPump::new(move || {
+        weak.upgrade_in_event_loop(|ui| {
+            ui.global::<BackgroundWork>().invoke_results_ready();
+        })
+        .is_ok()
+    })
+}
+
 /// The pool of pictures kept after they leave the screen, from the PC tier. When the settings
 /// cannot be read the pool is empty: the lowest memory, at the cost of reloading on return.
 fn picture_pool_bytes(services: &UiServices) -> usize {
@@ -96,6 +113,7 @@ fn picture_pool_bytes(services: &UiServices) -> usize {
     }
 }
 
+/// One UI tick: background results, the player's status, the pointer, Cloudflare prompts.
 fn ui_tick(ctx: &BridgeContext) {
     let Some(ui) = ctx.window() else {
         return;

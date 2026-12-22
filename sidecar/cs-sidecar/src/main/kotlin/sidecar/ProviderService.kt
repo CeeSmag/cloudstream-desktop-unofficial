@@ -27,6 +27,9 @@ data class ProviderInfo(
     val hasMainPage: Boolean,
     val mainPage: List<MainPageEntry>,
     val hasSettings: Boolean = false,
+    /** The site wants its home page rows one after the other, this many milliseconds apart. */
+    val sequentialMainPage: Boolean = false,
+    val sequentialMainPageDelay: Long = 0L,
 )
 
 data class PlayableLinks(
@@ -255,6 +258,8 @@ class ProviderService {
         return ProviderInfo(
             api.name, api.mainUrl, api.lang, api.supportedTypes.map { it.name }, api.hasMainPage, entries,
             hasSettings = plugin?.openSettings != null,
+            sequentialMainPage = api.sequentialMainPage,
+            sequentialMainPageDelay = api.sequentialMainPageDelay,
         )
     }
 }

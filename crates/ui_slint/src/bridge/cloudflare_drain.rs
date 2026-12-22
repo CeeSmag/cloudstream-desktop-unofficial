@@ -86,7 +86,7 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
 fn reload_empty_home(ctx: &BridgeContext, ui: &CloudStream) {
     let is_missing = {
         let session = ctx.session.borrow();
-        session.home_shelves.is_empty() || session.home_from_last_run.is_some()
+        session.home_shelves.is_empty() || session.unfinished_home.is_some()
     };
     if is_missing && !ui.get_home_loading() {
         load_home(ctx);

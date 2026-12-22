@@ -240,3 +240,47 @@ fn a_home_saved_while_another_provider_loads_keeps_its_own_name() {
     let kept: HomePageSnapshot = cache.load(PageId::Home).expect("saved");
     assert_eq!(kept.provider, "SampleCine");
 }
+
+#[test]
+fn without_a_saved_home_rows_show_as_they_arrive_and_the_answer_completes_them() {
+    let bridge = TestBridge::new("rows_arrive");
+    let ui = &bridge.ui;
+    ui.set_selected_provider("SampleCine".into());
+    ui.set_starting(true);
+    show_arrived_rows(
+        &bridge.ctx,
+        ui,
+        answer(vec![shelf("Popular", &["one"])], &[]),
+    );
+    assert!(!ui.get_starting());
+    assert!(
+        ui.global::<HomePreview>().get_loading(),
+        "the banner starts"
+    );
+    let model = ui.get_home_shelves();
+    show_arrived_rows(&bridge.ctx, ui, answer(vec![shelf("New", &["two"])], &[]));
+    assert_eq!(shelf_titles(ui), ["Popular", "New"]);
+    show_picture(ui, 0);
+    let preview = bridge.ctx.session.borrow().home_preview.candidates.len();
+    let shelves = vec![
+        shelf("Popular", &["one"]),
+        shelf("New", &["two"]),
+        shelf("Old", &["three"]),
+    ];
+    show_home(&bridge.ctx, ui, &answer(shelves, &["Broken"]));
+    assert_eq!(shelf_titles(ui), ["Popular", "New", "Old"]);
+    assert!(ui.get_home_shelves() == model, "the shelves were replaced");
+    assert_eq!(picture_width(ui, 0), 200);
+    let session = bridge.ctx.session.borrow();
+    assert_eq!(session.home_preview.candidates.len(), preview, "one banner");
+    assert_eq!(session.unfinished_home, None);
+}
+
+#[test]
+fn the_first_rows_of_another_provider_replace_the_home_on_screen() {
+    let bridge = saved_home_on_screen("rows_replace");
+    let mut rows = answer(vec![shelf("Other", &["six"])], &[]);
+    rows.provider = "AnotherCine".to_owned();
+    show_arrived_rows(&bridge.ctx, &bridge.ui, rows);
+    assert_eq!(shelf_titles(&bridge.ui), ["Other"]);
+}

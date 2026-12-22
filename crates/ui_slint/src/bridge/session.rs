@@ -1,5 +1,8 @@
 //! State the UI thread keeps between callbacks.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
 use app_services::{LinkHealth, PlaybackItem, SeekSupport};
 use playback_session::{LiveSources, LoadFocus, OpenControl};
 
@@ -18,6 +21,7 @@ use super::focus_screens::FocusScreen;
 use super::home_expanded::ExpandedShelfState;
 use super::home_loading::HomeShelf;
 use super::home_preview::HomePreviewState;
+use super::home_refresh::UnfinishedHome;
 use super::live_guide::LiveGuideState;
 use super::player_timeline::Timeline;
 use super::plugin_settings_dialog::PluginSettingsState;
@@ -82,9 +86,10 @@ pub(crate) struct Session {
     pub(crate) home_shelves: Vec<HomeShelf>,
     /// Which Home arrivals of this launch were logged.
     pub(crate) home_timing: crate::home_timing::HomeTiming,
-    /// The provider whose Home on screen is the one saved in the last session, until the fresh one
-    /// replaced it (`home_refresh`).
-    pub(crate) home_from_last_run: Option<String>,
+    /// Set while the Home on screen is not the provider's full answer yet (`home_refresh`).
+    pub(crate) unfinished_home: Option<UnfinishedHome>,
+    /// Stops the Home load under way from asking for more rows once another one replaces it.
+    pub(crate) home_stop: Arc<AtomicBool>,
     /// Plugins still to load once Home has arrived (`plugin_startup`).
     pub(crate) pending_plugins: Option<app_services::KnownPlugins>,
     /// Featured title preview carousel at the top of Home.

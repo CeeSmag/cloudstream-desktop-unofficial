@@ -1,6 +1,7 @@
-//! The saved Home at launch, and the provider's answer put over it in place.
+//! The Home shown before the provider's full answer is there, and that answer put over it in place.
 //!
-//! The last session's Home is shown at once; the fresh one arrives seconds later while the viewer
+//! At launch that is the last session's Home; without one, the rows that have arrived so far. The
+//! full answer arrives seconds later while the viewer
 //! may be scrolling it. So only what changed is touched: a shelf with the same titles keeps its
 //! tiles, a tile with the same poster keeps its picture, and scroll, focus and an expanded shelf
 //! follow their shelf. A row that could not be read keeps its saved titles.
@@ -22,12 +23,12 @@ use crate::{
 };
 
 use super::bridge_context::BridgeContext;
-use super::catalog_events::report_home_shown;
+use super::catalog_events::{replace_home, report_home_shown};
 use super::focus_screens::{current_screen, screen_rows, FocusScreen};
 use super::home_expanded::close_expanded_shelf;
 use super::home_loading::{HomeContent, HomeShelf};
 use super::home_preview::refresh_home_preview;
-use super::layer_lifecycle::mark_tab_resident_full;
+use super::layer_lifecycle::{is_tab_foreground, mark_tab_resident_full};
 use super::layer_restore::apply_home_snapshot;
 use super::layer_snapshots::HomePageSnapshot;
 use super::live_guide::show_guide;
@@ -37,6 +38,23 @@ use super::viewport_pitches::Pitches;
 
 /// Shown when nothing fresh could be read and the saved Home stays.
 const STALE_HOME_NOTICE: &str = "Could not refresh Home. These are the titles from last time.";
+
+/// A Home on screen that the provider's full answer still has to complete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UnfinishedHome {
+    /// The one saved in the last session, of this provider.
+    LastRun(String),
+    /// The rows this provider has answered so far.
+    FirstRows(String),
+}
+
+impl UnfinishedHome {
+    fn provider(&self) -> &str {
+        match self {
+            Self::LastRun(provider) | Self::FirstRows(provider) => provider,
+        }
+    }
+}
 
 /// A Home row that could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,30 +79,59 @@ pub(crate) fn show_saved_home(
     snap.live_guide_search = String::new();
     let provider = snap.provider.clone();
     apply_home_snapshot(ctx, ui, snap);
-    ctx.session.borrow_mut().home_from_last_run = Some(provider);
+    ctx.session.borrow_mut().unfinished_home = Some(UnfinishedHome::LastRun(provider));
     mark_tab_resident_full(ctx, MainTab::Home);
     ui.set_starting(false);
     report_home_shown(ctx, HomeSource::Saved);
     true
 }
 
-/// Puts `content` over the saved Home on screen. False when that Home is not the one shown (another
-/// provider or layout, or no saved Home), so it has to be shown from scratch.
-pub(crate) fn refresh_saved_home(
-    ctx: &BridgeContext,
-    ui: &CloudStream,
-    content: &HomeContent,
-) -> bool {
-    let is_shown = {
+/// Shows the next rows of a Home that is still loading: the first ones replace what Home shows,
+/// the others go below them. The full answer follows, so rows are let go while the viewer is
+/// elsewhere.
+pub(crate) fn show_arrived_rows(ctx: &BridgeContext, ui: &CloudStream, rows: HomeContent) {
+    if !is_tab_foreground(ui, MainTab::Home) {
+        return;
+    }
+    let filling = UnfinishedHome::FirstRows(rows.provider.clone());
+    let is_filling = {
         let session = ctx.session.borrow();
-        session.home_from_last_run.as_deref() == Some(content.provider.as_str())
-            && !session.home_shelves.is_empty()
+        session.unfinished_home.as_ref() == Some(&filling) && !session.home_shelves.is_empty()
     };
-    if !is_shown || ui.get_home_layout() != content.layout {
+    let model = ui.get_home_shelves();
+    match model.as_any().downcast_ref::<VecModel<ShelfSection>>() {
+        Some(shown) if is_filling => {
+            for shelf in &rows.shelves {
+                shown.push(shelf_section(shelf));
+            }
+            ctx.session.borrow_mut().home_shelves.extend(rows.shelves);
+            hydrate_poster_images(ctx, PosterKind::Shelf);
+        }
+        _ => {
+            replace_home(ctx, ui, &rows);
+            ctx.session.borrow_mut().unfinished_home = Some(filling);
+            ui.set_starting(false);
+            report_home_shown(ctx, HomeSource::FirstRows);
+        }
+    }
+}
+
+/// Puts `content` over the unfinished Home on screen. False when that Home is not the one shown (another
+/// provider or layout, or a finished Home), so it has to be shown from scratch.
+pub(crate) fn complete_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeContent) -> bool {
+    let unfinished = {
+        let session = ctx.session.borrow();
+        let has_shelves = !session.home_shelves.is_empty();
+        session.unfinished_home.clone().filter(|_| has_shelves)
+    };
+    let Some(unfinished) = unfinished.filter(|home| home.provider() == content.provider) else {
+        return false;
+    };
+    if ui.get_home_layout() != content.layout {
         return false;
     }
     if content.shelves.is_empty() {
-        // Stays the last run's Home, so a passed site check loads it again.
+        // Stays unfinished, so a passed site check loads it again.
         tracing::warn!(provider = %content.provider, "Home could not be refreshed; the saved one stays");
         ui.global::<HomePreview>().set_loading(false);
         ui.set_notice(STALE_HOME_NOTICE.into());
@@ -92,7 +139,7 @@ pub(crate) fn refresh_saved_home(
     }
     let saved = {
         let mut session = ctx.session.borrow_mut();
-        session.home_from_last_run = None;
+        session.unfinished_home = None;
         std::mem::take(&mut session.home_shelves)
     };
     let fresh = with_saved_rows(&saved, content);
@@ -104,11 +151,19 @@ pub(crate) fn refresh_saved_home(
         }
     } else {
         refresh_shelves(ctx, ui, &saved, fresh);
-        let shelves = ctx.session.borrow().home_shelves.clone();
-        refresh_home_preview(ctx, ui, &content.provider, &shelves);
+        let is_last_run = matches!(unfinished, UnfinishedHome::LastRun(_));
+        // The first rows started the banner already.
+        if is_last_run || !has_preview(ctx, ui) {
+            let shelves = ctx.session.borrow().home_shelves.clone();
+            refresh_home_preview(ctx, ui, &content.provider, &shelves);
+        }
     }
     report_home_shown(ctx, HomeSource::Fresh);
     true
+}
+
+fn has_preview(ctx: &BridgeContext, ui: &CloudStream) -> bool {
+    ui.global::<HomePreview>().get_loading() || !ctx.session.borrow().home_preview.slides.is_empty()
 }
 
 /// The shelves of an answer that arrived while the viewer is elsewhere, with the saved titles of the
@@ -117,9 +172,8 @@ pub(crate) fn background_shelves(
     ctx: &BridgeContext,
     content: &HomeContent,
 ) -> Option<Vec<HomeShelf>> {
-    let is_last_run =
-        ctx.session.borrow().home_from_last_run.as_deref() == Some(content.provider.as_str());
-    if !is_last_run {
+    let unfinished = ctx.session.borrow().unfinished_home.clone();
+    if !unfinished.is_some_and(|home| home.provider() == content.provider) {
         return Some(content.shelves.clone());
     }
     if content.shelves.is_empty() {

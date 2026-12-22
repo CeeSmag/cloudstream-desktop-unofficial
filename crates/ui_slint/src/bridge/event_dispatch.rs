@@ -14,6 +14,7 @@ use super::extension_changes::{
 };
 use super::home_expanded::show_home_section_page;
 use super::home_preview::show_home_preview_loaded;
+use super::home_refresh::show_arrived_rows;
 use super::layer_preload::apply_preloaded_page;
 use super::live_guide::show_channel_info;
 use super::player_timeline::show_online_parts;
@@ -56,6 +57,7 @@ fn apply_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
         UiEvent::HomePluginKnown(known, saved) => show_known_home(ctx, ui, *known, saved),
         UiEvent::PendingPluginsLoaded { error } => show_pending_plugins(ctx, ui, error),
         UiEvent::HomeLoaded(_, content) => show_home(ctx, ui, &content),
+        UiEvent::HomeRowsArrived(_, rows) => show_arrived_rows(ctx, ui, rows),
         UiEvent::HomePreviewLoaded(_, batch) => show_home_preview_loaded(ctx, ui, batch),
         UiEvent::Live(_, event) => show_live_event(ctx, ui, event),
         UiEvent::HomeSectionPageLoaded(_, page) => show_home_section_page(ctx, ui, page),

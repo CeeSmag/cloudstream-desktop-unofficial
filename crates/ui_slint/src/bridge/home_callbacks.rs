@@ -69,7 +69,7 @@ pub(crate) fn refresh_home(ctx: &BridgeContext) {
     close_expanded_shelf(ctx);
     clear_home_preview(ctx, &ui);
     // The viewer asked for a new Home: it is shown from scratch.
-    ctx.session.borrow_mut().home_from_last_run = None;
+    ctx.session.borrow_mut().unfinished_home = None;
     reset_home_scroll(&ui);
     load_home(ctx);
 }

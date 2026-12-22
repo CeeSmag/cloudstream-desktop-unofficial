@@ -1,15 +1,19 @@
 //! Loads the Home shelves of the chosen provider in the background.
 
-use app_services::{is_live_provider, select_home_provider, ServiceError, UiServices};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use app_services::{is_live_provider, select_home_provider, HomeRowAnswer, UiServices};
 use core_model::{MainPageEntry, ProviderInfo, SearchResult};
 use serde::{Deserialize, Serialize};
 use slint::ComponentHandle;
 
-use crate::background_work::spawn_work;
-use crate::request_tickets::RequestKind;
+use crate::background_work::{spawn_work, UiSender};
+use crate::request_tickets::{RequestKind, Ticket};
 use crate::ui_events::UiEvent;
 use crate::{HomeActions, HomeLayout};
 
+use super::arrived_rows::ArrivedRows;
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_home;
 use super::home_refresh::FailedRow;
@@ -57,22 +61,69 @@ pub(crate) fn load_home(ctx: &BridgeContext) {
         ui.global::<HomeActions>().set_refreshing(true);
         ui.set_home_layout(layout);
     }
+    let job = {
+        let mut session = ctx.session.borrow_mut();
+        // The rows of the load this one replaces would only keep its plugin busy.
+        session.home_stop.store(true, Ordering::SeqCst);
+        session.home_stop = Arc::default();
+        HomeJob {
+            ticket,
+            // The saved Home stays until every row is here; otherwise rows show as they come.
+            in_pieces: session.unfinished_home.is_none(),
+            stop: Arc::clone(&session.home_stop),
+        }
+    };
     spawn_work("home", move || {
         // The plugin may have been offered from its last run: ask it what its Home is now.
         let info = services
             .extensions
             .running_provider(&info.name)
             .unwrap_or(info);
-        let layout = home_layout(&info);
-        let (shelves, failed) = provider_shelves(&services, &info);
-        let content = HomeContent {
-            provider: info.name,
-            layout,
-            shelves,
-            failed,
-        };
-        sender.send(UiEvent::HomeLoaded(ticket, content));
+        let content = read_home(&services, &info, &job, &sender);
+        sender.send(UiEvent::HomeLoaded(job.ticket, content));
     });
+}
+
+/// One Home load.
+struct HomeJob {
+    ticket: Ticket,
+    in_pieces: bool,
+    stop: Arc<AtomicBool>,
+}
+
+/// Reads every row of `info`'s Home, sending rows ahead as they arrive when the job wants that.
+fn read_home(
+    services: &UiServices,
+    info: &ProviderInfo,
+    job: &HomeJob,
+    sender: &UiSender,
+) -> HomeContent {
+    let layout = home_layout(info);
+    let content = |shelves, failed| HomeContent {
+        provider: info.name.clone(),
+        layout,
+        shelves,
+        failed,
+    };
+    // The guide is built from all rows at once.
+    let in_pieces = job.in_pieces && layout == HomeLayout::Shelves;
+    let names = info.main_page.iter().map(|entry| entry.name.clone());
+    let rows = Mutex::new(ArrivedRows::new(names.collect()));
+    services
+        .catalog
+        .home_rows(info, &job.stop, &|index, answer| {
+            let shelves = row_shelves(info, index, answer);
+            // Sent under the lock, so pieces leave in order (a channel send does not wait).
+            let mut rows = rows.lock().unwrap_or_else(PoisonError::into_inner);
+            let ready = rows.add(index, shelves);
+            if in_pieces && !ready.is_empty() {
+                let piece = content(ready, Vec::new());
+                sender.send(UiEvent::HomeRowsArrived(job.ticket, piece));
+            }
+        });
+    let rows = rows.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let (shelves, failed) = rows.finish();
+    content(shelves, failed)
 }
 
 fn clear_home(ctx: &BridgeContext) {
@@ -109,59 +160,31 @@ pub(crate) fn home_layout(info: &ProviderInfo) -> HomeLayout {
     }
 }
 
-fn provider_shelves(
-    services: &UiServices,
-    info: &ProviderInfo,
-) -> (Vec<HomeShelf>, Vec<FailedRow>) {
-    let mut shelves = Vec::new();
-    let mut failed = Vec::new();
-    if !info.has_main_page {
-        return (shelves, failed);
-    }
-    for entry in &info.main_page {
-        match entry_shelves(services, info, entry) {
-            Ok(mut read) => shelves.append(&mut read),
-            Err(error) => {
-                tracing::warn!(provider = %info.name, shelf = %entry.name, %error, "a Home shelf could not be loaded");
-                failed.push(FailedRow {
-                    entry: entry.name.clone(),
-                    before: shelves.len(),
-                });
-            }
+/// The shelves of row `index`; `None` when it could not be read.
+fn row_shelves(info: &ProviderInfo, index: usize, answer: HomeRowAnswer) -> Option<Vec<HomeShelf>> {
+    let entry = info.main_page.get(index)?;
+    let page = match answer {
+        Ok(page) => page.unwrap_or_default(),
+        Err(error) => {
+            tracing::warn!(provider = %info.name, shelf = %entry.name, %error, "a Home shelf could not be loaded");
+            return None;
         }
-    }
-    (shelves, failed)
-}
-
-fn entry_shelves(
-    services: &UiServices,
-    info: &ProviderInfo,
-    entry: &MainPageEntry,
-) -> Result<Vec<HomeShelf>, ServiceError> {
-    let Some(page) = services.catalog.home_for_provider(info, 1, entry)? else {
-        return Ok(Vec::new());
     };
     let has_next = page.has_next;
-    let shelves = page
-        .items
-        .into_iter()
-        .enumerate()
-        .map(|(section_index, section)| {
-            let title = if section.name.is_empty() {
-                entry.name.clone()
-            } else {
-                section.name
-            };
-            HomeShelf {
-                title,
-                items: section.list,
-                provider: info.name.clone(),
-                entry: entry.clone(),
-                section_index,
-                has_next,
-            }
-        });
-    Ok(shelves.collect())
+    let sections = page.items.into_iter().enumerate();
+    let shelves = sections.map(|(section_index, section)| HomeShelf {
+        title: if section.name.is_empty() {
+            entry.name.clone()
+        } else {
+            section.name
+        },
+        items: section.list,
+        provider: info.name.clone(),
+        entry: entry.clone(),
+        section_index,
+        has_next,
+    });
+    Some(shelves.collect())
 }
 
 #[cfg(test)]

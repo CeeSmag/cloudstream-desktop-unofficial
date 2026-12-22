@@ -2,6 +2,7 @@
 
 mod app_extras;
 mod app_start;
+mod arrived_rows;
 mod asset_delivery;
 mod asset_placeholders;
 mod asset_store;

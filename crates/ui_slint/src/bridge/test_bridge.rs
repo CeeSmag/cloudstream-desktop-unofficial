@@ -151,7 +151,7 @@ impl TestBridge {
             ui: ui.as_weak(),
             services: Rc::new(services),
             session: Rc::new(RefCell::new(Session::default())),
-            pump: Rc::new(EventPump::new()),
+            pump: Rc::new(EventPump::new(|| false)),
             extras: Rc::new(RefCell::new(AppExtras::default())),
             prompts: Rc::new(RefCell::new(PromptQueue::default())),
             images: SharedAssetStore::new(TEST_POOL_BYTES),
