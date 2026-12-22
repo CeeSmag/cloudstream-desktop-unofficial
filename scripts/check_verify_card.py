@@ -85,6 +85,12 @@ def area_of(handle):
     return (area.left, area.top, area.right, area.bottom)
 
 
+def process_of(handle):
+    pid = wintypes.DWORD()
+    USER32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+    return pid.value
+
+
 def in_front(card, app):
     """True when `card` comes before `app` in the stacking order."""
     handle = USER32.GetTopWindow(None)
@@ -115,12 +121,13 @@ def check_card(helper, app):
     server = helper.server
     USER32.SetForegroundWindow(app.handle)
     app.pump(0.2)
-    before = USER32.GetForegroundWindow()
     place(helper, app)
     ask(helper, "same", HOST)
     card = shown_card(helper, app)
     app.until("the card's place", lambda: area_of(card) == app.card_area())
-    assert USER32.GetForegroundWindow() == before, "The card took the keyboard"
+    # Somebody may be using this PC, so the keyboard may move on; it must not move to the card.
+    taker = process_of(USER32.GetForegroundWindow())
+    assert taker != helper.proc.pid, "The card took the keyboard"
     assert in_front(card, app.handle), "The card is behind the app"
     assert USER32.GetWindow(card, 4) == app.handle, "The card is not owned by the app"
 
