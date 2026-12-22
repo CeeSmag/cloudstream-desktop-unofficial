@@ -17,6 +17,10 @@ remembered startup calls (`load_extension`, settings).
   on first call. Workers with an open link search, video interceptor, intercepted body,
   extractor verifier job (`plugin_worker_interception.rs`), or live plugin settings UI
   session (`plugin_worker_settings_ui.rs`) are pinned and not parked.
+- **Start on first use** (`register_parked`, `plugin_worker_starts.rs`): a plugin whose providers are
+  known is registered without a process. Starts are entered per plugin, capped at the resident limit;
+  an uninstall, update or shutdown ends a start under way and waits for it, so an old version never
+  comes back. `load_extension_aside` runs one plugin beside Home's without parking it.
 - Trusted plugins use `SidecarLaunchConfig::without_os_fs_sandbox` (skip AppContainer /
   Landlock; keep heap and Job/rlimit). Windows starts the worker JVM directly without a console. Untrusted workers keep the OS filesystem jail.
 - Forks every child on a long-lived `SidecarSpawner` thread so Linux

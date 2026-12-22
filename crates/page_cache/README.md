@@ -1,9 +1,9 @@
 # `page_cache`
 
-Session-scoped, non-blocking atomic disk cache for suspended Layer 2 Main-page snapshots (`<data>/cache/pages/*.json`).
+Non-blocking atomic disk cache for suspended Layer 2 Main-page snapshots (`<data>/cache/pages/*.json`).
 
 ## Purpose
-When the viewer leaves a Layer 2 Main-page (`Home`, `Browse`, `Search`, or `Settings`) for another Main-page or opens Layer 3 (`Details`) / Layer 4 (`Video-player`), the UI serializes the page's lightweight metadata snapshot into `PageCache` and drops all of that page's live RAM structures and decoded pixel buffers immediately. Returning to the page restores its metadata from disk without a network refetch, while startup hygiene (`clear_all`) guarantees fresh catalogs on every launch.
+When the viewer leaves a Layer 2 Main-page (`Home`, `Browse`, `Search`, or `Settings`) for another Main-page or opens Layer 3 (`Details`) / Layer 4 (`Video-player`), the UI serializes the page's lightweight metadata snapshot into `PageCache` and drops all of that page's live RAM structures and decoded pixel buffers immediately. Returning to the page restores its metadata from disk without a network refetch, while startup hygiene (`clear_except(PageId::Home)`) clears every other page. The last session's Home is kept on purpose: the next launch shows it until the provider's fresh Home is there. `clear_all` (storage cleanup) removes it too.
 
 ## Layout
 - `src/lib.rs`: Public exports (`PageCache`, `PageId`, `PageCacheError`, `DEFAULT_MAX_SNAPSHOT_BYTES`).
