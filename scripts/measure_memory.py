@@ -272,8 +272,17 @@ def _read_linux_process(entry: Path):
 
 WINDOWS_QUERY = (
     "Get-CimInstance Win32_Process | "
-    "Select-Object ProcessId,ParentProcessId,Name,WorkingSetSize | ConvertTo-Json"
+    "Select-Object ProcessId,ParentProcessId,Name,WorkingSetSize,KernelModeTime,UserModeTime"
+    " | ConvertTo-Json"
 )
+# KernelModeTime / UserModeTime count 100 ns units; the series counts Linux clock ticks (10 ms).
+WINDOWS_UNITS_PER_TICK = 100_000
+
+
+def windows_cpu_ticks(row: dict) -> int:
+    """CPU time of one Win32_Process row, in clock ticks."""
+    used = int(row.get("KernelModeTime") or 0) + int(row.get("UserModeTime") or 0)
+    return used // WINDOWS_UNITS_PER_TICK
 
 
 def read_windows_snapshot() -> list:
@@ -292,6 +301,7 @@ def read_windows_snapshot() -> list:
             parent_pid=int(row["ParentProcessId"]),
             name=str(row["Name"]),
             pss_kib=int(row["WorkingSetSize"] or 0) // 1024,
+            cpu_ticks=windows_cpu_ticks(row),
         )
         for row in rows
     ]

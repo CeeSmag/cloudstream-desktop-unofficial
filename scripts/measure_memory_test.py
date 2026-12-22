@@ -204,5 +204,14 @@ class ProcessDetailTests(unittest.TestCase):
         self.assertEqual(mm.series_row(sample)["helper_procs"][0]["pid"], 5)
 
 
+class WindowsCpuTests(unittest.TestCase):
+    def test_kernel_and_user_time_are_added_and_counted_in_ticks(self):
+        row = {"KernelModeTime": 5_000_000, "UserModeTime": 10_000_000}
+        self.assertEqual(mm.windows_cpu_ticks(row), 150)  # 0.5 s + 1.0 s
+
+    def test_a_process_whose_times_cannot_be_read_counts_as_zero(self):
+        self.assertEqual(mm.windows_cpu_ticks({"KernelModeTime": None}), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
