@@ -38,6 +38,8 @@ export { LiveGuide } from "live_guide.slint";
 export { DubChoice, PreferredDub } from "dub_choice.slint";
 export { TitlePageExtras, TrailerPreference } from "title_page_extras.slint";
 export { SkipAheadSources, StartOverConfirm } from "skip_ahead.slint";
+import { DirectVideo } from "direct_video.slint";
+export { DirectVideo }
 export { BrowseFilter, SearchScope } from "browse.slint";
 export { ViewportEvents } from "viewport_events.slint";
 export { ViewportLayout } from "viewport_layout.slint";
@@ -50,7 +52,7 @@ export component CloudStream inherits Window {
     preferred-height: 780px;
     min-width: 760px;
     min-height: 560px;
-    background: Theme.bg;
+    background: DirectVideo.shown ? transparent : Theme.bg;
     forward-focus: main-focus;
 
     init => {
@@ -335,8 +337,9 @@ export component CloudStream inherits Window {
             return reject;
         }
 
-        // Atmospheric obsidian gradient canvas
-        Rectangle {
+        // Atmospheric obsidian gradient canvas. The player covers it, or shows the video behind the
+        // window, which this would hide.
+        if !player-open: Rectangle {
             width: 100%;
             height: 100%;
             background: Theme.bg-ambient;

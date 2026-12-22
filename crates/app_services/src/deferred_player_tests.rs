@@ -36,6 +36,16 @@ impl player_api::GlVideoTarget for NoGl {
     fn detach(&self) {}
 }
 
+/// Shows nothing; only its identity matters to the forwarding tests.
+struct NoSurface;
+
+impl player_api::DirectVideoTarget for NoSurface {
+    fn surface(&self) -> Option<player_api::PlayerSurface> {
+        None
+    }
+    fn give_up(&self, _: &str) {}
+}
+
 /// A player that answers with something other than the defaults, and writes down every call.
 struct RecordingPlayer {
     log: Log,
@@ -128,6 +138,9 @@ impl VideoPlayer for RecordingPlayer {
     }
     fn gl_target(&self) -> Option<Arc<dyn player_api::GlVideoTarget>> {
         Some(Arc::new(NoGl))
+    }
+    fn direct_target(&self) -> Option<Arc<dyn player_api::DirectVideoTarget>> {
+        Some(Arc::new(NoSurface))
     }
 }
 
@@ -425,4 +438,68 @@ fn stress_concurrent_play_and_release_never_deadlock_or_drop_volume() {
     releaser.join().expect("releaser thread");
     rig.player.release();
     assert_eq!(rig.player.status(), PlaybackStatus::default());
+}
+
+#[test]
+fn a_player_started_ahead_is_the_one_that_plays() {
+    let rig = rig(0);
+    rig.player.set_volume(40).expect("volume");
+    rig.player.prepare();
+    assert_eq!(rig.starts.load(Ordering::SeqCst), 0, "no video is expected");
+    rig.player.expect_play();
+    rig.player.prepare();
+    assert_eq!(entries(&rig.log), ["volume 40"], "ready, with its settings");
+    rig.player.play(&request("u")).expect("play");
+    assert_eq!(rig.starts.load(Ordering::SeqCst), 1);
+    assert!(rig.player.direct_target().is_some(), "its surface too");
+}
+
+#[test]
+fn a_video_that_never_came_lets_the_player_go_and_starts_no_new_one() {
+    let rig = rig(0);
+    rig.player.expect_play();
+    rig.player.prepare();
+    rig.player.release();
+    rig.player.prepare();
+    assert_eq!(rig.starts.load(Ordering::SeqCst), 1);
+    assert!(rig.player.direct_target().is_none(), "nothing is kept");
+}
+
+#[test]
+fn questions_are_answered_at_once_while_the_player_starts() {
+    let rig = rig_taking(0, Duration::from_millis(300));
+    rig.player.expect_play();
+    let player = Arc::clone(&rig.player);
+    let starting = thread::spawn(move || player.prepare());
+    while rig.starts.load(Ordering::SeqCst) == 0 {
+        thread::yield_now();
+    }
+    let asked = Instant::now();
+    assert_eq!(rig.player.status(), PlaybackStatus::default());
+    rig.player.set_volume(33).expect("volume");
+    assert!(
+        asked.elapsed() < Duration::from_millis(150),
+        "waited for the engine: {:?}",
+        asked.elapsed()
+    );
+    starting.join().expect("starter");
+    assert_eq!(entries(&rig.log), ["volume 33"]);
+}
+
+/// Race test: the viewer leaves while the player starts ahead. Whichever comes first, no player
+/// is left running with nothing to play.
+#[test]
+fn stress_leaving_while_the_player_starts_ahead_leaves_none_behind() {
+    for round in 0..400_u32 {
+        let rig = rig_taking(0, Duration::from_micros(u64::from(round % 4) * 50));
+        rig.player.expect_play();
+        thread::scope(|scope| {
+            scope.spawn(|| rig.player.prepare());
+            scope.spawn(|| rig.player.release());
+        });
+        assert!(
+            rig.player.direct_target().is_none(),
+            "round {round}: a player was left running"
+        );
+    }
 }

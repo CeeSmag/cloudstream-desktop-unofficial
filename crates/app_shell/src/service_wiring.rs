@@ -48,12 +48,15 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
     let installer = ExtensionInstaller::new(Arc::clone(&fetcher), paths.extensions_dir());
     let settings = build_settings(&database);
     let gl_video = initial_gl_video(&settings);
+    // Set by the window once it turns out to let the video through (`ui_slint::direct_video`).
+    let direct_video = Arc::new(AtomicBool::new(false));
     let wiring = PlaybackWiring {
         database: &database,
         clock: &clock,
         gateway: &gateway,
         options,
         gl_video: &gl_video,
+        direct_video: &direct_video,
     };
     let (playback, player_problem) = build_playback(&wiring);
     apply_worker_limit(&settings, gateway.as_ref());
@@ -74,6 +77,7 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         playback,
         player_problem,
         gl_video,
+        direct_video,
     }))
 }
 
@@ -106,6 +110,7 @@ struct AssembleParts<'a> {
     playback: Option<Arc<PlaybackService>>,
     player_problem: Option<String>,
     gl_video: Arc<AtomicBool>,
+    direct_video: Arc<AtomicBool>,
 }
 
 /// The library over its stores in the shared database.
@@ -155,6 +160,7 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
         page_cache: Arc::new(page_cache::PageCache::new(data.join("cache").join("pages"))),
         skips: Arc::new(SkipLookup::new(Arc::new(UreqSkipFetcher::default()))),
         gl_video: parts.gl_video,
+        direct_video: parts.direct_video,
     }
 }
 
@@ -209,14 +215,14 @@ fn jvm_profile(setting: Option<&str>) -> JvmProfile {
 }
 
 /// Whether the player should draw into the window's OpenGL context (zero-copy video): the
-/// environment variable `CS_VIDEO_RENDERER` (`gpu` or `cpu`) wins when set, else the viewer's
-/// setting. The default is the software path until the GPU path has been verified more widely.
+/// environment variable `CS_VIDEO_RENDERER` (`gpu`, `cpu`, or `texture` = GPU without direct video)
+/// wins when set, else the viewer's setting.
 fn wants_gpu_video(environment: Option<&str>, setting: VideoRenderer) -> bool {
     match environment
         .map(|text| text.trim().to_ascii_lowercase())
         .as_deref()
     {
-        Some("gpu") => true,
+        Some("gpu" | "texture") => true,
         Some("cpu") => false,
         _ => setting.draws_into_the_window(),
     }
@@ -255,17 +261,19 @@ fn route_through_proxy(
     Arc::new(RoutedPlayer::new(player, Arc::new(router)))
 }
 
-/// A player that is built when the first video plays, drawing into the window's OpenGL context
-/// when `gl_video` says so by then (the window clears it at start-up when it has no OpenGL).
+/// A player that is built when the first video plays, with the outputs the window offers by then:
+/// a surface behind the window, its OpenGL context, else pictures in memory.
 fn deferred_player(
     player_options: PlayerOptions,
-    gl_video: &Arc<AtomicBool>,
+    wiring: &PlaybackWiring<'_>,
 ) -> Arc<dyn VideoPlayer> {
     let embedded = player_options.embedded;
-    let gl_video = Arc::clone(gl_video);
+    let gl_video = Arc::clone(wiring.gl_video);
+    let direct_video = Arc::clone(wiring.direct_video);
     let factory: PlayerFactory = Box::new(move || {
         let options = PlayerOptions {
             gl_output: gl_video.load(Ordering::SeqCst),
+            direct_output: direct_video.load(Ordering::SeqCst),
             ..player_options.clone()
         };
         let player: Arc<dyn VideoPlayer> = Arc::new(MpvPlayer::auto_detect(&options)?);
@@ -280,6 +288,7 @@ struct PlaybackWiring<'a> {
     gateway: &'a Arc<dyn ProviderGateway>,
     options: &'a ServiceOptions,
     gl_video: &'a Arc<AtomicBool>,
+    direct_video: &'a Arc<AtomicBool>,
 }
 
 fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>, Option<String>) {
@@ -287,12 +296,14 @@ fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>,
         headless: wiring.options.headless_player,
         embedded: !wiring.options.headless_player && wiring.options.player_wid.is_none(),
         wid: wiring.options.player_wid,
-        gl_output: false, // set per video from `gl_video`, below
+        // Set per player from what the window offers, in `deferred_player`.
+        gl_output: false,
+        direct_output: false,
     };
     // libmpv is loaded and initialized when the first video plays (about 40 MiB saved while the
     // viewer browses); the probe keeps a missing library a start-up message, as before.
     let player: Result<Arc<dyn VideoPlayer>, String> = player_mpv::probe_libmpv()
-        .map(|()| deferred_player(player_options, wiring.gl_video))
+        .map(|()| deferred_player(player_options, wiring))
         .map_err(|error| error.to_string());
     match player {
         Ok(player) => {

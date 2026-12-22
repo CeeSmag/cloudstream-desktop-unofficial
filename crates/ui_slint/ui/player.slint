@@ -1,3 +1,4 @@
+import { DirectVideo } from "direct_video.slint";
 import { CloudflareBannerState } from "cloudflare_banner.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
@@ -126,7 +127,7 @@ export component PlayerOverlay inherits Rectangle {
         return name == "play" || name == "pause" || name == "jump";
     }
 
-    background: #000000;
+    background: DirectVideo.shown ? transparent : #000000;
     accessible-role: AccessibleRole.main;
     forward-focus: keys;
 

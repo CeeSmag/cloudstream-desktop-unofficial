@@ -15,6 +15,10 @@ player_api = { path = "../player_api" }
 serde_json.workspace = true
 tracing.workspace = true
 
+# Keeps mpv's picture surface alive while the window shows it (the version Slint already uses).
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
+
 [dev-dependencies]
 log_capture = { path = "../log_capture" }
 tracing-subscriber.workspace = true

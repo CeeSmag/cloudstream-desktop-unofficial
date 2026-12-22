@@ -59,6 +59,9 @@ pub(crate) fn teardown_details(ctx: &BridgeContext, ui: &CloudStream) {
         session.focus.remove(&FocusScreen::Details);
         session.clear_details_state()
     };
+    if open_busy {
+        super::player_exit::release_unused_player(ctx, ui);
+    }
     let cancelled_artwork = hide_details_pictures(ctx);
     ctx.services.artwork.begin_ephemeral_clear();
     purge_ephemeral_details_artwork(ctx);

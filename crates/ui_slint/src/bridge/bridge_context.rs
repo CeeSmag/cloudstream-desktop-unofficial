@@ -14,6 +14,7 @@ use super::app_extras::AppExtras;
 use super::asset_delivery::PictureDeliveryBatch;
 use super::asset_placeholders::PlaceholderStore;
 use super::asset_store::SharedAssetStore;
+use super::direct_video::DirectVideoState;
 use super::gl_video::GlVideoState;
 use super::session::Session;
 
@@ -37,6 +38,8 @@ pub(crate) struct BridgeContext {
     pub(crate) picture_pool_bytes: usize,
     /// Zero-copy video: what the rendering notifier and the frame timer share.
     pub(crate) gl: Rc<GlVideoState>,
+    /// Direct video: whether the player's surface is behind the window.
+    pub(crate) direct: Rc<DirectVideoState>,
 }
 
 impl BridgeContext {

@@ -11,6 +11,8 @@ pub(crate) enum HwdecProblem {
     DeviceLost,
     /// Hardware decoding could not be set up for this stream, or a decoded picture could not be used.
     DecoderFailed,
+    /// mpv could not open the output its pictures go to.
+    OutputFailed,
 }
 
 impl HwdecProblem {
@@ -19,6 +21,7 @@ impl HwdecProblem {
         match self {
             Self::DeviceLost => "the graphics device was lost or reset",
             Self::DecoderFailed => "hardware decoding failed for this stream",
+            Self::OutputFailed => "the video output could not be opened",
         }
     }
 }
@@ -41,6 +44,12 @@ const DECODER_FAILED_PHRASES: &[&str] = &[
     "failed to create hw frame context",
 ];
 
+/// Lower-case phrases that mean there is no video output.
+const OUTPUT_FAILED_PHRASES: &[&str] = &[
+    "error opening/initializing the selected video_out",
+    "failed initializing any suitable gpu context",
+];
+
 /// Tells whether one mpv log line (its text, without the prefix) reports a hardware-decoder problem.
 pub(crate) fn classify_log(text: &str) -> Option<HwdecProblem> {
     let text = text.to_lowercase();
@@ -49,6 +58,8 @@ pub(crate) fn classify_log(text: &str) -> Option<HwdecProblem> {
         Some(HwdecProblem::DeviceLost)
     } else if mentions(DECODER_FAILED_PHRASES) {
         Some(HwdecProblem::DecoderFailed)
+    } else if mentions(OUTPUT_FAILED_PHRASES) {
+        Some(HwdecProblem::OutputFailed)
     } else {
         None
     }
@@ -57,6 +68,12 @@ pub(crate) fn classify_log(text: &str) -> Option<HwdecProblem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classify_an_output_that_does_not_open_returns_output_failed() {
+        let line = "Error opening/initializing the selected video_out (--vo) device.";
+        assert_eq!(classify_log(line), Some(HwdecProblem::OutputFailed));
+    }
 
     #[test]
     fn classify_direct3d_device_lost_returns_device_lost() {

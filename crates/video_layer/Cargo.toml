@@ -1,0 +1,19 @@
+[package]
+name = "video_layer"
+description = "Lets Windows show a player's own picture surface behind the app's window."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+player_api = { path = "../player_api" }
+tracing.workspace = true
+
+# `glutin` is the changed copy in `vendor/` (see vendor/README.md): it names the library the window
+# is drawn with. `windows` is Microsoft's own binding, in the version Slint already uses.
+[target.'cfg(windows)'.dependencies]
+glutin = { version = "0.32", default-features = false, features = ["egl"] }
+windows = { version = "0.62", features = ["Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi"] }
+
+[lints]
+workspace = true

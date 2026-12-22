@@ -2,6 +2,7 @@
 
 mod app_extras;
 mod app_start;
+mod app_window;
 mod arrived_rows;
 mod asset_delivery;
 mod asset_placeholders;
@@ -26,6 +27,7 @@ mod details_loading;
 mod details_page;
 mod details_view;
 mod details_viewport_hydration;
+mod direct_video;
 mod dub_picker;
 mod event_dispatch;
 mod extension_catalog;

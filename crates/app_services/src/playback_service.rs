@@ -247,6 +247,21 @@ impl PlaybackService {
         Ok(self.player.set_cache_limits(limits)?)
     }
 
+    /// The surface the player presents on by itself, while it does (see `UiServices::direct_video`).
+    pub fn direct_target(&self) -> Option<std::sync::Arc<dyn player_api::DirectVideoTarget>> {
+        self.player.direct_target()
+    }
+
+    /// Says that a video is about to play; [`Self::prepare`] may then start the player early.
+    pub fn expect_play(&self) {
+        self.player.expect_play();
+    }
+
+    /// Starts the player ahead of the expected video. For a background thread.
+    pub fn prepare(&self) {
+        self.player.prepare();
+    }
+
     /// Where the player draws pictures straight into the window's OpenGL context, once it exists
     /// and was asked to (see `UiServices::gl_video`).
     pub fn gl_target(&self) -> Option<std::sync::Arc<dyn player_api::GlVideoTarget>> {

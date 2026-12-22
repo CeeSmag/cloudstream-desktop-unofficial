@@ -43,6 +43,7 @@ title_cache = { path = "../title_cache" }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ui_slint = { path = "../ui_slint", default-features = false }
+video_layer = { path = "../video_layer" }
 webview_runtime = { path = "../webview_runtime" }
 
 [target.'cfg(windows)'.build-dependencies]

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use player_api::{MediaTrack, PlaybackState, TrackKind};
+use player_api::{DirectVideoTarget, MediaTrack, PlaybackState, TrackKind};
 
 use crate::audio_attacher::{
     attach_external_audio_in_background, has_audio_track, ExternalAudioRequest,
@@ -10,9 +10,11 @@ use crate::audio_attacher::{
 use crate::cached_ranges::downloaded_ranges;
 use crate::chapter_reader::read_chapters;
 use crate::diagnostics_timer::{DiagnosticsTimer, DIAGNOSTICS_DELAY};
+use crate::direct_output::DirectOutput;
 use crate::external_tracks::{
     remove_external_tracks, virtual_index, ExternalTracks, StreamGeneration,
 };
+use crate::hwdec_problem::HwdecProblem;
 use crate::load_tracker::LoadTracker;
 use crate::mpv_api::MpvHandle;
 use crate::mpv_event::MpvEvent;
@@ -42,6 +44,8 @@ pub(crate) struct EventWorker {
     pub(crate) subtitle_preference: Arc<SubtitlePreference>,
     /// How many subtitle tracks the track list showed the last time it was logged.
     pub(crate) reported_subtitle_tracks: AtomicUsize,
+    /// mpv's own surface, when the player started with one.
+    pub(crate) direct: Option<Arc<DirectOutput>>,
 }
 
 impl EventWorker {
@@ -55,7 +59,7 @@ impl EventWorker {
             self.tracker.apply(event);
             let generation = self.stream_generation.load(Ordering::SeqCst);
             loads.apply(event, generation);
-            Self::report_hardware_problem(event, generation);
+            self.report_hardware_problem(event, generation);
             self.log_diagnostics_when_due(&mut diagnostics, loads.loaded(), generation);
             if event == MpvEvent::FileLoaded {
                 self.on_file_loaded(loads.loaded(), generation);
@@ -144,13 +148,16 @@ impl EventWorker {
 
     /// Says what mpv's own log line means for the stream. The stream keeps playing: mpv decides
     /// by itself whether to fall back to software decoding, so this only makes the cause visible.
-    fn report_hardware_problem(event: MpvEvent, generation: u64) {
+    fn report_hardware_problem(&self, event: MpvEvent, generation: u64) {
         if let MpvEvent::HardwareProblem(problem) = event {
             tracing::warn!(
                 generation,
                 problem = problem.describe(),
                 "hardware video decoding problem reported by mpv"
             );
+            if let (HwdecProblem::OutputFailed, Some(direct)) = (problem, &self.direct) {
+                direct.give_up(problem.describe());
+            }
         }
     }
 

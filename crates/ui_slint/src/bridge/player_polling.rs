@@ -14,6 +14,7 @@ use crate::track_menu::{track_rows, TrackRow};
 use crate::{CloudStream, TrackChoice};
 
 use super::bridge_context::BridgeContext;
+use super::direct_video::{hide_direct_video, show_direct_video};
 use super::keep_awake_sync::sync_keep_awake;
 use super::playback_reactions::react_to_status;
 use super::player_callbacks::flush_single_click;
@@ -109,6 +110,12 @@ pub(crate) fn show_latest_frame(ctx: &BridgeContext, ui: &CloudStream) {
         .note_round(std::time::Instant::now());
     send_due_seek(ctx);
     flush_single_click(ctx);
+    if let Some(target) = playback.direct_target() {
+        show_direct_video(ctx, ui, &*target);
+        return;
+    }
+    // The player may have left its own surface for one of the ways below.
+    hide_direct_video(ctx, ui);
     if let Some(target) = playback.gl_target() {
         // Zero-copy: the window's own redraw draws the picture. Ask for one while the player
         // waits to be attached to the GL context and whenever it has a new picture.
@@ -172,7 +179,7 @@ fn track_model(rows: &[TrackRow]) -> ModelRc<TrackChoice> {
 }
 
 /// The player renders at the window's size (it was never told, so it rendered at its default).
-fn follow_window_size(ctx: &BridgeContext, ui: &CloudStream) {
+pub(crate) fn follow_window_size(ctx: &BridgeContext, ui: &CloudStream) {
     let Some(playback) = &ctx.services.playback else {
         return;
     };

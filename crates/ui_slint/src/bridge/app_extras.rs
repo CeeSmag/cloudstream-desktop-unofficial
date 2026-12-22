@@ -33,6 +33,8 @@ pub struct AppExtras {
     pub webview: Option<WebViewParts>,
     /// OS display/system wake-lock toggle driven by playback state.
     pub keep_awake: Option<KeepAwakeSwitch>,
+    /// Shows a player's own picture surface behind the window; `None` where that is not possible.
+    pub video_host: Option<Box<dyn player_api::DirectVideoHost>>,
     /// When the program started, for the "Home shown" log line.
     pub launched_at: Option<Instant>,
 }

@@ -322,6 +322,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ui_slint",
+ "video_layer",
  "webview_runtime",
  "winresource",
 ]
@@ -2483,8 +2484,6 @@ dependencies = [
 [[package]]
 name = "glutin"
 version = "0.32.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12124de845cacfebedff80e877bb37b5b75c34c5a4c89e47e1cdd67fb6041325"
 dependencies = [
  "bitflags 2.13.2",
  "cfg_aliases",
@@ -4852,6 +4851,7 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -7075,6 +7075,16 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "video_layer"
+version = "0.6.9"
+dependencies = [
+ "glutin",
+ "player_api",
+ "tracing",
+ "windows",
+]
 
 [[package]]
 name = "vtable"

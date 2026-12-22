@@ -12,6 +12,7 @@ use crate::{
     PluginSettingsSurface, SecurityDialog, WebViewDialog,
 };
 
+use super::app_window::app_window;
 use super::bridge_context::BridgeContext;
 use super::catalog_callbacks::search_titles;
 use super::cloudflare_drain::render_banner;
@@ -180,23 +181,6 @@ fn has_room(ctx: &BridgeContext, ui: &CloudStream) -> bool {
         || ui.get_show_wipe_confirm();
     let is_watching = ui.get_player_open() && !ctx.session.borrow().check_card.in_player;
     !is_dialog_open && !is_watching
-}
-
-/// The app window's handle for the check program. 0 where windows cannot be attached to another
-/// program's (Linux), None while there is no window yet.
-#[cfg(windows)]
-fn app_window(ui: &CloudStream) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let window = ui.window().window_handle();
-    match window.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
-        _ => None,
-    }
-}
-
-#[cfg(not(windows))]
-fn app_window(_ui: &CloudStream) -> Option<isize> {
-    Some(0)
 }
 
 /// Fetches once more what checks that passed too late were needed for: the playing video's

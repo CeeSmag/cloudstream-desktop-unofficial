@@ -9,15 +9,15 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use player_api::{
-    CacheLimits, Chapter, GlVideoTarget, Language, MediaTrack, PlaybackRequest, PlaybackStatus,
-    PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
+    CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
+    PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
 };
 
 /// Builds the real player. Called on the first play, again after a failure.
 pub type PlayerFactory = Box<dyn Fn() -> Result<Arc<dyn VideoPlayer>, PlayerError> + Send + Sync>;
 
 /// What was told to the player before it existed; the latest value of each setting.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Remembered {
     surface: Option<(u32, u32)>,
     volume: Option<u8>,
@@ -30,7 +30,11 @@ struct Remembered {
 #[derive(Default)]
 struct State {
     remembered: Remembered,
+    /// Counts the changes to `remembered`.
+    changes: u64,
     player: Option<Arc<dyn VideoPlayer>>,
+    /// A video is about to play: [`VideoPlayer::prepare`] may build the player ahead of it.
+    is_play_expected: bool,
 }
 
 /// A [`VideoPlayer`] that builds the player behind it on the first [`VideoPlayer::play`], and
@@ -38,6 +42,8 @@ struct State {
 pub struct DeferredPlayer {
     embedded: bool,
     factory: PlayerFactory,
+    /// Held while a player is being built.
+    starting: Mutex<()>,
     state: Mutex<State>,
 }
 
@@ -47,6 +53,7 @@ impl DeferredPlayer {
         Self {
             embedded,
             factory,
+            starting: Mutex::new(()),
             state: Mutex::new(State::default()),
         }
     }
@@ -68,21 +75,64 @@ impl DeferredPlayer {
     ) -> Option<Arc<dyn VideoPlayer>> {
         let mut state = self.lock();
         remember(&mut state.remembered);
+        state.changes = state.changes.wrapping_add(1);
         state.player.as_ref().map(Arc::clone)
     }
 
-    /// The real player, built now if none is running. Everyone else waits on the lock, so the
-    /// factory runs once however many plays arrive together.
-    fn ready_or_start(&self) -> Result<Arc<dyn VideoPlayer>, PlayerError> {
-        let mut state = self.lock();
-        if let Some(player) = &state.player {
-            return Ok(Arc::clone(player));
+    /// The real player, built now if none is running; `None` when nobody wants it any more.
+    /// Everyone who starts one waits for the first, so the factory runs once however many plays
+    /// arrive together. The state is not locked meanwhile: whoever only asks gets idle answers
+    /// instead of waiting for the engine.
+    fn ready_or_start(&self, reason: Reason) -> Result<Option<Arc<dyn VideoPlayer>>, PlayerError> {
+        let _one_at_a_time = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(player) = self.ready() {
+            return Ok(Some(player));
+        }
+        if !reason.still_holds(&self.lock()) {
+            return Ok(None);
         }
         tracing::info!("starting the video player");
         let player = (self.factory)()?;
-        apply(&*player, &state.remembered);
-        state.player = Some(Arc::clone(&player));
-        Ok(player)
+        Ok(self.install(player, reason))
+    }
+
+    /// Tells the new player every setting and makes it the one in use. A setting that changes
+    /// while it is told goes to the player as well: the telling starts again.
+    fn install(
+        &self,
+        player: Arc<dyn VideoPlayer>,
+        reason: Reason,
+    ) -> Option<Arc<dyn VideoPlayer>> {
+        loop {
+            let (remembered, changes) = {
+                let state = self.lock();
+                (state.remembered.clone(), state.changes)
+            };
+            apply(&*player, &remembered);
+            let mut state = self.lock();
+            if !reason.still_holds(&state) {
+                return None;
+            }
+            if state.changes == changes {
+                state.player = Some(Arc::clone(&player));
+                return Some(player);
+            }
+        }
+    }
+}
+
+/// Why a player is started.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    /// A video plays now.
+    Play,
+    /// A video is expected; the viewer may leave again before it plays.
+    Expected,
+}
+
+impl Reason {
+    fn still_holds(self, state: &State) -> bool {
+        self == Self::Play || state.is_play_expected
     }
 }
 
@@ -117,7 +167,9 @@ fn warn_if_failed(result: Result<(), PlayerError>, what: &str) {
 
 impl VideoPlayer for DeferredPlayer {
     fn play(&self, request: &PlaybackRequest) -> Result<(), PlayerError> {
-        self.ready_or_start()?.play(request)
+        self.ready_or_start(Reason::Play)?
+            .ok_or_else(|| PlayerError::Unavailable("the player was released".into()))?
+            .play(request)
     }
 
     fn set_paused(&self, paused: bool) -> Result<(), PlayerError> {
@@ -224,13 +276,31 @@ impl VideoPlayer for DeferredPlayer {
         self.ready().and_then(|player| player.gl_target())
     }
 
+    fn direct_target(&self) -> Option<Arc<dyn DirectVideoTarget>> {
+        self.ready().and_then(|player| player.direct_target())
+    }
+
+    fn expect_play(&self) {
+        self.lock().is_play_expected = true;
+    }
+
+    fn prepare(&self) {
+        if let Err(error) = self.ready_or_start(Reason::Expected) {
+            tracing::warn!(%error, "the video player could not be started ahead of the video");
+        }
+    }
+
     fn take_notices(&self) -> Vec<PlayerNotice> {
         self.ready()
             .map_or_else(Vec::new, |player| player.take_notices())
     }
 
     fn release(&self) {
-        let dropped = self.lock().player.take();
+        let dropped = {
+            let mut state = self.lock();
+            state.is_play_expected = false;
+            state.player.take()
+        };
         if let Some(player) = dropped {
             tracing::info!("releasing idle video player to reclaim memory");
             let _ = player.stop();

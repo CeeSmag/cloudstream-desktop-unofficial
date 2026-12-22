@@ -5,12 +5,16 @@ mod audio_attacher;
 mod cache_limits;
 mod cached_ranges;
 mod chapter_reader;
+#[cfg(windows)]
+mod com_surface;
 mod diagnostics_timer;
+mod direct_output;
 mod event_worker;
 mod external_tracks;
 mod frame_renderer;
 mod hwdec_problem;
 mod libmpv_locator;
+mod load_gate;
 mod load_tracker;
 mod loadfile_log;
 mod mpv_api;
@@ -28,6 +32,7 @@ mod preferred_subtitles;
 mod status_tracker;
 mod track_reader;
 mod track_refresh;
+mod video_outputs;
 
 pub use libmpv_locator::{auto_detect_player, locate_libmpv, probe_libmpv};
 pub use mpv_player::{MpvPlayer, PlayerOptions};

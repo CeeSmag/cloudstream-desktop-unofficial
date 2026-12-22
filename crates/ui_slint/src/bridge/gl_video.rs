@@ -83,6 +83,8 @@ struct Notifier {
     state: Rc<GlVideoState>,
     services: Rc<UiServices>,
     weak: slint::Weak<CloudStream>,
+    /// Called once the window turns out to draw with OpenGL.
+    on_opengl: Box<dyn Fn()>,
 }
 
 /// Installs the rendering notifier when zero-copy video was asked for.
@@ -94,6 +96,10 @@ pub(crate) fn install(ctx: &BridgeContext, ui: &CloudStream) {
         state: Rc::clone(&ctx.gl),
         services: Rc::clone(&ctx.services),
         weak: ui.as_weak(),
+        on_opengl: {
+            let ctx = ctx.clone();
+            Box::new(move || super::direct_video::enable_direct_video(&ctx))
+        },
     };
     let installed = ui
         .window()
@@ -115,6 +121,7 @@ impl Notifier {
             RenderingState::RenderingSetup => {
                 if matches!(api, GraphicsAPI::NativeOpenGL { .. }) {
                     tracing::info!("the window renders with OpenGL: zero-copy video is available");
+                    (self.on_opengl)();
                 } else {
                     tracing::warn!("the window does not render with OpenGL; using software video");
                     self.services.gl_video.store(false, Ordering::SeqCst);

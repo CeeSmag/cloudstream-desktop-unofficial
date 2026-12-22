@@ -14,6 +14,7 @@ use player_api::{GlLoader, GlPicture, GlVideoTarget, PlayerError};
 
 use crate::mpv_api::MpvHandle;
 use crate::mpv_render_api::{FrameSignal, MpvRenderContext};
+use crate::video_outputs::OutputParts;
 
 /// The texture mpv draws into, and the framebuffer that wraps it.
 struct Target {
@@ -38,7 +39,7 @@ unsafe impl Send for Attached {}
 
 /// The GL side of one mpv player.
 pub(crate) struct GlOutput {
-    handle: Arc<MpvHandle>,
+    parts: OutputParts,
     signal: Arc<FrameSignal>,
     attached: Mutex<Option<Attached>>,
     /// True once `attach` failed; the player has fallen back to software rendering.
@@ -47,12 +48,9 @@ pub(crate) struct GlOutput {
 }
 
 impl GlOutput {
-    pub(crate) fn new(
-        handle: Arc<MpvHandle>,
-        on_attach_failed: Box<dyn Fn() + Send + Sync>,
-    ) -> Self {
+    pub(crate) fn new(parts: OutputParts, on_attach_failed: Box<dyn Fn() + Send + Sync>) -> Self {
         Self {
-            handle,
+            parts,
             signal: Arc::new(FrameSignal::default()),
             attached: Mutex::new(None),
             failed: AtomicBool::new(false),
@@ -269,7 +267,7 @@ impl GlVideoTarget for GlOutput {
         if attached.is_some() {
             return Ok(());
         }
-        let (context, gl) = match setup_gl_context(&self.handle, &self.signal, loader) {
+        let (context, gl) = match setup_gl_context(&self.parts.handle, &self.signal, loader) {
             Ok(pair) => pair,
             Err(error) => {
                 drop(attached);
@@ -290,6 +288,8 @@ impl GlVideoTarget for GlOutput {
             target: None,
             drawn: false,
         });
+        drop(attached);
+        self.parts.open_waiting_video();
         Ok(())
     }
 
@@ -346,6 +346,7 @@ impl GlVideoTarget for GlOutput {
 
     fn detach(&self) {
         self.signal.clear_wake();
+        self.parts.gate.close();
         if let Some(attached) = self.lock().take() {
             if let Some(target) = &attached.target {
                 delete_target(&attached.gl, target);

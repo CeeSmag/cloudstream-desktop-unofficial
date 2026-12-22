@@ -84,6 +84,7 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::OpenFailed(_, error) => {
             on_open_finished(ctx, ui);
             ui.set_open_busy(false);
+            super::player_exit::release_unused_player(ctx, ui);
             ui.set_notice(error.into());
         }
         UiEvent::Notice(text) => ui.set_notice(text.into()),

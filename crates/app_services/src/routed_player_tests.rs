@@ -23,6 +23,16 @@ impl player_api::GlVideoTarget for NoGl {
     fn detach(&self) {}
 }
 
+/// Shows nothing; only its identity matters to the forwarding tests.
+struct NoSurface;
+
+impl player_api::DirectVideoTarget for NoSurface {
+    fn surface(&self) -> Option<player_api::PlayerSurface> {
+        None
+    }
+    fn give_up(&self, _: &str) {}
+}
+
 /// What happened, in order, across the player and the router.
 type Log = Arc<Mutex<Vec<String>>>;
 
@@ -134,6 +144,15 @@ impl VideoPlayer for ScriptedPlayer {
     fn gl_target(&self) -> Option<Arc<dyn player_api::GlVideoTarget>> {
         Some(Arc::new(NoGl))
     }
+    fn direct_target(&self) -> Option<Arc<dyn player_api::DirectVideoTarget>> {
+        Some(Arc::new(NoSurface))
+    }
+    fn expect_play(&self) {
+        note(&self.log, "expect_play");
+    }
+    fn prepare(&self) {
+        note(&self.log, "prepare");
+    }
     fn take_notices(&self) -> Vec<PlayerNotice> {
         vec![PlayerNotice::AudioFilesLeftOut { count: 1 }]
     }
@@ -231,6 +250,15 @@ fn stop_stops_the_player_first_and_only_then_lets_the_router_go() {
 fn the_gl_target_is_forwarded_not_left_at_its_default() {
     let (player, _log) = routed(false);
     assert!(player.gl_target().is_some());
+}
+
+#[test]
+fn starting_ahead_and_the_players_own_surface_are_forwarded() {
+    let (player, log) = routed(false);
+    player.expect_play();
+    player.prepare();
+    assert_eq!(entries(&log), ["expect_play", "prepare"]);
+    assert!(player.direct_target().is_some());
 }
 
 #[test]

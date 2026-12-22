@@ -17,6 +17,7 @@ use crate::playback_plugin_parker::HELPER_PARK_GRACE;
 use crate::{CloudStream, SourceMenuInfo, StartOverConfirm};
 
 use super::bridge_context::BridgeContext;
+use super::direct_video::hide_direct_video;
 use super::keep_awake_sync::release_keep_awake;
 use super::layer_lifecycle::on_layer4_exit;
 use super::player_callbacks::report;
@@ -37,6 +38,7 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
     let source_clear = ctx.services.title_cache.begin_clear();
     let subtitle_clear = ctx.services.subtitles.begin_clear();
     release_keep_awake(ctx);
+    hide_direct_video(ctx, ui);
     if let Some(playback) = &ctx.services.playback {
         report("stop", playback.stop());
     }
@@ -163,6 +165,15 @@ pub(crate) fn tick_playback_plugin_parker(ctx: &BridgeContext, ui: &CloudStream)
             tracing::info!(parked, "parked idle plugin worker(s) during playback");
         }
     });
+}
+
+/// The video that was being opened never came: lets go of the player started ahead of it.
+pub(crate) fn release_unused_player(ctx: &BridgeContext, ui: &CloudStream) {
+    if ui.get_player_open() {
+        return;
+    }
+    let token = ctx.session.borrow_mut().player_release.begin_release();
+    release_player_now(ctx, ui, token);
 }
 
 /// Detaches any GL render context on the rendering thread first, then releases `DeferredPlayer`

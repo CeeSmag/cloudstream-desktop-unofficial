@@ -29,6 +29,7 @@ pub(crate) const OWN_TARGETS: &[&str] = &[
     "subtitle_store",
     "title_cache",
     "ui_slint",
+    "video_layer",
     "webview_runtime",
 ];
 
@@ -64,10 +65,14 @@ const ROUTES: &[(&str, LogCategory)] = &[
     ("ui_slint::bridge::webview", LogCategory::Cloudflare),
     ("player_", LogCategory::Player),
     ("display_awake", LogCategory::Player),
+    ("video_layer", LogCategory::Player),
+    ("app_shell::video_wiring", LogCategory::Player),
     ("app_services::playback", LogCategory::Player),
     ("subtitle_store", LogCategory::Player),
     ("ui_slint::bridge::player", LogCategory::Player),
     ("ui_slint::bridge::keep_awake", LogCategory::Player),
+    ("ui_slint::bridge::direct_video", LogCategory::Player),
+    ("ui_slint::bridge::gl_video", LogCategory::Player),
     ("ui_slint::bridge::subtitle", LogCategory::Player),
     ("ui_slint::playback_watch", LogCategory::Player),
     ("extension_", LogCategory::Extensions),

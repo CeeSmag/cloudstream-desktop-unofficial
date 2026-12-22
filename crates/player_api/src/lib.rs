@@ -3,6 +3,7 @@
 
 mod cache_limits;
 mod chapter;
+mod direct_video;
 mod gl_video_target;
 mod language;
 mod media_track;
@@ -15,6 +16,7 @@ mod video_player;
 
 pub use cache_limits::CacheLimits;
 pub use chapter::Chapter;
+pub use direct_video::{DirectVideoHost, DirectVideoTarget, PlayerSurface};
 pub use gl_video_target::{GlLoader, GlPicture, GlVideoTarget};
 pub use language::{all_languages, find_language, Language, ENGLISH};
 pub use media_track::{MediaTrack, TrackKind};

@@ -159,6 +159,7 @@ impl TestBridge {
             placeholders: PlaceholderStore::default(),
             picture_pool_bytes: TEST_POOL_BYTES,
             gl: Rc::new(GlVideoState::default()),
+            direct: Rc::default(),
         };
         Self {
             ui,
@@ -218,6 +219,7 @@ fn services_in(
             skip_times::UreqSkipFetcher::default(),
         ))),
         gl_video: Arc::default(),
+        direct_video: Arc::default(),
     }
 }
 

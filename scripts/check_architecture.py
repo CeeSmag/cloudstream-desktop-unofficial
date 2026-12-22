@@ -27,6 +27,7 @@ CONCRETE_IMPL_CRATES = {
     "stream_proxy",
     "cloudflare_window",
     "display_awake",
+    "video_layer",
 }
 LEAF_CRATES = {
     "extension_runtime",
@@ -46,6 +47,7 @@ LEAF_CRATES = {
     "cloudflare_bridge",
     "cloudflare_window",
     "display_awake",
+    "video_layer",
     "portable_launcher",
     "webview_runtime",
     "log_capture",

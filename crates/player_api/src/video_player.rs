@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::{
-    CacheLimits, Chapter, GlVideoTarget, Language, MediaTrack, PlaybackRequest, PlaybackStatus,
-    PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame,
+    CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
+    PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame,
 };
 
 /// A video player the app can drive.
@@ -104,6 +104,12 @@ pub trait VideoPlayer: Send + Sync {
         None
     }
 
+    /// The surface the player presents on by itself, while it does; `None` means pictures come
+    /// through [`VideoPlayer::gl_target`] or [`VideoPlayer::latest_frame`].
+    fn direct_target(&self) -> Option<Arc<dyn DirectVideoTarget>> {
+        None
+    }
+
     /// Where the player draws pictures straight into the app's OpenGL context, if it can and the
     /// viewer chose that; `None` means pictures come through [`VideoPlayer::latest_frame`].
     fn gl_target(&self) -> Option<Arc<dyn GlVideoTarget>> {
@@ -115,6 +121,14 @@ pub trait VideoPlayer: Send + Sync {
     fn take_notices(&self) -> Vec<PlayerNotice> {
         Vec::new()
     }
+
+    /// Says that a video is about to be played, from the thread that will play it. Returns at once.
+    fn expect_play(&self) {}
+
+    /// Starts the player engine ahead of an expected [`VideoPlayer::play`], so that call need not
+    /// wait for it. Meant for a background thread; does nothing when the play is no longer
+    /// expected ([`VideoPlayer::release`]) or the engine runs already.
+    fn prepare(&self) {}
 
     /// Releases the underlying player engine and its threads/buffers while idle; the next
     /// [`VideoPlayer::play`] transparently rebuilds it with all remembered settings.

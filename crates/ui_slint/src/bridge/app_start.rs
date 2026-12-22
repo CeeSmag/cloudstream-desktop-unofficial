@@ -56,6 +56,7 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
         placeholders: PlaceholderStore::default(),
         picture_pool_bytes: pool,
         gl: Rc::new(GlVideoState::default()),
+        direct: Rc::default(),
     };
     let results_ctx = ctx.clone();
     ui.global::<BackgroundWork>().on_results_ready(move || {

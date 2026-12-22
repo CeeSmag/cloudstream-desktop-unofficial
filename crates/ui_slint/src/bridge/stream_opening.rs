@@ -88,6 +88,7 @@ pub(crate) fn open_session_ui(
     shown_title: &str,
 ) -> (OpenControl, LiveSources, Ticket) {
     super::player_exit::cancel_player_release(ctx);
+    super::direct_video::prepare_player(ctx);
     let preferred_resolution = read_preferred_resolution(ctx);
     let opened = prepare_open_session(ctx, item, data, preferred_resolution);
     if let Some(ui) = ctx.window() {

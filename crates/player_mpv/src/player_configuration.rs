@@ -12,6 +12,10 @@ pub struct PlayerOptions {
     /// `VideoPlayer::gl_target`) instead of rendering pictures into memory. The app attaches the GL
     /// context later; until then nothing is drawn.
     pub gl_output: bool,
+    /// With `embedded`, on Windows: present on a surface of mpv's own that the app shows behind its
+    /// window (see `VideoPlayer::direct_target`). `gl_output`, or pictures in memory, take over
+    /// when that does not work.
+    pub direct_output: bool,
     /// Window ID (HWND on Windows, X11 Window ID on Linux) to attach mpv to directly.
     pub wid: Option<i64>,
 }
@@ -63,6 +67,43 @@ pub(crate) const EMBEDDED_SW_OPTIONS: &[(&str, &str)] = &[
     ("sws-fast", "yes"),
     ("sws-scaler", "fast-bilinear"),
 ];
+
+/// mpv presents on a surface of its own that Windows composes. The size is set to the window's as
+/// soon as it is known. `force-window` keeps the surface, black, while nothing plays: without it
+/// the surface goes at the end of every video. `vo=gpu` costs what `gpu-next` costs while playing
+/// and has its first surface 140 ms sooner.
+const DIRECT_OPTIONS: &[(&str, &str)] = &[
+    ("d3d11-output-mode", "composition"),
+    ("d3d11-composition-size", "1280x720"),
+    ("gpu-context", "d3d11"),
+    ("vo", "gpu"),
+    ("force-window", "yes"),
+];
+
+/// Sets mpv up to present on its own surface, after [`configure`]. False, with nothing changed,
+/// when this system or this libmpv cannot.
+pub(crate) fn configure_direct(handle: &MpvHandle) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    for (name, value) in DIRECT_OPTIONS {
+        if let Err(error) = handle.set_option(name, value) {
+            tracing::info!(option = name, %error, "this libmpv has no direct video");
+            restore_embedded(handle);
+            return false;
+        }
+    }
+    apply_optional_options(handle, EMBEDDED_GL_OPTIONS);
+    true
+}
+
+fn restore_embedded(handle: &MpvHandle) {
+    for (name, value) in [("vo", "libmpv"), ("force-window", "no")] {
+        if let Err(error) = handle.set_option(name, value) {
+            tracing::warn!(option = name, %error, "could not go back to the embedded output");
+        }
+    }
+}
 
 /// Applies best-effort mpv options that may vary across libmpv builds (logged at debug if absent).
 pub(crate) fn apply_optional_options(handle: &MpvHandle, options: &[(&str, &str)]) {

@@ -51,4 +51,7 @@ pub struct UiServices {
     /// shell sets it from the viewer's choice; the UI clears it at start-up when the window has no
     /// OpenGL, which is before the first video builds the player that reads it.
     pub gl_video: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the player presents on a surface of its own behind the window. The UI sets it once
+    /// the window turns out to let that surface through; it needs `gl_video` as the way back.
+    pub direct_video: Arc<std::sync::atomic::AtomicBool>,
 }
