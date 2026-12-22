@@ -231,7 +231,7 @@ impl Watcher<'_> {
     }
 
     /// The viewer dismissed the prompt: the owner and every request that waited behind it are retired.
-    fn dismiss(&mut self, id: &str) {
+    pub(super) fn dismiss(&mut self, id: &str) {
         for follower in self.owners.dissolve(id) {
             if let Some(entry) = self.requests.remove(&follower) {
                 self.expire(entry);
@@ -240,6 +240,10 @@ impl Watcher<'_> {
         if let Some(entry) = self.requests.remove(id) {
             if entry.stage != RequestStage::Permission {
                 self.leave_alone(&entry);
+            }
+            if matches!(entry.stage, RequestStage::Helper(_)) {
+                let host = &entry.request.host;
+                entry.times.log(host, "skipped", Instant::now());
             }
             self.expire(entry);
         }

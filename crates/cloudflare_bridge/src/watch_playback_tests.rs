@@ -210,6 +210,28 @@ fn playback_quiet_withdraws_hidden_checks_but_preserves_interactive_ones() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Every check that ran leaves exactly one line saying how it went, a skipped one too.
+#[test]
+fn a_skipped_check_is_logged_once() {
+    let dir = temp_dir("skipped-log");
+    let (tx, _rx) = mpsc::channel();
+    let mut watcher = Watcher::for_tests(dir.clone(), AllowedHosts::default(), &tx, None);
+    seed_mixed_checks(&mut watcher);
+    let ((), logged) = log_capture::captured(|| {
+        watcher.dismiss("visible-input");
+        // The helper's own report about the check it was told to stop.
+        watcher.browser_status(HelperStatus::Failed {
+            host: "c.example".into(),
+            id: "visible-input".into(),
+            reason: "verification was cancelled".into(),
+        });
+        watcher.dismiss("hidden-perm");
+    });
+    assert_eq!(logged.text.matches("site check finished").count(), 1);
+    assert!(logged.text.contains("skipped"), "{}", logged.text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn toggle_quiet_worker(handle: Arc<Mutex<crate::WatchHandle>>, worker: usize) {
     for step in 0..30 {
         let guard = handle.lock().expect("handle lock");
