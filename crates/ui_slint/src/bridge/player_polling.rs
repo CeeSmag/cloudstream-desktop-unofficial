@@ -103,6 +103,10 @@ pub(crate) fn show_latest_frame(ctx: &BridgeContext, ui: &CloudStream) {
     if !ui.get_player_open() {
         return;
     }
+    ctx.session
+        .borrow_mut()
+        .interface_pauses
+        .note_round(std::time::Instant::now());
     send_due_seek(ctx);
     flush_single_click(ctx);
     if let Some(target) = playback.gl_target() {

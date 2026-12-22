@@ -27,6 +27,7 @@ mod from_start_plan;
 pub mod home_scroll;
 mod home_timing;
 mod icon_address;
+mod interface_pauses;
 mod keep_awake_policy;
 mod language_country;
 mod language_flag;

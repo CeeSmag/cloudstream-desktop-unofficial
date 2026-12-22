@@ -21,6 +21,7 @@ mod mpv_option_format;
 mod mpv_player;
 mod mpv_render_api;
 mod playback_diagnostics;
+mod playback_health;
 mod player_configuration;
 mod preferred_audio;
 mod preferred_subtitles;

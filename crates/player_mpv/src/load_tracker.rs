@@ -11,6 +11,8 @@ use crate::mpv_event::MpvEvent;
 pub(crate) struct LoadTracker {
     started: Option<u64>,
     loaded: Option<u64>,
+    /// The stream whose file is open: loading or loaded.
+    open: Option<u64>,
 }
 
 impl LoadTracker {
@@ -19,10 +21,14 @@ impl LoadTracker {
         match event {
             MpvEvent::StartFile => {
                 self.started = Some(generation);
+                self.open = Some(generation);
                 self.loaded = None;
             }
             MpvEvent::FileLoaded => self.loaded = self.started.or(Some(generation)),
-            MpvEvent::EndFile(_) => self.loaded = None,
+            MpvEvent::EndFile(_) => {
+                self.loaded = None;
+                self.open = None;
+            }
             _ => {}
         }
     }
@@ -30,6 +36,11 @@ impl LoadTracker {
     /// The generation of the stream whose file is loaded, if one is.
     pub(crate) fn loaded(&self) -> Option<u64> {
         self.loaded
+    }
+
+    /// The generation of the stream whose file is loading or loaded, if one is.
+    pub(crate) fn open(&self) -> Option<u64> {
+        self.open
     }
 }
 
@@ -74,6 +85,19 @@ mod tests {
         tracker.apply(MpvEvent::FileLoaded, 1);
         tracker.apply(STOPPED, 1);
         assert_eq!(tracker.loaded(), None);
+        assert_eq!(tracker.open(), None);
+    }
+
+    #[test]
+    fn a_stream_is_open_from_the_start_of_its_file_to_the_end() {
+        let mut tracker = LoadTracker::default();
+        assert_eq!(tracker.open(), None);
+        tracker.apply(MpvEvent::StartFile, 1);
+        assert_eq!(tracker.open(), Some(1), "open while it loads");
+        tracker.apply(MpvEvent::FileLoaded, 1);
+        assert_eq!(tracker.open(), Some(1));
+        tracker.apply(MpvEvent::EndFile(EndReason::Finished), 1);
+        assert_eq!(tracker.open(), None);
     }
 
     #[test]

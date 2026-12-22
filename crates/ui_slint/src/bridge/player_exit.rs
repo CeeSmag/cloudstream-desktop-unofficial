@@ -33,6 +33,7 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
         session.player_release.begin_release()
     };
     leave_playback_cloudflare_quiet(ctx);
+    log_interface_pauses(ctx);
     let source_clear = ctx.services.title_cache.begin_clear();
     let subtitle_clear = ctx.services.subtitles.begin_clear();
     release_keep_awake(ctx);
@@ -49,6 +50,18 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
     if let Some(reason) = reason {
         tracing::warn!(%reason, "playback gave up");
         ui.set_notice(reason.into());
+    }
+}
+
+/// Writes how often the interface stood still while the player was open.
+fn log_interface_pauses(ctx: &BridgeContext) {
+    let summary = ctx.session.borrow_mut().interface_pauses.take_summary();
+    if let Some(summary) = summary {
+        tracing::info!(
+            noticeable = summary.noticeable,
+            longest_ms = summary.longest.as_millis() as u64,
+            "interface pauses while the player was open"
+        );
     }
 }
 

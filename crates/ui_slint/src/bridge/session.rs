@@ -67,6 +67,8 @@ pub(crate) struct Session {
     pub(crate) episode_data: String,
     pub(crate) details: DetailsTarget,
     pub(crate) last_frame: u64,
+    /// How often the interface stood still while the player was open (for the log).
+    pub(crate) interface_pauses: crate::interface_pauses::InterfacePauses,
     /// The track menus on screen (audio, subtitles), so they are rebuilt only when they change.
     pub(crate) shown_tracks: Vec<player_api::MediaTrack>,
     /// The playing stream's chapters, skip parts and skip button.
