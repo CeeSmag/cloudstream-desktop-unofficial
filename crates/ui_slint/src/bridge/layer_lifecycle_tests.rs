@@ -54,6 +54,7 @@ fn sample_home_content(provider: &str, layout: HomeLayout) -> HomeContent {
             section_index: 0,
             has_next: false,
         }],
+        failed: Vec::new(),
     }
 }
 
@@ -573,6 +574,8 @@ fn assert_home_kept_warm_in_ram(bridge: &TestBridge) {
 fn playing_trailer_from_details_keeps_home_in_memory_without_caching_to_disk() {
     let bridge = TestBridge::new("layer4_trailer_keeps_home");
     seed_warm_home_with_preview_and_expanded(&bridge);
+    // Home is saved when it arrives; what counts here is that the trailer does not write it again.
+    bridge.ctx.services.page_cache.invalidate(PageId::Home);
     show_details_pending(&bridge.ctx, "Sample Title", "");
 
     bridge.ctx.session.borrow_mut().target = Some(playback_item(PlaybackKind::Trailer));

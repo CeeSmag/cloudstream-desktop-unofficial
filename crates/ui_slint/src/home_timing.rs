@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeSource {
     /// The last session's Home, read from disk.
-    #[allow(dead_code)] // The saved Home (the next change) constructs it.
     Saved,
     /// The provider's answer.
     Fresh,

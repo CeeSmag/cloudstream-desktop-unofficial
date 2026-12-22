@@ -11,7 +11,7 @@ use crate::{CloudStream, HomeLayout, RepoDetail, SearchScope};
 use super::bridge_context::BridgeContext;
 use super::extension_catalog::ExtensionsCatalog;
 use super::home_expanded::close_expanded_shelf;
-use super::home_loading::HomeContent;
+use super::home_loading::{HomeContent, HomeShelf};
 use super::home_preview::clear_home_preview;
 use super::layer_snapshots::{
     BrowsePageSnapshot, HomePageSnapshot, HomePreviewSnapshot, SearchPageSnapshot,
@@ -107,6 +107,13 @@ fn suspend_home(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
+/// Saves the Home on screen for the next launch. Nothing is saved for an empty Home.
+pub(crate) fn save_home(ctx: &BridgeContext, ui: &CloudStream) {
+    if let Some(snap) = capture_home_snapshot(ctx, ui) {
+        save_snapshot(ctx, PageId::Home, &snap);
+    }
+}
+
 fn capture_home_snapshot(ctx: &BridgeContext, ui: &CloudStream) -> Option<HomePageSnapshot> {
     let session = ctx.session.borrow();
     if session.home_shelves.is_empty() && session.live_guide.groups.is_empty() {
@@ -119,8 +126,13 @@ fn capture_home_snapshot(ctx: &BridgeContext, ui: &CloudStream) -> Option<HomePa
         slides: session.home_preview.slides.clone(),
         current: session.home_preview.current,
     };
+    // The shelves' own provider: another one may be chosen while its Home still loads.
+    let shown = session.home_shelves.first();
     Some(HomePageSnapshot {
-        provider: ui.get_selected_provider().to_string(),
+        provider: shown.map_or_else(
+            || ui.get_selected_provider().to_string(),
+            |shelf| shelf.provider.clone(),
+        ),
         is_live_guide: ui.get_home_layout() == HomeLayout::LiveGuide,
         shelves: session.home_shelves.clone(),
         preview,
@@ -200,11 +212,15 @@ fn suspend_settings(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 /// Caches a `HomeLoaded` reply directly to `page_cache` when Home is no longer foreground.
-pub(crate) fn cache_home_in_background(ctx: &BridgeContext, content: &HomeContent) {
+pub(crate) fn cache_home_in_background(
+    ctx: &BridgeContext,
+    content: &HomeContent,
+    shelves: Vec<HomeShelf>,
+) {
     let snap = HomePageSnapshot {
         provider: content.provider.clone(),
         is_live_guide: content.layout == HomeLayout::LiveGuide,
-        shelves: content.shelves.clone(),
+        shelves,
         preview: HomePreviewSnapshot::default(),
         live_guide_provider: String::new(),
         live_guide_group: 0,

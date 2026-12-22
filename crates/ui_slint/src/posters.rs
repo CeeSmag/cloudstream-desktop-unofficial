@@ -63,18 +63,17 @@ pub(crate) fn posters_from_search(items: &[SearchResult]) -> ModelRc<PosterItem>
 }
 
 pub(crate) fn shelves_from_sections(sections: &[HomeShelf]) -> ModelRc<ShelfSection> {
-    let rows: Vec<ShelfSection> = sections
-        .iter()
-        .map(|shelf| ShelfSection {
-            title: clean_display_text(&shelf.title).into(),
-            // Only the first posters of a shelf exist as rows (and get pictures); the rest of its
-            // titles wait in the shelf's data until the viewer expands it.
-            items: ModelRc::new(VecModel::from(poster_rows_from_search(collapsed_items(
-                &shelf.items,
-            )))),
-        })
-        .collect();
+    let rows: Vec<ShelfSection> = sections.iter().map(shelf_section).collect();
     ModelRc::new(VecModel::from(rows))
+}
+
+/// One Home shelf. Only its first posters exist as rows (and get pictures); the rest of its titles
+/// wait in the shelf's data until the viewer expands it.
+pub(crate) fn shelf_section(shelf: &HomeShelf) -> ShelfSection {
+    ShelfSection {
+        title: clean_display_text(&shelf.title).into(),
+        items: posters_from_search(collapsed_items(&shelf.items)),
+    }
 }
 
 /// Browse tiles: TMDB titles (their id stands in for the address until they are matched).

@@ -53,7 +53,7 @@ fn apply_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
         UiEvent::StartupDone { error } => {
             show_startup_done(ctx, ui, error);
         }
-        UiEvent::HomePluginKnown(known) => show_known_home(ctx, ui, *known),
+        UiEvent::HomePluginKnown(known, saved) => show_known_home(ctx, ui, *known, saved),
         UiEvent::PendingPluginsLoaded { error } => show_pending_plugins(ctx, ui, error),
         UiEvent::HomeLoaded(_, content) => show_home(ctx, ui, &content),
         UiEvent::HomePreviewLoaded(_, batch) => show_home_preview_loaded(ctx, ui, batch),

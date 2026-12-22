@@ -430,6 +430,14 @@ fn home_shelf_window(ui: &CloudStream, state: &ViewportState) -> WindowBounds {
     })
 }
 
+/// The shelf at the top edge of what the viewer sees; `None` while that is still above the shelves.
+pub(crate) fn top_home_shelf(ui: &CloudStream, state: &ViewportState) -> Option<usize> {
+    let above = home_header_before_shelves(ui, state.home.viewport_height);
+    let into_shelves = -state.home.scroll_y - above;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Not negative; floored.
+    (into_shelves >= 0.0).then(|| (into_shelves / Pitches::of(ui).home_shelf) as usize)
+}
+
 fn home_expanded_window(ui: &CloudStream, state: &ViewportState) -> WindowBounds {
     let expanded = ui.global::<HomeExpanded>();
     let shelf_index = usize::try_from(expanded.get_shelf_index()).unwrap_or(0);

@@ -1,12 +1,13 @@
 //! Launch: which plugins load before Home and which after it.
 //!
-//! When Home's plugin is known from the last run (`app_services::KnownPlugins`), Home loads at once
-//! and starts only that plugin; the plugins that still have to run load beside it afterwards.
+//! When Home's plugin is known from the last run (`app_services::KnownPlugins`), the last session's
+//! Home shows at once (`home_refresh`) and the fresh one loads, starting only that plugin; the plugins that still have to run load beside it afterwards.
 //! Otherwise every plugin that is not known loads first, with its progress on screen.
 
 use std::time::Duration;
 
 use app_services::{home_providers, KnownPlugins, UiServices};
+use page_cache::PageId;
 
 use crate::background_work::{spawn_work, UiSender};
 use crate::startup_progress::{home_loading_view, plugin_loading_view, StartupView};
@@ -17,6 +18,8 @@ use super::bridge_context::BridgeContext;
 use super::catalog_events::{mark_home_arrived, show_continue_watching};
 use super::extension_catalog::{refresh_providers, sync_home_providers};
 use super::home_loading::load_home;
+use super::home_refresh::show_saved_home;
+use super::layer_snapshots::HomePageSnapshot;
 use super::repository_discovery::watch_discovered_repositories;
 
 /// Longest the start-up screen waits for Home after its plugin is known; then Home shows its own
@@ -38,7 +41,8 @@ pub(crate) fn start_extensions(ctx: &BridgeContext) {
             }
         };
         if is_home_known(&services, &known) {
-            sender.send(UiEvent::HomePluginKnown(Box::new(known)));
+            let saved = services.page_cache.load(PageId::Home).map(Box::new);
+            sender.send(UiEvent::HomePluginKnown(Box::new(known), saved));
         } else {
             load_before_home(&services, &sender, known);
         }
@@ -84,10 +88,16 @@ fn show_startup_view(ui: &CloudStream, view: &StartupView) {
     ui.set_startup_indeterminate(view.indeterminate);
 }
 
-/// Home's plugin is known: loads Home, keeping `known` until Home has arrived.
-pub(crate) fn show_known_home(ctx: &BridgeContext, ui: &CloudStream, known: KnownPlugins) {
+/// Home's plugin is known: shows the last session's Home if there is one and loads the fresh one,
+/// keeping `known` until that has arrived.
+pub(crate) fn show_known_home(
+    ctx: &BridgeContext,
+    ui: &CloudStream,
+    known: KnownPlugins,
+    saved: Option<Box<HomePageSnapshot>>,
+) {
     ctx.session.borrow_mut().pending_plugins = Some(known);
-    begin_home(ctx, ui);
+    begin_home(ctx, ui, saved);
 }
 
 /// Every plugin has loaded: loads Home and looks for repositories they added.
@@ -95,17 +105,20 @@ pub(crate) fn show_startup_done(ctx: &BridgeContext, ui: &CloudStream, error: Op
     if let Some(error) = error {
         ui.set_notice(error.into());
     }
-    begin_home(ctx, ui);
+    begin_home(ctx, ui, None);
     watch_discovered_repositories(ctx);
 }
 
-fn begin_home(ctx: &BridgeContext, ui: &CloudStream) {
+fn begin_home(ctx: &BridgeContext, ui: &CloudStream, saved: Option<Box<HomePageSnapshot>>) {
     match sync_home_providers(ctx, ui) {
         Some(first) => {
             show_startup_view(ui, &home_loading_view(&first));
             stop_waiting_later(ctx);
         }
         None => mark_home_arrived(ctx, ui),
+    }
+    if let Some(saved) = saved {
+        show_saved_home(ctx, ui, *saved);
     }
     show_continue_watching(ctx, ui);
     load_home(ctx);

@@ -27,9 +27,10 @@ use super::focus_screens::FocusScreen;
 use super::home_expanded::close_expanded_shelf;
 use super::home_loading::HomeContent;
 use super::home_preview::{clear_home_preview, start_home_preview};
+use super::home_refresh::{background_shelves, refresh_saved_home};
 use super::layer_lifecycle::{is_tab_foreground, mark_tab_resident_full};
 use super::layer_suspend::{
-    cache_browse_in_background, cache_home_in_background, cache_search_in_background,
+    cache_browse_in_background, cache_home_in_background, cache_search_in_background, save_home,
 };
 use super::live_guide::{clear_guide, show_guide};
 use super::plugin_startup::load_pending_plugins;
@@ -104,9 +105,14 @@ pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeCon
     ui.global::<HomeActions>().set_refreshing(false);
     mark_home_arrived(ctx, ui);
     if !is_tab_foreground(ui, MainTab::Home) {
-        cache_home_in_background(ctx, content);
+        keep_background_home(ctx, content);
         return;
     }
+    if refresh_saved_home(ctx, ui, content) {
+        save_home(ctx, ui);
+        return;
+    }
+    ctx.session.borrow_mut().home_from_last_run = None;
     close_expanded_shelf(ctx);
     // New shelves: an old position would point somewhere else in them.
     reset_home_scroll(ui);
@@ -127,6 +133,16 @@ pub(crate) fn show_home(ctx: &BridgeContext, ui: &CloudStream, content: &HomeCon
     }
     mark_tab_resident_full(ctx, MainTab::Home);
     report_home_shown(ctx, HomeSource::Fresh);
+    save_home(ctx, ui);
+}
+
+/// Home arrived while the viewer is elsewhere: it waits on disk.
+fn keep_background_home(ctx: &BridgeContext, content: &HomeContent) {
+    let Some(shelves) = background_shelves(ctx, content) else {
+        return;
+    };
+    ctx.session.borrow_mut().home_from_last_run = None;
+    cache_home_in_background(ctx, content, shelves);
 }
 
 /// Logs how long after the launch Home first showed shelves from `source`.

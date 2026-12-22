@@ -1,6 +1,7 @@
 //! Launch on a real window: Home comes before the plugins it does not need.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use storage::InstalledExtensionStore;
 
 use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::plugin_startup::start_extensions;
+use crate::bridge::session::Session;
 use crate::bridge::test_bridge::TestBridge;
 
 /// Writes down what the app asked for, in order. `AggregatorProvider` registers nothing; every
@@ -22,6 +24,7 @@ use crate::bridge::test_bridge::TestBridge;
 struct LoggingGateway {
     asked: Mutex<Vec<String>>,
     loaded: Mutex<Vec<(std::path::PathBuf, Vec<ProviderInfo>)>>,
+    offline: AtomicBool,
 }
 
 impl LoggingGateway {
@@ -87,6 +90,9 @@ impl ProviderGateway for LoggingGateway {
         entry: &MainPageEntry,
     ) -> Result<Option<HomePage>, GatewayError> {
         self.log("home", provider);
+        if self.offline.load(Ordering::SeqCst) {
+            return Err(GatewayError::Unavailable("offline".to_owned()));
+        }
         Ok(Some(HomePage {
             items: vec![HomePageSection {
                 name: entry.name.clone(),
@@ -217,4 +223,24 @@ fn a_new_plugin_does_not_hold_back_the_home_the_viewer_chose() {
         asked,
         ["known SampleCine", "home SampleCine", "load AnotherCine"]
     );
+}
+
+#[test]
+fn a_later_launch_shows_the_saved_home_even_offline() {
+    let (bridge, gateway) = installed("launch_saved", &["SampleCine"]);
+    launch(&bridge, &gateway, "home SampleCine");
+    // The app closes and starts again without a connection.
+    let ui = &bridge.ui;
+    ui.set_home_shelves(slint::ModelRc::default());
+    *bridge.ctx.session.borrow_mut() = Session::default();
+    gateway.offline.store(true, Ordering::SeqCst);
+    launch(&bridge, &gateway, "home SampleCine");
+    assert_eq!(ui.get_home_shelves().row_count(), 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.get_home_loading() && Instant::now() < deadline {
+        drain_events(&bridge.ctx, ui);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ui.get_home_shelves().row_count(), 1);
+    assert!(ui.get_notice().contains("Could not refresh Home"));
 }

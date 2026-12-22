@@ -81,11 +81,14 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-/// A passed check may unblock a Home that came back empty (the live guide keeps its rows in the
-/// session, not in the shelves model).
+/// A passed check may unblock a Home that came back empty, or that still is the last session's (the
+/// live guide keeps its rows in the session, not in the shelves model).
 fn reload_empty_home(ctx: &BridgeContext, ui: &CloudStream) {
-    let home_empty = ctx.session.borrow().home_shelves.is_empty();
-    if home_empty && !ui.get_home_loading() {
+    let is_missing = {
+        let session = ctx.session.borrow();
+        session.home_shelves.is_empty() || session.home_from_last_run.is_some()
+    };
+    if is_missing && !ui.get_home_loading() {
         load_home(ctx);
     }
 }

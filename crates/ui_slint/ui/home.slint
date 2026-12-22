@@ -38,6 +38,8 @@ export global HomeScroll {
     in property <[length]> row-x: [];
     /// Bumped by the app to bring an on-screen Home back to its top and its rows to their start.
     in property <int> top-request: 0;
+    /// Bumped by the app after it changed `page-y` (shelves above came or went): Home jumps there.
+    in property <int> move-request: 0;
     /// A Home row was scrolled sideways: its key (as in `row-x`) and its `content-x`.
     callback row-scrolled(int, length);
 }
@@ -172,6 +174,7 @@ export component HomePage inherits ScrollView {
     /// False until the saved position is back, so restoring it jumps instead of animating.
     property <bool> restore-done: false;
     property <int> top-request: HomeScroll.top-request;
+    property <int> move-request: HomeScroll.move-request;
     property <bool> show-hero-skeleton: root.loading && root.shelves.length == 0 && root.has-providers;
     property <bool> has-hero: HomePreview.has-item || HomePreview.loading || root.show-hero-skeleton;
     property <length> hero-height: clamp(root.visible-height * 0.72, 480px, 680px);
@@ -199,6 +202,12 @@ export component HomePage inherits ScrollView {
 
     changed top-request => {
         root.content-y = 0px;
+    }
+
+    changed move-request => {
+        root.restore-done = false;
+        root.content-y = HomeScroll.page-y;
+        root.restore-done = true;
     }
 
     changed focus-row => {

@@ -84,6 +84,29 @@ fn invalidate_and_clear_all_drop_disk_snapshots() {
 }
 
 #[test]
+fn clear_except_keeps_only_that_page_even_when_it_is_not_written_yet() {
+    let scratch = Scratch::new("except");
+    let cache = PageCache::new(scratch.0.clone());
+    for round in 0..50 {
+        for page in PageId::ALL {
+            cache.save(page, &sample("SampleCine", round)).unwrap();
+        }
+        cache.clear_except(PageId::Home);
+        assert_eq!(
+            cache.load::<SamplePage>(PageId::Home),
+            Some(sample("SampleCine", round))
+        );
+        for page in [PageId::Browse, PageId::Search, PageId::Settings] {
+            assert_eq!(cache.load::<SamplePage>(page), None);
+        }
+    }
+    cache.flush();
+    let files = fs::read_dir(&scratch.0).unwrap().flatten();
+    let names: Vec<_> = files.map(|file| file.file_name()).collect();
+    assert_eq!(names, ["home.json"]);
+}
+
+#[test]
 fn corrupt_and_schema_mismatched_files_recover_as_miss_and_self_clean() {
     let scratch = Scratch::new("corrupt");
     fs::create_dir_all(&scratch.0).expect("dir");

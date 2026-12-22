@@ -56,12 +56,12 @@ pub fn start_storage_cleanup(
 
 /// Removes leftover ephemeral Layer 3/4 caches (`sources/`, `subtitles/`,
 /// `cache/details_artwork/`) and previous-session Layer 2 page snapshots (`cache/pages/`) on
-/// startup so every launch starts clean with fresh catalogs.
+/// startup. The last session's Home is kept: it is shown until the fresh one arrives.
 pub fn purge_ephemeral_caches_on_startup(services: &UiServices) {
     let sources = services.title_cache.clear_all();
     let subtitles = services.subtitles.clear_all();
     let details_artwork = services.artwork.clear_ephemeral_cache();
-    let pages = services.page_cache.clear_all();
+    let pages = services.page_cache.clear_except(page_cache::PageId::Home);
     if sources + subtitles + details_artwork + pages > 0 {
         tracing::info!(
             sources,

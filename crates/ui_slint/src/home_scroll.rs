@@ -71,6 +71,13 @@ pub fn reset_home_scroll(ui: &CloudStream) {
     scroll.set_top_request(scroll.get_top_request().wrapping_add(1));
 }
 
+/// Moves Home by `distance` without animating (shelves above what the viewer sees came or went).
+pub(crate) fn shift_home_scroll(ui: &CloudStream, distance: f32) {
+    let scroll = ui.global::<HomeScroll>();
+    scroll.set_page_y((scroll.get_page_y() + distance).min(0.0));
+    scroll.set_move_request(scroll.get_move_request().wrapping_add(1));
+}
+
 fn remember_row(ui: &CloudStream, row: i32, x: f32) {
     let scroll = ui.global::<HomeScroll>();
     let rows = scroll.get_row_x();

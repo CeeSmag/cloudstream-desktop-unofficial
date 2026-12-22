@@ -82,6 +82,9 @@ pub(crate) struct Session {
     pub(crate) home_shelves: Vec<HomeShelf>,
     /// Which Home arrivals of this launch were logged.
     pub(crate) home_timing: crate::home_timing::HomeTiming,
+    /// The provider whose Home on screen is the one saved in the last session, until the fresh one
+    /// replaced it (`home_refresh`).
+    pub(crate) home_from_last_run: Option<String>,
     /// Plugins still to load once Home has arrived (`plugin_startup`).
     pub(crate) pending_plugins: Option<app_services::KnownPlugins>,
     /// Featured title preview carousel at the top of Home.

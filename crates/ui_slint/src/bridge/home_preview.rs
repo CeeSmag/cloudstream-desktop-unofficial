@@ -20,6 +20,7 @@ use super::bridge_context::BridgeContext;
 use super::details_loading::load_details;
 use super::home_hero_surface::{hide_hero_pictures, show_hero_pictures};
 use super::home_loading::HomeShelf;
+use super::layer_suspend::save_home;
 
 /// Number of featured titles loaded initially (matches official `HomeViewModel.kt:382`).
 const INITIAL_PREVIEW_COUNT: usize = 3;
@@ -91,8 +92,30 @@ pub(crate) fn start_home_preview(
     shelves: &[HomeShelf],
 ) {
     clear_home_preview(ctx, ui);
+    if begin_preview(ctx, provider, shelves) {
+        ui.global::<HomePreview>().set_loading(true);
+    }
+}
+
+/// Loads new featured titles while the ones on screen stay until the first new one is here.
+pub(crate) fn refresh_home_preview(
+    ctx: &BridgeContext,
+    ui: &CloudStream,
+    provider: &str,
+    shelves: &[HomeShelf],
+) {
+    if ctx.session.borrow().home_preview.slides.is_empty() {
+        start_home_preview(ctx, ui, provider, shelves);
+    } else {
+        begin_preview(ctx, provider, shelves);
+    }
+}
+
+/// Picks the featured titles and loads the first of them; false when there are none. The slides
+/// shown so far stay until the answer.
+fn begin_preview(ctx: &BridgeContext, provider: &str, shelves: &[HomeShelf]) -> bool {
     if provider.is_empty() || shelves.is_empty() {
-        return;
+        return false;
     }
     let sections: Vec<HomePageSection> = shelves
         .iter()
@@ -105,27 +128,25 @@ pub(crate) fn start_home_preview(
     let seed = u64::try_from(ctx.services.clock.now_ms()).unwrap_or(0);
     let candidates = pick_preview_candidates(&sections, seed, MAX_PREVIEW_CANDIDATES);
     if candidates.is_empty() {
-        return;
+        return false;
     }
     let initial: Vec<SearchResult> = candidates
         .iter()
         .take(INITIAL_PREVIEW_COUNT)
         .cloned()
         .collect();
-    let next_candidate = initial.len();
     {
         let mut session = ctx.session.borrow_mut();
-        session.home_preview = HomePreviewState {
-            provider: provider.to_owned(),
-            candidates,
-            next_candidate,
-            slides: Vec::new(),
-            current: 0,
-            loading_more: false,
-        };
+        let state = &mut session.home_preview;
+        state.provider = provider.to_owned();
+        state.candidates = candidates;
+        state.next_candidate = initial.len();
+        // Stepping through the old slides may not ask for more meanwhile: it would replace this
+        // request.
+        state.loading_more = true;
     }
-    ui.global::<HomePreview>().set_loading(true);
     spawn_preview_batch(ctx, provider.to_owned(), initial, false);
+    true
 }
 
 /// Applies a completed preview batch (ticket was already validated by `event_dispatch`).
@@ -142,12 +163,13 @@ pub(crate) fn show_home_preview_loaded(
         session.home_preview.loading_more = false;
         if batch.append {
             session.home_preview.slides.extend(batch.items);
-        } else {
+        } else if !batch.items.is_empty() {
             session.home_preview.slides = batch.items;
             session.home_preview.current = 0;
         }
     }
     render_current_slide(ctx, ui);
+    save_home(ctx, ui);
 }
 
 /// Steps the featured carousel by `delta` (-1 or +1) with wrap-around across loaded slides, and

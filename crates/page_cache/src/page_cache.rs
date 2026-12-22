@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::page_cache_io::{
-    decode_snapshot, encode_snapshot, read_snapshot, remove_all_files, remove_page_file,
+    decode_snapshot, encode_snapshot, read_snapshot, remove_files_except, remove_page_file,
     write_atomic,
 };
 
@@ -215,17 +215,28 @@ impl PageCache {
     /// Synchronously waits for any in-flight write, drops all pending writes, and deletes every
     /// cached page file from disk (called on startup hygiene and manual storage cleanup).
     pub fn clear_all(&self) -> usize {
+        self.clear_pages(None)
+    }
+
+    /// Like [`Self::clear_all`], keeping the snapshot of `kept` (start-up keeps the last session's
+    /// Home, which is shown until the fresh one arrives).
+    pub fn clear_except(&self, kept: PageId) -> usize {
+        self.clear_pages(Some(kept))
+    }
+
+    fn clear_pages(&self, kept: Option<PageId>) -> usize {
+        let is_cleared = |page: &PageId| Some(*page) != kept;
         let mut state = self.shared.lock();
-        state.pending.clear();
-        for page in PageId::ALL {
+        state.pending.retain(|page, _| !is_cleared(page));
+        for page in PageId::ALL.into_iter().filter(is_cleared) {
             state.next_generation(page);
         }
         state = self.shared.wait_while_in_flight(state, None);
-        state.pending.clear();
-        let removed = remove_all_files(&self.shared.dir);
+        state.pending.retain(|page, _| !is_cleared(page));
+        let removed = remove_files_except(&self.shared.dir, kept.map(PageId::file_name));
         drop(state);
         if removed > 0 {
-            tracing::info!(removed, "cleared Layer 2 page cache snapshots");
+            tracing::info!(removed, ?kept, "cleared Layer 2 page cache snapshots");
         }
         removed
     }

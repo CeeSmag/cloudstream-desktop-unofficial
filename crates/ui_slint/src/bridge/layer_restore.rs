@@ -188,7 +188,7 @@ fn restore_home(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-fn apply_home_snapshot(ctx: &BridgeContext, ui: &CloudStream, snap: HomePageSnapshot) {
+pub(crate) fn apply_home_snapshot(ctx: &BridgeContext, ui: &CloudStream, snap: HomePageSnapshot) {
     tracing::debug!(provider = %snap.provider, shelves = snap.shelves.len(), "restored Home from page_cache");
     let layout = if snap.is_live_guide {
         HomeLayout::LiveGuide

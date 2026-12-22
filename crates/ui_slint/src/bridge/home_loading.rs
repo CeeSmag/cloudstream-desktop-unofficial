@@ -1,6 +1,6 @@
 //! Loads the Home shelves of the chosen provider in the background.
 
-use app_services::{is_live_provider, select_home_provider, UiServices};
+use app_services::{is_live_provider, select_home_provider, ServiceError, UiServices};
 use core_model::{MainPageEntry, ProviderInfo, SearchResult};
 use serde::{Deserialize, Serialize};
 use slint::ComponentHandle;
@@ -12,6 +12,7 @@ use crate::{HomeActions, HomeLayout};
 
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_home;
+use super::home_refresh::FailedRow;
 
 /// One provider shelf shown on Home, together with the metadata needed to page it when expanded.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,6 +31,8 @@ pub(crate) struct HomeContent {
     pub(crate) provider: String,
     pub(crate) layout: HomeLayout,
     pub(crate) shelves: Vec<HomeShelf>,
+    /// The rows that could not be read, in the provider's order.
+    pub(crate) failed: Vec<FailedRow>,
 }
 
 /// Loads every main-page shelf of the selected Home provider (or the first eligible one). The
@@ -61,11 +64,12 @@ pub(crate) fn load_home(ctx: &BridgeContext) {
             .running_provider(&info.name)
             .unwrap_or(info);
         let layout = home_layout(&info);
-        let shelves = provider_shelves(&services, &info);
+        let (shelves, failed) = provider_shelves(&services, &info);
         let content = HomeContent {
             provider: info.name,
             layout,
             shelves,
+            failed,
         };
         sender.send(UiEvent::HomeLoaded(ticket, content));
     });
@@ -77,6 +81,7 @@ fn clear_home(ctx: &BridgeContext) {
             provider: String::new(),
             layout: HomeLayout::Shelves,
             shelves: Vec::new(),
+            failed: Vec::new(),
         };
         show_home(ctx, &ui, &empty);
     }
@@ -104,50 +109,59 @@ pub(crate) fn home_layout(info: &ProviderInfo) -> HomeLayout {
     }
 }
 
-fn provider_shelves(services: &UiServices, info: &ProviderInfo) -> Vec<HomeShelf> {
+fn provider_shelves(
+    services: &UiServices,
+    info: &ProviderInfo,
+) -> (Vec<HomeShelf>, Vec<FailedRow>) {
+    let mut shelves = Vec::new();
+    let mut failed = Vec::new();
     if !info.has_main_page {
-        return Vec::new();
+        return (shelves, failed);
     }
-    info.main_page
-        .iter()
-        .flat_map(|entry| entry_shelves(services, info, entry))
-        .collect()
+    for entry in &info.main_page {
+        match entry_shelves(services, info, entry) {
+            Ok(mut read) => shelves.append(&mut read),
+            Err(error) => {
+                tracing::warn!(provider = %info.name, shelf = %entry.name, %error, "a Home shelf could not be loaded");
+                failed.push(FailedRow {
+                    entry: entry.name.clone(),
+                    before: shelves.len(),
+                });
+            }
+        }
+    }
+    (shelves, failed)
 }
 
 fn entry_shelves(
     services: &UiServices,
     info: &ProviderInfo,
     entry: &MainPageEntry,
-) -> Vec<HomeShelf> {
-    match services.catalog.home_for_provider(info, 1, entry) {
-        Ok(Some(page)) => {
-            let has_next = page.has_next;
-            page.items
-                .into_iter()
-                .enumerate()
-                .map(|(section_index, section)| {
-                    let title = if section.name.is_empty() {
-                        entry.name.clone()
-                    } else {
-                        section.name
-                    };
-                    HomeShelf {
-                        title,
-                        items: section.list,
-                        provider: info.name.clone(),
-                        entry: entry.clone(),
-                        section_index,
-                        has_next,
-                    }
-                })
-                .collect()
-        }
-        Ok(None) => Vec::new(),
-        Err(error) => {
-            tracing::warn!(provider = %info.name, shelf = %entry.name, %error, "a Home shelf could not be loaded");
-            Vec::new()
-        }
-    }
+) -> Result<Vec<HomeShelf>, ServiceError> {
+    let Some(page) = services.catalog.home_for_provider(info, 1, entry)? else {
+        return Ok(Vec::new());
+    };
+    let has_next = page.has_next;
+    let shelves = page
+        .items
+        .into_iter()
+        .enumerate()
+        .map(|(section_index, section)| {
+            let title = if section.name.is_empty() {
+                entry.name.clone()
+            } else {
+                section.name
+            };
+            HomeShelf {
+                title,
+                items: section.list,
+                provider: info.name.clone(),
+                entry: entry.clone(),
+                section_index,
+                has_next,
+            }
+        });
+    Ok(shelves.collect())
 }
 
 #[cfg(test)]

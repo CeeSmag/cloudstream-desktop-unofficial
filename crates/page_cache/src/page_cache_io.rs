@@ -117,13 +117,15 @@ pub(crate) fn remove_page_file(dir: &Path, page: PageId) {
     }
 }
 
-/// Removes every regular file inside `dir` (never following symlinks). Returns count removed.
-pub(crate) fn remove_all_files(dir: &Path) -> usize {
+/// Removes every regular file inside `dir` but the one named `kept` (never following symlinks).
+/// Returns count removed.
+pub(crate) fn remove_files_except(dir: &Path, kept: Option<&str>) -> usize {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
     entries
         .flatten()
+        .filter(|entry| kept.is_none_or(|kept| entry.file_name() != kept))
         .map(|entry| entry.path())
         .filter(|path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()))
         .filter(|path| fs::remove_file(path).is_ok())

@@ -18,7 +18,11 @@ pub(crate) enum UiEvent {
         error: Option<String>,
     },
     /// Home's provider is known from the last run: Home can load before the other plugins do.
-    HomePluginKnown(Box<app_services::KnownPlugins>),
+    /// Carries the Home saved in the last session, if any.
+    HomePluginKnown(
+        Box<app_services::KnownPlugins>,
+        Option<Box<crate::bridge::HomePageSnapshot>>,
+    ),
     /// The plugins left out by `HomePluginKnown` have loaded beside Home.
     PendingPluginsLoaded {
         error: Option<String>,
