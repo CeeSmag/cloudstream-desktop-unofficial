@@ -4,7 +4,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
-    FetchOutcome, FetchRequest, HelperStatus, IdentityHeaders, Outcome, PassCookie, VerifyRequest,
+    CardPlacement, FetchOutcome, FetchRequest, HelperStatus, IdentityHeaders, Outcome, PassCookie,
+    VerifyRequest,
 };
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::Window;
@@ -13,6 +14,7 @@ use url::{Origin, Url};
 use crate::browser_view::{open_view, BrowserContext, BrowserSource, BrowserView, RecycleParts};
 use crate::context_slimming::{should_slim, slim_address, SlimState};
 use crate::helper_events::HelperEvent;
+use crate::input_grace::InputGrace;
 use crate::outbox::Outbox;
 use crate::page_fetches::PageFetches;
 use crate::verification::{
@@ -22,8 +24,6 @@ use crate::verification::{
 use crate::waiters::{Retired, Waiters};
 
 const VIEWER_TIME: Duration = Duration::from_secs(4 * 60);
-/// Concealed auto-solve grace period before notifying the app that a committed challenge needs input.
-const INTERACTION_GRACE: Duration = Duration::from_secs(4);
 const UNCONFIRMED: &str = "the browser could not confirm clearance for this request";
 
 enum Phase {
@@ -40,11 +40,14 @@ pub(crate) struct SiteWindow {
     waiters: Waiters,
     target: Url,
     phase: Phase,
+    opened_at: Instant,
     deadline: Instant,
     agent: String,
     headers: IdentityHeaders,
     requested: bool,
     shown: bool,
+    /// Where the card was last put: left, top, width and height.
+    spot: Option<(i32, i32, u32, u32)>,
     foreground: bool,
     committed: Option<(DocumentId, Origin)>,
     pub(crate) fetches: PageFetches,
@@ -60,50 +63,12 @@ pub(crate) struct SiteWindow {
     input_grace: InputGrace,
 }
 
-#[derive(Default)]
-struct InputGrace {
-    since: Option<(DocumentId, Instant)>,
-    notified: Option<DocumentId>,
-}
-
-impl InputGrace {
-    fn observe(&mut self, document: Option<DocumentId>, now: Instant) {
-        let Some(document) = document else {
-            self.since = None;
-            return;
-        };
-        if self.since.map(|(id, _)| id) != Some(document) {
-            self.since = Some((document, now));
-        }
-    }
-
-    fn clear(&mut self) {
-        self.since = None;
-        self.notified = None;
-    }
-
-    fn take_due(&mut self, shown: bool, active: Option<DocumentId>, now: Instant) -> bool {
-        if shown {
-            return false;
-        }
-        let Some((document, since)) = self.since else {
-            return false;
-        };
-        if self.notified == Some(document)
-            || active != Some(document)
-            || now.saturating_duration_since(since) < INTERACTION_GRACE
-        {
-            return false;
-        }
-        self.notified = Some(document);
-        true
-    }
-}
-
 pub(crate) struct WindowParts<'a> {
     pub(crate) target: &'a EventLoopWindowTarget<HelperEvent>,
     pub(crate) context: &'a mut BrowserContext,
     pub(crate) proxy: EventLoopProxy<HelperEvent>,
+    /// The card the window belongs on; None gives it an ordinary window.
+    pub(crate) card: Option<CardPlacement>,
 }
 
 impl SiteWindow {
@@ -114,7 +79,13 @@ impl SiteWindow {
     ) -> Result<Self, String> {
         let target = Url::parse(&request.url).map_err(|_| "the challenge address is invalid")?;
         let source = BrowserSource::new(target.clone(), request.id.clone(), parts.proxy.clone());
-        let (view, window) = open_view(parts.target, parts.context, &request.host, source.clone())?;
+        let (view, window) = open_view(
+            parts.target,
+            parts.context,
+            parts.card,
+            &request.host,
+            source.clone(),
+        )?;
         let fetches = PageFetches::new(parts.proxy, request.id.clone());
         Ok(Self {
             view,
@@ -123,11 +94,13 @@ impl SiteWindow {
             waiters: Waiters::new(request),
             target,
             phase: Phase::Loading,
+            opened_at: Instant::now(),
             deadline: Instant::now() + VIEWER_TIME,
             agent: String::new(),
             headers: Vec::new(),
             requested: present,
             shown: false,
+            spot: None,
             foreground: false,
             committed: None,
             fetches,
@@ -153,16 +126,66 @@ impl SiteWindow {
     pub(crate) fn show(&mut self, activate: bool) {
         if self.is_pending() {
             self.requested = true;
-            #[cfg(windows)]
-            {
-                self.foreground |= activate;
-            }
-            #[cfg(not(windows))]
-            {
-                let _ = activate;
-                self.foreground = true;
-            }
+            self.foreground |= activate;
             self.reveal();
+        }
+    }
+
+    /// When the check began.
+    pub(crate) fn opened_at(&self) -> Instant {
+        self.opened_at
+    }
+
+    /// True while a challenge page is loaded, so there is something to show.
+    pub(crate) fn has_challenge(&self) -> bool {
+        match &self.phase {
+            Phase::Checking(check) => check.visible_document().is_some(),
+            _ => false,
+        }
+    }
+
+    /// Keeps the window on its card. An ordinary window stays where the viewer put it.
+    pub(crate) fn follow(&mut self, card: &CardPlacement) {
+        #[cfg(windows)]
+        if card.is_attached() {
+            use crate::windows_presentation::client_corner;
+            let Some(spot) = client_corner(card.owner).map(|corner| card_spot(corner, card)) else {
+                return;
+            };
+            if self.spot.replace(spot) != Some(spot) {
+                self.window
+                    .set_inner_size(tao::dpi::PhysicalSize::new(card.width, card.height));
+                self.window
+                    .set_outer_position(tao::dpi::PhysicalPosition::new(spot.0, spot.1));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = card;
+    }
+
+    /// Shows the check on the card; true when it was not there before.
+    pub(crate) fn put_on_card(&mut self, activate: bool) -> bool {
+        let was_shown = self.shown;
+        if !was_shown || activate {
+            self.show(activate);
+        }
+        self.shown && !was_shown
+    }
+
+    /// The card closed while the check goes on.
+    pub(crate) fn take_off_card(&mut self) {
+        self.requested = false;
+        self.foreground = false;
+        if std::mem::take(&mut self.shown) {
+            self.view.conceal();
+            self.conceal_window();
+        }
+    }
+
+    pub(crate) fn shown_status(&self) -> HelperStatus {
+        HelperStatus::Shown {
+            host: self.waiters.owner().host.clone(),
+            id: self.waiters.owner().id.clone(),
         }
     }
 
@@ -183,10 +206,7 @@ impl SiteWindow {
             #[cfg(windows)]
             crate::windows_presentation::show(&self.window);
             #[cfg(not(windows))]
-            {
-                self.window.set_visible(true);
-                self.window.set_focus();
-            }
+            self.window.set_visible(true);
         }
         if std::mem::take(&mut self.foreground) {
             #[cfg(windows)]
@@ -354,10 +374,7 @@ impl SiteWindow {
             Phase::Checking(check) => check.visible_document(),
             _ => None,
         };
-        if self
-            .input_grace
-            .take_due(self.shown, active, Instant::now())
-        {
+        if self.input_grace.take_due(active, Instant::now()) {
             out.status(&HelperStatus::NeedsInput {
                 host: self.waiters.owner().host.clone(),
                 id: self.waiters.owner().id.clone(),
@@ -374,7 +391,8 @@ impl SiteWindow {
 
     fn fail_pending(&mut self, reason: &str, out: &Outbox) {
         if self.is_pending() {
-            self.complete(Outcome::Declined(reason.to_owned()), out);
+            // The app decides how long the site is left alone, so the sidecar must not.
+            self.complete(Outcome::Waiting(reason.to_owned()), out);
         }
     }
 
@@ -427,7 +445,7 @@ impl SiteWindow {
         matches!(self.phase, Phase::Finished)
     }
 
-    fn is_pending(&self) -> bool {
+    pub(crate) fn is_pending(&self) -> bool {
         matches!(self.phase, Phase::Loading | Phase::Checking(_))
     }
 
@@ -444,6 +462,10 @@ impl SiteWindow {
         self.requested = false;
         self.foreground = false;
         self.input_grace.clear();
+        self.conceal_window();
+    }
+
+    fn conceal_window(&self) {
         #[cfg(windows)]
         crate::windows_presentation::hide(&self.window);
         #[cfg(not(windows))]
@@ -499,11 +521,11 @@ impl SiteWindow {
             Retired::Last(request) => {
                 self.phase = Phase::Finished;
                 self.hide_window();
-                let outcome = Outcome::Declined(reason.to_owned());
+                let outcome = Outcome::Waiting(reason.to_owned());
                 out.status(&out.deliver_if_unanswered(&request, &outcome));
             }
             Retired::Owner(request) | Retired::Waiter(request) => {
-                let outcome = Outcome::Declined(reason.to_owned());
+                let outcome = Outcome::Waiting(reason.to_owned());
                 out.status(&out.deliver_if_unanswered(&request, &outcome));
             }
             Retired::Unknown => {}
@@ -511,52 +533,35 @@ impl SiteWindow {
     }
 }
 
+/// Left, top, width and height of a card that hangs from the bottom right `corner`.
+fn card_spot(corner: (i32, i32), card: &CardPlacement) -> (i32, i32, u32, u32) {
+    let from = |edge: i32, gap: u32, side: u32| {
+        edge.saturating_sub_unsigned(gap)
+            .saturating_sub_unsigned(side)
+    };
+    (
+        from(corner.0, card.right, card.width),
+        from(corner.1, card.bottom, card.height),
+        card.width,
+        card.height,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn input_grace_fires_once_after_grace_for_hidden_active_challenge_only() {
-        let mut grace = InputGrace::default();
-        let t0 = Instant::now();
-        let doc1 = DocumentId(1);
-        let doc2 = DocumentId(2);
-        assert!(!grace.take_due(false, Some(doc1), t0));
-        grace.observe(Some(doc1), t0);
-        // Before grace period elapses: silent.
-        assert!(!grace.take_due(
-            false,
-            Some(doc1),
-            t0 + INTERACTION_GRACE - Duration::from_millis(1)
-        ));
-        // If already shown: never fires.
-        assert!(!grace.take_due(true, Some(doc1), t0 + INTERACTION_GRACE));
-        // If active document changed: does not fire for stale doc.
-        assert!(!grace.take_due(false, Some(doc2), t0 + INTERACTION_GRACE));
-        // At exact grace boundary while hidden and active: fires once.
-        assert!(grace.take_due(false, Some(doc1), t0 + INTERACTION_GRACE));
-        assert!(!grace.take_due(
-            false,
-            Some(doc1),
-            t0 + INTERACTION_GRACE + Duration::from_secs(1)
-        ));
-        // Re-observing the same doc does not reset the timestamp or re-arm.
-        grace.observe(Some(doc1), t0 + Duration::from_secs(10));
-        assert!(!grace.take_due(false, Some(doc1), t0 + Duration::from_secs(20)));
-        // A new challenge document gets its own grace window.
-        grace.observe(Some(doc2), t0 + Duration::from_secs(10));
-        assert!(grace.take_due(
-            false,
-            Some(doc2),
-            t0 + Duration::from_secs(10) + INTERACTION_GRACE
-        ));
-        // Clear resets both timer and notified marker.
-        grace.clear();
-        grace.observe(Some(doc2), t0 + Duration::from_secs(20));
-        assert!(grace.take_due(
-            false,
-            Some(doc2),
-            t0 + Duration::from_secs(20) + INTERACTION_GRACE
-        ));
+    fn a_card_hangs_from_the_bottom_right_corner() {
+        let card = CardPlacement {
+            visible: true,
+            owner: 1,
+            right: 20,
+            bottom: 30,
+            width: 400,
+            height: 300,
+        };
+        assert_eq!(card_spot((1920, 1080), &card), (1500, 750, 400, 300));
+        assert_eq!(card_spot((-100, 200), &card), (-520, -130, 400, 300));
     }
 }

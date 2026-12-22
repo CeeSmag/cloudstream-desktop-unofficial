@@ -1,17 +1,25 @@
-//! The sites the viewer allowed to open a verification window.
+//! Which sites may be checked without asking the viewer first.
 //!
-//! A viewer's consent permits checks for that host. Each request still owns its own
+//! Every public site may, unless the viewer chose to be asked about new ones; then their consent
+//! permits checks for that host. Each request still owns its own
 //! presentation decision and waits for the viewer's action when permission is missing.
 //! Allowing a site covers its subdomains (`cdn.site.test` under `site.test`).
 //! Single-label names (`com`) are refused: the suffix rule would otherwise match every `*.com`.
 
 use std::collections::HashSet;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
+
+/// Name endings that never belong to a public site.
+const PRIVATE_ENDINGS: [&str; 4] = [".localhost", ".local", ".internal", ".lan"];
 
 /// Shared between the UI (which adds sites) and the watcher thread (which reads them).
 #[derive(Debug, Clone, Default)]
 pub struct AllowedHosts {
     hosts: Arc<RwLock<HashSet<String>>>,
+    /// Public sites need no permission.
+    without_asking: Arc<AtomicBool>,
 }
 
 impl AllowedHosts {
@@ -24,7 +32,13 @@ impl AllowedHosts {
             .collect();
         Self {
             hosts: Arc::new(RwLock::new(hosts)),
+            without_asking: Arc::default(),
         }
+    }
+
+    /// Whether the viewer is asked before a new site is checked (they are, until this says no).
+    pub fn set_ask_first(&self, ask: bool) {
+        self.without_asking.store(!ask, Ordering::SeqCst);
     }
 
     /// Allows `host` and its subdomains; true when it was not allowed before.
@@ -40,9 +54,13 @@ impl AllowedHosts {
             .insert(host)
     }
 
-    /// True when `host`, or a site it belongs to, was allowed.
+    /// True when `host` may be checked: it, or a site it belongs to, was allowed, or no public site
+    /// needs permission.
     pub fn is_allowed(&self, host: &str) -> bool {
         let host = normalize(host);
+        if self.without_asking.load(Ordering::SeqCst) && is_public_name(&host) {
+            return true;
+        }
         let hosts = self.hosts.read().unwrap_or_else(PoisonError::into_inner);
         hosts.iter().any(|allowed| {
             is_multi_label_host(allowed)
@@ -60,6 +78,14 @@ pub(crate) fn is_multi_label_host(host: &str) -> bool {
     !host.is_empty() && host.contains('.') && !host.split('.').any(str::is_empty)
 }
 
+/// True for the name of a site on the internet: no address, and no name of this PC or its network.
+fn is_public_name(host: &str) -> bool {
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    is_multi_label_host(host)
+        && address.parse::<IpAddr>().is_err()
+        && !PRIVATE_ENDINGS.iter().any(|ending| host.ends_with(ending))
+}
+
 fn normalize(host: &str) -> String {
     host.trim().trim_end_matches('.').to_ascii_lowercase()
 }
@@ -75,6 +101,29 @@ mod tests {
         assert!(allowed.is_allowed("cdn.site.test"));
         assert!(!allowed.is_allowed("evilsite.test"));
         assert!(!allowed.is_allowed("other.test"));
+    }
+
+    #[test]
+    fn public_sites_need_no_permission_once_the_viewer_is_not_asked() {
+        let allowed = AllowedHosts::new(["kept.test".to_owned()]);
+        let shared = allowed.clone();
+        assert!(!shared.is_allowed("new.test"), "asked by default");
+        allowed.set_ask_first(false);
+        assert!(shared.is_allowed("new.test"));
+        for private in [
+            "localhost",
+            "app.localhost",
+            "router.lan",
+            "nas.local",
+            "db.internal",
+            "192.168.1.1",
+            "[::1]",
+        ] {
+            assert!(!shared.is_allowed(private), "{private}");
+        }
+        allowed.set_ask_first(true);
+        assert!(!shared.is_allowed("new.test"));
+        assert!(shared.is_allowed("kept.test"));
     }
 
     #[test]

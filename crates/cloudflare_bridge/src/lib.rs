@@ -9,6 +9,8 @@
 
 mod allowed_hosts;
 mod ask_reason;
+mod card_placement;
+mod check_times;
 mod cookie_value;
 mod disk_pass_book;
 mod exchange;
@@ -31,6 +33,7 @@ mod prompt_owners;
 mod reask_guard;
 mod resolve_exchange;
 mod saved_pass;
+mod skipped_sites;
 mod verify_helper;
 mod wall_clock;
 mod watch;
@@ -43,6 +46,7 @@ mod watch_resolves;
 
 pub use allowed_hosts::AllowedHosts;
 pub use ask_reason::{AskReason, RejectedPass, RequestNeed};
+pub use card_placement::CardPlacement;
 pub use cookie_value::CookieValue;
 pub use disk_pass_book::{DiskPassBook, MAX_PASS_FILE_BYTES};
 pub use exchange::{

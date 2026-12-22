@@ -13,6 +13,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::card_placement::CardPlacement;
 use crate::helper_protocol::{
     classify_status_line, format_command, HelperCommand, HelperStatus, StatusLine,
 };
@@ -41,6 +42,8 @@ pub struct VerifyHelper {
     max_windows: Arc<AtomicUsize>,
     /// The last command sent or status heard; the helper is idle while this is old.
     last_activity: Instant,
+    /// Where checks are shown; every helper is told before its first check.
+    card: Option<CardPlacement>,
 }
 
 fn write_command(child: &mut RunningHelper, command: &HelperCommand) -> std::io::Result<()> {
@@ -85,6 +88,16 @@ impl VerifyHelper {
             debug_logging,
             max_windows,
             last_activity: Instant::now(),
+            card: None,
+        }
+    }
+
+    /// Moves, opens or closes the card. Nothing starts for it: a helper started later is told then.
+    pub(crate) fn set_card(&mut self, card: CardPlacement) -> std::io::Result<()> {
+        self.card = Some(card);
+        match self.running.as_mut() {
+            Some(running) => write_command(running, &HelperCommand::Card(card)),
+            None => Ok(()),
         }
     }
 
@@ -211,8 +224,11 @@ impl VerifyHelper {
             .name("cloudflare-helper-out".into())
             .spawn(move || forward_statuses(stdout, &statuses))?;
         tracing::info!(pid = child.id(), "verification helper started");
-        self.running = Some(RunningHelper { child, stdin });
-        Ok(())
+        let running = self.running.insert(RunningHelper { child, stdin });
+        match self.card {
+            Some(card) => write_command(running, &HelperCommand::Card(card)),
+            None => Ok(()),
+        }
     }
 
     /// Asks the helper to quit and ends it.

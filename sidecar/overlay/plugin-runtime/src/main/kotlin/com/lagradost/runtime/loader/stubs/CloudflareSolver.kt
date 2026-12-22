@@ -108,7 +108,8 @@ object CloudflareSolver {
     @Volatile
     var clock: () -> Long = { System.currentTimeMillis() }
 
-    private const val POLL_MS = 300L
+    /** How often the answer is looked for. Someone is waiting for it, so the look is frequent; it costs one file check. */
+    private const val POLL_MS = 50L
 
     /** How many saved passes one request may find refused before it gives up (each is retired by the app). */
     private const val MAX_SAVED_REFUSALS = 3

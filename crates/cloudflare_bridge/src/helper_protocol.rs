@@ -4,7 +4,7 @@
 //! hosts and web addresses are checked or have their tabs replaced).
 
 use crate::issued_pass::{decode_pass, encode_pass, IssuedPass, PassWireError};
-use crate::VerifyRequest;
+use crate::{CardPlacement, VerifyRequest};
 
 /// What the app asks the helper to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,8 @@ pub enum HelperCommand {
         /// The resolve request id.
         id: String,
     },
+    /// Where checks are shown from now on; before the first one every check has its own window.
+    Card(CardPlacement),
     /// Close every window and exit.
     Quit,
 }
@@ -56,7 +58,14 @@ pub enum HelperStatus {
         /// The site.
         host: String,
     },
-    /// A concealed challenge did not auto-pass within the grace window and needs the viewer's input.
+    /// The check is now on the card, in front of the viewer.
+    Shown {
+        /// The site.
+        host: String,
+        /// The request that owns the check.
+        id: String,
+    },
+    /// A challenge did not pass by itself within the grace time and needs the viewer's input.
     NeedsInput {
         /// The site.
         host: String,
@@ -128,6 +137,7 @@ pub fn format_command(command: &HelperCommand) -> String {
         HelperCommand::Cancel { id } => format!("cancel\t{}\n", field(id)),
         HelperCommand::Resolve { id } => format!("resolve\t{}\n", field(id)),
         HelperCommand::CancelResolve { id } => format!("cancel-resolve\t{}\n", field(id)),
+        HelperCommand::Card(card) => format!("card\t{}\n", card.to_fields()),
         HelperCommand::Quit => "quit\n".to_owned(),
     }
 }
@@ -141,6 +151,7 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
             id: parts.next()?.into(),
         }),
         "quit" => Some(HelperCommand::Quit),
+        "card" => CardPlacement::from_fields(parts).map(HelperCommand::Card),
         "cancel" => Some(HelperCommand::Cancel {
             id: parts.next()?.to_owned(),
         }),
@@ -178,6 +189,7 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
 pub fn format_status(status: &HelperStatus) -> String {
     match status {
         HelperStatus::WindowOpen { host, id } => format!("open\t{}\t{}\n", field(host), field(id)),
+        HelperStatus::Shown { host, id } => format!("shown\t{}\t{}\n", field(host), field(id)),
         HelperStatus::NeedsInput { host, id } => {
             format!("needs-input\t{}\t{}\n", field(host), field(id))
         }
@@ -234,8 +246,9 @@ pub enum StatusLine {
 }
 
 /// The status words; a line starting with one of them is a status, valid or not.
-const STATUS_VERBS: [&str; 6] = [
+const STATUS_VERBS: [&str; 7] = [
     "open",
+    "shown",
     "needs-input",
     "passed",
     "fetched",
@@ -263,6 +276,7 @@ pub fn classify_status_line(line: &str) -> StatusLine {
     let (host, id) = (host.to_owned(), id.to_owned());
     match verb {
         "open" => StatusLine::Status(HelperStatus::WindowOpen { host, id }),
+        "shown" => StatusLine::Status(HelperStatus::Shown { host, id }),
         "needs-input" => StatusLine::Status(HelperStatus::NeedsInput { host, id }),
         "fetched" => StatusLine::Status(HelperStatus::Fetched { host, id }),
         "failed" => StatusLine::Status(HelperStatus::Failed {
@@ -360,6 +374,14 @@ mod tests {
             },
             HelperCommand::Resolve { id: "res-1".into() },
             HelperCommand::CancelResolve { id: "res-1".into() },
+            HelperCommand::Card(CardPlacement {
+                visible: true,
+                owner: 7,
+                right: 1,
+                bottom: 2,
+                width: 3,
+                height: 4,
+            }),
             HelperCommand::Quit,
         ] {
             assert_eq!(parse_command(&format_command(&command)), Some(command));
@@ -371,6 +393,7 @@ mod tests {
         assert_eq!(parse_command("verify\t../x\th\thttps://h/\n"), None);
         assert_eq!(parse_command("verify\ta\th\tfile:///etc/passwd\n"), None);
         assert_eq!(parse_command("verify\ta\th\n"), None);
+        assert_eq!(parse_command("card\t1\t0\n"), None);
         assert_eq!(parse_command("dance\n"), None);
     }
 
@@ -378,6 +401,10 @@ mod tests {
     fn status_round_trip_and_tabs_in_reason_are_flattened() {
         let statuses = [
             HelperStatus::WindowOpen {
+                id: "r1".into(),
+                host: "a.test".into(),
+            },
+            HelperStatus::Shown {
                 id: "r1".into(),
                 host: "a.test".into(),
             },
@@ -407,9 +434,10 @@ mod tests {
         assert_eq!(parsed[0], Some(statuses[0].clone()));
         assert_eq!(parsed[1], Some(statuses[1].clone()));
         assert_eq!(parsed[2], Some(statuses[2].clone()));
-        assert_eq!(parsed[4], Some(statuses[4].clone()));
+        assert_eq!(parsed[3], Some(statuses[3].clone()));
+        assert_eq!(parsed[5], Some(statuses[5].clone()));
         assert_eq!(
-            parsed[3],
+            parsed[4],
             Some(HelperStatus::Failed {
                 host: "a.test".into(),
                 id: "r1".into(),

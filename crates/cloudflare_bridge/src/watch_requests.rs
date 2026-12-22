@@ -5,12 +5,15 @@
 
 use std::time::{Duration, Instant};
 
+use crate::check_times::CheckTimes;
 use crate::playback_gate::{decide_incoming_verify, IncomingVerifyDecision};
-use crate::{CloudflareEvent, HelperCommand, Outcome, VerifyRequest};
+use crate::{CardPlacement, CloudflareEvent, HelperCommand, Outcome, VerifyRequest};
 
 use super::watch::{answer, ViewerAction, Watcher};
 
 const REQUEST_TIME: Duration = Duration::from_secs(4 * 60);
+/// Most sites that may wait for a check at the same time.
+const MAX_SITES_WAITING: usize = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RequestStage {
@@ -24,8 +27,11 @@ pub(super) struct PendingRequest {
     pub(super) request: VerifyRequest,
     pub(super) stage: RequestStage,
     pub(super) expires: Instant,
-    /// True when the viewer explicitly opened/verified this check or the helper asked for input.
+    /// True when the check was shown to the viewer or waits for them.
     pub(super) interactive: bool,
+    /// The provider gave up while the check went on: nobody reads its answer file any more.
+    pub(super) too_late: bool,
+    pub(super) times: CheckTimes,
 }
 
 impl PendingRequest {
@@ -35,12 +41,25 @@ impl PendingRequest {
             stage,
             expires: Instant::now() + REQUEST_TIME,
             interactive: false,
+            too_late: false,
+            times: CheckTimes::starting(Instant::now()),
         }
     }
 
     pub(super) fn with_interactive(mut self, interactive: bool) -> Self {
         self.interactive = interactive;
         self
+    }
+
+    /// Lets a check the viewer has seen go on after the provider gave up; false when there is
+    /// nothing to go on with.
+    pub(super) fn outlive_provider(&mut self) -> bool {
+        if !self.interactive || Instant::now() >= self.expires {
+            return false;
+        }
+        self.request.standalone = true;
+        self.too_late = true;
+        true
     }
 
     pub(super) fn matches(&self, host: &str) -> bool {
@@ -81,6 +100,11 @@ impl Watcher<'_> {
             self.write_quiet_waiting(&request.id);
             return;
         }
+        if let Some(reason) = self.reason_to_leave_alone(&request, &origin) {
+            tracing::debug!(host = %request.host, id = %request.id, %reason, "the site is not checked now");
+            answer(&self.dir, &request.id, &Outcome::Waiting(reason));
+            return;
+        }
         if self.allowed.is_allowed(&request.host) {
             self.owners.join(&origin, &request.id);
             self.launch(request, false);
@@ -98,6 +122,16 @@ impl Watcher<'_> {
             );
             self.emit(event);
         }
+    }
+
+    /// Why this site is not checked now, if it is not. The sidecar asks again next time.
+    fn reason_to_leave_alone(&self, request: &VerifyRequest, origin: &str) -> Option<String> {
+        if self.skipped.is_skipped(origin, Instant::now()) {
+            return Some(format!("the check of {} was skipped", request.host));
+        }
+        let is_new = !self.owners.has_owner(origin);
+        (is_new && self.owners.sites() >= MAX_SITES_WAITING)
+            .then(|| "too many sites wait for a check".to_owned())
     }
 
     /// An earlier request of this origin already asks the viewer, so this one fails at once (the
@@ -119,6 +153,15 @@ impl Watcher<'_> {
             ViewerAction::Dismiss(id) => self.dismiss(&id),
             ViewerAction::SetPlaybackQuiet(quiet) => self.set_playback_quiet(quiet),
             ViewerAction::ParkHelper => self.request_park_helper(),
+            ViewerAction::PlaceCard(card) => self.place_card(card),
+            ViewerAction::ForgetSkipped => self.skipped.clear(),
+        }
+    }
+
+    fn place_card(&mut self, card: CardPlacement) {
+        let placed = self.helper.as_mut().map(|helper| helper.set_card(card));
+        if let Some(Err(error)) = placed {
+            tracing::warn!(%error, "could not move the check card");
         }
     }
 
@@ -155,6 +198,9 @@ impl Watcher<'_> {
         {
             if entry.get().stage == RequestStage::Retry && entry.get().live(&self.dir) {
                 let mut request = entry.remove().request;
+                if let Some(origin) = request.origin_key() {
+                    self.skipped.forget(&origin);
+                }
                 request.id = attempt;
                 request.standalone = true;
                 self.launch(request, true);
@@ -174,6 +220,7 @@ impl Watcher<'_> {
             return;
         }
         entry.interactive = true;
+        entry.times.clicks += 1;
         if let (RequestStage::Helper(pid), Some(helper)) = (&entry.stage, self.helper.as_mut()) {
             if helper.pid() == Some(*pid) {
                 if let Err(error) = helper.show_if_running(&entry.request.host, id) {
@@ -191,7 +238,17 @@ impl Watcher<'_> {
             }
         }
         if let Some(entry) = self.requests.remove(id) {
+            if entry.stage != RequestStage::Permission {
+                self.leave_alone(&entry);
+            }
             self.expire(entry);
+        }
+    }
+
+    /// The site's check failed or was skipped: no new one for a while.
+    pub(super) fn leave_alone(&mut self, entry: &PendingRequest) {
+        if let Some(origin) = entry.request.origin_key() {
+            self.skipped.skip(&origin, Instant::now());
         }
     }
 

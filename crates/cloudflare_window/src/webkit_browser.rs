@@ -190,6 +190,11 @@ impl BrowserView {
         true
     }
 
+    /// Takes the page off the screen; the browser may pause it.
+    pub(crate) fn conceal(&self) {
+        self.view.set_visible(false);
+    }
+
     pub(crate) fn is_current(&self, document: DocumentId) -> bool {
         self.observer.committed.get() == Some(document)
     }

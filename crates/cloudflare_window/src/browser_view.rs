@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::rc::Rc;
 
+use cloudflare_bridge::CardPlacement;
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Window, WindowBuilder};
 use url::Url;
@@ -78,16 +79,36 @@ impl BrowserSource {
     }
 }
 
+/// Gives a window the shape of the card: no frame, and owned by the app's window, so it stays in
+/// front of it, is minimised with it and has no taskbar button.
+fn shaped(builder: WindowBuilder, card: Option<CardPlacement>) -> WindowBuilder {
+    let Some(card) = card else {
+        return builder.with_inner_size(tao::dpi::LogicalSize::new(960.0, 720.0));
+    };
+    let builder = builder.with_inner_size(tao::dpi::PhysicalSize::new(card.width, card.height));
+    #[cfg(windows)]
+    if card.is_attached() {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        return builder
+            .with_decorations(false)
+            .with_undecorated_shadow(false)
+            .with_resizable(false)
+            .with_skip_taskbar(true)
+            .with_owner_window(card.owner);
+    }
+    builder
+}
+
 pub(crate) fn open_view(
     target: &EventLoopWindowTarget<HelperEvent>,
     context: &mut BrowserContext,
+    card: Option<CardPlacement>,
     host: &str,
     source: BrowserSource,
 ) -> Result<(BrowserView, Rc<Window>), String> {
     let window = Rc::new(
-        WindowBuilder::new()
+        shaped(WindowBuilder::new(), card)
             .with_title(format!("Verify {host} — CloudStream"))
-            .with_inner_size(tao::dpi::LogicalSize::new(960.0, 720.0))
             .with_focused(false)
             .with_visible(false)
             .build(target)
@@ -138,6 +159,7 @@ mod platform {
         pub(crate) fn reveal(&self, _document: DocumentId) -> bool {
             false
         }
+        pub(crate) fn conceal(&self) {}
         pub(crate) fn is_current(&self, _document: DocumentId) -> bool {
             false
         }

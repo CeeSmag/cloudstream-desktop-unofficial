@@ -37,6 +37,19 @@ impl PromptOwners {
         self.quiet.contains(id)
     }
 
+    /// The request that speaks for the origin of `id`; `id` itself when it is not known.
+    pub(crate) fn speaker_for(&self, id: &str) -> String {
+        self.origin_of
+            .get(id)
+            .and_then(|origin| self.groups.get(origin))
+            .map_or_else(|| id.to_owned(), |group| group.owner.clone())
+    }
+
+    /// How many sites have a check going.
+    pub(crate) fn sites(&self) -> usize {
+        self.groups.len()
+    }
+
     /// `id` is a request for `origin`: the first one owns the prompt, later ones are quiet.
     pub(crate) fn join(&mut self, origin: &str, id: &str) -> Role {
         self.origin_of.insert(id.to_owned(), origin.to_owned());

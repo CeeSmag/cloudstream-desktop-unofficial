@@ -1,7 +1,7 @@
 //! Background watch of the sidecar's Cloudflare exchange folder.
 //!
-//! - a site the viewer has not allowed stays pending for its specific Verify action;
-//! - allowed sites are checked in a hidden window. The viewer can open the active check.
+//! - when the viewer wants to be asked, a new site stays pending for its specific Verify action;
+//! - every other site is checked at once, on the card in the app's window, one after the other.
 //!
 //! Browser fetches are answered by the helper; while no helper runs, they are answered "no window"
 //! at once so the sidecar verifies again instead of waiting 90 s.
@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -21,14 +21,20 @@ use crate::helper_idle::{newest_fetch_file_age, should_stop, IdleInputs};
 use crate::helper_protocol::HelperStatus;
 use crate::prompt_owners::PromptOwners;
 use crate::resolve_exchange::pending_resolves;
+use crate::skipped_sites::SkippedSites;
 use crate::verify_helper::{HelperLaunch, VerifyHelper};
 use crate::watch_passes::{PassDesk, SavedPasses};
 use crate::watch_requests::PendingRequest;
 use crate::watch_resolves::ActiveResolve;
-use crate::{AllowedHosts, CloudflareEvent};
+use crate::{AllowedHosts, CardPlacement, CloudflareEvent};
 
-/// How often the folder is looked at.
-const POLL: Duration = Duration::from_millis(250);
+/// How often the folder is looked at while nothing is being checked.
+const POLL: Duration = Duration::from_millis(150);
+/// How often it is looked at during a check, when someone waits for every step.
+const ACTIVE_POLL: Duration = Duration::from_millis(30);
+
+/// Makes the UI look at its events soon; called on the watcher's thread.
+type WakeUi = Box<dyn Fn() + Send + Sync>;
 
 /// What the watcher needs.
 pub struct WatchConfig {
@@ -55,6 +61,8 @@ pub struct WatchHandle {
     join: Option<JoinHandle<()>>,
     commands: Sender<ViewerAction>,
     next_retry: AtomicU64,
+    allowed: AllowedHosts,
+    wake: Arc<OnceLock<WakeUi>>,
     /// Events for the UI to drain.
     pub events: Receiver<CloudflareEvent>,
 }
@@ -66,6 +74,8 @@ pub(super) enum ViewerAction {
     Dismiss(String),
     SetPlaybackQuiet(bool),
     ParkHelper,
+    PlaceCard(CardPlacement),
+    ForgetSkipped,
 }
 
 impl WatchHandle {
@@ -110,6 +120,29 @@ impl WatchHandle {
     /// remain, reclaiming 100% of helper browser RAM during settled video playback.
     pub fn park_helper_if_idle(&self) {
         self.viewer_action(ViewerAction::ParkHelper, "park-helper");
+    }
+
+    /// Opens, moves or closes the card checks are shown on.
+    pub fn place_card(&self, card: CardPlacement) {
+        self.viewer_action(ViewerAction::PlaceCard(card), "card");
+    }
+
+    /// Checks skipped or failed a moment ago may start again: the viewer asked for the sources once
+    /// more.
+    pub fn forget_skipped(&self) {
+        self.viewer_action(ViewerAction::ForgetSkipped, "forget-skipped");
+    }
+
+    /// Whether the viewer is asked before a new site is checked; applies at once.
+    pub fn set_ask_first(&self, ask: bool) {
+        self.allowed.set_ask_first(ask);
+    }
+
+    /// `wake` runs after every event. Only the first one given is kept.
+    pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static) {
+        if self.wake.set(Box::new(wake)).is_err() {
+            tracing::debug!("the Cloudflare watcher already wakes the UI");
+        }
     }
 
     fn viewer_action(&self, action: ViewerAction, id: &str) {
@@ -162,7 +195,10 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
     let playback_quiet = Arc::new(AtomicBool::new(false));
     let (events_tx, events) = mpsc::channel();
     let (commands, commands_rx) = mpsc::channel();
+    let wake = Arc::new(OnceLock::new());
+    let allowed = config.allowed.clone();
     let loop_flags = WatcherFlags {
+        wake: Arc::clone(&wake),
         stop: Arc::clone(&stop),
         debug_logging: Arc::clone(&debug_logging),
         helper_idle_secs: Arc::clone(&helper_idle_secs),
@@ -183,11 +219,14 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
         join,
         commands,
         next_retry: AtomicU64::new(1),
+        allowed,
+        wake,
         events,
     }
 }
 
 struct WatcherFlags {
+    wake: Arc<OnceLock<WakeUi>>,
     stop: Arc<AtomicBool>,
     debug_logging: Arc<AtomicBool>,
     helper_idle_secs: Arc<AtomicU64>,
@@ -210,6 +249,8 @@ pub(super) struct Watcher<'a> {
     pub(super) passes: Option<PassDesk>,
     pub(super) playback_quiet: Arc<AtomicBool>,
     pub(super) park_requested: bool,
+    pub(super) skipped: SkippedSites,
+    wake: Arc<OnceLock<WakeUi>>,
     helper_idle_secs: Arc<AtomicU64>,
 }
 
@@ -242,11 +283,13 @@ fn run_loop(
         passes: config.passes.map(PassDesk::new),
         playback_quiet: Arc::clone(&flags.playback_quiet),
         park_requested: false,
+        skipped: SkippedSites::default(),
+        wake: Arc::clone(&flags.wake),
         helper_idle_secs: Arc::clone(&flags.helper_idle_secs),
     };
     while !flags.stop.load(Ordering::SeqCst) {
         watcher.tick(commands, &statuses);
-        thread::sleep(POLL);
+        thread::sleep(watcher.poll_delay());
     }
 }
 
@@ -274,26 +317,37 @@ impl<'a> Watcher<'a> {
             passes: passes.map(PassDesk::new),
             playback_quiet: Arc::new(AtomicBool::new(false)),
             park_requested: false,
+            skipped: SkippedSites::default(),
+            wake: Arc::default(),
             helper_idle_secs: Arc::new(AtomicU64::new(0)),
         }
     }
 }
 
 impl Watcher<'_> {
+    fn poll_delay(&self) -> Duration {
+        if self.requests.is_empty() && self.resolves.is_empty() {
+            POLL
+        } else {
+            ACTIVE_POLL
+        }
+    }
+
     fn tick(&mut self, commands: &Receiver<ViewerAction>, statuses: &Receiver<HelperStatus>) {
         for status in statuses.try_iter() {
             self.browser_status(status);
         }
         self.expire_requests();
         self.expire_resolves();
+        // Before the requests: one that follows a viewer's action must meet what it changed.
+        for action in commands.try_iter() {
+            self.viewer_action(action);
+        }
         for request in pending_requests(&self.dir, &mut self.seen_requests) {
             self.route(request);
         }
         for resolve in pending_resolves(&self.dir, &mut self.seen_resolves) {
             self.route_resolve(resolve);
-        }
-        for action in commands.try_iter() {
-            self.viewer_action(action);
         }
         self.answer_orphan_fetches();
         for id in std::mem::take(&mut self.promotions) {
@@ -364,6 +418,8 @@ impl Watcher<'_> {
         }
         if self.events.send(event).is_err() {
             tracing::debug!("the UI no longer listens to Cloudflare events");
+        } else if let Some(wake) = self.wake.get() {
+            wake();
         }
     }
 }

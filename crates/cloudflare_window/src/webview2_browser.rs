@@ -137,6 +137,16 @@ impl BrowserView {
         })
     }
 
+    /// Takes the page off the screen; the browser may pause it.
+    pub(crate) fn conceal(&self) {
+        let hidden = self
+            .host()
+            .is_none_or(|host| host.controller().set_visible(false).is_ok());
+        if !hidden {
+            tracing::warn!("the verification browser could not be hidden");
+        }
+    }
+
     pub(crate) fn is_current(&self, document: DocumentId) -> bool {
         self.slot
             .borrow()

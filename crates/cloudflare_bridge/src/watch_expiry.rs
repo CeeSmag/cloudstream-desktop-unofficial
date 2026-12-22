@@ -1,6 +1,10 @@
 //! How requests end: the helper's statuses, requests the provider withdrew, and a helper that exited.
 
-use crate::{CloudflareEvent, HelperStatus, Outcome, VerifyRequest};
+use std::time::Instant;
+
+use crate::{CloudflareEvent, HelperStatus, IssuedPass, Outcome, VerifyRequest};
+
+use crate::check_times::CheckTimes;
 
 use super::watch::{answer, published_status, Watcher};
 use super::watch_requests::{PendingRequest, RequestStage};
@@ -15,8 +19,13 @@ impl Watcher<'_> {
             HelperStatus::ResolveDone { id, gone, reason } => {
                 self.finish_resolve(id, gone, reason);
             }
+            HelperStatus::Shown { host, id } => {
+                if let Some(id) = self.mark_seen(&host, &id, |times| times.shown(Instant::now())) {
+                    self.emit(CloudflareEvent::Shown { host, id });
+                }
+            }
             HelperStatus::NeedsInput { host, id } => {
-                if self.mark_interactive_helper_request(&host, &id) {
+                if let Some(id) = self.mark_seen(&host, &id, |times| times.needed_input = true) {
                     self.emit(CloudflareEvent::NeedsInput { host, id });
                 }
             }
@@ -27,55 +36,103 @@ impl Watcher<'_> {
     }
 
     fn finish_helper_status(&mut self, status: HelperStatus) {
-        let (host, id) = match &status {
-            HelperStatus::Passed { host, id, .. } | HelperStatus::Failed { host, id, .. } => {
-                (host.clone(), id.clone())
-            }
-            HelperStatus::WindowOpen { .. }
-            | HelperStatus::NeedsInput { .. }
-            | HelperStatus::Fetched { .. }
-            | HelperStatus::ResolveDone { .. } => return,
+        let (HelperStatus::Passed { host, id, .. } | HelperStatus::Failed { host, id, .. }) =
+            &status
+        else {
+            return;
         };
+        let (host, id) = (host.clone(), id.clone());
         let Some(entry) = self.take_helper_request(&host, &id) else {
             return;
         };
-        if let HelperStatus::Passed {
-            issued: Some(pass), ..
-        } = &status
-        {
-            self.remember_pass(&entry.request, pass.clone());
+        if !self.owners.is_quiet(&id) {
+            self.report_check(&entry, &status);
         }
-        let quiet = self.owners.is_quiet(&id);
-        if matches!(status, HelperStatus::Failed { .. }) {
-            if matches!(entry.stage, RequestStage::Withdrawing(_)) {
-                self.emit(CloudflareEvent::Dismissed { id: id.clone() });
-                self.withdrew(&id);
-                return;
-            }
-            if !quiet {
-                self.requests.insert(
-                    id.clone(),
-                    PendingRequest::new(entry.request, RequestStage::Retry),
-                );
-            }
+        if let HelperStatus::Failed { reason, .. } = status {
+            self.finish_failed(entry, reason);
+            return;
         }
-        if let Some(event) = CloudflareEvent::from_status(status) {
-            self.emit(event);
+        if let HelperStatus::Passed { issued, .. } = status {
+            self.note_passed(&entry.request, issued);
+        }
+        self.emit(CloudflareEvent::Passed {
+            host,
+            id: id.clone(),
+            too_late: entry.too_late,
+        });
+        self.owners.finish(&id);
+    }
+
+    /// Keeps the pass, and lets the site be checked again whenever it needs to be.
+    fn note_passed(&mut self, request: &VerifyRequest, issued: Option<IssuedPass>) {
+        if let Some(pass) = issued {
+            self.remember_pass(request, pass);
+        }
+        if let Some(origin) = request.origin_key() {
+            self.skipped.forget(&origin);
+        }
+    }
+
+    /// A check ended without a pass. The viewer hears of it, and may try again, unless the request
+    /// was withdrawn or its search is over: then nobody waits for it.
+    fn finish_failed(&mut self, entry: PendingRequest, reason: String) {
+        let id = entry.request.id.clone();
+        if matches!(entry.stage, RequestStage::Withdrawing(_)) {
+            self.emit(CloudflareEvent::Dismissed { id: id.clone() });
+            self.withdrew(&id);
+            return;
+        }
+        self.leave_alone(&entry);
+        if entry.too_late {
+            self.emit(CloudflareEvent::Dismissed { id: id.clone() });
+        } else {
+            self.emit(CloudflareEvent::Failed {
+                host: entry.request.host.clone(),
+                id: id.clone(),
+                reason,
+                retry: true,
+            });
+            if !self.owners.is_quiet(&id) {
+                let retry = PendingRequest::new(entry.request, RequestStage::Retry);
+                self.requests.insert(id.clone(), retry);
+            }
         }
         self.owners.finish(&id);
     }
 
-    /// Marks an active helper request as interactive (needs viewer input) when `host` matches.
-    fn mark_interactive_helper_request(&mut self, host: &str, id: &str) -> bool {
-        let Some(entry) = self.requests.get_mut(id) else {
-            return false;
+    /// Logs how a check went, and removes the answer nobody reads any more.
+    fn report_check(&self, entry: &PendingRequest, status: &HelperStatus) {
+        let outcome = match (&entry.stage, status) {
+            (RequestStage::Withdrawing(_), _) => "withdrawn",
+            (_, HelperStatus::Passed { .. }) => "passed",
+            _ => "failed",
         };
-        if entry.matches(host) && matches!(entry.stage, RequestStage::Helper(_)) {
-            entry.interactive = true;
-            true
-        } else {
-            false
+        let request = &entry.request;
+        entry.times.log(&request.host, outcome, Instant::now());
+        if entry.too_late {
+            let answer = self.dir.join(format!("result-{}.txt", request.id));
+            if let Err(error) = std::fs::remove_file(answer) {
+                tracing::debug!(%error, id = %request.id, "no unread answer to remove");
+            }
         }
+    }
+
+    /// Notes that the viewer sees the check `id` belongs to, or is needed for it. Returns the
+    /// request that speaks for the site, or None when the helper does not hold it for `host`.
+    fn mark_seen(
+        &mut self,
+        host: &str,
+        id: &str,
+        note: impl FnOnce(&mut CheckTimes),
+    ) -> Option<String> {
+        let speaker = self.owners.speaker_for(id);
+        let entry = self.requests.get_mut(&speaker)?;
+        if !entry.matches(host) || !matches!(entry.stage, RequestStage::Helper(_)) {
+            return None;
+        }
+        entry.interactive = true;
+        note(&mut entry.times);
+        Some(speaker)
     }
 
     /// The request a terminal status of the helper is about, if the helper really holds it for `host`.
@@ -106,7 +163,7 @@ impl Watcher<'_> {
         for (id, mut entry) in std::mem::take(&mut self.requests) {
             match entry.stage {
                 RequestStage::Helper(owner) if pid == Some(owner) => {
-                    if !entry.live(&self.dir) {
+                    if !entry.live(&self.dir) && !entry.outlive_provider() {
                         self.cancel(id.clone(), owner);
                         entry.stage = RequestStage::Withdrawing(owner);
                     }
@@ -133,7 +190,11 @@ impl Watcher<'_> {
             }
             // A waiting sidecar removes the request before removing the result.
             // Check liveness after checking for the published result.
-            Ok(None) if matches!(entry.stage, RequestStage::Helper(_)) && entry.live(&self.dir) => {
+            Ok(None)
+                if matches!(entry.stage, RequestStage::Helper(_))
+                    && !entry.too_late
+                    && entry.live(&self.dir) =>
+            {
                 self.refuse(
                     entry.request,
                     "the verification browser exited before answering",

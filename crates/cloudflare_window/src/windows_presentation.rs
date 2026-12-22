@@ -10,6 +10,21 @@ fn with_handle(window: &Window, operation: impl FnOnce(&HWND)) {
     operation(&handle);
 }
 
+/// The screen position of the bottom right corner of the app's window, without its frame. None when
+/// the window is gone or minimised.
+#[allow(unsafe_code)]
+pub(super) fn client_corner(owner: isize) -> Option<(i32, i32)> {
+    // SAFETY: The handle is only asked about its state. Windows checks every handle it is given,
+    // so a closed window makes these calls fail; the wrapper never destroys it.
+    let handle = unsafe { HWND::from_ptr(owner as *mut _) };
+    if !handle.IsWindow() || handle.IsIconic() {
+        return None;
+    }
+    let mut area = handle.GetClientRect().ok()?;
+    handle.ClientToScreenRc(&mut area).ok()?;
+    Some((area.right, area.bottom))
+}
+
 pub(super) fn show(window: &Window) {
     with_handle(window, |handle| {
         handle.ShowWindow(co::SW::SHOWNOACTIVATE);

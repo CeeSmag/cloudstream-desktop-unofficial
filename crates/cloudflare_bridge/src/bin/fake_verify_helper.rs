@@ -104,6 +104,8 @@ fn handle_watch_verify(dir: &Path, host: &str, id: &str) -> Option<ExitCode> {
         "failed-first" => send_line(&format!("failed\t{host}\t{id}\tfixture failure\n")),
         "first" => {}
         other if other.starts_with("app-retry-") || other.starts_with("hold-") => {}
+        // On the card until the app closes it (`run_watch`).
+        other if other.starts_with("seen-") => send_line(&format!("shown\t{host}\t{id}\n")),
         "second" => {
             finish_watch(dir, host, id);
             finish_watch(dir, host, "first");
@@ -134,7 +136,28 @@ fn handle_watch_resolve(dir: &Path, id: &str) {
     send_line(&format!("resolved\t{id}\t0\n"));
 }
 
+/// Notes the card in the order the commands came, and passes the shown checks once it closes.
+fn handle_watch_card(dir: &Path, line: &str, seen: &mut Vec<(String, String)>) {
+    note_command(dir, line);
+    if line.starts_with("card\t0\t") {
+        for (host, id) in seen.drain(..) {
+            finish_watch(dir, &host, &id);
+        }
+    }
+}
+
+fn note_command(dir: &Path, line: &str) {
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("commands.log"));
+    if let Ok(mut file) = log {
+        let _ = file.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
 fn run_watch(dir: &Path) -> ExitCode {
+    let mut seen = Vec::new();
     let stdin = io::stdin();
     for line in stdin.lock().lines().map_while(Result::ok) {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -145,8 +168,10 @@ fn run_watch(dir: &Path) -> ExitCode {
         match kind {
             "quit" => break,
             "activate" | "show" => {}
+            "card" => handle_watch_card(dir, &line, &mut seen),
             "cancel" => {
                 let _ = fs::write(dir.join(format!("cancel-{id}.received")), "\n");
+                seen.retain(|(_, held)| held != id);
                 send_line(&format!("failed\tsite.test\t{id}\tcancelled\n"));
             }
             "resolve" => handle_watch_resolve(dir, id),
@@ -159,6 +184,10 @@ fn run_watch(dir: &Path) -> ExitCode {
                     dir.join(format!("{kind}-{id}.received")),
                     format!("{url}\n"),
                 );
+                note_command(dir, &format!("{kind}\t{id}"));
+                if id.starts_with("seen-") {
+                    seen.push((host.to_owned(), id.to_owned()));
+                }
                 if let Some(code) = handle_watch_verify(dir, host, id) {
                     return code;
                 }

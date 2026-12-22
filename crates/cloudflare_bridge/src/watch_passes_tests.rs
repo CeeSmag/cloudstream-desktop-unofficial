@@ -503,6 +503,7 @@ fn needs_input_emits_for_active_helper_request_and_keeps_request_pending() {
             CloudflareEvent::Passed {
                 host: "www.site.test".into(),
                 id: "r1".into(),
+                too_late: false,
             },
         ]
     );

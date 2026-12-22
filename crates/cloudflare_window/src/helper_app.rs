@@ -12,6 +12,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWi
 use tao::window::WindowId;
 
 use crate::browser_view::BrowserContext;
+use crate::card_desk::CardDesk;
 use crate::context_reaper::{contexts_to_release, ContextLimits, ContextState};
 use crate::helper_events::HelperEvent;
 use crate::input_threads::start_input_threads;
@@ -53,6 +54,7 @@ struct HelperState {
     sites: HashMap<String, SiteWindow>,
     windows: HashMap<WindowId, String>,
     known: HashSet<String>,
+    card: CardDesk,
     context: BrowserContext,
     resolves: ResolveManager,
     outbox: Outbox,
@@ -71,6 +73,7 @@ pub(crate) fn run(config: HelperConfig) -> ! {
         sites: HashMap::new(),
         windows: HashMap::new(),
         known: HashSet::new(),
+        card: CardDesk::default(),
         context: BrowserContext::new(&config.profile),
         resolves: ResolveManager::new(
             ResolveProfiles {
@@ -141,6 +144,7 @@ impl HelperState {
                 for request in deferred {
                     self.open_or_join(request, target, false);
                 }
+                self.card.serve(&mut self.sites, &self.outbox);
             }
             HelperEvent::ResolveBrowser { id } => {
                 let host = ResolveHost {
@@ -167,7 +171,8 @@ impl HelperState {
         match command {
             HelperCommand::Verify(request) => self.verify(request, target, false),
             HelperCommand::Present(request) => self.verify(request, target, true),
-            HelperCommand::Show { id, .. } => self.show(&id, false),
+            // Only Windows sends a separate command once the helper may come to the front.
+            HelperCommand::Show { id, .. } => self.show(&id, cfg!(not(windows))),
             HelperCommand::Activate { id, .. } => self.show(&id, true),
             HelperCommand::Cancel { id } => {
                 if let Some(key) = self.key_holding(&id) {
@@ -175,8 +180,10 @@ impl HelperState {
                         site.retire(&id, "verification was cancelled", &self.outbox);
                     }
                     self.retain_context(&key);
+                    self.card.serve(&mut self.sites, &self.outbox);
                 }
             }
+            HelperCommand::Card(card) => self.card.place(card, &mut self.sites, &self.outbox),
             HelperCommand::Resolve { id } => {
                 let host = ResolveHost {
                     site_windows: self.resolve_busy_sites(),
@@ -209,7 +216,10 @@ impl HelperState {
 
     fn show(&mut self, id: &str, activate: bool) {
         if let Some(key) = self.key_holding(id) {
-            if let Some(site) = self.sites.get_mut(&key) {
+            if self.card.placement().is_some() {
+                self.card.prefer(&key, activate);
+                self.card.serve(&mut self.sites, &self.outbox);
+            } else if let Some(site) = self.sites.get_mut(&key) {
                 site.show(activate);
             }
         }
@@ -262,11 +272,16 @@ impl HelperState {
             target,
             context: &mut self.context,
             proxy: self.proxy.clone(),
+            card: self.card.placement(),
         };
-        match SiteWindow::open(parts, request.clone(), present) {
+        let own_window = present && self.card.placement().is_none();
+        match SiteWindow::open(parts, request.clone(), own_window) {
             Ok(site) => {
                 site.status_open(&self.outbox);
                 self.windows.insert(site.window.id(), request.id.clone());
+                if present {
+                    self.card.prefer(&request.id, false);
+                }
                 self.sites.insert(request.id, site);
                 tracing::debug!(windows = self.sites.len(), host = %request.host, "verification window opened");
             }
@@ -308,6 +323,7 @@ impl HelperState {
             self.retain_context(&id);
         }
         self.release_unused_windows();
+        self.card.serve(&mut self.sites, &self.outbox);
         let host = ResolveHost {
             site_windows: self.resolve_busy_sites(),
             target,
@@ -316,7 +332,9 @@ impl HelperState {
             out: &self.outbox,
         };
         self.resolves.tick(host);
-        let fast = self.sites.values().any(SiteWindow::fetching) || self.resolves.needs_fast_tick();
+        let fast = self.sites.values().any(SiteWindow::fetching)
+            || self.resolves.needs_fast_tick()
+            || self.card.follows_app();
         self.next_tick = Instant::now() + tick_delay(fast);
     }
 
