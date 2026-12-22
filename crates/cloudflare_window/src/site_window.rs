@@ -534,6 +534,7 @@ impl SiteWindow {
 }
 
 /// Left, top, width and height of a card that hangs from the bottom right `corner`.
+#[cfg(any(windows, test))]
 fn card_spot(corner: (i32, i32), card: &CardPlacement) -> (i32, i32, u32, u32) {
     let from = |edge: i32, gap: u32, side: u32| {
         edge.saturating_sub_unsigned(gap)

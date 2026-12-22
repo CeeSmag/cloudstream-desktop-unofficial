@@ -7,8 +7,15 @@ and talks to it over stdin and stdout.
 - One window checks one **origin** at a time (`waiters.rs`). The request whose challenged GET opened it owns
   it; requests for the same origin wait with it, and each gets exactly one answer file and one status.
   `cancel` retires one request and leaves the check running for the others; a viewer's retry asks for a
-  check of its own. The window starts concealed and may be shown only while the owner has a confirmed
+  check of its own. Without a card the window starts concealed and may be shown only while the owner has a confirmed
   top-level challenge (Windows: the app's foreground grant is used at most once per presentation action).
+- **The card** (`card_desk.rs`): a browser runs a page it does not show at almost a standstill (measured on
+  Windows over 6 s: 1 frame against 991, 8 timer ticks against 113), so a check shows as soon as its challenge
+  has loaded. One check at a time: the one on the card stays until it is answered, then the one the viewer
+  chose, then the oldest. On Windows the window has no border, belongs to the app's window (above it, never
+  above other programs, hidden with it when minimised), follows it, and is shown without taking the keyboard.
+  On Linux it is a small ordinary window: Wayland does not let a program place its windows.
+- The page is never told that it is visible when it is not, and nothing in it is clicked for the viewer.
 - Navigation hides the previous document first; downloads and popups are refused. TLS uses the browser's
   default validation.
 - The helper reads the challenge origin's own response and takes a scoped cookie snapshot (domain, path,
@@ -36,4 +43,5 @@ and talks to it over stdin and stdout.
   + `GDK_GL=disable`). `CS_WEBVIEW2_EXTRA_ARGS` adds Windows switches (`scripts/measure_verify_window.py`).
 
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
-<helper>` (Linux: X11 + `xdotool` + WM); `scripts/measure_verify_window.py` for memory.
+<helper>` (Linux: X11 + `xdotool` + WM);
+`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/measure_verify_window.py` for memory.

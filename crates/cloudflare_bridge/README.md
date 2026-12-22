@@ -15,6 +15,16 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   has not allowed, a later request is answered "ask again next time" at once instead of holding a plugin
   thread. Dismissing the prompt retires the whole group; if the provider withdraws the owner, the oldest
   waiting request takes the prompt over.
+- **When a check starts.** A public site's check starts at once (`AllowedHosts::set_ask_first(true)`, Settings >
+  General, brings the question back). IP addresses and local names always ask. A site the viewer skipped, or
+  whose check failed, is left alone for 5 minutes (`skipped_sites.rs`; Refresh and Try again lift it), and at
+  most `MAX_SITES_WAITING` sites wait at a time; the rest are answered "ask again next time".
+- **The card** (`card_placement.rs`, `WatchHandle::place_card`): where the app wants the check shown. It goes to
+  the helper as the `card` command, first thing after every start. `shown` says which check is on it.
+- **A check that was seen is never wasted** (`watch_expiry.rs`): once it was shown, or needs the viewer, it goes
+  on after its search gave up. Its pass is kept, and `Passed { too_late: true }` tells the app to fetch again.
+- One `info` line, "site check finished", says how each check went (`check_times.rs`: host, outcome, time until
+  shown, total time, whether the box was needed, clicks).
 - Verify, Open, Dismiss, and terminal statuses refer to an individual request ID. A pending prompt
   retires when the provider withdraws it.
 - Try again starts a fresh check of the failed request's exact destination. If the
