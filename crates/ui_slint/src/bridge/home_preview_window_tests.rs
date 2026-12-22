@@ -19,9 +19,10 @@ use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::home_callbacks::{
     open_active_provider_settings, refresh_home, search_active_provider,
 };
-use crate::bridge::home_preview::{format_rating, select_preview_slide, step_preview};
+use crate::bridge::home_preview::{advance_preview, select_preview_slide, step_preview};
 use crate::bridge::plugin_startup::show_startup_done;
 use crate::bridge::test_bridge::TestBridge;
+use crate::bridge::viewport_hydration::SurfaceViewport;
 use crate::{HomeActions, HomePreview, PluginSettingsDialog, SearchScope};
 
 struct PreviewGateway {
@@ -221,28 +222,6 @@ fn wait_until(bridge: &TestBridge, done: impl Fn(&TestBridge) -> bool) {
     panic!("timed out waiting for expected UI state");
 }
 
-#[test]
-fn format_rating_assigns_official_color_tones() {
-    let rated = |rating: Option<i32>| LoadDetails {
-        rating,
-        ..LoadDetails::default()
-    };
-    assert_eq!(format_rating(&rated(None)), (String::new(), "mid"));
-    assert_eq!(format_rating(&rated(Some(0))), (String::new(), "mid"));
-    assert_eq!(
-        format_rating(&rated(Some(4200))),
-        ("Rating: 4.2".into(), "low")
-    );
-    assert_eq!(
-        format_rating(&rated(Some(6300))),
-        ("Rating: 6.3".into(), "mid")
-    );
-    assert_eq!(
-        format_rating(&rated(Some(8600))),
-        ("Rating: 8.6".into(), "high")
-    );
-}
-
 fn assert_initial_preview_metadata(bridge: &TestBridge) {
     let preview = bridge.ui.global::<HomePreview>();
     assert_eq!(preview.get_slide_count(), 3);
@@ -275,7 +254,10 @@ fn assert_initial_preview_metadata(bridge: &TestBridge) {
 fn home_load_populates_featured_preview_cycles_slides_and_lazy_loads_more() {
     let (bridge, _gateway) = setup_bridge("home_preview_carousel");
     show_startup_done(&bridge.ctx, &bridge.ui, None);
-    wait_until(&bridge, |b| b.ui.global::<HomePreview>().get_has_item());
+    // The first title shows by itself; the other two follow.
+    wait_until(&bridge, |b| {
+        b.ui.global::<HomePreview>().get_slide_count() == 3
+    });
     assert_initial_preview_metadata(&bridge);
 
     let preview = bridge.ui.global::<HomePreview>();
@@ -356,4 +338,31 @@ fn home_search_scopes_search_to_active_provider_and_clearing_widens_it() {
     let calls = gateway.searches();
     assert_eq!(calls.len(), 3);
     assert!(calls.contains(&"ExampleSecond".to_owned()));
+}
+
+#[test]
+fn slides_turn_on_their_own_only_among_loaded_ones_and_while_seen() {
+    let (bridge, _gateway) = setup_bridge("home_preview_advance");
+    show_startup_done(&bridge.ctx, &bridge.ui, None);
+    wait_until(&bridge, |b| {
+        b.ui.global::<HomePreview>().get_slide_count() == 3
+    });
+    let preview = bridge.ui.global::<HomePreview>();
+    let next_candidate = bridge.ctx.session.borrow().home_preview.next_candidate;
+    let turned: Vec<i32> = (0..4)
+        .map(|_| {
+            advance_preview(&bridge.ctx);
+            preview.get_slide_index()
+        })
+        .collect();
+    assert_eq!(turned, [1, 2, 0, 1]);
+    let state = bridge.ctx.session.borrow().home_preview.next_candidate;
+    assert_eq!(state, next_candidate, "no further title was asked for");
+
+    bridge.ctx.session.borrow_mut().viewports.home = SurfaceViewport {
+        scroll_y: -5_000.0,
+        viewport_height: 800.0,
+    };
+    advance_preview(&bridge.ctx);
+    assert_eq!(preview.get_slide_index(), 1, "scrolled away");
 }

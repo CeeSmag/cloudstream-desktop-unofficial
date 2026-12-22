@@ -40,6 +40,10 @@ export global HomeScroll {
     in property <int> top-request: 0;
     /// Bumped by the app after it changed `page-y` (shelves above came or went): Home jumps there.
     in property <int> move-request: 0;
+    /// The shelves near what the viewer sees (first, and one past the last): only these have
+    /// tiles, the others keep their place empty. Set by the app as Home scrolls.
+    in property <int> first-built: 0;
+    in property <int> end-built: 6;
     /// A Home row was scrolled sideways: its key (as in `row-x`) and its `content-x`.
     callback row-scrolled(int, length);
 }
@@ -372,14 +376,25 @@ export component HomePage inherits ScrollView {
                     }
                 }
 
-                if HomeExpanded.shelf-index != s: PosterRow {
-                    items: shelf.items;
-                    start-x: HomeScroll.row-x[s + 1];
-                    reset-request: HomeScroll.top-request;
-                    scrolled-to(x) => { HomeScroll.row-scrolled(s + 1, x); }
-                    focused-index: root.focus-in(root.shelf-row-base + s);
-                    focus-arrived(y, h) => { root.reveal(y, h); }
-                    open-at(i) => { root.open-shelf(s, i); }
+                if HomeExpanded.shelf-index != s: Rectangle {
+                    property <bool> is-built: s >= HomeScroll.first-built && s < HomeScroll.end-built;
+                    property <int> focused-index: root.focus-in(root.shelf-row-base + s);
+                    height: ViewportLayout.poster-row-height;
+                    changed focused-index => {
+                        // An empty place has no row to scroll itself into view.
+                        if self.focused-index >= 0 && !self.is-built {
+                            root.reveal(self.absolute-position.y, self.height);
+                        }
+                    }
+                    if is-built: PosterRow {
+                        items: shelf.items;
+                        start-x: HomeScroll.row-x[s + 1];
+                        reset-request: HomeScroll.top-request;
+                        scrolled-to(x) => { HomeScroll.row-scrolled(s + 1, x); }
+                        focused-index: parent.focused-index;
+                        focus-arrived(y, h) => { root.reveal(y, h); }
+                        open-at(i) => { root.open-shelf(s, i); }
+                    }
                 }
 
                 if HomeExpanded.shelf-index == s: VerticalLayout {

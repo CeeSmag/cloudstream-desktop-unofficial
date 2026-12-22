@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use app_services::{BrowseItem, BrowsePage, PlaybackItem, PlaybackKind, PluginHit};
-use core_model::{LoadDetails, MainPageEntry, PluginListing, RepositoryEntry, SearchResult};
+use core_model::{MainPageEntry, PluginListing, RepositoryEntry, SearchResult};
 use page_cache::PageId;
 use slint::{ComponentHandle, Model, Rgb8Pixel, SharedPixelBuffer};
 
@@ -23,7 +23,7 @@ use crate::bridge::extension_catalog::{show_catalog, CatalogLoad, ExtensionsCata
 use crate::bridge::home_callbacks::select_tab;
 use crate::bridge::home_expanded::open_expanded_shelf;
 use crate::bridge::home_loading::{HomeContent, HomeShelf};
-use crate::bridge::home_preview::HomePreviewItem;
+use crate::bridge::home_preview_item::HomePreviewItem;
 use crate::bridge::layer_snapshots::HomePageSnapshot;
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::test_bridge::TestBridge;
@@ -556,9 +556,9 @@ fn seed_warm_home_with_preview_and_expanded(bridge: &TestBridge) {
         .push(HomePreviewItem {
             provider: "SampleCine".into(),
             url: "https://samplecine.test/t/0".into(),
-            fallback_title: "Title 0".into(),
-            fallback_poster: "https://img.test/h0.jpg".into(),
-            details: LoadDetails::default(),
+            title: "Title 0".into(),
+            poster: "https://img.test/h0.jpg".into(),
+            ..HomePreviewItem::default()
         });
 }
 

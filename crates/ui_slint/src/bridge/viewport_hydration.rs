@@ -9,7 +9,8 @@ use slint::{ComponentHandle, Model};
 
 use crate::ui_events::{IconList, PosterKind};
 use crate::{
-    CloudStream, HomeExpanded, HomeLayout, HomePreview, LiveGuide, RepoDetail, ViewportEvents,
+    CloudStream, HomeExpanded, HomeLayout, HomePreview, HomeScroll, LiveGuide, RepoDetail,
+    ViewportEvents,
 };
 use asset_residency::{
     compute_window, is_top_band_visible, row_window_to_items, ViewportMetrics, WindowBounds,
@@ -428,6 +429,13 @@ fn home_shelf_window(ui: &CloudStream, state: &ViewportState) -> WindowBounds {
         keep_margin: 2,
         fallback_visible: 3,
     })
+}
+
+/// Gives tiles to the shelves of `window` whose pictures are kept, and only to them.
+pub(crate) fn build_shelves_in(ui: &CloudStream, window: WindowBounds) {
+    let scroll = ui.global::<HomeScroll>();
+    scroll.set_first_built(i32::try_from(window.keep_start).unwrap_or(0));
+    scroll.set_end_built(i32::try_from(window.keep_end).unwrap_or(i32::MAX));
 }
 
 /// The shelf at the top edge of what the viewer sees; `None` while that is still above the shelves.

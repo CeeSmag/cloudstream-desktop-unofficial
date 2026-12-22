@@ -70,16 +70,14 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
     apply_saved_debug_logging(&ctx, &ui);
     start_extensions(&ctx);
     super::webview_dialog::start_webview_probe(&ctx);
+    let frames = Rc::new(slint::Timer::default());
     let timer = slint::Timer::default();
     let tick_ctx = ctx.clone();
+    let tick_frames = Rc::clone(&frames);
     timer.start(slint::TimerMode::Repeated, UI_TICK, move || {
-        ui_tick(&tick_ctx)
-    });
-    let frames = slint::Timer::default();
-    let frame_ctx = ctx.clone();
-    frames.start(slint::TimerMode::Repeated, FRAME_TICK, move || {
-        if let Some(ui) = frame_ctx.window() {
-            show_latest_frame(&frame_ctx, &ui);
+        ui_tick(&tick_ctx);
+        if let Some(ui) = tick_ctx.window() {
+            follow_player(&tick_ctx, &tick_frames, ui.get_player_open());
         }
     });
     ui.run().map_err(|error| error.to_string())?;
@@ -88,6 +86,23 @@ pub fn run_desktop_app_with(services: UiServices, extras: AppExtras) -> Result<(
     drop(frames);
     drop(timer);
     Ok(())
+}
+
+/// Looks for video frames only while the player is open: 60 wake-ups a second are not free.
+fn follow_player(ctx: &BridgeContext, frames: &slint::Timer, is_open: bool) {
+    if is_open == frames.running() {
+        return;
+    }
+    if !is_open {
+        frames.stop();
+        return;
+    }
+    let ctx = ctx.clone();
+    frames.start(slint::TimerMode::Repeated, FRAME_TICK, move || {
+        if let Some(ui) = ctx.window() {
+            show_latest_frame(&ctx, &ui);
+        }
+    });
 }
 
 /// The channel for background results, each of which wakes the UI thread.
@@ -140,4 +155,24 @@ fn set_empty_models(ui: &CloudStream) {
     ui.set_sources(ModelRc::new(
         VecModel::from(Vec::<crate::SourceItem>::new()),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::test_bridge::TestBridge;
+
+    #[test]
+    fn follow_player_looks_for_frames_only_while_the_player_is_open() {
+        let bridge = TestBridge::new("frame_timer");
+        let frames = slint::Timer::default();
+        let running = |is_open| {
+            follow_player(&bridge.ctx, &frames, is_open);
+            frames.running()
+        };
+        assert!(!running(false));
+        assert!(running(true));
+        assert!(running(true));
+        assert!(!running(false));
+    }
 }

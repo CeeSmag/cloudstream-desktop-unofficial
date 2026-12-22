@@ -16,7 +16,7 @@ use super::bridge_context::BridgeContext;
 use super::surface_reconcile::{reconcile_surface, release_surface};
 use super::surface_registry::clear_poster_model;
 use super::view_surface::{ViewSurface, Wanted, WantedPicture};
-use super::viewport_hydration::{is_poster_kind_visible, poster_window};
+use super::viewport_hydration::{build_shelves_in, is_poster_kind_visible, poster_window};
 
 /// Where one poster sits: the model, the shelf (0 outside Home), the row and its address.
 #[derive(Debug, Clone)]
@@ -59,6 +59,9 @@ impl ViewSurface for PosterSurface {
             .borrow_mut()
             .viewports
             .update_poster_bound(kind, bounds);
+        if kind == PosterKind::Shelf {
+            build_shelves_in(ui, bounds);
+        }
         Some(bounds)
     }
 

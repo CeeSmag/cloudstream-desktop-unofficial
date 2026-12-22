@@ -31,6 +31,8 @@ export global HomePreview {
     callback open-current();
     callback prev();
     callback next();
+    /// Time for the next slide without the viewer asking (none is loaded for it).
+    callback advance();
     callback select-slide(int);
 }
 
@@ -309,7 +311,7 @@ export component HomeHero inherits Rectangle {
     auto-advance := Timer {
         interval: 8s;
         running: HomePreview.has-item && HomePreview.slide-count > 1 && !root.focused && !hero-touch.has-hover;
-        triggered => { HomePreview.next(); }
+        triggered => { HomePreview.advance(); }
     }
 
     hero-touch := TouchArea {

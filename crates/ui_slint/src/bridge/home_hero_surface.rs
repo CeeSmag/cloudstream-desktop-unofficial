@@ -9,7 +9,7 @@ use crate::{CloudStream, HomePreview};
 
 use super::asset_store::{AssetHolder, AssetKey, StoredPixels};
 use super::bridge_context::BridgeContext;
-use super::home_preview::HomePreviewItem;
+use super::home_preview_item::HomePreviewItem;
 use super::poster_hydrate::{artwork_headers, provider_referer};
 use super::surface_reconcile::{cancel_surface_loads, hide_surface, reconcile_surface};
 use super::view_surface::{ViewSurface, Wanted, WantedPicture, SINGLE_ITEM};
@@ -55,11 +55,11 @@ impl ViewSurface for HeroSurface {
         let headers = slide_artwork_headers(ctx, &item);
         let pictures = [
             (
-                slide_backdrop_url(&item),
+                item.backdrop.as_deref(),
                 spot.clone(),
                 preview.get_backdrop(),
             ),
-            (slide_logo_url(&item), spot.logo(), preview.get_logo()),
+            (item.logo.as_deref(), spot.logo(), preview.get_logo()),
         ];
         let mut wanted = Wanted::default();
         for (url, spot, shown) in pictures {
@@ -133,34 +133,13 @@ fn current_slide(ctx: &BridgeContext) -> Option<(HomePreviewItem, usize)> {
         .map(|item| (item, state.current))
 }
 
-fn slide_backdrop_url(item: &HomePreviewItem) -> Option<&str> {
-    item.details
-        .background_poster_url
-        .as_deref()
-        .filter(|u| !u.is_empty())
-        .or_else(|| item.details.poster_url.as_deref().filter(|u| !u.is_empty()))
-        .or_else(|| (!item.fallback_poster.is_empty()).then_some(item.fallback_poster.as_str()))
-}
-
-fn slide_logo_url(item: &HomePreviewItem) -> Option<&str> {
-    item.details.logo_url.as_deref().filter(|u| !u.is_empty())
-}
-
 fn slide_artwork_headers(ctx: &BridgeContext, item: &HomePreviewItem) -> Vec<(String, String)> {
-    let own: Vec<(String, String)> = item
-        .details
-        .poster_headers
-        .iter()
-        .flatten()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
     let referer = provider_referer(ctx, &item.provider);
-    artwork_headers(&own, referer.as_deref())
+    artwork_headers(&item.picture_headers, referer.as_deref())
 }
 
 #[cfg(test)]
 mod tests {
-    use core_model::LoadDetails;
     use slint::{Rgb8Pixel, SharedPixelBuffer};
 
     use super::*;
@@ -181,12 +160,9 @@ mod tests {
         let item = HomePreviewItem {
             provider: "SampleCine".into(),
             url: "https://site.test/title".into(),
-            fallback_title: "Title".into(),
-            fallback_poster: String::new(),
-            details: LoadDetails {
-                background_poster_url: Some(BACKDROP.into()),
-                ..LoadDetails::default()
-            },
+            title: "Title".into(),
+            backdrop: Some(BACKDROP.into()),
+            ..HomePreviewItem::default()
         };
         bridge.ctx.session.borrow_mut().home_preview.slides = vec![item];
         let preview = bridge.ui.global::<HomePreview>();

@@ -38,6 +38,7 @@ mod home_expanded;
 mod home_hero_surface;
 mod home_loading;
 mod home_preview;
+mod home_preview_item;
 mod home_refresh;
 mod icon_hydrate;
 mod initial_settings;

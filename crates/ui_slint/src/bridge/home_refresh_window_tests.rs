@@ -4,9 +4,10 @@ use core_model::MainPageEntry;
 
 use crate::bridge::catalog_events::show_home;
 use crate::bridge::home_expanded::open_expanded_shelf;
-use crate::bridge::home_preview::HomePreviewItem;
+use crate::bridge::home_preview_item::HomePreviewItem;
 use crate::bridge::layer_snapshots::HomePreviewSnapshot;
 use crate::bridge::test_bridge::TestBridge;
+use crate::bridge::viewport_hydration::wire_viewport_events;
 use crate::focus_grid::FocusPoint;
 
 use super::*;
@@ -46,9 +47,8 @@ fn saved_home() -> HomePageSnapshot {
             slides: vec![HomePreviewItem {
                 provider: "SampleCine".to_owned(),
                 url: "https://samplecine.test/one".to_owned(),
-                fallback_title: "one".to_owned(),
-                fallback_poster: String::new(),
-                details: core_model::LoadDetails::default(),
+                title: "one".to_owned(),
+                ..HomePreviewItem::default()
             }],
             ..HomePreviewSnapshot::default()
         },
@@ -283,4 +283,32 @@ fn the_first_rows_of_another_provider_replace_the_home_on_screen() {
     rows.provider = "AnotherCine".to_owned();
     show_arrived_rows(&bridge.ctx, &bridge.ui, rows);
     assert_eq!(shelf_titles(&bridge.ui), ["Other"]);
+}
+
+#[test]
+fn only_shelves_near_the_viewport_have_tiles() {
+    let bridge = TestBridge::new("shelves_near_viewport");
+    let ui = &bridge.ui;
+    ui.set_selected_provider("SampleCine".into());
+    let rows = |from: usize, to: usize| -> Vec<HomeShelf> {
+        let names = (from..to).map(|index| index.to_string());
+        names.map(|name| shelf(&name, &["one"])).collect()
+    };
+    let built = || {
+        let scroll = ui.global::<HomeScroll>();
+        (scroll.get_first_built(), scroll.get_end_built())
+    };
+    show_arrived_rows(&bridge.ctx, ui, answer(rows(0, 1), &[]));
+    assert_eq!(built(), (0, 1));
+    // Rows that arrive without any scrolling get tiles too.
+    show_arrived_rows(&bridge.ctx, ui, answer(rows(1, 20), &[]));
+    let (first, end) = built();
+    assert_eq!(first, 0);
+    assert!((3..=6).contains(&end), "of 20 shelves {end} have tiles");
+    wire_viewport_events(&bridge.ctx, ui);
+    let events = ui.global::<crate::ViewportEvents>();
+    events.invoke_home(-4_000.0, 800.0);
+    let (first, end) = built();
+    assert!(first > 5 && end < 16, "{first}..{end}");
+    assert!((3..=8).contains(&(end - first)), "{first}..{end}");
 }

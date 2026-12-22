@@ -11,7 +11,7 @@ use core_model::{RepositoryEntry, SearchResult};
 use serde::{Deserialize, Serialize};
 
 use super::home_loading::HomeShelf;
-use super::home_preview::HomePreviewItem;
+use super::home_preview_item::HomePreviewItem;
 use super::title_search::SearchSummary;
 
 /// Lightweight metadata snapshot of the Home hero preview carousel.
