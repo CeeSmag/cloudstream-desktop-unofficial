@@ -7,11 +7,11 @@ license.workspace = true
 
 [dependencies]
 player_api = { path = "../player_api" }
-tracing.workspace = true
 
 # `glutin` is the changed copy in `vendor/` (see vendor/README.md): it names the library the window
 # is drawn with. `windows` is Microsoft's own binding, in the version Slint already uses.
 [target.'cfg(windows)'.dependencies]
+tracing.workspace = true
 glutin = { version = "0.32", default-features = false, features = ["egl"] }
 windows = { version = "0.62", features = [
     "Win32_Graphics_Direct3D",
