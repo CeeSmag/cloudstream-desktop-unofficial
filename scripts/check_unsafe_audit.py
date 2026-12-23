@@ -16,6 +16,7 @@ UNSAFE_ALLOWLIST_FILES: dict[str, set[str]] = {
     "video_layer": {
         "crates/video_layer/src/windows_decoders.rs",
         "crates/video_layer/src/windows_layer.rs",
+        "crates/video_layer/src/windows_program_store.rs",
     },
     "player_mpv": {
         "crates/player_mpv/src/com_surface.rs",

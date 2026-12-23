@@ -545,6 +545,12 @@ impl Display {
         let display_extensions = get_extensions(egl, *display);
         let features = Self::extract_display_features(&display_extensions, version);
 
+        // CloudStream change: programs are compiled from here on; keep them between runs.
+        #[cfg(windows)]
+        if display_extensions.contains("EGL_ANDROID_blob_cache") {
+            unsafe { super::composition::attach_store(egl, *display) };
+        }
+
         let inner = Arc::new(DisplayInner {
             egl,
             raw: display,

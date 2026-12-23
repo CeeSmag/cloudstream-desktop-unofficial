@@ -46,7 +46,7 @@ fn main() -> anyhow::Result<()> {
         cleanup: Some(cleanup.handle()),
         webview: Some(build_webview(paths.data_dir())),
         keep_awake: Some(keep_awake_switch(&display_awake)),
-        video_host: prepare_window_graphics(),
+        video_host: prepare_window_graphics(paths.data_dir()),
         launched_at: Some(launched_at),
     };
     let result = run_desktop_app_with(services, extras)

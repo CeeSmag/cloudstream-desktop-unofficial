@@ -9,11 +9,15 @@
 //! [`pc_decoders`] tells which streams the graphics card can decode.
 
 mod decoders;
+#[cfg(windows)]
+mod program_cache;
 mod window_library;
 #[cfg(windows)]
 mod windows_decoders;
 #[cfg(windows)]
 mod windows_layer;
+#[cfg(windows)]
+mod windows_program_store;
 
 use player_api::DirectVideoHost;
 
