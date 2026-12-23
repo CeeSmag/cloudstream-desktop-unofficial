@@ -7,7 +7,8 @@ Clippy's too_many_lines counts lines per function only, so nothing else checks t
 Files that were already too long when the check came in are listed in
 scripts/file_length_baseline.txt ("<lines> <path>"). Such a file may shrink but not grow, and its line
 must be removed once it is within the limit (RULES.md §4), so the list
-only ever gets shorter. Test files (in a tests/ folder, or named *tests.rs) are not checked.
+only ever gets shorter. Test files (in a tests/ folder, or named *tests.rs) and other people's code
+(vendor/) are not checked.
 """
 
 import subprocess
@@ -22,6 +23,11 @@ BASELINE_FILE = REPO_ROOT / "scripts" / "file_length_baseline.txt"
 def is_test_file(path):
     """True for integration tests (a tests/ folder) and unit-test files (*tests.rs)."""
     return "/tests/" in f"/{path}" or path.endswith("tests.rs")
+
+
+def is_ours(path):
+    """False for the changed copies of outside crates, whose files keep their authors' layout."""
+    return not path.startswith("vendor/")
 
 
 def parse_baseline(text):
@@ -43,7 +49,7 @@ def find_problems(lengths, baseline, limit):
     entries that are no longer needed (the file is within the limit, or gone)."""
     problems = []
     for path, count in sorted(lengths.items()):
-        if is_test_file(path) or count <= limit:
+        if count <= limit or is_test_file(path) or not is_ours(path):
             continue
         allowed = baseline.get(path)
         if allowed is None:

@@ -31,6 +31,10 @@ class FindProblemsTest(unittest.TestCase):
     def test_test_files_over_the_limit_are_not_reported(self):
         self.assertEqual(find_problems({"crates/x/tests/t4_big.rs": 1200}, {}, LIMIT), [])
 
+    def test_copies_of_outside_crates_are_not_reported(self):
+        self.assertEqual(find_problems({"vendor/x/src/big.rs": 900}, {}, LIMIT), [])
+        self.assertEqual(len(find_problems({"crates/vendor/src/big.rs": 900}, {}, LIMIT)), 1)
+
     def test_baseline_file_may_stay_at_its_recorded_length(self):
         self.assertEqual(find_problems({"a.rs": 640}, {"a.rs": 640}, LIMIT), [])
         self.assertEqual(find_problems({"a.rs": 620}, {"a.rs": 640}, LIMIT), [])
