@@ -137,7 +137,7 @@ export component SettingsGeneralPage inherits VerticalLayout {
             SettingDivider { }
             SettingRow {
                 label: "Video output";
-                description: "GPU draws straight into the window, with no picture copies (tested on Linux); takes effect after restart";
+                description: "GPU shows the video without copying its pictures, which is much lighter; takes effect after restart";
                 TvSelect {
                     width: 230px;
                     model: root.video-renderer-labels;

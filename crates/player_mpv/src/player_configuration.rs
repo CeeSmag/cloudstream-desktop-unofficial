@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::mpv_api::MpvHandle;
 use player_api::PlayerError;
 
@@ -16,6 +18,9 @@ pub struct PlayerOptions {
     /// window (see `VideoPlayer::direct_target`). `gl_output`, or pictures in memory, take over
     /// when that does not work.
     pub direct_output: bool,
+    /// With `gl_output` or `direct_output`: the folder where mpv keeps its compiled graphics programs,
+    /// so that the first picture of the next run does not wait for them (120 ms become 60).
+    pub program_cache: Option<PathBuf>,
     /// Window ID (HWND on Windows, X11 Window ID on Linux) to attach mpv to directly.
     pub wid: Option<i64>,
 }
@@ -70,13 +75,13 @@ pub(crate) const EMBEDDED_SW_OPTIONS: &[(&str, &str)] = &[
 
 /// mpv presents on a surface of its own that Windows composes. The size is set to the window's as
 /// soon as it is known. `force-window` keeps the surface, black, while nothing plays: without it
-/// the surface goes at the end of every video. `vo=gpu` costs what `gpu-next` costs while playing
-/// and has its first surface 140 ms sooner.
+/// the surface goes at the end of every video. `gpu-next` is what draws the embedded outputs too:
+/// `gpu` costs the same but turns the strong colours of HDR films (red to crimson, green to teal).
 const DIRECT_OPTIONS: &[(&str, &str)] = &[
     ("d3d11-output-mode", "composition"),
     ("d3d11-composition-size", "1280x720"),
     ("gpu-context", "d3d11"),
-    ("vo", "gpu"),
+    ("vo", "gpu-next"),
     ("force-window", "yes"),
 ];
 
@@ -114,6 +119,22 @@ pub(crate) fn apply_optional_options(handle: &MpvHandle, options: &[(&str, &str)
     }
 }
 
+/// mpv keeps this folder small by itself (10 MiB).
+fn keep_programs(handle: &MpvHandle, options: &PlayerOptions) {
+    let Some(folder) = options
+        .program_cache
+        .as_deref()
+        .and_then(|path| path.to_str())
+    else {
+        return;
+    };
+    let wanted = [
+        ("gpu-shader-cache", "yes"),
+        ("gpu-shader-cache-dir", folder),
+    ];
+    apply_optional_options(handle, &wanted);
+}
+
 /// Applies the options; `embedded` says the render API will be used (no mpv window).
 pub(crate) fn configure(
     handle: &MpvHandle,
@@ -143,6 +164,9 @@ pub(crate) fn configure(
         // prefers zero-copy hardware decoding when available and falls back to `-copy` / software.
         handle.set_option("vo", "libmpv")?;
         handle.set_option("hwdec", "auto-safe")?;
+        if options.gl_output || options.direct_output {
+            keep_programs(handle, options);
+        }
         if options.gl_output {
             apply_optional_options(handle, EMBEDDED_GL_OPTIONS);
         } else {
@@ -189,6 +213,12 @@ mod tests {
         };
         assert_eq!(value("force-window"), Some("yes"));
         assert_eq!(value("vo"), Some("gpu"));
+    }
+
+    #[test]
+    fn direct_video_shows_hdr_colours_like_the_embedded_outputs() {
+        let output = DIRECT_OPTIONS.iter().find(|(name, _)| *name == "vo");
+        assert_eq!(output, Some(&("vo", "gpu-next")));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 #![cfg(windows)]
 #![allow(clippy::expect_used, clippy::panic)] // test code: failing fast is the point
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use player_api::{PlaybackRequest, PlaybackState, VideoPlayer};
@@ -20,11 +21,12 @@ fn wait_for(what: &str, is_true: impl Fn() -> bool) {
     }
 }
 
-fn player() -> MpvPlayer {
+fn player(program_cache: Option<PathBuf>) -> MpvPlayer {
     let library = locate_libmpv().expect("libmpv located");
     let options = PlayerOptions {
         embedded: true,
         direct_output: true,
+        program_cache,
         ..PlayerOptions::default()
     };
     MpvPlayer::new(&library, &options).expect("player starts")
@@ -41,7 +43,7 @@ fn clip() -> PlaybackRequest {
 #[test]
 #[ignore = "needs libmpv, a clip and a graphics card"]
 fn the_surface_stays_the_same_while_the_window_changes_and_videos_follow_each_other() {
-    let player = player();
+    let player = player(None);
     let surface = || player.direct_target().and_then(|target| target.surface());
     wait_for("the surface, before any video", || surface().is_some());
     for (width, height) in [(1280, 720), (1920, 1080)] {
@@ -57,8 +59,24 @@ fn the_surface_stays_the_same_while_the_window_changes_and_videos_follow_each_ot
 
 #[test]
 #[ignore = "needs libmpv, a clip and a graphics card"]
+fn the_compiled_programs_are_kept_for_the_next_run() {
+    let folder = std::env::temp_dir().join(format!("cs_player_programs_{}", std::process::id()));
+    let player = player(Some(folder.clone()));
+    player.set_surface_size(1280, 720);
+    player.play(&clip()).expect("plays");
+    wait_for("the video", || player.status().position_ms > 300);
+    drop(player);
+    let kept = std::fs::read_dir(&folder)
+        .expect("the folder is made")
+        .count();
+    assert!(kept > 0, "nothing was kept");
+    std::fs::remove_dir_all(folder).expect("cleaned");
+}
+
+#[test]
+#[ignore = "needs libmpv, a clip and a graphics card"]
 fn a_surface_given_up_during_a_video_lets_it_go_on_in_memory_where_it_was() {
-    let player = player();
+    let player = player(None);
     player.set_surface_size(640, 360);
     player.play(&clip()).expect("plays");
     wait_for("two seconds of video", || {

@@ -65,6 +65,14 @@ fn text_of(pointer: *const c_char) -> String {
         .to_owned()
 }
 
+/// Lines mpv calls errors although nothing is wrong. Both come once per player: a surface without a
+/// window of its own has no screen to ask about, and ANGLE has no Direct3D 9 surfaces to share (mpv
+/// then takes the Direct3D 11 way, which is the one wanted).
+const HARMLESS: &[&str] = &[
+    "Failed to query swap chain's output information",
+    "Failed to create EGL surface",
+];
+
 /// Writes one mpv log event into the app's log at the matching level, and says whether the line
 /// reports a hardware-decoder problem (the event thread then logs what it means for the stream).
 ///
@@ -81,6 +89,9 @@ pub(crate) unsafe fn forward(data: *mut c_void) -> Option<HwdecProblem> {
     // mpv names the stream it opens in full; stream addresses carry signatures and tokens.
     let shown = redact_urls_in_text(&text);
     match level.as_str() {
+        _ if HARMLESS.iter().any(|line| text.starts_with(line)) => {
+            tracing::debug!(source = %prefix, "mpv: {shown}");
+        }
         "fatal" | "error" => tracing::error!(source = %prefix, "mpv: {shown}"),
         "warn" => tracing::warn!(source = %prefix, "mpv: {shown}"),
         _ => tracing::debug!(source = %prefix, %level, "mpv: {shown}"),
@@ -121,6 +132,20 @@ mod tests {
             forwarded("error", "Direct3D device lost! Resetting.\n"),
             Some(HwdecProblem::DeviceLost)
         );
+    }
+
+    #[test]
+    fn lines_that_only_sound_like_errors_are_not_logged_as_such() {
+        for line in HARMLESS {
+            let ((), logged) = log_capture::captured(|| {
+                forwarded("error", &format!("{line}\n"));
+            });
+            assert!(logged.nothing_above(tracing::Level::DEBUG), "{logged:?}");
+        }
+        let ((), logged) = log_capture::captured(|| {
+            forwarded("error", "Failed to open the file\n");
+        });
+        assert!(!logged.nothing_above(tracing::Level::DEBUG), "{logged:?}");
     }
 
     /// mpv names the stream it opens in full, and stream addresses carry signatures and tokens.

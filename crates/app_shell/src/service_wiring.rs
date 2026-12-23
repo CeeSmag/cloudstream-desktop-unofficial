@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -57,6 +57,7 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         options,
         gl_video: &gl_video,
         direct_video: &direct_video,
+        program_cache: paths.data_dir().join("cache").join("player_programs"),
     };
     let (playback, player_problem) = build_playback(&wiring);
     apply_worker_limit(&settings, gateway.as_ref());
@@ -291,6 +292,8 @@ struct PlaybackWiring<'a> {
     options: &'a ServiceOptions,
     gl_video: &'a Arc<AtomicBool>,
     direct_video: &'a Arc<AtomicBool>,
+    /// Where the player keeps its compiled graphics programs.
+    program_cache: PathBuf,
 }
 
 fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>, Option<String>) {
@@ -301,6 +304,7 @@ fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>,
         // Set per player from what the window offers, in `deferred_player`.
         gl_output: false,
         direct_output: false,
+        program_cache: Some(wiring.program_cache.clone()),
     };
     // libmpv is loaded and initialized when the first video plays (about 40 MiB saved while the
     // viewer browses); the probe keeps a missing library a start-up message, as before.
