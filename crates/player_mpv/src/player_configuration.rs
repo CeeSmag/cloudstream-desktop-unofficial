@@ -75,8 +75,9 @@ pub(crate) const EMBEDDED_SW_OPTIONS: &[(&str, &str)] = &[
 
 /// mpv presents on a surface of its own that Windows composes. The size is set to the window's as
 /// soon as it is known. `force-window` keeps the surface, black, while nothing plays: without it
-/// the surface goes at the end of every video. `gpu-next` is what draws the embedded outputs too:
-/// `gpu` costs the same but turns the strong colours of HDR films (red to crimson, green to teal).
+/// the surface goes at the end of every video. `gpu-next`, not
+/// `gpu`: that one turns the strong colours of HDR films (red to crimson, green to teal), as the
+/// embedded outputs do with libmpv 0.41.
 const DIRECT_OPTIONS: &[(&str, &str)] = &[
     ("d3d11-output-mode", "composition"),
     ("d3d11-composition-size", "1280x720"),

@@ -385,7 +385,7 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
   2. *Window Attachment (`vo=gpu`)*: Attaches directly to a native window handle (`wid: Option<i64>`).
   3. *Headless*: Plays audio/timing without video output for T4 automated integration testing.
   4. *Texture (`gl_output`)*: mpv draws into a texture of the window's OpenGL context.
-  5. *Direct (`direct_output`, Windows, the default there)*: mpv presents on a surface of its own (`d3d11-output-mode=composition`), handed to the window through `player_api::DirectVideoTarget` (`direct_output.rs`; `video_outputs.rs` picks the output, `load_gate.rs` holds a stream back until the surface is ready). `vo=gpu-next`, like the embedded outputs: `gpu` turns strong HDR colours. Test: `tests/t4_direct_output.rs`. `CS_VIDEO_RENDERER=texture` uses 4 instead.
+  5. *Direct (`direct_output`, Windows, the default there)*: mpv presents on a surface of its own (`d3d11-output-mode=composition`), handed to the window through `player_api::DirectVideoTarget` (`direct_output.rs`; `video_outputs.rs` picks the output, `load_gate.rs` holds a stream back until the surface is ready). `vo=gpu-next`: `gpu` turns strong HDR colours (red to crimson), as the embedded outputs do with the shipped libmpv 0.41. Test: `tests/t4_direct_output.rs`. `CS_VIDEO_RENDERER=texture` uses 4 instead.
 - **Track & Subtitle Management**:
   - `preferred_audio.rs`: Automatically activates audio tracks matching ISO language preference (`AudioChoice::Switch { id }`).
   - `preferred_subtitles.rs`: Selects preferred subtitle languages once streams load without overriding manual user track picks, guarded by stream generation counters (`chosen_for`, `changed_by_viewer_for`).

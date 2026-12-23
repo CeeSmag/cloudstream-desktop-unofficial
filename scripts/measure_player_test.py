@@ -41,6 +41,12 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(mp.add_up(line), {})
 
 
+    def test_another_running_app_is_noticed(self) -> None:
+        tasks = '"Explorer.exe","12","Console","1","9 K"\n"cloudstream.exe","34","Console","1","9 K"\n'
+        self.assertEqual(mp.running_apps(tasks), ["34"])
+        self.assertEqual(mp.running_apps("INFO: no tasks\n"), [])
+
+
 class RuntimeTests(unittest.TestCase):
     def test_the_made_up_plugin_offers_one_film_and_each_stream_once(self) -> None:
         sources = [("http://v.test/clip", 1440), ("http://v.test/small", 1080)]

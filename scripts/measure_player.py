@@ -15,6 +15,7 @@ sound track: without one mpv plays slower instead of leaving pictures out.
 """
 
 import argparse
+import csv
 import ctypes
 import json
 import os
@@ -282,6 +283,11 @@ def graphics_use(pid, seconds):
     return add_up(output.stdout)
 
 
+def running_apps(tasks):
+    """The process ids of every running CloudStream, from what `tasklist` prints."""
+    return [row[1] for row in csv.reader(tasks.splitlines()) if row and row[0].lower() == "cloudstream.exe"]
+
+
 def add_up(counters):
     """Adds the counter lines (`path|value`) up per kind."""
     totals = {}
@@ -407,6 +413,8 @@ def main():
     options = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("this measurement needs Windows (see scripts/memwatch.py for Linux)")
+    if others := running_apps(subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout):
+        raise SystemExit(f"close CloudStream first (process {', '.join(others)}): its memory would be measured instead")
     USER.SetProcessDPIAware()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         data, sidecar = Path(folder) / "data", Path(folder) / "sidecar"
