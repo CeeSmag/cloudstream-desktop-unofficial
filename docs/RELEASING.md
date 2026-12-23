@@ -84,8 +84,8 @@ For CI-style failure when unsigned: `scripts/sign_release.sh --require-signature
 
 ## What every package carries
 
-`cloudstream` (and `cloudstream-verify`), `libmpv` (DLL or `.so`), `vulkan-1.dll` and `WebView2Loader.dll` on
-Windows, the extension sidecar and a Java 21 runtime, so the app runs on a clean PC.
+`cloudstream` (and `cloudstream-verify`), `libmpv` (DLL or `.so`), `vulkan-1.dll`, `WebView2Loader.dll` and
+ANGLE's `libEGL.dll` + `libGLESv2.dll` on Windows, the extension sidecar and a Java 21 runtime, so the app runs on a clean PC.
 
 - **`cloudstream-verify`**: Cloudflare challenge helper (`cloudflare_window`). On Windows it uses
   WebView2: the loader `WebView2Loader.dll` ships beside it (see below); the Microsoft Edge WebView2
@@ -110,6 +110,15 @@ Windows, the extension sidecar and a Java 21 runtime, so the app runs on a clean
   there). libmpv imports it and PCs without a GPU driver have none, so without it the player fails to load.
   The Windows script stops if it is missing or is not an x64 file, and it checks that the file is staged for the
   installer and present in the portable payload.
+- **`libEGL.dll` and `libGLESv2.dll`** (x64, ~8.5 MB) are ANGLE: OpenGL ES on Direct3D 11. The window is drawn
+  with them so that a video can be shown behind it without passing through the app (`crates/video_layer`).
+  The ANGLE project publishes no Windows files, so `scripts/build_release.ps1` takes them out of the official
+  Electron release on GitHub (~160 MB, downloaded once, deleted after the two files are out) and stops if its
+  SHA-256 is not the pinned one. `-AngleFolder <folder>` uses other copies. To move to a newer one: take the
+  version and the SHA-256 of `electron-v<version>-win32-x64.zip` from the release's `SHASUMS256.txt`, put them
+  into `$electronVersion` and `$electronSha256`, then play a video with `scripts/measure_player.py` and look for
+  "mpv presents on a surface of its own (direct video)" in its output. Without the files the app runs as
+  before, only with heavier playback.
 - **Linux `libmpv`**: the AppImage keeps a bundled copy under `usr/lib/mpv/` and points `CS_LIBMPV_PATH` at it;
   if that copy cannot load, the app falls back to the system's libmpv.
 - **The portable exe** is a small launcher (`crates/portable_launcher`) with the whole app packed inside; on first

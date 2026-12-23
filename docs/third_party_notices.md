@@ -7,6 +7,18 @@
   Built from [KhronosGroup/Vulkan-Loader](https://github.com/KhronosGroup/Vulkan-Loader)
   (see `scripts/vendor/vulkan/README.md`). Shipped next to libmpv in Windows packages.
 
+## ANGLE
+
+- ANGLE (`libEGL.dll`, `libGLESv2.dll`, shipped next to the program in Windows packages): Copyright The
+  ANGLE Project Authors, BSD 3-Clause License
+  ([text](https://chromium.googlesource.com/angle/angle/+/refs/heads/main/LICENSE)). Taken unchanged from the
+  official [Electron](https://github.com/electron/electron) release named in `scripts/build_release.ps1`.
+
+## glutin
+
+- glutin 0.32.3 (`vendor/glutin`, changed; the changes are marked `CloudStream change`): Apache License 2.0
+  (`vendor/glutin/LICENSE`).
+
 ## Twemoji flags
 
 - Flag font (`crates/ui_slint/fonts/TwemojiFlags.ttf`, built into the app for plugin language

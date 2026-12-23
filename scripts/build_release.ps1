@@ -11,8 +11,8 @@
 #
 # Needs: the Rust MSVC toolchain, NSIS (makensis; for -Kind installer|all), and the extension
 # sidecar built once with scripts\setup_sidecar.ps1. Every package carries what the app needs to
-# run on a clean PC: libmpv, vulkan-1.dll, WebView2Loader.dll, the sidecar and a Java runtime (downloaded once into
-# target\bundle-cache). Results land in .\dist.
+# run on a clean PC: libmpv, vulkan-1.dll, WebView2Loader.dll, ANGLE, the sidecar and a Java runtime (downloaded
+# once into target\bundle-cache). Results land in .\dist.
 param(
     [ValidateSet('all', 'installer', 'portable')][string]$Kind = 'all',
     [string]$SidecarHome = 'C:\cs3d\repo\cs-sidecar\build\install\cs-sidecar',
@@ -24,6 +24,10 @@ param(
     # WebView2Loader.dll that cloudstream-verify.exe loads; when absent it is taken from the pinned
     # Microsoft.Web.WebView2 NuGet package (checked against $webView2Sha256 below).
     [string]$WebView2Loader = '',
+    # Folder with ANGLE's libEGL.dll and libGLESv2.dll, which draw the window so that videos can be shown
+    # behind it; when absent they are taken from the pinned Electron release (checked against
+    # $electronSha256 below).
+    [string]$AngleFolder = '',
     [string]$OutDir = ''
 )
 
@@ -43,6 +47,13 @@ $triple = 'x86_64-pc-windows-msvc'
 # The NuGet package that carries WebView2Loader.dll. To move to a newer one, see docs/RELEASING.md.
 $webView2Version = '1.0.3800.47'
 $webView2Sha256 = '56C9F26BDD07916A2D1949FB58A5C7E434DFA1173577DCA879206050C4E718DB'
+# The Electron release whose ANGLE files are shipped: the ANGLE project publishes no Windows files itself. To
+# move to a newer one, see docs/RELEASING.md.
+$electronVersion = '45.8.2'
+$electronSha256 = '995589212D0DACEB6E37E828DCC565765C343ABA9BF2B7ACBC4F912C8B1BE3B3'
+$angleDlls = 'libEGL.dll', 'libGLESv2.dll'
+# Everything that has to lie beside cloudstream.exe.
+$shippedDlls = @('libmpv-2.dll', 'vulkan-1.dll', 'WebView2Loader.dll') + $angleDlls
 
 $started = Get-Date
 $logDir = Join-Path $repoRoot 'target\bundle-logs'
@@ -215,6 +226,41 @@ function Get-WebView2Loader {
     return $file
 }
 
+# ANGLE (OpenGL ES on Direct3D 11): two files beside the program. Without them the app still runs, but the
+# graphics driver draws the window and every picture of a video passes through it.
+function Get-AngleFolder {
+    if ($AngleFolder) {
+        foreach ($name in $angleDlls) {
+            if (-not (Test-Path (Join-Path $AngleFolder $name))) { throw "-AngleFolder $AngleFolder has no $name." }
+            Assert-X64Pe (Join-Path $AngleFolder $name)
+        }
+        return $AngleFolder
+    }
+    $folder = Join-Path $cache "angle-x64\electron-$electronVersion"
+    if ($angleDlls | Where-Object { -not (Test-Path (Join-Path $folder $_)) }) {
+        $package = Join-Path $cache "electron-v$electronVersion-win32-x64.zip"
+        Get-Download "https://github.com/electron/electron/releases/download/v$electronVersion/electron-v$electronVersion-win32-x64.zip" $package
+        $hash = (Get-FileHash $package -Algorithm SHA256).Hash
+        if ($hash -ne $electronSha256) {
+            Remove-Item $package -Force
+            throw "Electron $electronVersion has SHA256 $hash, expected $electronSha256 (the download was removed)."
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        $zip = [IO.Compression.ZipFile]::OpenRead($package)
+        try {
+            foreach ($name in $angleDlls) {
+                $entry = $zip.Entries | Where-Object { $_.FullName -eq $name } | Select-Object -First 1
+                if (-not $entry) { throw "$name is not in $package." }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $folder $name), $true)
+            }
+        } finally { $zip.Dispose() }
+        Remove-Item $package -Force
+    }
+    foreach ($name in $angleDlls) { Assert-X64Pe (Join-Path $folder $name) }
+    return $folder
+}
+
 function Assert-InPayload([string]$archive, [string]$name) {
     $listing = & tar -tzf $archive
     if (-not ($listing | Where-Object { $_ -match "(^|/)$([regex]::Escape($name))$" })) {
@@ -222,16 +268,17 @@ function Assert-InPayload([string]$archive, [string]$name) {
     }
 }
 
-# Lays out what ships beside the program: cloudstream.exe, libmpv-2.dll, vulkan-1.dll,
-# WebView2Loader.dll, sidecar\, jre\.
+# Lays out what ships beside the program: $shippedDlls, sidecar\, jre\.
 function New-Stage {
-    Write-Step 'Collecting libmpv, vulkan-1.dll, WebView2Loader.dll, the sidecar and Java'
+    Write-Step 'Collecting libmpv, vulkan-1.dll, WebView2Loader.dll, ANGLE, the sidecar and Java'
     $stage = Join-Path $stageRoot 'x64'
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item (Get-LibMpv) (Join-Path $stage 'libmpv-2.dll')
     Copy-Item (Get-VulkanLoader) (Join-Path $stage 'vulkan-1.dll')
     Copy-Item (Get-WebView2Loader) (Join-Path $stage 'WebView2Loader.dll')
+    $angle = Get-AngleFolder
+    foreach ($name in $angleDlls) { Copy-Item (Join-Path $angle $name) $stage }
     Copy-Item $SidecarHome (Join-Path $stage 'sidecar') -Recurse
     Repair-SidecarScript (Join-Path $stage 'sidecar\bin\cs-sidecar.bat')
     Copy-Item (Get-Jre) (Join-Path $stage 'jre') -Recurse
@@ -255,7 +302,7 @@ function New-InstallPayload([string]$stage) {
     if (-not (Test-Path $exe)) { throw "cloudstream.exe missing at $exe" }
     Copy-Item $exe (Join-Path $payload 'cloudstream.exe')
     Copy-Item (Join-Path $repoRoot "target\$triple\release\cloudstream-verify.exe") (Join-Path $payload 'cloudstream-verify.exe')
-    foreach ($name in 'libmpv-2.dll', 'vulkan-1.dll', 'WebView2Loader.dll') { Copy-Item (Join-Path $stage $name) $payload }
+    foreach ($name in $shippedDlls) { Copy-Item (Join-Path $stage $name) $payload }
     foreach ($name in 'sidecar', 'jre') { Copy-Item (Join-Path $stage $name) $payload -Recurse }
     if (Test-Path (Join-Path $iconDir 'icon.ico')) {
         Copy-Item (Join-Path $iconDir 'icon.ico') (Join-Path $payload 'icon.ico')
@@ -278,7 +325,7 @@ function Copy-Installer([string]$stage) {
     Write-Step 'Packaging the NSIS installer'
     $makensis = Find-Makensis
     $payload = New-InstallPayload $stage
-    foreach ($name in 'cloudstream.exe', 'cloudstream-verify.exe', 'libmpv-2.dll', 'vulkan-1.dll', 'WebView2Loader.dll', 'sidecar', 'jre') {
+    foreach ($name in @('cloudstream.exe', 'cloudstream-verify.exe', 'sidecar', 'jre') + $shippedDlls) {
         if (-not (Test-Path (Join-Path $payload $name))) { throw "$name is not in the installer payload." }
     }
     $dest = Join-Path $OutDir "CloudStream_${version}_x64-setup.exe"
@@ -305,17 +352,14 @@ function New-Portable([string]$stage) {
     New-Item -ItemType Directory -Force $payloadFolder | Out-Null
     Copy-Item $exe (Join-Path $payloadFolder 'cloudstream.exe')
     Copy-Item (Join-Path $repoRoot "target\$triple\release\cloudstream-verify.exe") (Join-Path $payloadFolder 'cloudstream-verify.exe')
-    foreach ($name in 'libmpv-2.dll', 'vulkan-1.dll', 'WebView2Loader.dll') { Copy-Item (Join-Path $stage $name) $payloadFolder }
+    foreach ($name in $shippedDlls) { Copy-Item (Join-Path $stage $name) $payloadFolder }
     foreach ($name in 'sidecar', 'jre') { Copy-Item (Join-Path $stage $name) $payloadFolder -Recurse }
 
     $archive = Join-Path $stageRoot 'payload-x64.tar.gz'
     if (Test-Path $archive) { Remove-Item $archive }
     Invoke-Native 'Archiving the payload' 'tar' @('-czf', $archive, '-C', $payloadFolder, '.')
 
-    Assert-InPayload $archive 'vulkan-1.dll'
-    Assert-InPayload $archive 'WebView2Loader.dll'
-    Assert-InPayload $archive 'cloudstream.exe'
-    Assert-InPayload $archive 'cloudstream-verify.exe'
+    foreach ($name in $shippedDlls + 'cloudstream.exe' + 'cloudstream-verify.exe') { Assert-InPayload $archive $name }
     $env:CS_PAYLOAD_ARCHIVE = $archive
     Invoke-Native 'Compiling the single-exe launcher' 'cargo' @('build', '--release', '--target', $triple, '-p', 'portable_launcher')
 
