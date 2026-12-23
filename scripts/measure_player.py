@@ -6,7 +6,12 @@ takes is used: Home, title page, link search, stream check, player. Nothing of t
 is touched and nothing leaves the PC. Needs a JDK (`javac`) and, for pictures, Pillow.
 
     python scripts/measure_player.py <cloudstream.exe> <video> [--seconds 10] [--picture out.png]
-        [--cores 2] [--env NAME=VALUE ...] [--keep-controls]
+        [--also <video>=<lines> ...] [--cores 2] [--power 50] [--busy 4] [--env NAME=VALUE ...] [--keep-controls]
+        [--setting preferred_resolution=2160p]
+
+--also offers more sources of the film, so the choice between them can be watched. --cores, --power
+and --busy make this PC behave like a small one that is also busy with a plugin. Use a clip with a
+sound track: without one mpv plays slower instead of leaving pictures out.
 """
 
 import argparse
@@ -35,8 +40,8 @@ CYCLES_PER_SECOND_GUESS_WINDOW = 0.5
 # --- the made-up plugin runtime -----------------------------------------------------------------
 
 
-def runtime_reply(method, params, video_url):
-    """What the plugin runtime answers; None means an empty answer."""
+def runtime_reply(method, params, sources):
+    """What the plugin runtime answers for a film with `sources` (address, lines); None is an empty answer."""
     if method == "load_extension":
         return [
             {
@@ -55,11 +60,11 @@ def runtime_reply(method, params, video_url):
     if method == "start_link_search":
         return "search-1"
     if method == "poll_link_search":
-        links = [] if params.get("fromLink", 0) else [link(video_url)]
+        links = [link(*source) for source in sources[params.get("fromLink", 0) :]]
         return {
             "links": links,
             "subtitles": [],
-            "nextLink": 1,
+            "nextLink": len(sources),
             "nextSubtitle": 0,
             "done": True,
             "success": True,
@@ -70,14 +75,14 @@ def runtime_reply(method, params, video_url):
     return {"ping": "pong", "set_debug_logging": params.get("enabled")}.get(method)
 
 
-def link(video_url):
-    """The film's only stream, the way a plugin reports one."""
+def link(video_url, lines):
+    """One stream of the film, the way a plugin reports it."""
     return {
         "source": "Local",
-        "name": "Local 1440p",
+        "name": f"Local {lines}p",
         "url": video_url,
         "referer": "",
-        "quality": 1440,
+        "quality": lines,
         "headers": {},
         "extractorData": None,
         "type": "VIDEO",
@@ -85,11 +90,17 @@ def link(video_url):
     }
 
 
-def run_runtime(video_url):
-    """Speaks the sidecar's JSON lines on stdin and stdout until the app closes them."""
+def run_runtime(arguments):
+    """Speaks the sidecar's JSON lines on stdin and stdout until the app closes them. `arguments` are
+    how many threads to keep busy once streams are looked for, then address and lines per source."""
+    busy, *rest = arguments
+    sources = [(url, int(lines)) for url, lines in zip(rest[::2], rest[1::2])]
     for line in sys.stdin:
         request = json.loads(line)
-        result = runtime_reply(request.get("method"), request.get("params") or {}, video_url)
+        result = runtime_reply(request.get("method"), request.get("params") or {}, sources)
+        if request.get("method") == "start_link_search":
+            for _ in range(int(busy)):
+                subprocess.Popen([sys.executable, "-c", "while True: pass"])  # ends with the app's job
         print(json.dumps({"id": request.get("id"), "result": result}), flush=True)
 
 
@@ -215,6 +226,26 @@ def open_process(pid):
     return wintypes.HANDLE(KERNEL.OpenProcess(0x1000 | 0x0010, False, pid))
 
 
+def make_small(pid, cores, power):
+    """Gives the app, and the plugin it starts, only what a small PC has: `cores` threads, and
+    `power` percent of one thread's time (0 leaves either as it is)."""
+    may_set = wintypes.HANDLE(KERNEL.OpenProcess(0x0001 | 0x0100 | 0x0200 | 0x0400, False, pid))
+    if cores:
+        wanted = ((1 << cores) - 1) << 4
+        KERNEL.SetProcessAffinityMask(may_set, ctypes.c_size_t(wanted))
+    if power:
+        KERNEL.CreateJobObjectW.restype = wintypes.HANDLE
+        job = wintypes.HANDLE(KERNEL.CreateJobObjectW(None, None))
+        cap = (wintypes.DWORD * 2)(0x1 | 0x4, share_of_all_threads(power, os.cpu_count()))
+        if not (KERNEL.SetInformationJobObject(job, 15, cap, 8) and KERNEL.AssignProcessToJobObject(job, may_set)):
+            raise SystemExit("Windows did not limit the app's processor time")
+
+
+def share_of_all_threads(power, threads):
+    """`power` percent of one thread as Windows counts it: hundredths of a percent of them all."""
+    return max(1, round(power * 100 / threads))
+
+
 def cycles(handle):
     """Processor cycles used so far. The usual CPU times miss work shorter than a clock tick."""
     value = ctypes.c_uint64()
@@ -265,8 +296,8 @@ def add_up(counters):
     return {name: round(total, 1) for name, total in totals.items() if total >= 0.05}
 
 
-def prepare_data(app, environment, data):
-    """Lets the app make its data folder, then installs the made-up plugin in it."""
+def prepare_data(app, environment, data, settings=()):
+    """Lets the app make its data folder, then puts the made-up plugin and `settings` in it."""
     first = subprocess.Popen([app], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     database = data / "cloudstream.db"
     wait_for("the app's first window", lambda: windows_of(first.pid), 20)
@@ -281,7 +312,9 @@ def prepare_data(app, environment, data):
             " VALUES (?, ?, 1, 1, ?)",
             (f"{PROVIDER}.cs3", PROVIDER, '["Movie"]'),
         )
-        connection.execute("INSERT OR REPLACE INTO settings VALUES ('home_provider', ?)", (PROVIDER,))
+        connection.executemany(
+            "INSERT OR REPLACE INTO settings VALUES (?, ?)", [("home_provider", PROVIDER), *settings]
+        )
     connection.close()
 
 
@@ -311,6 +344,7 @@ def play(options, environment, data):
     log = data / "logs" / "cloudstream.log"
     app = subprocess.Popen([options.app], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
+        make_small(app.pid, options.cores, options.power)
         window = wait_for("the app's window", lambda: windows_of(app.pid), 20)[0]
         begun = log.stat().st_size if log.is_file() else 0
         logged = lambda text: text in log.read_bytes()[begun:]  # noqa: E731
@@ -326,10 +360,6 @@ def play(options, environment, data):
         except SystemExit:
             print(log.read_text(encoding="utf-8", errors="replace"))
             raise
-        if options.cores:
-            wanted = ((1 << options.cores) - 1) << 4
-            handle = wintypes.HANDLE(KERNEL.OpenProcess(0x0200 | 0x0400, False, app.pid))
-            KERNEL.SetProcessAffinityMask(handle, ctypes.c_size_t(wanted))
         time.sleep(0.5 if options.keep_controls else 5)
         measure(app.pid, options.seconds)
         if options.picture:
@@ -358,14 +388,18 @@ def measure(pid, seconds):
 def main():
     """Reads the arguments and runs one measurement."""
     if sys.argv[1:2] == ["--runtime"]:
-        run_runtime(sys.argv[2])
+        run_runtime(sys.argv[2:])
         return
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("app")
     parser.add_argument("video", type=Path)
     parser.add_argument("--seconds", type=int, default=8)
     parser.add_argument("--latency", type=float, default=0.3, help="seconds before the host answers")
-    parser.add_argument("--cores", type=int, default=0, help="let the app use only this many threads")
+    parser.add_argument("--cores", type=int, default=0, help="let the app and its plugin use only this many threads")
+    parser.add_argument("--power", type=int, default=0, help="percent of one thread's time the app gets")
+    parser.add_argument("--also", action="append", default=[], metavar="VIDEO=LINES", help="another source of the film")
+    parser.add_argument("--busy", type=int, default=0, help="threads the plugin keeps busy while the video plays")
+    parser.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE", help="a setting of the app")
     parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--picture", help="save what the window shows while the video plays")
     parser.add_argument("--picture-before", help="save what the window shows when Play is pressed")
@@ -378,10 +412,13 @@ def main():
         data, sidecar = Path(folder) / "data", Path(folder) / "sidecar"
         data.mkdir()
         make_sidecar(sidecar)
-        runtime = "|".join([sys.executable, str(Path(__file__).resolve()), "--runtime", serve_video(options.video, options.latency)])
-        environment = dict(os.environ, CS_DATA_DIR=str(data), CS_SIDECAR_HOME=str(sidecar), CS_MEASURE_RUNTIME=runtime)
+        runtime = [sys.executable, str(Path(__file__).resolve()), "--runtime", str(options.busy)]
+        for entry in [f"{options.video}=1440", *options.also]:
+            video, _, lines = entry.rpartition("=")
+            runtime += [serve_video(Path(video), options.latency), lines]
+        environment = dict(os.environ, CS_DATA_DIR=str(data), CS_SIDECAR_HOME=str(sidecar), CS_MEASURE_RUNTIME="|".join(runtime))
         environment.update(entry.split("=", 1) for entry in options.env)
-        prepare_data(options.app, environment, data)
+        prepare_data(options.app, environment, data, [entry.split("=", 1) for entry in options.setting])
         play(options, environment, data)
 
 

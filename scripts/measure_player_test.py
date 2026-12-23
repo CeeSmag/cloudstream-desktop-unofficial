@@ -17,6 +17,13 @@ class RangeTests(unittest.TestCase):
             self.assertIsNone(mp.parse_range(header, 100), header)
 
 
+class SmallPcTests(unittest.TestCase):
+    def test_a_share_of_one_thread_is_told_as_a_share_of_all(self) -> None:
+        self.assertEqual(mp.share_of_all_threads(50, 16), 312)
+        self.assertEqual(mp.share_of_all_threads(100, 1), 10000)
+        self.assertEqual(mp.share_of_all_threads(1, 1000), 1)
+
+
 class CounterTests(unittest.TestCase):
     def test_engines_and_memory_are_added_up_per_kind(self) -> None:
         counters = "\n".join(
@@ -35,16 +42,18 @@ class CounterTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
-    def test_the_made_up_plugin_offers_one_film_with_one_stream(self) -> None:
-        home = mp.runtime_reply("main_page", {}, "http://v.test/clip")
+    def test_the_made_up_plugin_offers_one_film_and_each_stream_once(self) -> None:
+        sources = [("http://v.test/clip", 1440), ("http://v.test/small", 1080)]
+        home = mp.runtime_reply("main_page", {}, sources)
         self.assertEqual(home["items"][0]["list"][0]["name"], "Sample Film")
-        first = mp.runtime_reply("poll_link_search", {}, "http://v.test/clip")
-        self.assertEqual(first["links"][0]["url"], "http://v.test/clip")
-        later = mp.runtime_reply("poll_link_search", {"fromLink": 1}, "http://v.test/clip")
+        first = mp.runtime_reply("poll_link_search", {}, sources)
+        offered = [(link["url"], link["quality"]) for link in first["links"]]
+        self.assertEqual(offered, sources)
+        later = mp.runtime_reply("poll_link_search", {"fromLink": first["nextLink"]}, sources)
         self.assertEqual(later["links"], [], "a stream is offered once")
 
     def test_an_unknown_question_gets_an_empty_answer(self) -> None:
-        self.assertIsNone(mp.runtime_reply("something_new", {}, ""))
+        self.assertIsNone(mp.runtime_reply("something_new", {}, []))
 
 
 if __name__ == "__main__":
