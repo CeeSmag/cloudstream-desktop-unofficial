@@ -5,7 +5,13 @@
 if it is missing.
 
 - **Unsafe:** confined to the libmpv FFI modules (`src/mpv_api.rs`, `src/mpv_api/properties.rs`,
-  `src/mpv_log.rs`, `src/mpv_render_api.rs`); everything else is safe Rust.
+  `src/mpv_log.rs`, `src/mpv_render_api.rs`, `src/mpv_gl_output.rs`, `src/com_surface.rs`); everything else
+  is safe Rust.
+- **Outputs** (`video_outputs`): direct (Windows: mpv presents on a surface the app shows behind its window,
+  `direct_output`), a texture of the window (`mpv_gl_output`), or pictures in memory (`frame_renderer`). A
+  player that loses one moves to the next during the video.
+- **Keeping up:** `playback_health` follows dropped frames; a PC that loses a tenth of them over 10 s raises
+  `PlayerNotice::CannotKeepUp` once per stream.
 - **Locating libmpv:** `CS_LIBMPV_PATH`, then the executable's folder, then the working folder, and
   (on Linux/macOS) the bare library names via the system dynamic loader.
 - **Diagnostics:** 30 s after a stream loads, `playback_diagnostics` logs one `info` line (decoder,

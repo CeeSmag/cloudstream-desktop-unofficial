@@ -18,6 +18,8 @@ worker thread (`background_work.rs`) and comes back as a `UiEvent` (`src/ui_even
 | `request_tickets.rs` | a ticket per request kind (home, search, browse, details, open, skips, channel info / open) |
 | `live_guide_*.rs`, `live_playback.rs`, `bridge/live_guide*.rs`, `bridge/channel_*.rs`, `ui/live_guide.slint`, `ui/channel_overlay.slint` | the Guide list Home of a live-channel provider, one-action Watch, live player mode, PageUp/PageDown zapping (docs/LIVE_TV.md) |
 | `playback_watch.rs` | next source on failure (max 3), next episode on end |
+| `bridge/app_window.rs`, `bridge/direct_video.rs`, `ui/direct_video.slint`, `bridge/gl_video.rs` | where the video is shown: on the player's own surface behind the window (Windows; the background is see-through only then), as a texture, or as a picture |
+| `smoother_source.rs`, `bridge/smoother_switch.rs`, `ui/smoother_source.slint` | "Switch to a smoother source", offered when this PC cannot keep up (key B; gone after 20 s; never by itself) |
 | `source_menu.rs`, `track_menu.rs` | player Sources (always sorted by file size, single-select resolution filter, subtitle tags) and track menus |
 | `skip_segments.rs`, `seek_bar.rs`, `seek_scheduler.rs` | skip parts and prompt, seek bar extras, key seeks |
 | `feedback_text.rs`, `check_text.rs` | player pop-ups, buffering text, the opening panel |
