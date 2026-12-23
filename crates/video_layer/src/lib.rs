@@ -8,6 +8,7 @@
 //!
 //! [`pc_decoders`] tells which streams the graphics card can decode.
 
+#[cfg(windows)]
 mod decoders;
 #[cfg(windows)]
 mod program_cache;
@@ -19,9 +20,10 @@ mod windows_layer;
 #[cfg(windows)]
 mod windows_program_store;
 
-use player_api::DirectVideoHost;
+use std::sync::Arc;
 
-pub use decoders::pc_decoders;
+use player_api::{DirectVideoHost, VideoDecoders};
+
 pub use window_library::{draw_window_with_angle, WindowLibrary};
 
 /// What puts the player's surface behind the window on this system; `None` where that is not
@@ -29,6 +31,14 @@ pub use window_library::{draw_window_with_angle, WindowLibrary};
 pub fn direct_video_host() -> Option<Box<dyn DirectVideoHost>> {
     #[cfg(windows)]
     return Some(Box::new(windows_layer::WindowsLayer::default()));
+    #[cfg(not(windows))]
+    None
+}
+
+/// Which videos this PC's graphics card decodes; `None` where the system does not tell.
+pub fn pc_decoders() -> Option<Arc<dyn VideoDecoders>> {
+    #[cfg(windows)]
+    return Some(decoders::pc_decoders());
     #[cfg(not(windows))]
     None
 }

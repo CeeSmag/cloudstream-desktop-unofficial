@@ -29,15 +29,12 @@ impl VideoDecoders for PcDecoders {
     }
 }
 
-/// What this PC decodes, where the system tells (Windows).
-pub fn pc_decoders() -> Option<Arc<dyn VideoDecoders>> {
-    #[cfg(windows)]
-    return Some(Arc::new(PcDecoders {
+/// What this PC decodes.
+pub(crate) fn pc_decoders() -> Arc<dyn VideoDecoders> {
+    Arc::new(PcDecoders {
         ask: crate::windows_decoders::decoders_of_this_pc,
         decoders: OnceLock::new(),
-    }));
-    #[cfg(not(windows))]
-    None
+    })
 }
 
 /// A PC that says nothing at all is taken to manage everything: nothing is ranked down on a guess.
