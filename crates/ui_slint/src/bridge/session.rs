@@ -295,6 +295,16 @@ impl Session {
             .unwrap_or_default()
     }
 
+    /// What decodes source `index` of the open video on this PC, as far as its check knew.
+    pub(crate) fn decoding_of(&self, index: usize) -> app_services::Decoding {
+        self.sources_seen()
+            .links
+            .get(index)
+            .and_then(|(_, health)| health.as_ref())
+            .and_then(LinkHealth::decoding)
+            .unwrap_or_default()
+    }
+
     /// Stops the in-flight open/refresh and starts a new one under a fresh ticket and control.
     pub(crate) fn begin_source_refresh(&mut self) -> (OpenControl, crate::request_tickets::Ticket) {
         self.control.cancel_open();

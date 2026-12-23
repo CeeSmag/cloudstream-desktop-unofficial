@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use app_services::{PreferredResolution, SeekSupport, StreamResolver};
+use app_services::{Decoding, PreferredResolution, SeekSupport, StreamResolver};
 use core_model::PlayableLink;
 
 use crate::checked_open::{open_with_seed, OpenSeed, OpenTarget, PlayingSeed};
@@ -161,6 +161,8 @@ pub struct RefreshRequest<'a> {
     pub playing_link: Option<&'a PlayableLink>,
     /// Whether the playing stream can skip ahead (kept with it in the refreshed list).
     pub playing_seek: SeekSupport,
+    /// What decodes the playing stream.
+    pub playing_decoding: Decoding,
     /// Optional disk cache.
     pub cache: Option<&'a Arc<TitleCache>>,
     /// Live source list to publish into.
@@ -213,6 +215,7 @@ pub fn refresh_sources(request: RefreshRequest<'_>) -> Result<CheckedOpen, OpenE
         OpenSeed::Playing(PlayingSeed {
             link,
             seek: request.playing_seek,
+            decoding: request.playing_decoding,
         })
     });
     let opened = open_with_seed(&target, seed, &hooks, &request.control.check_gate)?;

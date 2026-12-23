@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use app_services::{LinkHealth, PlaybackItem, PlaybackKind, SeekSupport};
+use app_services::{Decoding, LinkHealth, PlaybackItem, PlaybackKind, SeekSupport};
 use core_model::{PlayableLink, WatchProgress};
 use playback_session::CheckedOpen;
 use player_api::{PlaybackRequest, PlaybackStatus, PlayerError, Seeking, TimeRange, VideoPlayer};
@@ -73,6 +73,7 @@ fn working(seek: SeekSupport) -> Option<LinkHealth> {
         size_bytes: None,
         subtitles: Vec::new(),
         seek,
+        decoding: Decoding::default(),
     })
 }
 

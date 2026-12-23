@@ -24,6 +24,7 @@ pub(crate) fn plant_playing(
             size_bytes: None,
             subtitles: Vec::new(),
             seek: playing.seek,
+            decoding: playing.decoding,
         }),
     ));
     state.checked = 1;

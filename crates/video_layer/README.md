@@ -14,6 +14,10 @@ picture, and a busy interface cannot hold the video up.
    (`windows_layer.rs`, DirectComposition). `ui_slint::bridge::direct_video` makes the window's
    background see-through while a video is shown.
 
+`pc_decoders()` tells which videos the graphics card decodes (`decoders.rs`, asked once from
+Direct3D 11 in `windows_decoders.rs`), so the stream check can prefer those. A PC that does not say
+ranks nothing down.
+
 ## When it does not work
 
 | What is missing | What happens |
@@ -27,12 +31,12 @@ video.
 
 ## Rules
 
-- `unsafe` only in `windows_layer.rs`. Everything there runs on the window's thread.
+- `unsafe` only in `windows_layer.rs` (runs on the window's thread) and `windows_decoders.rs`.
 - The library is loaded by its full path, never by name.
 
 ## Testing
 
 ```bash
-cargo test -p video_layer
+cargo test -p video_layer                  # add -- --ignored to ask this PC's graphics card
 python scripts/measure_player.py <cloudstream.exe> <clip> --picture shown.png
 ```

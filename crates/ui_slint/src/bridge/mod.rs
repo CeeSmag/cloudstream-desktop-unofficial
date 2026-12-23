@@ -77,6 +77,7 @@ mod security_dialog;
 mod seek_source_preference;
 mod session;
 mod skip_lookup_start;
+mod smoother_switch;
 mod source_picker;
 mod start_over_confirm;
 mod storage_settings_callbacks;

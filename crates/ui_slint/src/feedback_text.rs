@@ -68,6 +68,9 @@ pub(crate) fn notice_feedback(notice: &PlayerNotice) -> (&'static str, String) {
         PlayerNotice::AudioFilesLeftOut { count } => {
             ("audio", format!("{count} audio tracks could not be added"))
         }
+        PlayerNotice::CannotKeepUp => {
+            ("source", "This PC can't keep up with this video".to_owned())
+        }
     }
 }
 

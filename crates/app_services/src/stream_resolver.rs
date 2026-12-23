@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use core_model::{PlayableLink, PlayableLinks};
 use extension_api::{GatewayError, ProviderGateway};
+use player_api::VideoDecoders;
 
 use crate::clear_key::normalize_pipe_link;
 use crate::{LinkSearch, ServiceError};
@@ -61,12 +62,22 @@ pub fn playable_links_best_first(links: Vec<PlayableLink>) -> Vec<PlayableLink> 
 /// retried; if the payload is itself a URL, the extractor registry is tried as a fallback.
 pub struct StreamResolver {
     gateway: Arc<dyn ProviderGateway>,
+    decoders: Option<Arc<dyn VideoDecoders>>,
 }
 
 impl StreamResolver {
     /// Creates a resolver over the extension runtime.
     pub fn new(gateway: Arc<dyn ProviderGateway>) -> Self {
-        Self { gateway }
+        Self {
+            gateway,
+            decoders: None,
+        }
+    }
+
+    /// Lets stream checks tell what `decoders` can decode.
+    #[must_use]
+    pub fn with_decoders(self, decoders: Option<Arc<dyn VideoDecoders>>) -> Self {
+        Self { decoders, ..self }
     }
 
     /// Builds a [`crate::StreamChecker`] that probes intercepted links through this resolver's
@@ -76,6 +87,7 @@ impl StreamResolver {
         probe: Arc<dyn extension_repo::HttpProbe>,
     ) -> crate::StreamChecker {
         crate::StreamChecker::with_gateway(probe, Arc::clone(&self.gateway))
+            .with_decoders(self.decoders.clone())
     }
 
     /// Starts a search for the streams of `data` that reports them while it still runs.

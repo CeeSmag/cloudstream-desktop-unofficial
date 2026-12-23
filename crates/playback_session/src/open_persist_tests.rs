@@ -1,6 +1,6 @@
 //! Leave/close saves sources; `run_open` itself does not write the title cache.
 
-use app_services::LinkHealth;
+use app_services::{Decoding, LinkHealth};
 use core_model::PlayableLink;
 use title_cache::{CacheLimits, LinkHealth as CachedHealth, TitleCache};
 
@@ -31,6 +31,7 @@ fn opened(urls: &[&str], play: usize) -> CheckedOpen {
                     size_bytes: Some(100),
                     subtitles: Vec::new(),
                     seek: app_services::SeekSupport::Seekable,
+                    decoding: Decoding::default(),
                 }),
             )
         })

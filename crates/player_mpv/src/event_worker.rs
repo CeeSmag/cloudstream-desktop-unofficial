@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use player_api::{DirectVideoTarget, MediaTrack, PlaybackState, TrackKind};
+use player_api::{DirectVideoTarget, MediaTrack, PlaybackState, PlayerNotice, TrackKind};
 
 use crate::audio_attacher::{
     attach_external_audio_in_background, has_audio_track, ExternalAudioRequest,
@@ -24,6 +24,7 @@ use crate::playback_health::{HealthReading, PlaybackHealth};
 use crate::preferred_audio::{preferred_audio_choice, AudioChoice, AudioPreference};
 use crate::preferred_subtitles::{preferred_subtitle_choice, SubtitleChoice, SubtitlePreference};
 use crate::status_tracker::{Reading, StatusTracker};
+use crate::stream_notice::StreamNotice;
 use crate::track_reader::{
     has_video_track, read_tracks, report_audio_status, report_subtitle_tracks,
 };
@@ -46,6 +47,8 @@ pub(crate) struct EventWorker {
     pub(crate) reported_subtitle_tracks: AtomicUsize,
     /// mpv's own surface, when the player started with one.
     pub(crate) direct: Option<Arc<DirectOutput>>,
+    /// What the viewer should be told about the stream.
+    pub(crate) notice: Arc<StreamNotice>,
 }
 
 impl EventWorker {
@@ -98,6 +101,8 @@ impl EventWorker {
                 decoder = self.handle.get_string("hwdec-current").as_deref(),
                 "this PC does not keep up with the stream"
             );
+            self.notice
+                .raise(open.unwrap_or_default(), PlayerNotice::CannotKeepUp);
         }
     }
 

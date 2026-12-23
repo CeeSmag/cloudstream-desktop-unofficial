@@ -5,13 +5,19 @@
 //! decoder to the screen without passing through the app: no copy, no redraw of the window, and a
 //! busy interface cannot hold it up. On other systems, or without the ANGLE files, nothing here
 //! has an effect and the app draws the video itself.
+//!
+//! [`pc_decoders`] tells which streams the graphics card can decode.
 
+mod decoders;
 mod window_library;
+#[cfg(windows)]
+mod windows_decoders;
 #[cfg(windows)]
 mod windows_layer;
 
 use player_api::DirectVideoHost;
 
+pub use decoders::pc_decoders;
 pub use window_library::{draw_window_with_angle, WindowLibrary};
 
 /// What puts the player's surface behind the window on this system; `None` where that is not

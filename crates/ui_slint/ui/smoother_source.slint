@@ -1,0 +1,97 @@
+import { Theme } from "theme.slint";
+import { TvIcon, Icons } from "icons.slint";
+
+/// The offer to switch to a source this PC plays more smoothly (set from Rust, for the stream that
+/// plays). Nothing is switched unless the viewer presses it.
+export global SmootherSource {
+    in-out property <bool> offered;
+    callback switch();
+}
+
+/// "This PC can't keep up" with the button that switches. Goes away by itself after a while.
+export component SmootherSourceCard inherits Rectangle {
+    height: 64px;
+    width: content.preferred-width;
+    border-radius: 12px;
+    background: #0b101ce0;
+    border-width: 1px;
+    border-color: Theme.accent-border;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000070;
+
+    Timer {
+        interval: 20s;
+        running: SmootherSource.offered;
+        triggered => { SmootherSource.offered = false; }
+    }
+
+    // A click beside the buttons must not pause the video behind the card.
+    TouchArea { }
+
+    content := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 10px;
+        spacing: 14px;
+        cross-axis-alignment: center;
+        Text {
+            text: "This PC can't keep up with this video";
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            height: 40px;
+            width: switch-row.preferred-width;
+            border-radius: 10px;
+            background: switch-touch.has-hover ? Theme.accent-hi : Theme.accent;
+            animate background { duration: 120ms; }
+            accessible-role: AccessibleRole.button;
+            accessible-label: "Switch to a smoother source";
+            accessible-action-default => { SmootherSource.switch(); }
+            switch-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { SmootherSource.switch(); }
+            }
+            switch-row := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "Switch to a smoother source";
+                    color: #ffffff;
+                    font-size: 14px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "B";
+                    color: #ffffffb0;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background: close-touch.has-hover ? #ffffff20 : transparent;
+            accessible-role: AccessibleRole.button;
+            accessible-label: "Keep this source";
+            accessible-action-default => { SmootherSource.offered = false; }
+            close-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { SmootherSource.offered = false; }
+            }
+            TvIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                commands: Icons.close;
+                size: 14px;
+                color: Theme.text;
+            }
+        }
+    }
+}

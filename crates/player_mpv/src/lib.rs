@@ -30,6 +30,7 @@ mod player_configuration;
 mod preferred_audio;
 mod preferred_subtitles;
 mod status_tracker;
+mod stream_notice;
 mod track_reader;
 mod track_refresh;
 mod video_outputs;

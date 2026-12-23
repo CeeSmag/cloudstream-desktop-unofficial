@@ -1,4 +1,5 @@
 import { DirectVideo } from "direct_video.slint";
+import { SmootherSource, SmootherSourceCard } from "smoother_source.slint";
 import { CloudflareBannerState } from "cloudflare_banner.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
@@ -190,6 +191,7 @@ export component PlayerOverlay inherits Rectangle {
             if root.is-live && (event.text == "c" || event.text == "C") { root.channels-open = !root.channels-open; return accept; }
             if event.text == "f" { root.toggle-fullscreen(); return accept; }
             if event.text == "v" && CloudflareBannerState.player-count > 0 { CloudflareBannerState.open-in-player(); return accept; }
+            if event.text == "b" && SmootherSource.offered { SmootherSource.switch(); return accept; }
             if event.text == "s" && root.skip-label != "" { root.skip-segment(); return accept; }
             if event.text == "N" && root.has-next-episode { root.next-episode(); return accept; }
             if event.text == Key.Escape {
@@ -675,6 +677,11 @@ export component PlayerOverlay inherits Rectangle {
         label: root.skip-label;
         countdown-active: root.skip-window;
         triggered => { root.skip-segment(); }
+    }
+
+    if SmootherSource.offered && !root.any-drawer-open: SmootherSourceCard {
+        x: 44px;
+        y: parent.height - self.height - (root.chrome-visible ? 124px : 26px);
     }
 
     hide-timer := Timer {

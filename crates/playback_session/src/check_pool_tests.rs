@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use app_services::{LinkSearch, StreamChecker, StreamResolver};
+use app_services::{Decoding, LinkSearch, StreamChecker, StreamResolver};
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
     PlayableLink, PlayableLinks, ProviderInfo, SearchPage, SubtitleTrack,
@@ -757,6 +757,7 @@ fn timed_out_pool_stops_claiming_when_working_exists_and_fails_empty_search() {
                 size_bytes: None,
                 subtitles: vec![],
                 seek: app_services::SeekSupport::Seekable,
+                decoding: Decoding::default(),
             }),
         ),
         (link(720, "https://t/unchecked.mp4"), None),

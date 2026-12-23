@@ -30,6 +30,7 @@ fn a_video_file_reports_its_size_but_a_playlist_does_not() {
             size_bytes: Some(1_400_000_000),
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
+            decoding: Decoding::default()
         }
     );
     let mut playlist = answer(200, "application/x-mpegurl", b"#EXTM3U\n");
@@ -40,6 +41,7 @@ fn a_video_file_reports_its_size_but_a_playlist_does_not() {
             size_bytes: None,
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
+            decoding: Decoding::default()
         }
     );
 }
@@ -548,4 +550,60 @@ impl HttpProbe for CountingStubProbe {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(self.reply.clone())
     }
+}
+
+/// A host that serves the same file to everybody.
+struct OneFile(Vec<u8>);
+
+impl HttpProbe for OneFile {
+    fn probe(
+        &self,
+        _: &str,
+        _: &[(String, String)],
+    ) -> Result<ProbeResponse, extension_repo::RepoError> {
+        Ok(answer(206, "video/mp4", &self.0))
+    }
+}
+
+/// A PC that decodes nothing but H.264.
+struct OnlyH264;
+
+impl VideoDecoders for OnlyH264 {
+    fn decoding_of(&self, format: player_api::VideoFormat) -> Decoding {
+        if format.codec == player_api::VideoCodec::H264 {
+            Decoding::GraphicsCard
+        } else {
+            Decoding::Processor
+        }
+    }
+}
+
+#[test]
+fn a_check_tells_whether_the_graphics_card_can_decode_the_stream() {
+    let decoding = |body: &[u8], decoders: Option<Arc<dyn VideoDecoders>>| {
+        let file = Arc::new(OneFile(body.to_vec()));
+        let checker = StreamChecker::new(file).with_decoders(decoders);
+        checker.check(&mut PlayableLink::default()).decoding()
+    };
+    let hevc = b"\0\0\0\x18ftypmp42moov..hvcC\x01\x02................";
+    let h264 = b"\0\0\0\x18ftypmp42moov..avcC\x01\x64\0\x28";
+    let unknown = b"\0\0\0\x18ftypmp42mdat";
+    assert_eq!(
+        decoding(hevc, Some(Arc::new(OnlyH264))),
+        Some(Decoding::Processor)
+    );
+    assert_eq!(
+        decoding(h264, Some(Arc::new(OnlyH264))),
+        Some(Decoding::GraphicsCard)
+    );
+    assert_eq!(
+        decoding(unknown, Some(Arc::new(OnlyH264))),
+        Some(Decoding::GraphicsCard)
+    );
+    assert_eq!(
+        decoding(hevc, None),
+        Some(Decoding::GraphicsCard),
+        "nothing is known"
+    );
+    assert_eq!(decoding(b"<html>", None), None, "broken");
 }

@@ -49,7 +49,7 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_fullscreen(ui.window().is_fullscreen());
     show_tracks_if_changed(ctx, ui, &playback.tracks());
     sync_subtitles_indicator(ctx, ui);
-    show_notices(ui, &playback.take_notices());
+    show_notices(ctx, ui, &playback.take_notices());
     show_timeline(ctx, ui, &status);
     follow_window_size(ctx, ui);
     sync_keep_awake(ctx, ui.get_player_open(), &status.state);

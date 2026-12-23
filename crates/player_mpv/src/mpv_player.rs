@@ -5,8 +5,8 @@ use std::thread::JoinHandle;
 
 use player_api::{
     describe_languages, CacheLimits, DirectVideoTarget, GlVideoTarget, Language, MediaTrack,
-    PlaybackRequest, PlaybackStatus, PlayerError, SubtitleSource, TrackKind, VideoFrame,
-    VideoPlayer,
+    PlaybackRequest, PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind,
+    VideoFrame, VideoPlayer,
 };
 
 use crate::audio_attacher::{attach_external_audio_in_background, ExternalAudioRequest};
@@ -23,6 +23,7 @@ use crate::player_configuration::{configure, configure_direct};
 use crate::preferred_audio::{alang_value, AudioPreference};
 use crate::preferred_subtitles::SubtitlePreference;
 use crate::status_tracker::StatusTracker;
+use crate::stream_notice::StreamNotice;
 use crate::track_reader::read_tracks;
 use crate::video_outputs::{OutputParts, OutputWays, VideoOutputs};
 
@@ -39,6 +40,7 @@ pub struct MpvPlayer {
     subtitle_preference: Arc<SubtitlePreference>,
     event_thread: Option<JoinHandle<()>>,
     outputs: VideoOutputs,
+    notice: Arc<StreamNotice>,
     /// The one way a video is opened.
     gate: Arc<LoadGate>,
     handle: Arc<MpvHandle>,
@@ -93,6 +95,7 @@ impl MpvPlayer {
             tracker,
             gate,
         } = parts;
+        let notice = Arc::new(StreamNotice::default());
         let external_tracks = Arc::new(ExternalTracks::default());
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stream_generation = Arc::new(AtomicU64::new(0));
@@ -108,6 +111,7 @@ impl MpvPlayer {
             subtitle_preference: Arc::clone(&subtitle_preference),
             reported_subtitle_tracks: std::sync::atomic::AtomicUsize::new(0),
             direct: outputs.direct().map(Arc::clone),
+            notice: Arc::clone(&notice),
         })?;
         Ok(Self {
             tracker,
@@ -118,6 +122,7 @@ impl MpvPlayer {
             subtitle_preference,
             event_thread: Some(event_thread),
             outputs,
+            notice,
             gate,
             handle,
         })
@@ -332,6 +337,11 @@ impl VideoPlayer for MpvPlayer {
 
     fn latest_frame(&self, last_seen_serial: u64) -> Option<Arc<VideoFrame>> {
         self.outputs.latest_frame(last_seen_serial)
+    }
+
+    fn take_notices(&self) -> Vec<PlayerNotice> {
+        let playing = self.stream_generation.load(Ordering::SeqCst);
+        self.notice.take(playing).into_iter().collect()
     }
 
     fn direct_target(&self) -> Option<Arc<dyn DirectVideoTarget>> {

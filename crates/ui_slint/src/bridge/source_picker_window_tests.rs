@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use app_services::LinkHealth;
+use app_services::{Decoding, LinkHealth};
 use core_model::PlayableLink;
 use playback_session::CheckedOpen;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -34,6 +34,7 @@ fn working(size: u64) -> Option<LinkHealth> {
         size_bytes: Some(size),
         subtitles: Vec::new(),
         seek: app_services::SeekSupport::Seekable,
+        decoding: Decoding::default(),
     })
 }
 

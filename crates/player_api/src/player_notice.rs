@@ -1,6 +1,6 @@
-//! What the viewer should be told about the stream that was just opened.
+//! What the viewer should be told about the stream that plays.
 
-/// Something about the stream the viewer should know, raised while it was being opened. The
+/// Something about the stream the viewer should know. The
 /// player screen takes them with [`crate::VideoPlayer::take_notices`] and shows each once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerNotice {
@@ -10,4 +10,7 @@ pub enum PlayerNotice {
         /// How many files were left out.
         count: usize,
     },
+    /// This PC loses so many pictures of the stream that it plainly stutters. Raised at most once
+    /// for a stream.
+    CannotKeepUp,
 }

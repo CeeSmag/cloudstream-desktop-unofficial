@@ -4,7 +4,8 @@
 //!
 //! Seekable first is a deliberate deviation from the official app (which ranks by quality only):
 //! a source whose host ignores HTTP ranges can be resumed only by reading everything before the
-//! resume point, so a smaller seekable file is the better pick.
+//! resume point, so a smaller seekable file is the better pick. So is, at the same resolution, a
+//! stream the graphics card can decode: the largest file is often the one it cannot.
 
 use std::cmp::Reverse;
 
@@ -61,7 +62,7 @@ pub(crate) struct CheckPriorityKey(bool, bool, i32, Reverse<usize>);
 
 /// Comparison key for a working stream (newtype avoids tuple mutation explosion).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct WorkingScore(bool, bool, bool, Option<u64>, i32, Reverse<usize>);
+struct WorkingScore(bool, bool, bool, bool, Option<u64>, i32, Reverse<usize>);
 
 /// Priority for probing an unchecked stream: video first, preferred resolution first, then higher
 /// `link_rank`, with earlier index breaking ties.
@@ -80,7 +81,8 @@ pub(crate) fn check_priority_key(
 }
 
 /// Comparison key for a working stream: video over audio-only, seekable first, preferred
-/// resolution first, largest known file size first, then higher `link_rank`, then earlier index.
+/// resolution first, one the graphics card can decode, largest known file size first, then higher
+/// `link_rank`, then earlier index.
 fn working_score(
     link: &PlayableLink,
     health: Option<&LinkHealth>,
@@ -92,6 +94,7 @@ fn working_score(
         rank >= 0,
         is_seekable(health),
         preferred.matches_quality(link.quality),
+        !health.is_some_and(LinkHealth::is_heavy),
         size_of(health),
         rank,
         Reverse(index),
@@ -154,7 +157,7 @@ pub(crate) fn no_streams_timed_out(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use app_services::{LinkHealth, SeekSupport};
+    use app_services::{Decoding, LinkHealth, SeekSupport};
     use core_model::PlayableLink;
 
     fn link(quality: i32, url: &str) -> PlayableLink {
@@ -185,6 +188,7 @@ mod tests {
             size_bytes,
             subtitles: Vec::new(),
             seek: app_services::SeekSupport::Seekable,
+            decoding: Decoding::default(),
         })
     }
 
@@ -252,6 +256,27 @@ mod tests {
     }
 
     #[test]
+    fn best_after_working_prefers_what_the_graphics_card_decodes_at_the_same_resolution() {
+        let heavy = |size_bytes| {
+            let mut health = working(size_bytes);
+            if let Some(LinkHealth::Working { decoding, .. }) = &mut health {
+                *decoding = Decoding::Processor;
+            }
+            health
+        };
+        let links = vec![
+            (link(1440, "https://a/big-2k.mkv"), heavy(Some(9_000_000))),
+            (link(1440, "https://a/2k.mkv"), working(Some(4_000_000))),
+            (link(1080, "https://a/hd.mkv"), working(Some(8_000_000))),
+        ];
+        let best = pick(Some(0), 1, &links, PreferredResolution::Uhd);
+        assert_eq!(best, 1, "smaller, but the graphics card plays it");
+        assert_eq!(pick(Some(best), 2, &links, PreferredResolution::Uhd), 1);
+        let best = pick(Some(0), 2, &links, PreferredResolution::Uhd);
+        assert_eq!(best, 0, "the resolution the viewer wants comes first");
+    }
+
+    #[test]
     fn best_after_working_falls_back_to_largest_overall_when_preferred_absent() {
         let links = vec![
             (link(720, "https://a/small.mp4"), working(Some(800_000_000))),
@@ -297,6 +322,7 @@ mod tests {
             size_bytes,
             subtitles: Vec::new(),
             seek: SeekSupport::FromStartOnly,
+            decoding: Decoding::default(),
         })
     }
 
@@ -350,6 +376,7 @@ mod tests {
             size_bytes: None,
             subtitles: Vec::new(),
             seek: SeekSupport::FromStartOnly,
+            decoding: Decoding::default(),
         };
         assert!(rules(SeekPolicy::AllowFromStartOnly).can_play(&whole));
         assert!(!rules(SeekPolicy::SeekableOnly).can_play(&whole));

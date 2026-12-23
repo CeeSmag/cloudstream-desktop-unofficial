@@ -45,7 +45,7 @@ impl PlayerFailures {
 mod tests {
     use super::*;
 
-    use app_services::SeekSupport;
+    use app_services::{Decoding, SeekSupport};
     use core_model::PlayableLink;
 
     fn link(name: &str) -> PlayableLink {
@@ -60,6 +60,7 @@ mod tests {
             size_bytes: None,
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
+            decoding: Decoding::default(),
         })
     }
 

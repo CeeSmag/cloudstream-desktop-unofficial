@@ -1,4 +1,4 @@
-use app_services::{LinkHealth, PreferredResolution};
+use app_services::{Decoding, LinkHealth, PreferredResolution};
 use core_model::{PlayableLink, SubtitleTrack};
 use player_api::find_language;
 
@@ -18,6 +18,7 @@ fn working(size: Option<u64>, subtitles: &[&str]) -> Option<LinkHealth> {
         size_bytes: size,
         subtitles: subtitles.iter().map(|code| (*code).to_owned()).collect(),
         seek: app_services::SeekSupport::Seekable,
+        decoding: Decoding::default(),
     })
 }
 
@@ -274,6 +275,7 @@ fn from_start_only(size: Option<u64>) -> Option<LinkHealth> {
         size_bytes: size,
         subtitles: Vec::new(),
         seek: app_services::SeekSupport::FromStartOnly,
+        decoding: Decoding::default(),
     })
 }
 

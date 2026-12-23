@@ -8,10 +8,12 @@ use std::sync::Arc;
 use core_model::{PlayableLink, DEFAULT_STREAM_USER_AGENT, FALLBACK_STREAM_USER_AGENT};
 use extension_api::ProviderGateway;
 use extension_repo::{HttpProbe, ProbeResponse};
+use player_api::{Decoding, VideoDecoders};
 
 use crate::intercepted_probe::{probe_via_direct_tls, probe_via_interceptor};
 use crate::seek_support::{seek_support, SeekSupport};
 use crate::subtitle_scan::subtitle_languages;
+use crate::video_format::video_format;
 
 /// Upper bound on parallel stream checks.
 const MAX_WORKERS: usize = 12;
@@ -37,6 +39,8 @@ pub enum LinkHealth {
         subtitles: Vec<String>,
         /// Whether the player can jump into it, or only read it from its start.
         seek: SeekSupport,
+        /// What decodes its video on this PC.
+        decoding: Decoding,
     },
     /// The host did not answer properly; the reason is fit for a log line.
     Broken(String),
@@ -55,6 +59,19 @@ impl LinkHealth {
             Self::Broken(_) => None,
         }
     }
+
+    /// What decodes a working stream on this PC; `None` for a broken one.
+    pub fn decoding(&self) -> Option<Decoding> {
+        match self {
+            Self::Working { decoding, .. } => Some(*decoding),
+            Self::Broken(_) => None,
+        }
+    }
+
+    /// True for a working stream that only the processor can decode here.
+    pub fn is_heavy(&self) -> bool {
+        self.decoding() == Some(Decoding::Processor)
+    }
 }
 
 /// Probes streams over HTTP (and through the provider's video interceptor when one applies).
@@ -62,6 +79,8 @@ impl LinkHealth {
 pub struct StreamChecker {
     probe: Arc<dyn HttpProbe>,
     gateway: Option<Arc<dyn ProviderGateway>>,
+    /// What this PC can decode; without it every stream counts as decodable.
+    decoders: Option<Arc<dyn VideoDecoders>>,
 }
 
 impl StreamChecker {
@@ -70,6 +89,7 @@ impl StreamChecker {
         Self {
             probe,
             gateway: None,
+            decoders: None,
         }
     }
 
@@ -78,7 +98,14 @@ impl StreamChecker {
         Self {
             probe,
             gateway: Some(gateway),
+            decoders: None,
         }
+    }
+
+    /// Also tells which streams `decoders` can decode.
+    #[must_use]
+    pub fn with_decoders(self, decoders: Option<Arc<dyn VideoDecoders>>) -> Self {
+        Self { decoders, ..self }
     }
 
     /// Asks the host of one stream for its first bytes.
@@ -90,7 +117,7 @@ impl StreamChecker {
         let first = self.probe_link(link, &request_headers(link, DEFAULT_STREAM_USER_AGENT));
         let health = match self.retry_with_player_agent(link, &first) {
             Some(rescued) => rescued,
-            None => judge(link, first),
+            None => self.judge(link, first),
         };
         log_check_verdict(link, &health);
         health
@@ -110,7 +137,7 @@ impl StreamChecker {
         }
         let url = core_model::redact_url(&link.url);
         let retry = self.probe_link(link, &request_headers(link, FALLBACK_STREAM_USER_AGENT));
-        let health = judge(link, retry);
+        let health = self.judge(link, retry);
         if !health.is_working() {
             tracing::debug!(%url, "the host refused the player User-Agent too");
             return None;
@@ -124,6 +151,27 @@ impl StreamChecker {
             FALLBACK_STREAM_USER_AGENT.to_owned(),
         );
         Some(health)
+    }
+
+    /// Judges a probe's outcome for `link`.
+    fn judge(&self, link: &PlayableLink, outcome: ProbeOutcome) -> LinkHealth {
+        let response = match outcome {
+            Ok(response) => response,
+            Err(error) => return LinkHealth::Broken(error.to_string()),
+        };
+        let mut health = classify(&link.link_type, &response);
+        if let LinkHealth::Working { decoding, .. } = &mut health {
+            *decoding = self.decoding_of(link, &response.head);
+        }
+        health
+    }
+
+    fn decoding_of(&self, link: &PlayableLink, head: &[u8]) -> Decoding {
+        self.decoders
+            .as_ref()
+            .zip(video_format(link, head))
+            .map(|(decoders, format)| decoders.decoding_of(format))
+            .unwrap_or_default()
     }
 
     fn probe_link(&self, link: &PlayableLink, headers: &[(String, String)]) -> ProbeOutcome {
@@ -154,6 +202,7 @@ fn log_check_verdict(link: &PlayableLink, health: &LinkHealth) {
             size_bytes,
             subtitles,
             seek,
+            decoding,
         } => tracing::debug!(
             source = %link.source,
             name = %link.name,
@@ -161,6 +210,7 @@ fn log_check_verdict(link: &PlayableLink, health: &LinkHealth) {
             link_type = %link.link_type,
             %url,
             ?seek,
+            ?decoding,
             ?size_bytes,
             embedded_subs = subtitles.len(),
             "stream check working"
@@ -179,14 +229,6 @@ fn log_check_verdict(link: &PlayableLink, health: &LinkHealth) {
 
 /// What one probe of a stream gave.
 type ProbeOutcome = Result<ProbeResponse, extension_repo::RepoError>;
-
-/// Judges a probe's outcome for `link`.
-fn judge(link: &PlayableLink, outcome: ProbeOutcome) -> LinkHealth {
-    match outcome {
-        Ok(response) => classify(&link.link_type, &response),
-        Err(error) => LinkHealth::Broken(error.to_string()),
-    }
-}
 
 /// Whether `headers` has `wanted`, whatever its case.
 fn has_header<'a>(
@@ -280,6 +322,7 @@ fn working(size_bytes: Option<u64>, response: &ProbeResponse) -> LinkHealth {
         size_bytes,
         subtitles: subtitle_languages(&response.head),
         seek: seek_support(false, response),
+        decoding: Decoding::default(),
     }
 }
 
@@ -289,6 +332,7 @@ fn working_playlist(response: &ProbeResponse) -> LinkHealth {
         size_bytes: None,
         subtitles: subtitle_languages(&response.head),
         seek: seek_support(true, response),
+        decoding: Decoding::default(),
     }
 }
 

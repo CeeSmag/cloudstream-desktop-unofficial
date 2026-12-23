@@ -147,7 +147,9 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
         extensions: parts.extensions,
         catalog: CatalogService::new(Arc::clone(&parts.gateway)),
         trailers: TrailerService::new(Arc::clone(&parts.gateway)),
-        streams: Arc::new(StreamResolver::new(parts.gateway)),
+        streams: Arc::new(
+            StreamResolver::new(parts.gateway).with_decoders(video_layer::pc_decoders()),
+        ),
         playback: parts.playback,
         player_problem: parts.player_problem,
         library: build_library(&parts.database),

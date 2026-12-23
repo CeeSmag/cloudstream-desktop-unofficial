@@ -54,6 +54,7 @@ mod seek_bar;
 mod seek_scheduler;
 mod shelf_pager;
 mod skip_segments;
+mod smoother_source;
 mod source_menu;
 mod startup_progress;
 mod text_sanitize;

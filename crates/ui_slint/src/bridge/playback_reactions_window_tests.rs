@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use app_services::{LinkHealth, PlaybackItem, PlaybackKind, SeekSupport};
+use app_services::{Decoding, LinkHealth, PlaybackItem, PlaybackKind, SeekSupport};
 use core_model::PlayableLink;
 use playback_session::CheckedOpen;
 use player_api::{PlaybackRequest, PlaybackState, PlaybackStatus, PlayerError, VideoPlayer};
@@ -66,6 +66,7 @@ fn checked() -> CheckedOpen {
             size_bytes: None,
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
+            decoding: Decoding::default(),
         })
     };
     CheckedOpen {

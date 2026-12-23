@@ -28,6 +28,7 @@ mod language_settings;
 mod library_service;
 mod link_search;
 mod live_content;
+mod matroska_head;
 mod performance_settings;
 mod playback_hooks_state;
 mod playback_resume;
@@ -68,6 +69,7 @@ mod trailer_service;
 mod trailer_setting;
 mod ui_services;
 mod video_cache_setting;
+mod video_format;
 mod video_interception;
 mod video_renderer_setting;
 
@@ -98,6 +100,7 @@ pub use performance_settings::PerformanceSummary;
 pub use playback_resume::{is_over_watch_threshold, NEXT_WATCH_EPISODE_PERCENTAGE};
 pub use playback_service::PlaybackService;
 pub use playback_types::{NextEpisode, PlaybackItem, PlaybackKind, StreamSelection};
+pub use player_api::Decoding;
 pub use plugin_index::{IndexedRepository, PluginHit, PluginIndex};
 pub use plugin_recovery::{RecoveredChange, RecoveryNotice};
 pub use plugin_settings::{

@@ -13,7 +13,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 UNSAFE_ALLOWLIST_FILES: dict[str, set[str]] = {
     "cloudflare_window": {"crates/cloudflare_window/src/windows_presentation.rs"},
     "display_awake": {"crates/display_awake/src/windows_backend.rs"},
-    "video_layer": {"crates/video_layer/src/windows_layer.rs"},
+    "video_layer": {
+        "crates/video_layer/src/windows_decoders.rs",
+        "crates/video_layer/src/windows_layer.rs",
+    },
     "player_mpv": {
         "crates/player_mpv/src/com_surface.rs",
         "crates/player_mpv/src/mpv_api.rs",

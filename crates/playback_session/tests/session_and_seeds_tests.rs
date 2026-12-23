@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use app_services::{PreferredResolution, StreamResolver};
+use app_services::{Decoding, PreferredResolution, StreamResolver};
 use core_model::{
     HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry, PlayableLink,
     PlayableLinks, ProviderInfo, SearchPage, SubtitleTrack,
@@ -291,6 +291,7 @@ fn run_open_uses_fresh_and_stale_title_cache_seeds() {
                     size_bytes: Some(16),
                     subtitles: Vec::new(),
                     seek: app_services::SeekSupport::Seekable,
+                    decoding: Decoding::default(),
                 }),
             )],
             play_index: Some(0),
@@ -402,6 +403,7 @@ fn refresh_sources_pins_currently_playing_link_and_forgets_old_cache() {
         media_key: "ep2",
         playing_link: Some(&playing),
         playing_seek: app_services::SeekSupport::Seekable,
+        playing_decoding: Decoding::default(),
         cache: Some(&cache),
         live: &live,
         control: &control,
@@ -600,6 +602,7 @@ fn fresh_and_stale_seeds_play_without_live_links_and_skip_broken_seeds() {
                     size_bytes: Some(16),
                     subtitles: Vec::new(),
                     seek: app_services::SeekSupport::Seekable,
+                    decoding: Decoding::default(),
                 }),
             ),
         ],
@@ -712,6 +715,7 @@ fn refresh_sources_resets_pinned_priority_to_normal() {
         media_key: "reset_gate",
         playing_link: None,
         playing_seek: app_services::SeekSupport::Seekable,
+        playing_decoding: Decoding::default(),
         cache: None,
         live: &live,
         control: &control,

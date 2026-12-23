@@ -44,6 +44,7 @@ fn run_refresh_job(job: &OpenJob, playing: Option<PlayingNow>, sender: &UiSender
         media_key: &job.item.media_key,
         playing_link: playing.as_ref().map(|now| &now.link),
         playing_seek: playing.as_ref().map(|now| now.seek).unwrap_or_default(),
+        playing_decoding: playing.as_ref().map(|now| now.decoding).unwrap_or_default(),
         cache: Some(&job.services.title_cache),
         live: &job.live,
         control: &job.control,

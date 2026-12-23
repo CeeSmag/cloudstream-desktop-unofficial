@@ -22,6 +22,7 @@ use super::keep_awake_sync::release_keep_awake;
 use super::layer_lifecycle::on_layer4_exit;
 use super::player_callbacks::report;
 use super::player_polling::{clear_video_frame, reset_tracks_ui};
+use super::smoother_switch::withdraw_offer;
 
 /// Stops playback, drops all per-video UI and session state, detaches GL and releases `libmpv`
 /// immediately on a background thread, and purges Layer 4 disk caches (`sources/`, `subtitles/`).
@@ -217,6 +218,7 @@ fn purge_player_caches(ctx: &BridgeContext, source_clear: u64, subtitle_clear: u
 
 fn reset_player_ui(ctx: &BridgeContext, ui: &CloudStream) {
     clear_video_frame(ctx, ui);
+    withdraw_offer(ui);
     reset_tracks_ui(ctx, ui);
     reset_player_opening_ui(ui);
     reset_player_timeline_ui(ui);

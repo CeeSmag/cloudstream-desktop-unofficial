@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use app_services::{PreferredResolution, SeekSupport, StreamResolver};
+use app_services::{Decoding, PreferredResolution, SeekSupport, StreamResolver};
 use core_model::PlayableLink;
 use extension_repo::UreqProbe;
 
@@ -63,6 +63,7 @@ pub struct OpenTarget<'a> {
 pub(crate) struct PlayingSeed<'a> {
     pub(crate) link: &'a PlayableLink,
     pub(crate) seek: SeekSupport,
+    pub(crate) decoding: Decoding,
 }
 
 /// Optional initial seed for an open: either disk-cached links or an already-playing link.

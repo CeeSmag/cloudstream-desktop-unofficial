@@ -23,6 +23,7 @@ use super::bridge_context::BridgeContext;
 use super::player_feedback::{show_feedback, show_from_start_feedback};
 use super::player_polling::{clear_video_frame, reset_tracks_ui, sync_subtitles_indicator};
 use super::seek_source_preference::seek_policy;
+use super::smoother_switch::withdraw_offer;
 use super::source_picker::show_sources;
 use super::subtitle_delivery::{DeliveryRequest, SubtitleDeliveryHandle};
 
@@ -30,6 +31,7 @@ use super::subtitle_delivery::{DeliveryRequest, SubtitleDeliveryHandle};
 pub(crate) struct PlayingNow {
     pub(crate) link: core_model::PlayableLink,
     pub(crate) seek: app_services::SeekSupport,
+    pub(crate) decoding: app_services::Decoding,
 }
 
 /// What a worker needs to open or refresh one video.
@@ -93,6 +95,7 @@ pub(crate) fn open_session_ui(
     let opened = prepare_open_session(ctx, item, data, preferred_resolution);
     if let Some(ui) = ctx.window() {
         clear_video_frame(ctx, &ui);
+        withdraw_offer(&ui);
         show_opening_started(&ui, shown_title);
         sync_subtitles_indicator(ctx, &ui);
     }
@@ -232,6 +235,7 @@ pub(crate) fn build_refresh_job(ctx: &BridgeContext) -> (OpenJob, Option<Playing
         .map(|link| PlayingNow {
             link,
             seek: session.seek_of(session.selected),
+            decoding: session.decoding_of(session.selected),
         });
     let item = session
         .target
@@ -380,6 +384,7 @@ pub(crate) fn switch_source(ctx: &BridgeContext, index: usize) {
     match play_stream(ctx, index, plan) {
         Ok(()) => {
             ctx.session.borrow_mut().selected = index;
+            withdraw_offer(&ui);
             reset_tracks_ui(ctx, &ui);
             sync_subtitles_indicator(ctx, &ui);
             show_sources(ctx);

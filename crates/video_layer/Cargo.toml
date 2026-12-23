@@ -1,6 +1,6 @@
 [package]
 name = "video_layer"
-description = "Lets Windows show a player's own picture surface behind the app's window."
+description = "Shows a player's own picture surface behind the app's window and tells what the PC decodes (Windows)."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -13,7 +13,13 @@ tracing.workspace = true
 # is drawn with. `windows` is Microsoft's own binding, in the version Slint already uses.
 [target.'cfg(windows)'.dependencies]
 glutin = { version = "0.32", default-features = false, features = ["egl"] }
-windows = { version = "0.62", features = ["Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi"] }
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }
 
 [lints]
 workspace = true
