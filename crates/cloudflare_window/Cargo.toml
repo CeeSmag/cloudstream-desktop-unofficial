@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 cloudflare_bridge = { path = "../cloudflare_bridge" }
+core_model = { path = "../core_model" }
+plugin_pages = { path = "../plugin_pages" }
 serde_json.workspace = true
 serde.workspace = true
 regex = "=1.13.2"

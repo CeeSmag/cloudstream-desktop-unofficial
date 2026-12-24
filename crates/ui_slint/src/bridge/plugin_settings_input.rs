@@ -52,7 +52,7 @@ pub(crate) fn host_of_http_url(url: &str) -> Option<String> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
     let host = host_port.split(':').next().unwrap_or_default().trim();
     if host.is_empty() {
@@ -123,6 +123,11 @@ mod tests {
         assert_eq!(
             host_of_http_url("https://accounts.example.test/oauth?token=secret").as_deref(),
             Some("accounts.example.test")
+        );
+        // A browser goes to the first one.
+        assert_eq!(
+            host_of_http_url(r"https://evil.test\@good.test/").as_deref(),
+            Some("evil.test")
         );
         assert_eq!(host_of_http_url("file:///etc/passwd"), None);
         assert_eq!(host_of_http_url("javascript:alert(1)"), None);

@@ -106,6 +106,7 @@ fn default_settings_and_ui_methods_return_expected_fallbacks() {
         width: 800,
         height: 600,
         scale: 1.0,
+        shows_pages: false,
     };
     assert_unavailable(gw.open_settings_ui(path, spec));
     assert_unavailable(gw.input_settings_ui("sess-1", &SettingsUiInput::Back));

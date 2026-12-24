@@ -3,6 +3,9 @@
 //! Usage: `cloudstream-verify --exchange <dir> --profile <dir> [--max-windows <n>]`. It reads
 //! commands on stdin (`cloudflare_bridge::HelperCommand`), prints statuses on stdout, and exits
 //! when stdin closes.
+//!
+//! Second use, on Windows: `cloudstream-verify --pages --profile <dir> --plugin <name> --owner
+//! <window> [--debug]` shows the web pages of a plugin's settings (`pages`).
 #![deny(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -18,6 +21,8 @@ mod input_threads;
 mod outbox;
 mod page_fetches;
 mod page_resolve;
+#[cfg(windows)]
+mod pages;
 mod resolve_manager;
 mod resolve_view;
 mod site_window;
@@ -36,12 +41,9 @@ use std::process::ExitCode;
 use tracing::Level;
 
 fn main() -> ExitCode {
-    let parsed = parse_args(std::env::args().skip(1));
-    let max_level = if parsed.as_ref().is_some_and(|(_, debug)| *debug) {
-        Level::DEBUG
-    } else {
-        Level::INFO
-    };
+    let args = || std::env::args().skip(1);
+    let is_debug = args().any(|arg| arg == "--debug");
+    let max_level = if is_debug { Level::DEBUG } else { Level::INFO };
     let subscriber = tracing_subscriber::fmt()
         .with_writer(std::io::stdout)
         .with_max_level(max_level)
@@ -51,7 +53,11 @@ fn main() -> ExitCode {
     if tracing::subscriber::set_global_default(subscriber).is_err() {
         return ExitCode::FAILURE;
     }
-    match parsed {
+    #[cfg(windows)]
+    if let Some(config) = parse_pages_args(args()) {
+        pages::run(config);
+    }
+    match parse_args(args()) {
         Some((config, _)) => {
             #[cfg(target_os = "linux")]
             webkit_environment::apply_gpu_env();
@@ -62,6 +68,26 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The arguments of the page browser; `None` for those of the verification helper.
+#[cfg(windows)]
+fn parse_pages_args(args: impl Iterator<Item = String>) -> Option<pages::PagesConfig> {
+    let mut args = args.skip_while(|arg| arg != "--pages").skip(1);
+    let (mut folder, mut profile, mut owner) = (None, None, None);
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--profile" => folder = args.next().map(PathBuf::from),
+            "--plugin" => profile = args.next(),
+            "--owner" => owner = args.next()?.parse().ok(),
+            _ => {}
+        }
+    }
+    Some(pages::PagesConfig {
+        folder: folder?,
+        profile: profile?,
+        owner: owner?,
+    })
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Option<(helper_app::HelperConfig, bool)> {
@@ -123,6 +149,26 @@ mod tests {
     #[test]
     fn parse_args_refuses_a_window_limit_that_is_not_a_number() {
         assert!(parse(&["--exchange", "e", "--profile", "p", "--max-windows", "lots"]).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_page_browser_has_arguments_of_its_own() {
+        let parse = |args: &[&str]| parse_pages_args(args.iter().map(|arg| (*arg).to_owned()));
+        let config = parse(&[
+            "--pages",
+            "--profile",
+            "f",
+            "--plugin",
+            "p",
+            "--owner",
+            "77",
+        ])
+        .expect("valid arguments");
+        assert_eq!(config.folder, PathBuf::from("f"));
+        assert_eq!((config.profile.as_str(), config.owner), ("p", 77));
+        assert!(parse(&["--exchange", "e", "--profile", "p"]).is_none());
+        assert!(parse(&["--pages", "--profile", "f", "--plugin", "p", "--owner", "x"]).is_none());
     }
 
     #[test]

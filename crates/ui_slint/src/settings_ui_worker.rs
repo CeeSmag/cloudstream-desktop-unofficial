@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use core_model::{SettingsUiInput, SettingsUiMode, SettingsUiUpdate};
+use core_model::{PageCommand, PageEvent, SettingsUiInput, SettingsUiMode, SettingsUiUpdate};
 
 /// How long to wait for input before the next picture while something moves.
 const MOVING: Duration = Duration::from_millis(16);
@@ -17,6 +17,8 @@ const MOVING: Duration = Duration::from_millis(16);
 const WAITING: Duration = Duration::from_millis(30);
 /// The same while nothing moves: a plugin may still show something new, e.g. from the network.
 const RESTING: Duration = Duration::from_millis(150);
+/// How soon the plugin hears of what happened in its web pages.
+const BROWSING: Duration = Duration::from_millis(30);
 /// Plugins close one window and open the next. For so many looks the last picture stays, because
 /// without it the app would shine through for a moment.
 const LOOKS_BEFORE_HIDING: u32 = 4;
@@ -31,6 +33,10 @@ pub(crate) trait SettingsUiCalls {
     fn close(&self, session_id: &str) -> Answer;
     /// Loads the plugin anew, after its settings changed or it asked for the app to start again.
     fn reload(&self);
+    /// Brings the plugin's wishes to the browser of its web pages.
+    fn browse(&self, commands: Vec<PageCommand>);
+    /// What happened in that browser since the last call.
+    fn page_events(&self) -> Vec<PageEvent>;
 }
 
 /// Runs a session until the plugin closes its last window, `inputs` is let go of, or a call fails.
@@ -48,7 +54,7 @@ pub(crate) fn run_session(
         Ok(input) => Some(input),
     };
     let mut session = Session::default();
-    session.take(calls.open(), show);
+    session.take(calls, calls.open(), show);
     if let Some(input) = early.filter(|_| session.is_open) {
         session.send(calls, input, show);
     }
@@ -65,6 +71,8 @@ struct Session {
     id: String,
     is_open: bool,
     last: SettingsUiUpdate,
+    /// The plugin has web pages, or had some: their browser may have something to say.
+    has_pages: bool,
     has_shown: bool,
     looks_without_window: u32,
     /// Whether the viewer did anything in the plugin's windows. Some plugins keep notes of their
@@ -80,7 +88,18 @@ impl Session {
         inputs: &Receiver<SettingsUiInput>,
         show: &dyn Fn(Answer),
     ) {
-        match inputs.recv_timeout(self.pause()) {
+        let events = calls.page_events();
+        let has_news = !events.is_empty();
+        if has_news {
+            self.send(calls, SettingsUiInput::Pages(events), show);
+        }
+        // A page may talk without end; the viewer's clicks have their turn all the same.
+        let pause = if has_news {
+            Duration::ZERO
+        } else {
+            self.pause()
+        };
+        match inputs.recv_timeout(pause) {
             Ok(first) => {
                 for input in without_passed_moves(first, inputs.try_iter()) {
                     if self.is_open {
@@ -88,10 +107,13 @@ impl Session {
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) => self.take(calls.poll(&self.id), show),
+            Err(RecvTimeoutError::Timeout) if has_news => {}
+            Err(RecvTimeoutError::Timeout) => self.take(calls, calls.poll(&self.id), show),
             Err(RecvTimeoutError::Disconnected) => {
                 // Nobody looks any more; what it still says is not shown.
-                self.take(calls.close(&self.id), &|_| ());
+                if self.is_open {
+                    self.take(calls, calls.close(&self.id), &|_| ());
+                }
                 self.is_open = false;
             }
         }
@@ -102,6 +124,8 @@ impl Session {
             WAITING
         } else if self.last.has_more_frames {
             MOVING
+        } else if self.has_pages {
+            BROWSING
         } else {
             RESTING
         }
@@ -109,17 +133,21 @@ impl Session {
 
     fn send(&mut self, calls: &dyn SettingsUiCalls, input: SettingsUiInput, show: &dyn Fn(Answer)) {
         self.is_used |= is_use(&input);
-        self.take(calls.input(&self.id, &input), show);
+        self.take(calls, calls.input(&self.id, &input), show);
     }
 
-    fn take(&mut self, answer: Answer, show: &dyn Fn(Answer)) {
-        let update = match answer {
+    fn take(&mut self, calls: &dyn SettingsUiCalls, answer: Answer, show: &dyn Fn(Answer)) {
+        let mut update = match answer {
             Ok(update) => update,
             Err(error) => {
                 self.is_open = false;
                 return show(Err(error));
             }
         };
+        if !update.pages.is_empty() {
+            self.has_pages = true;
+            calls.browse(std::mem::take(&mut update.pages));
+        }
         self.is_open = update.open;
         self.has_to_reload |= update.restart || (update.dirty && self.is_used);
         if !update.session_id.is_empty() {
@@ -148,6 +176,7 @@ impl Session {
             || update.copied.is_some()
             || update.wants_clipboard
             || update.screen != self.last.screen
+            || update.page_view != self.last.page_view
             || update.mode != self.last.mode
     }
 }

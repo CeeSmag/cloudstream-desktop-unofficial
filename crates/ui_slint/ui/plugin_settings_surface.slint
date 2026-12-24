@@ -1,6 +1,6 @@
 import { Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icons, TvIcon } from "icons.slint";
 import { TvButton } from "controls.slint";
 import { IconButton } from "extension_tiles.slint";
 
@@ -18,6 +18,15 @@ export global PluginSettingsSurface {
     in property <length> frame-y;
     in property <length> frame-width;
     in property <length> frame-height;
+    /// A web page is shown in the plugin's window, by another program and on top of everything the
+    /// app draws; the app draws the bar above it with the site's address.
+    in property <bool> page-shown: false;
+    in property <length> page-x;
+    in property <length> page-y;
+    in property <length> page-width;
+    in property <string> page-host: "";
+    in property <bool> page-is-secure: false;
+    in property <bool> page-is-loading: false;
     /// How dark the app is behind the plugin's windows, 0 to 1.
     in property <float> backdrop: 0.6;
 
@@ -48,6 +57,62 @@ export global PluginSettingsSurface {
     callback give-clipboard(string);
     callback keep-clipboard();
     callback close();
+}
+
+/// Whose page is shown, above the page. The plugin cannot draw here: the viewer has to see where
+/// they type a password.
+component PageBar inherits Rectangle {
+    property <bool> is-known: PluginSettingsSurface.page-host != "";
+    property <bool> is-risky: root.is-known && !PluginSettingsSurface.page-is-secure;
+
+    height: 30px;
+    background: #20263a;
+    clip: true;
+    accessible-role: AccessibleRole.text;
+    accessible-label: (root.is-risky ? "Not secure: " : "") + PluginSettingsSurface.page-host + ". " + PluginSettingsSurface.plugin-name + " can see this page.";
+
+    TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            TvIcon {
+                commands: root.is-risky ? Icons.info : root.is-known ? Icons.lock : Icons.globe;
+                size: 14px;
+                color: root.is-risky ? Theme.danger : Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.is-known ? PluginSettingsSurface.page-host : PluginSettingsSurface.page-is-loading ? "Loading…" : "Page of " + PluginSettingsSurface.plugin-name;
+            color: root.is-risky ? Theme.danger : Theme.text;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        Text {
+            text: root.is-risky ? "Not secure" : PluginSettingsSurface.plugin-name + " can see this page";
+            color: Theme.text-secondary;
+            font-size: 11.5px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+    }
+
+    // A page on its way.
+    if PluginSettingsSurface.page-is-loading: Rectangle {
+        x: (parent.width + self.width) * mod(animation-tick() / 1.4s, 1) - self.width;
+        y: parent.height - self.height;
+        width: parent.width / 3;
+        height: 2px;
+        background: Theme.accent;
+    }
 }
 
 /// A plugin's windows over the app, with nothing added but a way out at the edge of the window.
@@ -135,6 +200,12 @@ export component PluginSettingsSurfaceOverlay inherits Rectangle {
             PluginSettingsSurface.scroll(self.mouse-x, self.mouse-y, -event.delta-x / 20px, -event.delta-y / 20px);
             return accept;
         }
+    }
+
+    if PluginSettingsSurface.page-shown: PageBar {
+        x: PluginSettingsSurface.page-x;
+        y: PluginSettingsSurface.page-y;
+        width: PluginSettingsSurface.page-width;
     }
 
     if PluginSettingsSurface.loading: VerticalLayout {
@@ -270,7 +341,8 @@ export component PluginSettingsNotices inherits Rectangle {
 
     if PluginSettingsSurface.toast-text != "": Rectangle {
         x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - 56px - root.question-room;
+        // A web page would cover it at the bottom.
+        y: PluginSettingsSurface.page-shown ? max(8px, PluginSettingsSurface.page-y - self.height - 8px) : parent.height - self.height - 56px - root.question-room;
         width: min(min(400px, parent.width - 48px), said.preferred-width + 48px);
         height: words.preferred-height;
         border-radius: 24px;

@@ -42,6 +42,20 @@ and talks to it over stdin and stdout.
   on: Windows `GPU_OFF_SWITCHES`, Linux `HardwareAccelerationPolicy::Never` + `WEBKIT_DISABLE_DMABUF_RENDERER=1`
   + `GDK_GL=disable`). `CS_WEBVIEW2_EXTRA_ARGS` adds Windows switches (`scripts/measure_verify_window.py`).
 
+## Web pages of plugins (`--pages`, Windows)
+
+The same program shows the web pages in a plugin's settings (`docs/PLUGIN_SETTINGS.md`), started with
+`--pages --profile <dir> --plugin <name> --owner <window>` by `crates/plugin_pages` and spoken to in JSON
+lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the last orders were done.
+
+- `pages/tab.rs` is one web view: a window on the app's window and what the plugin asks of it;
+  `tab_events.rs` what the browser tells; `popup.rs` the windows a page opens after a click; `cookies.rs`
+  the plugin's cookies, read through a hidden view of the same profile; `gate.rs` (pure) keeps plugin and
+  page apart until it is known that the page is not from the viewer's own network.
+- `page_address.rs` (pure) says which addresses are public, `page_identity.rs` (pure) makes the browser
+  consistent with the phone a plugin wants to be.
+- Checked by `scripts/check_plugin_pages.py <helper>` with local pages on a stand-in app window.
+
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
 <helper>` (Linux: X11 + `xdotool` + WM);
 `scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/measure_verify_window.py` for memory.

@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread;
 
-use core_model::{SettingsUiFrame, SettingsUiOpenSpec};
+use core_model::{PageCommand, PageEvent, SettingsUiFrame, SettingsUiOpenSpec};
 
 use super::*;
 
@@ -18,6 +18,8 @@ struct ScriptedPlugin {
     app: Mutex<Option<Sender<SettingsUiInput>>>,
     opens_nothing: bool,
     is_dirty_at_the_end: bool,
+    /// What its web pages will tell, one after the other.
+    page_news: Mutex<VecDeque<Vec<PageEvent>>>,
 }
 
 impl ScriptedPlugin {
@@ -68,6 +70,14 @@ impl SettingsUiCalls for ScriptedPlugin {
     }
     fn reload(&self) {
         self.asked.lock().expect("lock").push("reload".to_owned());
+    }
+    fn browse(&self, commands: Vec<PageCommand>) {
+        let mut asked = self.asked.lock().expect("lock");
+        asked.extend(commands.iter().map(|command| format!("{command:?}")));
+    }
+    fn page_events(&self) -> Vec<PageEvent> {
+        let next = self.page_news.lock().expect("lock").pop_front();
+        next.unwrap_or_default()
     }
 }
 
@@ -166,6 +176,56 @@ fn of_moves_and_sizes_that_follow_each_other_only_the_last_counts() {
     ];
     let kept = without_passed_moves(at(1.0), waiting.into_iter());
     assert_eq!(kept, [at(3.0), text("a"), at(4.0), size(20), at(5.0)]);
+}
+
+/// The plugin's web pages are another program's: its orders go there and never to the window, and
+/// what happens in the pages is the plugin's to know, before the viewer's next click.
+#[test]
+fn web_pages_and_the_plugin_talk_to_each_other() {
+    let ordering = |page| SettingsUiUpdate {
+        pages: vec![PageCommand::Close { page }],
+        ..picture(1)
+    };
+    let started = PageEvent::Started {
+        page: 1,
+        url: "https://site.test/".to_owned(),
+    };
+    let plugin = ScriptedPlugin {
+        page_news: Mutex::new(VecDeque::from([vec![started]])),
+        ..ScriptedPlugin::with([Ok(picture(1)), Ok(ordering(1)), Ok(ordering(2))])
+    };
+    let shown = shown_by(&plugin, [text("while opening"), text("a")]);
+    assert!(shown.iter().flatten().all(|update| update.pages.is_empty()));
+    assert_eq!(
+        plugin.asked(),
+        [
+            "open",
+            "Text(\"while opening\")",
+            "Pages([PageEvent::Started(page Some(1))])",
+            "PageCommand::Close(page Some(1))",
+            "Text(\"a\")",
+            "PageCommand::Close(page Some(2))",
+            "close",
+        ]
+    );
+}
+
+#[test]
+fn a_page_that_never_stops_talking_holds_up_neither_clicks_nor_the_end() {
+    let progress = PageEvent::Progress {
+        page: 1,
+        percent: 10,
+    };
+    let plugin = ScriptedPlugin {
+        page_news: Mutex::new(std::iter::repeat_n(vec![progress], 500).collect()),
+        ..ScriptedPlugin::with([Ok(picture(1)), Ok(picture(2)), Ok(picture(3))])
+    };
+    shown_by(&plugin, [text("while opening"), text("a")]);
+    let asked = plugin.asked();
+    let after = |what: &str| asked.iter().position(|it| it == what);
+    assert_eq!(after("Text(\"a\")"), Some(3), "{asked:?}");
+    // Closing has its turn right after the plugin's last answer, too.
+    assert!(asked.len() < 10, "{} calls until the end", asked.len());
 }
 
 #[test]
@@ -275,6 +335,10 @@ impl SettingsUiCalls for Arc<WatchfulPlugin> {
             dirty: true,
             ..SettingsUiUpdate::default()
         })
+    }
+    fn browse(&self, _: Vec<PageCommand>) {}
+    fn page_events(&self) -> Vec<PageEvent> {
+        Vec::new()
     }
     fn reload(&self) {
         for _ in 0..20 {

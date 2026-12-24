@@ -20,6 +20,7 @@ pub(crate) const OWN_TARGETS: &[&str] = &[
     "page_cache",
     "player_api",
     "player_mpv",
+    "plugin_pages",
     "playback_session",
     "poster_artwork",
     "sidecar",
@@ -76,6 +77,7 @@ const ROUTES: &[(&str, LogCategory)] = &[
     ("ui_slint::bridge::subtitle", LogCategory::Player),
     ("ui_slint::playback_watch", LogCategory::Player),
     ("extension_", LogCategory::Extensions),
+    ("plugin_pages", LogCategory::Extensions),
     ("app_services::extension", LogCategory::Extensions),
     ("app_services::repository", LogCategory::Extensions),
     ("app_services::plugin_index", LogCategory::Extensions),
@@ -172,6 +174,10 @@ mod tests {
         assert_eq!(
             LogCategory::for_target("ui_slint::bridge::cloudflare_callbacks"),
             LogCategory::Cloudflare
+        );
+        assert_eq!(
+            LogCategory::for_target("plugin_pages::page_browser"),
+            LogCategory::Extensions
         );
         assert_eq!(
             LogCategory::for_target("webview_runtime::runtime_installer"),

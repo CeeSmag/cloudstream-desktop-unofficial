@@ -19,6 +19,7 @@ use super::layer_preload::apply_preloaded_page;
 use super::live_guide::show_channel_info;
 use super::player_timeline::show_online_parts;
 use super::plugin_settings_dialog::{show_listed, show_saved};
+use super::plugin_settings_pages::hear_of_pages;
 use super::plugin_settings_surface::show_answer;
 use super::plugin_startup::{
     show_known_home, show_pending_plugins, show_startup_done, show_startup_progress,
@@ -120,6 +121,7 @@ fn apply_extension_or_settings_event(ctx: &BridgeContext, ui: &CloudStream, even
         UiEvent::PluginSettingsListed(_, listed) => show_listed(ctx, ui, listed),
         UiEvent::PluginSettingsSaved(_, outcome) => show_saved(ctx, ui, outcome),
         UiEvent::PluginSettingsUiUpdated(_, answer) => show_answer(ctx, ui, *answer),
+        UiEvent::PluginPagesMoved(_, events) => hear_of_pages(ctx, ui, &events),
         UiEvent::TrailersFound(_, streams) => show_found_trailers(ctx, ui, streams),
         UiEvent::PagePreloaded(_, preloaded) => apply_preloaded_page(ctx, ui, *preloaded),
         _ => {}

@@ -5,8 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use core_model::{
-    SettingsUiFrame, SettingsUiInput, SettingsUiMode, SettingsUiOpenSpec, SettingsUiScreen,
-    SettingsUiUpdate,
+    PageCommand, PageView, SettingsUiFrame, SettingsUiInput, SettingsUiMode, SettingsUiOpenSpec,
+    SettingsUiScreen, SettingsUiUpdate,
 };
 use extension_api::GatewayError;
 use flate2::read::ZlibDecoder;
@@ -73,6 +73,10 @@ struct WireUpdate {
     wants_clipboard: bool,
     #[serde(default)]
     restart: bool,
+    #[serde(default)]
+    pages: Vec<Value>,
+    #[serde(default)]
+    page_view: Option<PageView>,
 }
 
 impl<T: RpcTransport> RpcProviderGateway<T> {
@@ -86,6 +90,7 @@ impl<T: RpcTransport> RpcProviderGateway<T> {
             "width": spec.width,
             "height": spec.height,
             "scale": spec.scale,
+            "showsPages": spec.shows_pages,
         });
         let wire: WireUpdate =
             self.call_typed("open_plugin_settings_ui", params, SETTINGS_UI_OPEN_TIMEOUT)?;
@@ -155,6 +160,9 @@ pub(crate) fn encode_input(session_id: &str, input: &SettingsUiInput) -> Value {
             "sessionId": session_id, "kind": "resize",
             "width": spec.width, "height": spec.height, "scale": spec.scale
         }),
+        SettingsUiInput::Pages(events) => {
+            json!({ "sessionId": session_id, "kind": "pages", "events": events })
+        }
     }
 }
 
@@ -190,6 +198,7 @@ fn encode_key(session_id: &str, input: &SettingsUiInput) -> Value {
 
 fn decode_update(method: &str, wire: WireUpdate) -> Result<SettingsUiUpdate, GatewayError> {
     let screen = decode_screen(&wire);
+    let page_view = wire.page_view.and_then(|view| decode_view(view, screen));
     let frame = wire
         .frame
         .map(|f| decode_frame(method, screen, f))
@@ -207,6 +216,31 @@ fn decode_update(method: &str, wire: WireUpdate) -> Result<SettingsUiUpdate, Gat
         copied: wire.copied.filter(|text| !text.is_empty()),
         wants_clipboard: wire.wants_clipboard,
         restart: wire.restart,
+        pages: wire.pages.into_iter().filter_map(decode_page).collect(),
+        page_view,
+    })
+}
+
+fn decode_page(command: Value) -> Option<PageCommand> {
+    serde_json::from_value(command)
+        .map_err(|_| tracing::warn!("a plugin's wish for its web page was not understood"))
+        .ok()
+}
+
+/// The part of the page's place that is on the screen.
+fn decode_view(view: PageView, screen: SettingsUiScreen) -> Option<PageView> {
+    let width = view.width.min(screen.width.saturating_sub(view.x));
+    let height = view.height.min(screen.height.saturating_sub(view.y));
+    let zoom = if view.zoom.is_finite() {
+        view.zoom
+    } else {
+        1.0
+    };
+    (width > 0 && height > 0).then_some(PageView {
+        width,
+        height,
+        zoom: zoom.clamp(MIN_SCALE, MAX_SCALE),
+        ..view
     })
 }
 
@@ -375,6 +409,8 @@ mod tests {
             copied: Some("backup".to_owned()),
             wants_clipboard: true,
             restart: true,
+            pages: Vec::new(),
+            page_view: None,
         };
         let update = decode_update("open_plugin_settings_ui", wire).expect("decode");
         assert_eq!(update.session_id, "ui-7");
@@ -495,9 +531,34 @@ mod tests {
                 width: 600,
                 height: 800,
                 scale: 1.5,
+                ..SettingsUiOpenSpec::default()
             }),
         );
         assert_eq!(resize["kind"], "resize");
         assert_eq!(resize["width"], 600);
+    }
+
+    #[test]
+    fn the_place_of_a_page_stays_on_the_screen() {
+        let screen = SettingsUiScreen {
+            width: 400,
+            height: 800,
+            ..LARGE
+        };
+        let view = |x, height, zoom| PageView {
+            page: 1,
+            x,
+            y: 100,
+            width: 400,
+            height,
+            zoom,
+        };
+        let seen =
+            decode_view(view(10, 9000, f32::NAN), screen).map(|it| (it.width, it.height, it.zoom));
+        assert_eq!(seen, Some((390, 700, 1.0)));
+        assert_eq!(decode_view(view(400, 10, 1.0), screen), None);
+        assert_eq!(decode_view(view(u32::MAX, u32::MAX, 1.0), screen), None);
+        let near = decode_view(view(0, 10, 99.0), screen).map(|it| it.zoom);
+        assert_eq!(near, Some(MAX_SCALE));
     }
 }

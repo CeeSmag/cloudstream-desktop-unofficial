@@ -1,7 +1,12 @@
 //! Where the phone screen with a plugin's windows is in the app's window: as tall as the window and
 //! in the middle of it. Pure sums; every length is in the window's logical pixels.
 
-use core_model::{SettingsUiFrame, SettingsUiScreen};
+use core_model::{PageView, SettingsUiFrame, SettingsUiScreen};
+
+/// The height of the bar with a web page's address.
+const PAGE_BAR: f32 = 30.0;
+/// A page with less height than this is of no use.
+const SMALLEST_PAGE: f32 = 60.0;
 
 /// The part of the screen that is drawn, in its pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,6 +69,54 @@ pub(crate) fn part_place(part: DrawnPart, screen: SettingsUiScreen, at: Place) -
         width: part.width as f32 * unit,
         height: part.height as f32 * unit,
     }
+}
+
+/// A web view's place, divided between the bar with the address and the page itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PageParts {
+    pub(crate) bar: Place,
+    pub(crate) page: Place,
+}
+
+/// Where a web page goes, which has to end above `bottom`. `None` when there is too little room.
+pub(crate) fn page_parts(
+    view: PageView,
+    screen: SettingsUiScreen,
+    at: Place,
+    bottom: f32,
+) -> Option<PageParts> {
+    let part = DrawnPart {
+        x: view.x,
+        y: view.y,
+        width: view.width,
+        height: view.height,
+    };
+    let whole = part_place(part, screen, at);
+    let bar = Place {
+        height: PAGE_BAR,
+        ..whole
+    };
+    let top = whole.y + PAGE_BAR;
+    let page = Place {
+        y: top,
+        height: (whole.y + whole.height).min(bottom) - top,
+        ..whole
+    };
+    (page.height >= SMALLEST_PAGE).then_some(PageParts { bar, page })
+}
+
+/// Left, top, width and height of a place in the display's own pixels, from the window's corner.
+pub(crate) fn on_display(place: Place, scale: f32) -> (i32, i32, u32, u32) {
+    let pixels = |length: f32| (length * scale).round();
+    let (left, top) = (pixels(place.x), pixels(place.y));
+    let right = pixels(place.x + place.width);
+    let end = pixels(place.y + place.height);
+    (
+        left as i32,
+        top as i32,
+        (right - left).max(0.0) as u32,
+        (end - top).max(0.0) as u32,
+    )
 }
 
 /// Whether a point of the window is on the screen.
@@ -158,6 +211,34 @@ mod tests {
         assert_eq!(point_on_screen(at, 5.0, 50.0), (0.0, 50.0));
         assert_eq!(point_on_screen(at, 990.0, 5000.0), (399.0, 699.0));
         assert_eq!(point_on_screen(Place::default(), 7.0, 7.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_web_page_has_its_address_above_it_and_leaves_room_for_a_question() {
+        let view = PageView {
+            page: 1,
+            x: 30,
+            y: 90,
+            width: 300,
+            height: 900,
+            zoom: 1.0,
+        };
+        let at = screen_place(SCREEN, WINDOW);
+        let parts = |bottom| page_parts(view, SCREEN, at, bottom);
+        let place = |y, height| Place {
+            x: 320.0,
+            y,
+            width: 200.0,
+            height,
+        };
+        let expected = PageParts {
+            bar: place(60.0, 30.0),
+            page: place(90.0, 570.0),
+        };
+        assert_eq!(parts(700.0), Some(expected));
+        assert_eq!(parts(590.0).map(|it| it.page), Some(place(90.0, 500.0)));
+        assert_eq!(parts(140.0), None);
+        assert_eq!(on_display(expected.page, 1.5), (480, 135, 300, 855));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use app_shell::{
-    build_services, build_webview, install_panic_hook, prepare_window_graphics,
+    build_services, build_webview, install_panic_hook, page_program, prepare_window_graphics,
     purge_ephemeral_caches_on_startup, request_wipe, spawn_wipe_helper, start_cloudflare_watch,
     start_logging, start_storage_cleanup, validate_wipe_target, wipe_if_requested, AppPaths,
     RetryPlan, ServiceOptions,
@@ -47,6 +47,7 @@ fn main() -> anyhow::Result<()> {
         webview: Some(build_webview(paths.data_dir())),
         keep_awake: Some(keep_awake_switch(&display_awake)),
         video_host: prepare_window_graphics(paths.data_dir()),
+        page_browser: page_program(paths.data_dir()),
         launched_at: Some(launched_at),
     };
     let result = run_desktop_app_with(services, extras)

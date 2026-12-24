@@ -1,5 +1,7 @@
 //! Pure data types for live plugin settings UI sessions (`openSettings` rendered offscreen).
 
+use crate::{PageCommand, PageEvent, PageView};
+
 /// Which UI runtime a plugin's `openSettings(context)` produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsUiMode {
@@ -24,6 +26,9 @@ pub struct SettingsUiOpenSpec {
     pub height: u32,
     /// Display HiDPI scale factor (clamped in the sidecar to `1.0..=2.0`).
     pub scale: f32,
+    /// Whether the app has a browser for the plugin's web pages. Without one the viewer is asked to
+    /// open them in their own.
+    pub shows_pages: bool,
 }
 
 impl Default for SettingsUiOpenSpec {
@@ -32,6 +37,7 @@ impl Default for SettingsUiOpenSpec {
             width: 520,
             height: 740,
             scale: 1.0,
+            shows_pages: false,
         }
     }
 }
@@ -113,6 +119,8 @@ pub enum SettingsUiInput {
     Back,
     /// Viewport resized or display scale changed.
     Resize(SettingsUiOpenSpec),
+    /// What happened in the plugin's web pages.
+    Pages(Vec<PageEvent>),
 }
 
 /// The phone screen the plugin's windows are on, which is mostly see-through.
@@ -170,4 +178,8 @@ pub struct SettingsUiUpdate {
     pub wants_clipboard: bool,
     /// The plugin asked for the app to start again, which here means loading the plugin anew.
     pub restart: bool,
+    /// What the browser of the plugin's web pages is to do, in this order.
+    pub pages: Vec<PageCommand>,
+    /// Where one of these pages is to be seen, if one is.
+    pub page_view: Option<PageView>,
 }

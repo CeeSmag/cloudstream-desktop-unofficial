@@ -5,6 +5,8 @@ use cloudflare_bridge::{sanitize_identity_headers, IdentityHeaders};
 use serde::Deserialize;
 
 pub mod fetch_script;
+pub mod page_address;
+pub mod page_identity;
 pub mod resolve_base64;
 pub mod resolve_blacklist;
 pub mod resolve_queue;

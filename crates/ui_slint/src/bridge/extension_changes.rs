@@ -15,6 +15,7 @@ use super::extension_catalog::{
     load_extensions_catalog, plugin_key, refresh_plugins, refresh_providers,
 };
 use super::home_loading::load_home;
+use super::plugin_settings_pages::forget_pages;
 use super::repository_discovery::watch_discovered_repositories;
 use super::security_dialog::open_security_blocked;
 
@@ -180,6 +181,7 @@ pub(crate) fn apply_set_trusted(ctx: &BridgeContext, file: String, trusted: bool
 }
 
 pub(crate) fn uninstall(ctx: &BridgeContext, file: String) {
+    let pages = ctx.extras.borrow().page_browser.clone();
     run_change(
         ctx,
         "Removing the plugin…",
@@ -190,10 +192,13 @@ pub(crate) fn uninstall(ctx: &BridgeContext, file: String) {
                 Err(error) => return ChangeOutcome::failed(error),
             };
             match services.extensions.uninstall(&extension) {
-                Ok(()) => ChangeOutcome::Done {
-                    message: format!("Removed {}", extension.internal_name),
-                    notes: vec![(extension.file_name, None)],
-                },
+                Ok(()) => {
+                    forget_pages(pages.as_ref(), &extension.file_name);
+                    ChangeOutcome::Done {
+                        message: format!("Removed {}", extension.internal_name),
+                        notes: vec![(extension.file_name, None)],
+                    }
+                }
                 Err(error) => ChangeOutcome::failed(error.to_string()),
             }
         }),

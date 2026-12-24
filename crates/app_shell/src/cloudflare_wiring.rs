@@ -1,4 +1,5 @@
-//! Starts the Cloudflare verification watcher and finds its helper program.
+//! Starts the Cloudflare verification watcher and finds its helper program, which also shows the web
+//! pages of plugins' settings.
 
 use std::path::{Path, PathBuf};
 
@@ -6,6 +7,7 @@ use app_services::SettingsService;
 use cloudflare_bridge::{
     spawn_watcher, AllowedHosts, HelperLaunch, SavedPasses, WatchConfig, WatchHandle,
 };
+use plugin_pages::PageProgram;
 
 /// Overrides where the verification helper is (for development builds).
 const HELPER_VARIABLE: &str = "CS_VERIFY_HELPER";
@@ -66,6 +68,17 @@ pub fn start_cloudflare_watch(data_dir: &Path, settings: &SettingsService) -> Wa
         }
     }
     watch
+}
+
+/// Shows the web pages of plugins' settings, with the same program. What pages store stays outside
+/// `<data>/sidecar`, where plugins can read. Only Windows lets a program place its window on
+/// another one's; elsewhere pages open in the viewer's browser.
+pub fn page_program(data_dir: &Path) -> Option<PageProgram> {
+    let program = find_helper().filter(|_| cfg!(windows))?;
+    Some(PageProgram {
+        program,
+        folder: data_dir.join("plugin_browser"),
+    })
 }
 
 /// Passes kept in `<data>/cloudflare_passes`, outside `<data>/sidecar` (the only part of the data folder a

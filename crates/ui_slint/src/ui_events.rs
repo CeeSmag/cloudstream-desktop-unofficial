@@ -84,6 +84,8 @@ pub(crate) enum UiEvent {
     PluginSettingsSaved(Ticket, Result<String, String>),
     /// Something new from the open settings screen of a plugin, or why it failed.
     PluginSettingsUiUpdated(Ticket, Box<crate::settings_ui_worker::Answer>),
+    /// What happened in the web pages of a plugin's settings.
+    PluginPagesMoved(Ticket, Vec<core_model::PageEvent>),
     /// The streams of the open title page's trailers (empty when none plays).
     TrailersFound(Ticket, Vec<core_model::PlayableLink>),
     /// Background data-only warm-up of Layer 2 (`N-1`) after returning from Layer 4 to Layer 3.
@@ -113,6 +115,7 @@ impl UiEvent {
             | Self::PluginSettingsListed(ticket, _)
             | Self::PluginSettingsSaved(ticket, _)
             | Self::PluginSettingsUiUpdated(ticket, _)
+            | Self::PluginPagesMoved(ticket, _)
             | Self::TrailersFound(ticket, _)
             | Self::PagePreloaded(ticket, _)
             | Self::Live(ticket, _) => Some(*ticket),

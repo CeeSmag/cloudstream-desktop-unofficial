@@ -3,14 +3,16 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use core_model::{
-    HomePage, LoadDetails, MainPageEntry, PlayableLinks, PluginSetting, ProviderInfo, SearchPage,
-    SettingsUiFrame,
+    HomePage, InstalledExtension, LoadDetails, MainPageEntry, PageEvent, PlayableLinks,
+    PluginSetting, ProviderInfo, SearchPage, SettingsUiFrame,
 };
 use extension_api::{GatewayError, ProviderGateway};
+use plugin_pages::PageBrowser;
 use storage::InstalledExtensionStore;
 
 use super::*;
 use crate::bridge::event_dispatch::drain_events;
+use crate::bridge::plugin_settings_pages::hear_of_pages;
 use crate::bridge::test_bridge::TestBridge;
 use crate::PluginSettingsDialog;
 
@@ -317,6 +319,113 @@ fn questions_and_messages_of_the_plugin_are_shown_and_answered() {
     assert!(!shown.get_asks_clipboard());
     wait_until(&test, "the answer", |_| !gateway.inputs().is_empty());
     assert_eq!(gateway.inputs(), ["Clipboard(\"token\")"]);
+}
+
+/// A web view of the whole phone screen but its top, with a sign-in page in it.
+fn with_a_page() -> SettingsUiUpdate {
+    SettingsUiUpdate {
+        page_view: Some(core_model::PageView {
+            page: 1,
+            x: 0,
+            y: 100,
+            width: 400,
+            height: 700,
+            zoom: 1.0,
+        }),
+        ..window(1)
+    }
+}
+
+/// Where the page browser was told to show a page: top and height.
+fn page_spot(test: &TestBridge) -> Option<(i32, u32)> {
+    let session = test.ctx.session.borrow();
+    let open = session.settings_surface.session.as_ref()?;
+    open.pages.shown.map(|place| (place.top, place.height))
+}
+
+#[test]
+fn a_web_page_has_the_browsers_address_above_it_and_makes_room_for_questions() {
+    let (test, gateway) = opening("surface_page", [window(1)]);
+    wait_until(&test, "the window", is_shown);
+    // The program that shows pages needs a real window; here nobody listens to its orders.
+    let browser = PageBrowser::new(None);
+    if let Some(open) = test
+        .ctx
+        .session
+        .borrow_mut()
+        .settings_surface
+        .session
+        .as_mut()
+    {
+        open.pages = ShownPages::of(Some(&browser));
+    }
+    gateway.says(with_a_page());
+    let tell = |event| hear_of_pages(&test.ctx, &test.ui, &[event]);
+    let started = |url: &str| PageEvent::Started {
+        page: 1,
+        url: url.to_owned(),
+    };
+    tell(started("https://sign-in.site.test/form?token=1"));
+    wait_until(&test, "the page", |ui| surface(ui).get_page_shown());
+    let bar = surface(&test.ui);
+    assert_eq!(bar.get_page_host(), "sign-in.site.test");
+    assert!(bar.get_page_is_secure());
+    let (top, height) = page_spot(&test).expect("a place");
+    assert!((bar.get_page_y() + 30.0 - top as f32).abs() < 1.0, "{top}");
+
+    gateway.says(SettingsUiUpdate {
+        external_url: Some("https://help.test/".to_owned()),
+        ..with_a_page()
+    });
+    wait_until(&test, "the question", |ui| {
+        !surface(ui).get_web_host().is_empty()
+    });
+    let lower = page_spot(&test).expect("a place").1;
+    assert!(lower < height, "{lower} is not less than {height}");
+    surface(&test.ui).invoke_dismiss_web_page();
+    assert_eq!(page_spot(&test), Some((top, height)));
+
+    tell(started("http://site.test/"));
+    assert!(!surface(&test.ui).get_page_is_secure());
+    tell(PageEvent::Failed {
+        page: None,
+        reason: "gone".to_owned(),
+    });
+    assert_eq!(page_spot(&test), None);
+    assert!(!surface(&test.ui).get_page_shown());
+}
+
+#[test]
+fn a_web_page_goes_with_the_plugins_window() {
+    let (test, gateway) = opening("surface_page_ends", [window(1)]);
+    wait_until(&test, "the window", is_shown);
+    let browser = PageBrowser::new(None);
+    if let Some(open) = test
+        .ctx
+        .session
+        .borrow_mut()
+        .settings_surface
+        .session
+        .as_mut()
+    {
+        open.pages = ShownPages::of(Some(&browser));
+    }
+    let event = PageEvent::Started {
+        page: 1,
+        url: "https://site.test/".to_owned(),
+    };
+    hear_of_pages(&test.ctx, &test.ui, &[event]);
+    gateway.says(with_a_page());
+    wait_until(&test, "the page", |ui| surface(ui).get_page_shown());
+    // The plugin closed the window with the page; the one below it is still there.
+    gateway.says(window(2));
+    wait_until(&test, "no page", |ui| !surface(ui).get_page_shown());
+    assert_eq!(page_spot(&test), None);
+    gateway.says(with_a_page());
+    wait_until(&test, "the page again", |ui| surface(ui).get_page_shown());
+    gateway.says(ended());
+    wait_until(&test, "the end", |ui| !is_shown(ui));
+    assert!(!surface(&test.ui).get_page_shown());
 }
 
 #[test]

@@ -311,6 +311,7 @@ dependencies = [
  "page_cache",
  "player_api",
  "player_mpv",
+ "plugin_pages",
  "poster_artwork",
  "serde_json",
  "skip_times",
@@ -1109,8 +1110,10 @@ name = "cloudflare_window"
 version = "0.6.9"
 dependencies = [
  "cloudflare_bridge",
+ "core_model",
  "gtk",
  "javascriptcore-rs",
+ "plugin_pages",
  "regex",
  "serde",
  "serde_json",
@@ -4855,6 +4858,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin_pages"
+version = "0.6.9"
+dependencies = [
+ "core_model",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "plugin_reply_check"
 version = "0.6.9"
 dependencies = [
@@ -6856,6 +6869,7 @@ dependencies = [
  "page_cache",
  "playback_session",
  "player_api",
+ "plugin_pages",
  "poster_artwork",
  "raw-window-handle",
  "serde",

@@ -1,0 +1,15 @@
+[package]
+name = "plugin_pages"
+description = "Runs the browser in which a plugin's own web pages (a site's sign-in) are shown."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+core_model = { path = "../core_model" }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -70,6 +70,11 @@ class AppWindow:
                 return
         raise AssertionError(f"Not within {seconds} s: {what}")
 
+    def origin(self):
+        corner = wintypes.POINT(0, 0)
+        USER32.ClientToScreen(self.handle, ctypes.byref(corner))
+        return (corner.x, corner.y)
+
     def card_area(self):
         area = wintypes.RECT()
         USER32.GetClientRect(self.handle, ctypes.byref(area))

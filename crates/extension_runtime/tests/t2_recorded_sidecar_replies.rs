@@ -10,7 +10,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use core_model::{DubStatus, LinkSearchCursor, MainPageEntry, PlayableLink, ShowStatus};
+use core_model::{
+    DubStatus, LinkSearchCursor, MainPageEntry, PageAction, PageCommand, PageEvent, PlayableLink,
+    ShowStatus,
+};
 use extension_api::{
     GatewayError, InterceptedBodyId, InterceptedRequest, ProviderGateway, VerifierJobId,
     VideoInterceptorId,
@@ -90,6 +93,13 @@ const AUDIO_TRACKS_CONTRACT: &str = include_str!(
 const VIDEO_INTERCEPTION_CONTRACT: &str = include_str!(
     "../../../sidecar/cs-sidecar/src/test/resources/contract/video_interception_replies.json"
 );
+
+/// Written by `PluginPagesTest` (Kotlin), like [`ANIME_CONTRACT`].
+const PAGE_ORDERS_CONTRACT: &str =
+    include_str!("../../../sidecar/cs-sidecar/src/test/resources/contract/plugin_page_orders.json");
+/// The other way around: what this side sends, and `PluginPagesTest` (Kotlin) understands.
+const PAGE_EVENTS_CONTRACT: &str =
+    include_str!("../../../sidecar/cs-sidecar/src/test/resources/contract/plugin_page_events.json");
 
 fn gateway(transport: RecordedTransport) -> RpcProviderGateway<RecordedTransport> {
     RpcProviderGateway::new(transport)
@@ -449,4 +459,58 @@ fn assert_interceptor_contract(
         .close_intercepted_body(&head.body_id)
         .expect("close body");
     gateway.close_video_interceptor(&vi).expect("close vi");
+}
+
+#[test]
+fn what_a_plugin_asks_of_its_web_pages_is_decoded() {
+    let gateway = gateway(RecordedTransport::replying_once(PAGE_ORDERS_CONTRACT));
+    let update = gateway
+        .poll_settings_ui("ui-1")
+        .expect("the contract reply decodes");
+    let kinds: Vec<&str> = update
+        .pages
+        .iter()
+        .map(|command| match command {
+            PageCommand::SetCookie { cookie, .. } if cookie.secure => "secure cookie",
+            PageCommand::Expose { methods, .. } if methods.len() == 2 => "object",
+            PageCommand::Load { settings, .. } if settings.opens_windows => "load",
+            PageCommand::Evaluate { call: 0, .. } => "script without an answer",
+            PageCommand::Act {
+                action: PageAction::Back,
+                ..
+            } => "back",
+            PageCommand::ShowHtml { .. } => "own page",
+            PageCommand::ClearCookies { revision: 2 } => "no cookies",
+            PageCommand::ClearStorage => "no storage",
+            PageCommand::Close { page: 1 } => "close",
+            _ => "something else",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "secure cookie",
+            "object",
+            "load",
+            "script without an answer",
+            "back",
+            "own page",
+            "no cookies",
+            "no storage",
+            "close"
+        ]
+    );
+    let view = update.page_view.expect("a view");
+    assert_eq!((view.page, view.x, view.width), (1, 100, 200));
+    assert!((view.zoom - 1.5).abs() < f32::EPSILON);
+}
+
+#[test]
+fn what_the_browser_tells_is_written_as_the_sidecar_reads_it() {
+    let contract: serde_json::Value =
+        serde_json::from_str(PAGE_EVENTS_CONTRACT).expect("the contract is JSON");
+    let events: Vec<PageEvent> =
+        serde_json::from_value(contract.clone()).expect("the contract reads as events");
+    let written = serde_json::to_value(&events).expect("events are written");
+    assert_eq!(written, contract);
 }

@@ -35,6 +35,8 @@ pub struct AppExtras {
     pub keep_awake: Option<KeepAwakeSwitch>,
     /// Shows a player's own picture surface behind the window; `None` where that is not possible.
     pub video_host: Option<Box<dyn player_api::DirectVideoHost>>,
+    /// Shows the web pages of plugins' settings; `None` where that is not possible.
+    pub page_browser: Option<plugin_pages::PageProgram>,
     /// When the program started, for the "Home shown" log line.
     pub launched_at: Option<Instant>,
 }

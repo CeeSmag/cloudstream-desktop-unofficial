@@ -7,47 +7,48 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 
-use app_services::UiServices;
 use core_model::{
-    InstalledExtension, SettingsUiInput, SettingsUiKeyModifiers, SettingsUiMode,
-    SettingsUiOpenSpec, SettingsUiScreen, SettingsUiUpdate,
+    SettingsUiInput, SettingsUiKeyModifiers, SettingsUiMode, SettingsUiOpenSpec, SettingsUiScreen,
+    SettingsUiUpdate,
 };
 use slint::{ComponentHandle, Image};
 
-use crate::background_work::{spawn_work, UiSender};
-use crate::request_tickets::{RequestKind, Ticket};
+use crate::background_work::spawn_work;
+use crate::request_tickets::RequestKind;
 use crate::settings_ui_place::{
     is_on_screen, part_place, point_on_screen, screen_place, AppWindow, DrawnPart, Place,
 };
-use crate::settings_ui_worker::{run_session, Answer, SettingsUiCalls};
-use crate::ui_events::UiEvent;
+use crate::settings_ui_worker::Answer;
 use crate::{CloudStream, PluginSettingsSurface};
 
 use super::bridge_context::BridgeContext;
+use super::plugin_settings_calls::SettingsWork;
 use super::plugin_settings_dialog::open_form_for;
 use super::plugin_settings_input::{frame_to_image, host_of_http_url, key_use};
+use super::plugin_settings_pages::{browser_for, place_page, ShownPages};
 
 /// The settings screen that is open, and what outlives it.
 #[derive(Default)]
 pub(crate) struct PluginSettingsSurfaceState {
-    session: Option<OpenSession>,
+    pub(super) session: Option<OpenSession>,
     /// One turn at a time for each plugin file, see `settings_ui_worker`.
     turns: HashMap<String, Arc<Mutex<()>>>,
     /// The page the plugin wants to open, until the viewer decides.
     web_page: Option<String>,
 }
 
-struct OpenSession {
+pub(crate) struct OpenSession {
     file_name: String,
     /// Letting go of this closes the plugin's windows.
     inputs: Sender<SettingsUiInput>,
     /// The plugin has shown a window.
     has_shown: bool,
-    screen: SettingsUiScreen,
+    pub(super) screen: SettingsUiScreen,
     part: DrawnPart,
     /// Where the whole screen is in the app's window.
-    place: Place,
+    pub(super) place: Place,
     is_pressed: bool,
+    pub(super) pages: ShownPages,
 }
 
 /// Connects every callback on [`PluginSettingsSurface`].
@@ -107,14 +108,21 @@ fn wire_answers(ctx: &BridgeContext, surface: &PluginSettingsSurface<'_>) {
     let c = ctx.clone();
     surface.on_open_web_page(move || open_web_page(&c));
     let c = ctx.clone();
-    surface.on_dismiss_web_page(move || drop(take_web_page(&c)));
+    surface.on_dismiss_web_page(move || {
+        take_web_page(&c);
+        make_room(&c);
+    });
     let c = ctx.clone();
     surface.on_give_clipboard(move |text| {
         stop_asking_for_clipboard(&c);
+        make_room(&c);
         send_text(&c, &text, SettingsUiInput::Clipboard);
     });
     let c = ctx.clone();
-    surface.on_keep_clipboard(move || stop_asking_for_clipboard(&c));
+    surface.on_keep_clipboard(move || {
+        stop_asking_for_clipboard(&c);
+        make_room(&c);
+    });
     let c = ctx.clone();
     surface.on_close(move || {
         if let Some(ui) = c.window() {
@@ -130,6 +138,7 @@ pub(crate) fn open_surface_or_fallback(ctx: &BridgeContext, file: String) {
     };
     let ticket = ctx.issue_ticket(RequestKind::PluginSettings);
     let (inputs, waiting) = mpsc::channel();
+    let browser = browser_for(ctx, &ui, &file);
     let turn = {
         let mut session = ctx.session.borrow_mut();
         let state = &mut session.settings_surface;
@@ -142,6 +151,7 @@ pub(crate) fn open_surface_or_fallback(ctx: &BridgeContext, file: String) {
             part: DrawnPart::default(),
             place: Place::default(),
             is_pressed: false,
+            pages: ShownPages::of(browser.as_ref()),
         });
         Arc::clone(state.turns.entry(file.clone()).or_default())
     };
@@ -155,92 +165,13 @@ pub(crate) fn open_surface_or_fallback(ctx: &BridgeContext, file: String) {
             width: window.width.round() as u32,
             height: window.height.round() as u32,
             scale: window.scale,
+            shows_pages: browser.is_some(),
         },
+        browser,
     };
     spawn_work("plugin-settings-ui", move || {
-        match installed(&work.services, &file) {
-            Ok(extension) => {
-                let calls = PluginCalls { work, extension };
-                run_session(&calls, &turn, &waiting, &|answer| calls.work.show(answer));
-            }
-            Err(error) => work.show(Err(error)),
-        }
+        work.run(&file, &turn, &waiting);
     });
-}
-
-/// What the thread of a session needs from the app.
-struct SettingsWork {
-    services: UiServices,
-    sender: UiSender,
-    ticket: Ticket,
-    spec: SettingsUiOpenSpec,
-}
-
-impl SettingsWork {
-    fn show(&self, answer: Answer) {
-        let event = UiEvent::PluginSettingsUiUpdated(self.ticket, Box::new(answer));
-        self.sender.send(event);
-    }
-}
-
-fn installed(services: &UiServices, file: &str) -> Result<InstalledExtension, String> {
-    let list = services.extensions.installed();
-    let known = list.map_err(|error| error.to_string())?.into_iter();
-    known
-        .into_iter()
-        .find(|item| item.file_name == file)
-        .ok_or_else(|| "that plugin is no longer installed".to_owned())
-}
-
-/// The calls of a session, made on one plugin.
-struct PluginCalls {
-    work: SettingsWork,
-    extension: InstalledExtension,
-}
-
-impl SettingsUiCalls for PluginCalls {
-    fn open(&self) -> Answer {
-        let extensions = &self.work.services.extensions;
-        let opened = extensions.open_plugin_settings_ui(&self.extension, self.work.spec);
-        opened.map_err(|error| error.to_string())
-    }
-
-    fn input(&self, session_id: &str, input: &SettingsUiInput) -> Answer {
-        let extensions = &self.work.services.extensions;
-        let answer = extensions.input_plugin_settings_ui(session_id, input);
-        answer.map_err(|error| error.to_string())
-    }
-
-    fn poll(&self, session_id: &str) -> Answer {
-        let extensions = &self.work.services.extensions;
-        let answer = extensions.poll_plugin_settings_ui(session_id);
-        answer.map_err(|error| error.to_string())
-    }
-
-    fn close(&self, session_id: &str) -> Answer {
-        let extensions = &self.work.services.extensions;
-        let answer = extensions.close_plugin_settings_ui(session_id);
-        answer.map_err(|error| error.to_string())
-    }
-
-    fn reload(&self) {
-        let name = &self.extension.internal_name;
-        let extensions = &self.work.services.extensions;
-        let event = match extensions.reload_after_settings_ui(&self.extension) {
-            Ok(()) => UiEvent::ExtensionChanged {
-                message: format!("Saved the settings of {name}"),
-                watch_repositories: false,
-                update_notes: Vec::new(),
-            },
-            Err(error) => {
-                tracing::warn!(extension = %self.extension.file_name, %error, "plugin reload after settings failed");
-                UiEvent::Notice(format!(
-                    "Settings saved, but {name} could not be reloaded: {error}"
-                ))
-            }
-        };
-        self.work.sender.send(event);
-    }
 }
 
 /// Shows what the plugin answered (the dispatcher checked that its session is still the open one).
@@ -289,6 +220,7 @@ fn hide_between_windows(ctx: &BridgeContext, ui: &CloudStream) {
         let open = session.settings_surface.session.as_mut();
         open.is_some_and(|open| {
             open.is_pressed = false;
+            open.pages.hide();
             open.has_shown
         })
     };
@@ -310,6 +242,7 @@ fn show_windows(ctx: &BridgeContext, ui: &CloudStream, update: &SettingsUiUpdate
             open.part = DrawnPart::from(frame);
         }
         open.place = screen_place(open.screen, window);
+        open.pages.see(update.page_view);
         part_place(open.part, open.screen, open.place)
     };
     let surface = ui.global::<PluginSettingsSurface>();
@@ -320,6 +253,7 @@ fn show_windows(ctx: &BridgeContext, ui: &CloudStream, update: &SettingsUiUpdate
     surface.set_backdrop(update.screen.backdrop);
     surface.set_loading(false);
     surface.set_open(true);
+    place_page(ctx, ui, window);
 }
 
 fn place_picture(surface: &PluginSettingsSurface<'_>, part: Place) {
@@ -417,10 +351,12 @@ fn resize(ctx: &BridgeContext, width: f32, height: f32) {
         part_place(open.part, open.screen, open.place)
     };
     place_picture(&ui.global::<PluginSettingsSurface>(), part);
+    place_page(ctx, &ui, window);
     let spec = SettingsUiOpenSpec {
         width: width.round() as u32,
         height: height.round() as u32,
         scale: window.scale,
+        ..SettingsUiOpenSpec::default()
     };
     send_input(ctx, SettingsUiInput::Resize(spec));
 }
@@ -464,6 +400,7 @@ fn send_input(ctx: &BridgeContext, input: SettingsUiInput) {
 
 fn open_web_page(ctx: &BridgeContext) {
     let page = take_web_page(ctx).filter(|url| host_of_http_url(url).is_some());
+    make_room(ctx);
     if let Some(Err(error)) = page.map(open::that) {
         tracing::warn!(%error, "could not open a plugin's page in the browser");
     }
@@ -483,6 +420,13 @@ fn stop_asking_for_clipboard(ctx: &BridgeContext) {
     }
 }
 
+/// A question at the bottom came or went, which a web page must not cover.
+fn make_room(ctx: &BridgeContext) {
+    if let Some(ui) = ctx.window() {
+        place_page(ctx, &ui, app_window(&ui));
+    }
+}
+
 /// Closes the plugin's windows. Its thread saves what changed and loads the plugin anew.
 pub(crate) fn close_surface(ctx: &BridgeContext, ui: &CloudStream) {
     let ended = end_session(ctx, ui);
@@ -493,7 +437,10 @@ pub(crate) fn close_surface(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 fn end_session(ctx: &BridgeContext, ui: &CloudStream) -> Option<OpenSession> {
-    let ended = ctx.session.borrow_mut().settings_surface.session.take();
+    let mut ended = ctx.session.borrow_mut().settings_surface.session.take();
+    if let Some(ended) = &mut ended {
+        ended.pages.hide();
+    }
     hide_overlay(ui);
     let surface = ui.global::<PluginSettingsSurface>();
     surface.set_frame(Image::default());
@@ -504,6 +451,7 @@ fn end_session(ctx: &BridgeContext, ui: &CloudStream) -> Option<OpenSession> {
 fn hide_overlay(ui: &CloudStream) {
     let surface = ui.global::<PluginSettingsSurface>();
     surface.set_loading(false);
+    surface.set_page_shown(false);
     if surface.get_open() {
         surface.set_open(false);
         ui.invoke_focus_main();
@@ -521,7 +469,7 @@ fn show_opening(ui: &CloudStream, file: &str) {
     surface.set_open(true);
 }
 
-fn app_window(ui: &CloudStream) -> AppWindow {
+pub(super) fn app_window(ui: &CloudStream) -> AppWindow {
     let scale = ui.window().scale_factor();
     let size = ui.window().size().to_logical(scale);
     AppWindow {

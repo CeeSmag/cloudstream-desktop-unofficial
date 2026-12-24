@@ -50,6 +50,7 @@ LEAF_CRATES = {
     "video_layer",
     "portable_launcher",
     "webview_runtime",
+    "plugin_pages",
     "log_capture",
 }
 
