@@ -74,7 +74,10 @@ class WebViewStubsTest {
 
         val clicked = AtomicInteger(0)
         wv.setOnClickListener { clicked.incrementAndGet() }
+        wv.layout(0, 0, 100, 100)
         val up = MotionEvent.obtain(10L, 20L, MotionEvent.ACTION_UP, 5f, 6f, 0)
+        assertTrue(wv.dispatchTouchEvent(MotionEvent.obtain(10L, 10L, MotionEvent.ACTION_DOWN, 5f, 6f, 0)))
+        assertEquals(0, clicked.get(), "a finger that comes down is not a click yet")
         assertTrue(wv.dispatchTouchEvent(up))
         assertEquals(1, clicked.get())
 

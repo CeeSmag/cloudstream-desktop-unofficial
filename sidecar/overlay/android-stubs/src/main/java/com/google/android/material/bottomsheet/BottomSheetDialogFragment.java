@@ -8,7 +8,7 @@ import androidx.fragment.app.DialogFragment;
  * Overlay of the pinned reference {@code BottomSheetDialogFragment} stub returning a real
  * {@link BottomSheetDialog} from {@link #onCreateDialog(Bundle)} per Material Components.
  */
-@android.annotation.Stub
+@android.annotation.Implemented
 public class BottomSheetDialogFragment extends DialogFragment {
 
     @Override

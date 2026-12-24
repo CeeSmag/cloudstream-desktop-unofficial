@@ -25,6 +25,9 @@ public final class MotionEvent {
     private final float x;
     private final float y;
     private final int metaState;
+    /** Where the event is in the window; {@link #x} and {@link #y} are in the view's own coordinates. */
+    private float rawX;
+    private float rawY;
     private int source;
     private boolean recycled;
 
@@ -42,6 +45,8 @@ public final class MotionEvent {
         this.x = x;
         this.y = y;
         this.metaState = metaState;
+        this.rawX = x;
+        this.rawY = y;
     }
 
     /** Android platform factory matching {@code MotionEvent.obtain(long, long, int, float, float, int)}. */
@@ -69,6 +74,17 @@ public final class MotionEvent {
             other.metaState
         );
         copy.source = other.source;
+        copy.rawX = other.rawX;
+        copy.rawY = other.rawY;
+        return copy;
+    }
+
+    /** The same event for a view whose corner is elsewhere: its place in the window stays. */
+    MotionEvent moved(int newAction, float newX, float newY) {
+        MotionEvent copy = new MotionEvent(downTime, eventTime, newAction, newX, newY, metaState);
+        copy.source = source;
+        copy.rawX = rawX;
+        copy.rawY = rawY;
         return copy;
     }
 
@@ -100,12 +116,28 @@ public final class MotionEvent {
         return y;
     }
 
-    public float getRawX() {
+    public float getX(int pointerIndex) {
         return x;
     }
 
-    public float getRawY() {
+    public float getY(int pointerIndex) {
         return y;
+    }
+
+    public int getPointerId(int pointerIndex) {
+        return 0;
+    }
+
+    public int findPointerIndex(int pointerId) {
+        return pointerId == 0 ? 0 : -1;
+    }
+
+    public float getRawX() {
+        return rawX;
+    }
+
+    public float getRawY() {
+        return rawY;
     }
 
     public int getMetaState() {

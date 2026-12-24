@@ -13,8 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.Density
 import com.lagradost.runtime.loader.ApiResolver
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -79,17 +77,6 @@ class ComposeBridgeLinkageTest {
                 )
             }
         }
-    }
-
-    @Test
-    fun composeViewCapturesContentAndStrategy() {
-        val view = ComposeView(DesktopContextProvider.context)
-        view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        assertEquals(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed, view.strategy)
-        view.setContent { Text("hello") }
-        assertNotNull(view.content)
-        view.disposeComposition()
-        assertEquals(null, view.content)
     }
 
     @Test

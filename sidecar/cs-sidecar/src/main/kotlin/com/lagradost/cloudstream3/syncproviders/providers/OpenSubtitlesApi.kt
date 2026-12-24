@@ -69,8 +69,10 @@ class OpenSubtitlesApi : SubtitleAPI() {
         throw ErrorLoadingException("Too many requests")
     }
 
-    override suspend fun refreshToken(token: AuthToken): AuthToken? =
-        login(parseJson<AuthLoginResponse>(token.payload ?: return null))
+    override suspend fun refreshToken(token: AuthToken): AuthToken? {
+        val payload = token.payload ?: return null
+        return login(parseJson<AuthLoginResponse>(payload))
+    }
 
     override suspend fun user(token: AuthToken?): AuthUser? {
         val user = parseJson<AuthLoginResponse>(token?.payload ?: return null)

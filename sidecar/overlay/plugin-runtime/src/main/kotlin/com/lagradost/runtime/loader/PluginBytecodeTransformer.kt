@@ -105,6 +105,10 @@ object PluginBytecodeTransformer {
                                                 return
                                             }
 
+                                            if (ComposeKeyCalls.tryRewrite(mv, owner, methodName, descriptor)) {
+                                                return
+                                            }
+
                                             // InetAddress & co.: member-level policy (GuardedMemberPolicy).
                                             if (GuardedCallRewriter.tryRewrite(mv, opcode, owner, methodName, descriptor)) {
                                                 return

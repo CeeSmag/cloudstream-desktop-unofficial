@@ -3,80 +3,78 @@
 package androidx.compose.ui.viewinterop
 
 import android.content.Context
+import android.view.MotionEvent
 import android.view.View
-import android.webkit.WebView
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import sidecar.settingsui.AndroidViewTree
+import sidecar.settingsui.LocalViewChanges
+import sidecar.settingsui.TreeSize
+import sidecar.settingsui.ViewTreeOwner
 
-/**
- * Desktop bridge for Android's `AndroidView` composable.
- * Runs the plugin's `factory` and `update` callbacks against [LocalContext]. When the plugin builds
- * an embedded `WebView` (for example, an OAuth/account login screen), the URL is already reported to
- * the trusted host via `WebView.loadUrlHandler` and a clean desktop notice is shown instead of a
- * blank surface.
- */
+/** Desktop bridge for Android's `AndroidView` composable: shows the view the plugin's `factory` makes. */
 @Composable
 fun <T : View> AndroidView(
     factory: (Context) -> T,
     modifier: Modifier = Modifier,
     update: (T) -> Unit = {},
-) {
-    val context = LocalContext.current
-    val view = remember(context) { runCatching { factory(context) }.getOrNull() }
-    if (view != null) {
-        DisposableEffect(view) {
-            runCatching { update(view) }
-            onDispose {}
-        }
-        if (view is WebView) {
-            WebViewDesktopNotice(url = view.url, modifier = modifier)
-        }
-    }
-}
+) = AndroidView(factory, modifier, null, {}, update)
 
 @Composable
-private fun WebViewDesktopNotice(url: String?, modifier: Modifier) {
-    val host = remember(url) { extractHost(url) }
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .background(Color(0xFF161926), RoundedCornerShape(12.dp))
-            .border(1.dp, Color(0xFF2B324A), RoundedCornerShape(12.dp))
-            .padding(16.dp),
-    ) {
-        Text(
-            text = "Web sign-in runs in your browser on desktop",
-            color = Color(0xFFE8ECF8),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            text = if (host != null) {
-                "Use the bar below to open $host in your browser, then copy your token and click Paste."
-            } else {
-                "Sign in using your browser, then copy your token and click Paste in the bar below."
-            },
-            color = Color(0xFFA0A8C0),
-            fontSize = 12.sp,
-        )
+fun <T : View> AndroidView(
+    factory: (Context) -> T,
+    modifier: Modifier = Modifier,
+    onReset: ((T) -> Unit)? = null,
+    onRelease: (T) -> Unit = {},
+    update: (T) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val view = remember(context) { factory(context) }
+    val owner = remember(view) { ComposedViewOwner(context, view) }
+    SideEffect { update(view) }
+    DisposableEffect(view) {
+        owner.root.setDesktopAttached(true)
+        onDispose {
+            owner.root.setDesktopAttached(false)
+            onRelease(view)
+        }
     }
+    AndroidViewTree(owner, LocalViewChanges.current, modifier)
 }
 
-private fun extractHost(url: String?): String? =
-    url?.let { runCatching { java.net.URI(it).host }.getOrNull() }?.takeIf { it.isNotBlank() }
+/** A view in Compose content: it gets the room Compose gives it. */
+private class ComposedViewOwner(context: Context, view: View) : ViewTreeOwner {
+    override val root: ViewGroup = FrameLayout(context).apply {
+        addView(view, view.layoutParams ?: ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+    override val corner: IntOffset get() = IntOffset.Zero
+
+    override fun place(constraints: Constraints): TreeSize {
+        root.measure(
+            spec(constraints.minWidth, constraints.maxWidth, constraints.hasBoundedWidth),
+            spec(constraints.minHeight, constraints.maxHeight, constraints.hasBoundedHeight),
+        )
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        root.viewTreeObserver.dispatchOnGlobalLayout()
+        return TreeSize(
+            root.measuredWidth.coerceIn(constraints.minWidth, constraints.maxWidth),
+            root.measuredHeight.coerceIn(constraints.minHeight, constraints.maxHeight),
+        )
+    }
+
+    private fun spec(min: Int, max: Int, bounded: Boolean): Int = when {
+        !bounded -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        min == max -> View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.EXACTLY)
+        else -> View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST)
+    }
+
+    override fun onTouch(event: MotionEvent): Boolean = root.dispatchTouchEvent(event)
+}

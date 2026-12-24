@@ -26,7 +26,8 @@ import java.lang.ref.WeakReference
 
 class CloudStreamApp : Application() {
 
-    fun attachBaseContext(base: Context?) {
+    public override fun attachBaseContext(base: Context?) {
+        super.attachBaseContext(base)
         context = base
     }
 

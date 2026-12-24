@@ -11,9 +11,11 @@ package com.lagradost.runtime.loader
  * 8 = Canvas.save()I/drawPath, Dialog(Context, int), Path, UiModeManager, LayerDrawable, SystemClock;
  * 9 = Compose Multiplatform Desktop + Android-Compose bridges (ComposeView, LocalContext,
  * AndroidAlertDialog, AndroidView) + ClipboardManager/ClipData so Compose settings calls survive;
- * 10 = `InetSocketAddress` / `SocketAddress` remapped to address-only stubs.
+ * 10 = `InetSocketAddress` / `SocketAddress` remapped to address-only stubs;
+ * 11 = Android's own layout rules, widgets and resources for plugin settings, so calls that were
+ * neutralised before are kept, and Compose key events are bridged ([ComposeKeyCalls]).
  */
 object ShadowUiTransform {
     /** Keep in sync with what [PluginBytecodeTransformer] writes after a successful transform. */
-    const val VERSION: String = "10"
+    const val VERSION: String = "11"
 }

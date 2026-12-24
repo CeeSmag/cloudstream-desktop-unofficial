@@ -1,32 +1,35 @@
 package androidx.fragment.app;
 
 import android.app.Dialog;
-import android.content.Context;
 import android.content.DialogInterface;
 import android.os.Bundle;
-import com.lagradost.cloudstream3.desktop.shadowui.ShadowUi;
+import android.os.DesktopMainThread;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.Window;
 
-/**
- * Overlay of the pinned reference {@code DialogFragment} stub implementing AndroidX's
- * {@link DialogInterface.OnCancelListener} / {@link DialogInterface.OnDismissListener} contract,
- * single-fire {@link #onDismiss(DialogInterface)}, theme/style accessors, and attached-state
- * transitions.
- */
-@android.annotation.Stub
+/** Overlay of the pinned stub: a fragment whose view is in a dialog of its own, by AndroidX's rules. */
+@android.annotation.Implemented
 public class DialogFragment extends Fragment
     implements DialogInterface.OnCancelListener, DialogInterface.OnDismissListener {
-
     public static final int STYLE_NORMAL = 0;
     public static final int STYLE_NO_TITLE = 1;
     public static final int STYLE_NO_FRAME = 2;
     public static final int STYLE_NO_INPUT = 3;
 
-    private Dialog dialogField;
+    private volatile Dialog dialog;
     private int style = STYLE_NORMAL;
     private int theme = 0;
     private boolean cancelable = true;
     private boolean showsDialog = true;
+    private boolean viewDestroyed = false;
     private boolean dismissed = false;
+
+    public DialogFragment() {}
+
+    public DialogFragment(int contentLayoutId) {
+        super(contentLayoutId);
+    }
 
     public void setStyle(int style, int theme) {
         this.style = style;
@@ -35,43 +38,58 @@ public class DialogFragment extends Fragment
         }
     }
 
-    public int getTheme() {
-        return theme;
-    }
+    public int getTheme() { return theme; }
+    public void setShowsDialog(boolean showsDialog) { this.showsDialog = showsDialog; }
+    public boolean getShowsDialog() { return showsDialog; }
+    public Dialog onCreateDialog(Bundle savedInstanceState) { return new Dialog(getContext(), getTheme()); }
 
-    public void setShowsDialog(boolean showsDialog) {
-        this.showsDialog = showsDialog;
-    }
-
-    public boolean getShowsDialog() {
-        return showsDialog;
-    }
-
-    public Dialog onCreateDialog(Bundle savedInstanceState) {
-        return new Dialog(getContext());
-    }
-
-    public void show(FragmentManager manager, String tag) {
-        dismissed = false;
-        markAdded(tag);
-        prepareDialog();
-        notifyCfInterceptor(tag);
-        runLifecycle(true, tag);
-        if (showsDialog && getView() == null && dialogField != null) {
-            dialogField.show();
+    public void setupDialog(Dialog dialog, int style) {
+        if (style == STYLE_NO_TITLE || style == STYLE_NO_FRAME) {
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         }
     }
 
-    public void show(FragmentTransaction transaction, String tag) {
-        show((FragmentManager) null, tag);
+    // ---- show and dismiss ----
+
+    public void show(FragmentManager manager, String tag) {
+        dismissed = false;
+        FragmentManager in = manager != null ? manager : getParentFragmentManager();
+        in.beginTransaction().add(this, tag).commit();
     }
 
-    public void dismiss() {
-        dismissInternal();
+    public int show(FragmentTransaction transaction, String tag) {
+        dismissed = false;
+        viewDestroyed = false;
+        return transaction.add(this, tag).commit();
     }
 
-    public void dismissAllowingStateLoss() {
-        dismissInternal();
+    public void showNow(FragmentManager manager, String tag) {
+        dismissed = false;
+        manager.beginTransaction().add(this, tag).commitNow();
+    }
+
+    public void dismiss() { DesktopMainThread.runOrWait(() -> dismissInternal(false)); }
+    public void dismissAllowingStateLoss() { dismiss(); }
+    public void dismissNow() { dismiss(); }
+
+    private void dismissInternal(boolean fromOnDismiss) {
+        if (dismissed) {
+            return;
+        }
+        dismissed = true;
+        Dialog current = dialog;
+        if (current != null) {
+            // It would only ask to be dismissed once more.
+            current.setOnDismissListener(null);
+            current.dismiss();
+            if (!fromOnDismiss) {
+                onDismiss(current);
+            }
+        }
+        viewDestroyed = true;
+        if (isAdded()) {
+            getParentFragmentManager().beginTransaction().remove(this).commit();
+        }
     }
 
     @Override
@@ -79,99 +97,92 @@ public class DialogFragment extends Fragment
 
     @Override
     public void onDismiss(DialogInterface dialog) {
-        if (!dismissed) {
-            dismissed = true;
-            ShadowUi.INSTANCE.pop(this);
-            runTeardown();
-            markDetached();
-        }
-        if (dialogField == dialog) {
-            dialogField = null;
+        if (!viewDestroyed) {
+            DesktopMainThread.runOrWait(() -> dismissInternal(true));
         }
     }
 
     public void setCancelable(boolean cancelable) {
         this.cancelable = cancelable;
-        if (dialogField != null) {
-            dialogField.setCancelable(cancelable);
+        if (dialog != null) {
+            dialog.setCancelable(cancelable);
         }
     }
 
-    public boolean isCancelable() {
-        return cancelable;
+    public boolean isCancelable() { return cancelable; }
+    public Dialog getDialog() { return dialog; }
+
+    public final Dialog requireDialog() {
+        Dialog current = dialog;
+        if (current == null) {
+            throw new IllegalStateException("DialogFragment " + this + " does not have a Dialog.");
+        }
+        return current;
     }
 
-    public Dialog getDialog() {
-        if (dialogField == null) {
-            dialogField = new Dialog(getContext());
+    // ---- its life ----
+
+    @Override
+    public LayoutInflater onGetLayoutInflater(Bundle savedInstanceState) {
+        LayoutInflater inflater = super.onGetLayoutInflater(savedInstanceState);
+        if (!showsDialog) {
+            return inflater;
         }
-        return dialogField;
+        viewDestroyed = false;
+        Dialog made = onCreateDialog(savedInstanceState);
+        dialog = made;
+        if (made == null) {
+            showsDialog = false;
+            return inflater;
+        }
+        setupDialog(made, style);
+        made.setCancelable(cancelable);
+        made.setOnCancelListener(this::onCancel);
+        made.setOnDismissListener(this::onDismiss);
+        return inflater.cloneInContext(made.getContext());
     }
 
     @Override
-    public Context getContext() {
-        return android.content.DesktopContextProvider.INSTANCE.getContext();
-    }
-
-    private void prepareDialog() {
-        Dialog created = null;
-        try {
-            created = onCreateDialog(null);
-        } catch (Throwable ignored) {}
-
-        if (created != null) {
-            dialogField = created;
-        } else if (dialogField == null) {
-            dialogField = new Dialog(getContext());
-        }
-        dialogField.setCancelable(cancelable);
-        DialogInterface.OnDismissListener previousDismiss = dialogField.dismissListener;
-        dialogField.setOnDismissListener(d -> {
-            if (previousDismiss != null && previousDismiss != this) {
-                previousDismiss.onDismiss(d);
-            }
-            onDismiss(d);
-        });
-        DialogInterface.OnCancelListener previousCancel = dialogField.cancelListener;
-        dialogField.setOnCancelListener(d -> {
-            if (previousCancel != null && previousCancel != this) {
-                previousCancel.onCancel(d);
-            }
-            onCancel(d);
-        });
-    }
-
-    private void dismissInternal() {
-        if (dismissed) {
+    void placeView() {
+        View view = getView();
+        if (!showsDialog || dialog == null || view == null) {
             return;
         }
-        Dialog current = dialogField;
-        if (current != null && current.isShowing()) {
+        if (view.getParent() != null) {
+            throw new IllegalStateException("DialogFragment can not be attached to a container view");
+        }
+        dialog.setContentView(view);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (dialog != null) {
+            viewDestroyed = false;
+            dialog.show();
+        }
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        if (dialog != null) {
+            dialog.hide();
+        }
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        Dialog current = dialog;
+        if (current != null) {
+            viewDestroyed = true;
+            current.setOnDismissListener(null);
             current.dismiss();
             if (!dismissed) {
                 onDismiss(current);
             }
-            return;
+            dialog = null;
         }
-        onDismiss(current);
-    }
-
-    private void runTeardown() {
-        try {
-            onPause();
-            onStop();
-            onDestroyView();
-            onDestroy();
-        } catch (Throwable ignored) {}
-    }
-
-    private void notifyCfInterceptor(String tag) {
-        try {
-            Class<?> interceptor = Class.forName(
-                "com.lagradost.cloudstream3.desktop.network.DesktopCfDialogInterceptor"
-            );
-            java.lang.reflect.Method method = interceptor.getMethod("onShowCalled", Object.class, String.class);
-            method.invoke(null, this, tag);
-        } catch (Exception ignored) {}
     }
 }

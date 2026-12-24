@@ -68,6 +68,9 @@ object PluginSecurityPolicy {
         "okhttp3.", "okio.",
     )
 
+    /** What Android's `Resources.getLayout` answers with: an interface to read XML that is there already. */
+    private val XML_READING = setOf("org.xmlpull.v1.XmlPullParser", "org.xmlpull.v1.XmlPullParserException")
+
     private val NETWORK_SAFE_SUBSET = setOf(
         "java.net.URI", "java.net.URL", "java.net.URLDecoder", "java.net.URLEncoder",
         "java.net.HttpCookie", "java.net.CookieManager", "java.net.IDN",
@@ -166,7 +169,7 @@ object PluginSecurityPolicy {
         className.startsWith("java.nio.") -> SAFE_NIO_CLASSES.contains(className)
         LANGUAGE_CORE.any { className.startsWith(it) } -> true
         CLOUDSTREAM_ECOSYSTEM.any { className.startsWith(it) } -> true
-        else -> NETWORK_SAFE_SUBSET.contains(className)
+        else -> className in XML_READING || className in NETWORK_SAFE_SUBSET
     }
 
     /** True for JDK types whose members are classified one by one in [GuardedMemberPolicy]. */

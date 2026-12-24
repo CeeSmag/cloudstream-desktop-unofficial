@@ -18,6 +18,19 @@ public class WebView extends AbsoluteLayout {
     public static volatile BiConsumer<WebView, String> loadUrlHandler = null;
     private static volatile boolean webContentsDebuggingEnabled = false;
 
+    /** Hears how many times a searched text was found; the desktop WebView finds nothing. */
+    public interface FindListener {
+        void onFindResultReceived(int activeMatchOrdinal, int numberOfMatches, boolean isDoneCounting);
+    }
+
+    /** Carries the new view back from {@link WebChromeClient#onCreateWindow}. */
+    public class WebViewTransport {
+        private WebView view;
+
+        public synchronized void setWebView(WebView webview) { view = webview; }
+        public synchronized WebView getWebView() { return view; }
+    }
+
     private final WebSettings settings = new WebSettings();
     private final ConcurrentHashMap<String, Object> javascriptInterfaces = new ConcurrentHashMap<>();
     private volatile WebViewClient webViewClient = null;
@@ -92,6 +105,12 @@ public class WebView extends AbsoluteLayout {
     public void clearCache(boolean includeDiskFiles) {}
 
     public void clearHistory() {}
+
+    public void setFindListener(FindListener listener) {}
+    public void findAllAsync(String find) {}
+    public void findNext(boolean forward) {}
+    public void clearMatches() {}
+    public float getScale() { return getResources().getDisplayMetrics().density; }
 
     public boolean canGoBack() {
         return false;

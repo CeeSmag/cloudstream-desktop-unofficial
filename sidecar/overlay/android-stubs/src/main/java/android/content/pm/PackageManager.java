@@ -4,8 +4,15 @@ import android.content.Intent;
 
 @android.annotation.Implemented
 public class PackageManager {
+    public static final int PERMISSION_GRANTED = 0;
+    public static final int PERMISSION_DENIED = -1;
+    public static final String FEATURE_LEANBACK = "android.software.leanback";
+    public static final String FEATURE_TOUCHSCREEN = "android.hardware.touchscreen";
+
+    /** What starts this app again, for a plugin's "Save and restart"; no other app can be started. */
     public Intent getLaunchIntentForPackage(String packageName) {
-        return null;
+        String own = android.content.DesktopContextProvider.INSTANCE.getContext().getPackageName();
+        return own.equals(packageName) ? Intent.appStart(own) : null;
     }
 
     /**

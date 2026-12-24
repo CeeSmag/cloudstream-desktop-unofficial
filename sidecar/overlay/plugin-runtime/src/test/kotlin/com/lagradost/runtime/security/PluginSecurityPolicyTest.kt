@@ -36,6 +36,13 @@ class PluginSecurityPolicyTest {
     }
 
     @Test
+    fun `a plugin may read the XML that Android's resources hand out, but not make a parser`() {
+        assertTrue(PluginSecurityPolicy.isClassAllowed("org.xmlpull.v1.XmlPullParser", isTrusted = false))
+        assertTrue(PluginSecurityPolicy.isClassAllowed("org.xmlpull.v1.XmlPullParserException", isTrusted = false))
+        assertFalse(PluginSecurityPolicy.isClassAllowed("org.xmlpull.v1.XmlPullParserFactory", isTrusted = false))
+    }
+
+    @Test
     fun `raw socket permission and runtime stubs follow policy`() {
         assertFalse(PluginSecurityPolicy.isClassAllowed("java.net.Socket", hasSocketPermission = false))
         assertTrue(PluginSecurityPolicy.isClassAllowed("java.net.Socket", hasSocketPermission = true))

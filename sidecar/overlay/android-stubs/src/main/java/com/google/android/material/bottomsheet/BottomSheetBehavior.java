@@ -11,9 +11,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * Overlay of the pinned reference {@code BottomSheetBehavior} stub implementing the Material
  * Components contract: state machine, hideable/draggable/skipCollapsed/peekHeight/maxWidth
- * properties, {@link BottomSheetCallback} notifications, and thread-safe {@link #from(View)}.
+ * properties, {@link BottomSheetCallback} notifications, thread-safe {@link #from(View)}, and where
+ * the sheet stands in each state ({@link SheetParent} puts it there).
  */
-@android.annotation.Stub
+@android.annotation.Implemented
 public class BottomSheetBehavior<V extends View> {
     public static final int STATE_DRAGGING = 1;
     public static final int STATE_SETTLING = 2;
@@ -49,8 +50,69 @@ public class BottomSheetBehavior<V extends View> {
     private volatile int peekHeight = PEEK_HEIGHT_AUTO;
     private volatile int maxWidth = -1;
     private volatile float halfExpandedRatio = 0.5f;
+    private volatile int expandedOffset = 0;
+
+    private volatile Runnable changed = null;
 
     public BottomSheetBehavior() {}
+
+    public BottomSheetBehavior(android.content.Context context, android.util.AttributeSet attrs) {}
+
+    /** Told when the sheet has to move. */
+    void setOnChanged(Runnable changed) { this.changed = changed; }
+
+    private void moved() {
+        Runnable move = changed;
+        if (move != null) {
+            android.os.DesktopMainThread.runOrPost(move);
+        }
+    }
+
+    /** How far from the top of its parent the sheet stands in this state. */
+    int topFor(int state, int width, int height, int sheetHeight) {
+        int open = fitToContents ? Math.max(0, height - sheetHeight) : expandedOffset;
+        switch (state) {
+            case STATE_EXPANDED: return open;
+            case STATE_HIDDEN: return height;
+            case STATE_HALF_EXPANDED: return Math.max(open, Math.round(height * (1f - halfExpandedRatio)));
+            default:
+                int peek = peekHeight == PEEK_HEIGHT_AUTO ? Math.max(Math.round(64 * android.util.DisplayMetrics.desktop().density), height - width * 9 / 16) : peekHeight;
+                return fitToContents ? Math.max(height - Math.min(peek, sheetHeight), open) : height - peek;
+        }
+    }
+
+    /** The viewer let go of the sheet at {@code top}: into the state nearest to it. */
+    void release(int top, int width, int height, int sheetHeight) {
+        int open = topFor(STATE_EXPANDED, width, height, sheetHeight);
+        int peek = skipCollapsed ? open : topFor(STATE_COLLAPSED, width, height, sheetHeight);
+        int lower = Math.max(open, peek);
+        if (hideable && top - lower > (height - lower) / 2) {
+            setState(STATE_HIDDEN);
+        } else if (Math.abs(top - open) < Math.abs(top - peek) || skipCollapsed) {
+            setState(STATE_EXPANDED);
+        } else {
+            setState(STATE_COLLAPSED);
+        }
+    }
+
+    /** Tells how far the sheet was dragged: 0 at its peek height, 1 open, below 0 on its way out. */
+    void slid(View sheet, int top, int width, int height, int sheetHeight) {
+        float peek = topFor(STATE_COLLAPSED, width, height, sheetHeight);
+        float open = topFor(STATE_EXPANDED, width, height, sheetHeight);
+        float offset = top > peek || peek == open ? (peek - top) / Math.max(1f, height - peek) : (peek - top) / (peek - open);
+        for (BottomSheetCallback callback : callbacks) {
+            callback.onSlide(sheet, offset);
+        }
+    }
+
+    public void setExpandedOffset(int offset) {
+        expandedOffset = offset;
+        moved();
+    }
+
+    public int getExpandedOffset() { return expandedOffset; }
+    public void setSaveFlags(int flags) {}
+    public void setGestureInsetBottomIgnored(boolean ignored) {}
 
     public int getState() {
         return state;
@@ -68,6 +130,7 @@ public class BottomSheetBehavior<V extends View> {
             return;
         }
         this.state = newState;
+        moved();
         notifyStateChanged(newState);
     }
 
@@ -108,6 +171,7 @@ public class BottomSheetBehavior<V extends View> {
         this.peekHeight = peekHeight == PEEK_HEIGHT_AUTO
             ? PEEK_HEIGHT_AUTO
             : Math.max(0, peekHeight);
+        moved();
     }
 
     public int getPeekHeight() {

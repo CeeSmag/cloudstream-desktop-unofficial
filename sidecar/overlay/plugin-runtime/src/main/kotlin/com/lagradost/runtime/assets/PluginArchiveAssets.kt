@@ -3,8 +3,10 @@ package com.lagradost.runtime.assets
 import android.content.Context
 import android.content.res.AssetManager
 import android.content.res.DesktopAssetSource
+import android.content.res.DesktopResourceTable
 import android.content.res.Resources
 import com.lagradost.cloudstream3.plugins.BasePlugin
+import com.lagradost.common.logging.AppLogger
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipException
@@ -26,10 +28,21 @@ class PluginArchiveAssets(
     private val maxBytes: Int = MAX_ASSET_BYTES,
 ) : DesktopAssetSource {
 
-    override fun read(path: String): ByteArray? = withArchive(missing = null) { zip ->
-        val entry = zip.getEntry(PREFIX + path)
+    override fun read(path: String): ByteArray? = readEntry(PREFIX + path)
+
+    /**
+     * One of the archive's compiled resources: the table itself or a file under `res/`, which is where
+     * a plugin's layouts, icons, colours and texts are. Nothing else is handed out by this way.
+     */
+    fun readResource(name: String): ByteArray? {
+        val inside = name.startsWith(RES_PREFIX) && name.split('/').none { it.isEmpty() || it == "." || it == ".." }
+        return if (name == RESOURCE_TABLE || inside) readEntry(name) else null
+    }
+
+    private fun readEntry(name: String): ByteArray? = withArchive(missing = null) { zip ->
+        val entry = zip.getEntry(name)
         if (entry == null || entry.isDirectory) return@withArchive null
-        zip.getInputStream(entry).use { input -> readCapped(input, path) }
+        zip.getInputStream(entry).use { input -> readCapped(input, name) }
     }
 
     override fun list(dir: String): Array<String> = withArchive(missing = emptyArray()) { zip ->
@@ -75,6 +88,8 @@ class PluginArchiveAssets(
 
     companion object {
         const val PREFIX = "assets/"
+        private const val RES_PREFIX = "res/"
+        private const val RESOURCE_TABLE = "resources.arsc"
 
         /** Largest single asset handed to a plugin (AssetSite's biggest is a few hundred KB). */
         const val MAX_ASSET_BYTES = 32 * 1024 * 1024
@@ -86,13 +101,21 @@ class PluginArchiveAssets(
 object PluginAssets {
 
     /**
-     * Resources whose assets are the plugin's own archive, like CloudStream's PluginManager does for
-     * `requiresResources` (here for every plugin: reading one's own archive costs nothing until used).
+     * Resources of the plugin's own archive, like CloudStream's PluginManager does for
+     * `requiresResources` (here for every plugin): its assets, and the layouts, icons, colours and texts
+     * compiled into it. Only the table of the resources is read now, the rest when it is used.
      * Falls back to the context's resources when the plugin has no archive file.
      */
     @JvmStatic
     fun resourcesFor(plugin: BasePlugin, context: Context): Resources {
         val archive = plugin.filename?.let(::File)?.takeIf { it.isFile } ?: return context.resources
-        return Resources(AssetManager(PluginArchiveAssets(archive)))
+        val files = PluginArchiveAssets(archive)
+        val table = try {
+            DesktopResourceTable.read(files::readResource)
+        } catch (unreadable: IOException) {
+            AppLogger.i("Resources of ${archive.name} cannot be read: ${unreadable.message}")
+            null
+        }
+        return Resources(AssetManager(files), table)
     }
 }

@@ -16,6 +16,7 @@ import android.content.DesktopContextProvider
 import android.content.res.Resources
 import android.util.DisplayMetrics
 import android.util.Log
+import android.widget.Toast
 import com.lagradost.cloudstream3.utils.Event
 import com.lagradost.cloudstream3.utils.UiText
 import kotlin.math.max
@@ -66,11 +67,7 @@ object CommonActivity {
     val onColorSelectedEvent = Event<Pair<Int, Int>>()
     val onDialogDismissedEvent = Event<Int>()
 
-    fun showToast(message: Int, duration: Int? = null) {
-        val act = activity
-        val resolved = runCatching { act?.getString(message) }.getOrNull() ?: "res#$message"
-        showToast(act, resolved, duration)
-    }
+    fun showToast(message: Int, duration: Int? = null) = showToast(activity, message, duration)
 
     fun showToast(message: String?, duration: Int? = null) {
         showToast(activity, message, duration)
@@ -89,12 +86,15 @@ object CommonActivity {
     }
 
     fun showToast(act: Activity?, message: Int, duration: Int? = null) {
-        val resolved = runCatching { act?.getString(message) }.getOrNull() ?: "res#$message"
+        val resolved = runCatching { act?.getString(message) }.getOrNull()
+        if (resolved == null) Log.w(TAG, "a message has no text here: res#$message")
         showToast(act, resolved, duration)
     }
 
+    /** Shown over the plugin's settings while they are open; the app has no other place for it. */
     fun showToast(act: Activity?, message: String?, duration: Int? = null) {
         if (message.isNullOrBlank()) return
         Log.i(TAG, "Toast: $message")
+        Toast.makeText(act, message.trim(), duration ?: Toast.LENGTH_SHORT).show()
     }
 }

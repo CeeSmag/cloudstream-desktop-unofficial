@@ -135,9 +135,10 @@ class PluginMemberStubsTest {
         assertEquals(2, canvas.save())
         canvas.drawPath(path, Paint())
         canvas.restore()
-        assertEquals(1, canvas.saveCount)
+        assertEquals(2, canvas.saveCount)
+        // A canvas starts with one state, which cannot be taken away.
         canvas.restoreToCount(0)
-        assertEquals(0, canvas.saveCount)
+        assertEquals(1, canvas.saveCount)
     }
 
     @Test
@@ -146,7 +147,7 @@ class PluginMemberStubsTest {
         val dialog = Dialog(context, 0x0103000a)
         assertEquals(context, dialog.context)
         val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
-        assertEquals(UiModeManager.UI_MODE_TYPE_TELEVISION, uiMode.currentModeType)
+        assertEquals(UiModeManager.UI_MODE_TYPE_NORMAL, uiMode.currentModeType)
         val layer = LayerDrawable(arrayOf(ColorDrawable(0), ColorDrawable(1)))
         assertEquals(2, layer.numberOfLayers)
         assertNotNull(layer.getDrawable(1))

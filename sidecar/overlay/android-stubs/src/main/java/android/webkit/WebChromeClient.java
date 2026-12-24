@@ -29,4 +29,6 @@ public class WebChromeClient {
     public void onCloseWindow(WebView window) {}
 
     public void onRequestFocus(WebView view) {}
+
+    public boolean onConsoleMessage(ConsoleMessage consoleMessage) { return false; }
 }

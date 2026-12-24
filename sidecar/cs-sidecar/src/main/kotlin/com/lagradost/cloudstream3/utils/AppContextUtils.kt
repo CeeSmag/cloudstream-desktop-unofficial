@@ -12,8 +12,12 @@
 package com.lagradost.cloudstream3.utils
 
 import android.content.Context
+import android.content.DialogInterface
 import android.text.SpannableStringBuilder
+import android.util.Log
 import android.view.View
+import androidx.appcompat.app.AlertDialog
+import androidx.core.text.HtmlCompat
 import androidx.preference.PreferenceManager
 import com.lagradost.cloudstream3.APIHolder.apis
 import com.lagradost.cloudstream3.AllLanguagesName
@@ -24,7 +28,6 @@ import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.ui.player.SubtitleData
-import org.jsoup.Jsoup
 
 object AppContextUtils {
 
@@ -33,8 +36,18 @@ object AppContextUtils {
     fun View.isRtl(): Boolean = false
 
     fun String?.html(): CharSequence {
-        val text = this?.let { runCatching { Jsoup.parse(it).text() }.getOrDefault(it) } ?: ""
-        return SpannableStringBuilder(text)
+        val text = this ?: return SpannableStringBuilder("")
+        return runCatching { HtmlCompat.fromHtml(text, HtmlCompat.FROM_HTML_MODE_LEGACY) }.getOrDefault(text)
+    }
+
+    /** Only for a television on the official app, which has no pointer; here there is always a mouse. */
+    @Suppress("UnusedReceiverParameter", "UNUSED_PARAMETER")
+    fun AlertDialog.setDefaultFocus(buttonFocus: Int = DialogInterface.BUTTON_NEGATIVE) = Unit
+
+    /** Opens a title's page in the official app. A plugin here runs apart from the app's pages. */
+    @Suppress("UNUSED_PARAMETER")
+    fun loadResult(url: String, apiName: String, name: String, startAction: Int = 0, startValue: Int = 0) {
+        Log.i("AppContextUtils", "A plugin asked to open a title; plugins cannot do that here")
     }
 
     /** Sort subtitles by originalName then nameSuffix (matches official CloudStream). */
