@@ -227,7 +227,7 @@ Any code sharing state across threads (`Mutex`, `RwLock`, `Condvar`, atomics, ch
 ## 11. Git Workflow
 
 - **Sync `main` with remote first (mandatory)**: Before planning, analyzing code, or making any change, run `git fetch origin` and check whether local `main` matches `origin/main`. If local `main` is behind `origin/main`, fast-forward it first (`git merge --ff-only origin/main`). If local `main` has diverged (ahead and behind) or the working tree is dirty so a fast-forward cannot complete, stop, report the exact status to the owner, and ask how to reconcile before planning or editing.
-- Larger features use a feature branch; small finished changes may go directly to `main`. Releases are cut by tagging `main` (`docs/RELEASING.md`).
+- Releases are cut by tagging `main` (`docs/RELEASING.md`).
 - **Commit per finished stage**: When each logical stage of a plan (or standalone fix/docs change) is done and its checks are green, make one local Conventional Commit immediately so every stage is cleanly revertible. Do not batch unrelated stages into one giant commit; do not commit broken or mid-stage code.
 - **Local only by default**: Never `git push`, tag, or publish a release unless the owner explicitly asks.
 - **Conventional Commits**: `type(scope): imperative summary` (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, `style`). Body explains *why* and what was verified.
