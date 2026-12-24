@@ -1,6 +1,6 @@
 //! Addresses that failed in a way another try will not fix, remembered for a while.
 //!
-//! Without it, every refresh of a list (the Extensions page rebuilds its rows after each change)
+//! Without it, every refresh of a list (the Plugins page rebuilds its rows after each change)
 //! downloaded the same missing icon again and logged the same warning again. A failure that may pass
 //! (no network, a slow host, a server error, "too many requests") is never remembered, so it is
 //! tried again on the next request, as before.

@@ -16,14 +16,14 @@ export global WebViewDialog {
     in-out property <float> progress: 0;
     in-out property <bool> indeterminate: false;
     in-out property <bool> show-download-link: false;
-    /// Settings > General row: hidden where WebView2 plays no part.
+    /// Settings > Site checks row: hidden where WebView2 plays no part.
     in-out property <bool> row-visible: false;
     in-out property <string> row-text: "";
     in-out property <bool> row-can-install: false;
     callback primary();
     callback close();
     callback open-download-page();
-    /// Settings > General > Install WebView2.
+    /// Settings > Site checks > Install.
     callback show();
 }
 

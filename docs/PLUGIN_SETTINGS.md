@@ -164,7 +164,7 @@ methods route by the plugin's path; a parked plugin is revived first (a settings
 
 ### 5. UI (Slint)
 
-Settings > Extensions > Installed plugins: a **Settings** button on each supported plugin. It opens
+Settings > Plugins: a **Settings** button (the sliders) on each supported installed plugin. It opens
 the `PluginSettingsDialog` modal (`ui/plugin_settings_dialog.slint`, global `PluginSettingsDialog`,
 bridge `bridge/plugin_settings_dialog.rs`): a field per visible setting (text input, masked for
 secrets; a switch for on/off; numbers as text checked on save), the help line under each, Save and
@@ -197,7 +197,7 @@ Later, if many plugins need it: list editors for `addonhub_addon`, `addonhub_add
   the plugin's own code or its internal name, never from the reply.
 - Secrets (passwords, API keys) are typed into masked fields, never logged (the bridge and services log
   keys, not values), and stored where the plugin already stores them (in the clear, as on Android).
-- A plugin cannot open the dialog or fill it; only the viewer does, from the Extensions page.
+- A plugin cannot open the dialog or fill it; only the viewer does, from the Plugins page.
 
 ## Tests
 

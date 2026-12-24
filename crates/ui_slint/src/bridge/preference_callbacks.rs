@@ -1,4 +1,4 @@
-//! Settings > Preferences: playback switches and languages.
+//! Settings > Playback, Audio & subtitles, Home & titles: playback switches and languages.
 
 use app_services::UiServices;
 use player_api::{all_languages, Language};

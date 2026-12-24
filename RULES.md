@@ -118,7 +118,7 @@ Separate **real complexity** from **formatting height**:
 - Use `tracing` everywhere. Zero `println!`/`eprintln!`/`dbg!` in committed code.
   - `error!`: user-visible failures; `warn!`: recovered/fallback paths; `info!`: lifecycle events; `debug!`/`trace!`: data flow.
   - Always attach structured fields (`provider`, `extension`, `request_id`, `elapsed_ms`). **Never log secrets, tokens, or raw cookie values** (wrap sensitive values in redacting newtypes whose `Debug` hides contents).
-- Settings → General → **Write detailed debug logs** must capture full diagnostics into `logs/debug/*.jsonl`:
+- Settings → Updates & logs → **Write detailed logs** must capture full diagnostics into `logs/debug/*.jsonl`:
   1. Register every logging crate in `OWN_TARGETS` and `LogCategory::ROUTES` (`crates/app_shell/src/log_category.rs`).
   2. Wire every native/subprocess verbosity toggle (`player_mpv`, JVM sidecars, `cloudstream-verify`) into `ui_slint::bridge::debug_logging` (both live toggle and startup).
   3. Emit `tracing::debug!` breadcrumbs at user actions, layer/state transitions, and background task boundaries.

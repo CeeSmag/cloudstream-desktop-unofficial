@@ -8,14 +8,14 @@ use crate::layer_stack::{Layer2Residency, MainTab};
 use crate::pagination::pagination_model;
 use crate::posters::{posters_from_browse, shelves_from_sections};
 use crate::ui_events::PosterKind;
-use crate::{BrowseFilter, CloudStream, HomeLayout, LiveGuide};
+use crate::{BrowseFilter, CloudStream, HomeLayout, LiveGuide, SettingsView};
 
 use super::bridge_context::BridgeContext;
 use super::catalog_callbacks::load_browse_if_empty;
 use super::catalog_events::{
     refresh_continue_watching_data, render_filtered_search_data, show_library,
 };
-use super::extension_catalog::refresh_plugins;
+use super::extension_catalog::{load_extensions_catalog, refresh_plugins};
 use super::home_loading::load_home;
 use super::home_preview::{render_current_slide, start_home_preview};
 use super::layer_snapshots::{
@@ -25,7 +25,8 @@ use super::layer_snapshots::{
 use super::live_guide::{populate_guide_data, show_channel, show_guide};
 use super::plugin_list::show_new_catalog;
 use super::poster_hydrate::hydrate_poster_images;
-use super::repo_list::{show_repositories, sync_open_repo_detail};
+use super::repo_list::{show_repositories, show_saved_repositories, sync_open_repo_detail};
+use super::settings_sections::lists_extensions;
 use super::storage_usage_view::measure_storage_usage;
 use super::surface_registry::reconcile_all_surfaces;
 
@@ -282,6 +283,9 @@ fn restore_settings(ctx: &BridgeContext, ui: &CloudStream) {
             "restored Settings from page_cache"
         );
         apply_settings_snapshot_data(ctx, ui, snap);
+    } else if lists_extensions(ui.global::<SettingsView>().get_section()) {
+        load_extensions_catalog(ctx);
     }
+    show_saved_repositories(ctx);
     refresh_plugins(ctx, ui);
 }

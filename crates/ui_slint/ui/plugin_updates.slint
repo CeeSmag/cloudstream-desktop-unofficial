@@ -2,13 +2,11 @@ import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 
 // Plugin updates found at launch (docs/PLUGIN_UPDATES.md): the top-bar notice and the Update
-// buttons of Settings > Extensions > Plugins share this global, so app.slint needs no new property.
+// buttons of Settings > Plugins share this global, so app.slint needs no new property.
 
 export global PluginUpdates {
     /// How many installed plugins have a newer version in their repository (0 hides the notice).
     in property <int> count: 0;
-    /// Raised to bring the installed plugins into view (Settings > Extensions > Plugins).
-    in property <int> reveal-request: 0;
     /// The top-bar notice was pressed.
     callback open();
     /// Update one installed plugin (by its file name).
@@ -20,7 +18,7 @@ export global PluginUpdates {
 }
 
 /// The top-bar notice: "1 plugin update" / "N plugin updates" (just the count in a narrow
-/// window). Pressing it opens Settings > Extensions > Plugins with the outdated plugins first.
+/// window). Pressing it opens Settings > Plugins with the outdated plugins first.
 export component PluginUpdatePill inherits Rectangle {
     /// A narrow window: only the icon and the count.
     in property <bool> compact: false;
@@ -32,9 +30,9 @@ export component PluginUpdatePill inherits Rectangle {
     height: 36px;
     width: pill-row.preferred-width + 22px;
     border-radius: 10px;
-    background: pill-touch.has-hover ? #f5b94240 : #1d180db8;
+    background: pill-touch.has-hover ? Theme.glass-pill-hover : Theme.glass-pill;
     border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? Theme.focus-ring : #f5b94270;
+    border-color: root.focused ? Theme.focus-ring : Theme.glass-border;
     animate background, border-color { duration: 120ms; }
     accessible-role: AccessibleRole.button;
     accessible-label: root.label + " — open the installed plugins";
@@ -52,9 +50,9 @@ export component PluginUpdatePill inherits Rectangle {
         }
         Text {
             text: root.compact ? PluginUpdates.count : root.label;
-            color: Theme.warn;
+            color: Theme.text;
             font-size: 13px;
-            font-weight: 700;
+            font-weight: 600;
             vertical-alignment: center;
         }
     }

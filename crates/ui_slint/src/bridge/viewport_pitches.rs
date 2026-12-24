@@ -13,14 +13,10 @@ pub(crate) const BROWSE_GRID_TOP: f32 = 200.0;
 pub(crate) const RESULTS_GRID_TOP: f32 = 10.0;
 /// Estimated height above the expanded shelf's grid, below its shelf heading.
 pub(crate) const EXPANDED_GRID_TOP: f32 = 44.0;
-/// Estimated height above the repository list (Extensions > Repositories).
-pub(crate) const REPOSITORIES_TOP: f32 = 340.0;
-/// Estimated height above one repository's plugin list.
-pub(crate) const REPOSITORY_DETAIL_TOP: f32 = 380.0;
-/// Estimated height above the installed plugin list.
-pub(crate) const INSTALLED_TOP: f32 = 180.0;
-/// Estimated height between the installed list's end and the catalog list.
-pub(crate) const CATALOG_TOP: f32 = 400.0;
+/// Estimated height above the installed plugins: their heading.
+pub(crate) const INSTALLED_TOP: f32 = 48.0;
+/// Estimated height above the plugins to install, without the installed ones between.
+pub(crate) const CATALOG_TOP: f32 = 140.0;
 
 /// The distance from one item (or row of items) to the next, per scroll area, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,12 +29,8 @@ pub(crate) struct Pitches {
     pub(crate) grid_row: f32,
     /// One live channel row.
     pub(crate) channel_row: f32,
-    /// One repository row.
-    pub(crate) repository_row: f32,
-    /// One installed plugin row.
-    pub(crate) installed_row: f32,
-    /// One catalog plugin row (with a description; rows without one are shorter).
-    pub(crate) catalog_row: f32,
+    /// One row of repository or plugin tiles.
+    pub(crate) extension_row: f32,
     /// One row of episode cards.
     pub(crate) episode_row: f32,
     /// One poster tile, sideways.
@@ -52,15 +44,12 @@ impl Pitches {
         let band = layout.get_shelf_header_height()
             + layout.get_poster_row_height()
             + layout.get_home_band_spacing();
-        let row_spacing = layout.get_extension_row_spacing();
         Self {
             home_shelf: band + layout.get_shelf_header_gap(),
             home_continue: band + layout.get_continue_header_gap(),
             grid_row: layout.get_grid_row_step(),
             channel_row: layout.get_channel_step(),
-            repository_row: layout.get_repository_row_height() + row_spacing,
-            installed_row: layout.get_installed_row_height() + row_spacing,
-            catalog_row: layout.get_catalog_row_height() + row_spacing,
+            extension_row: layout.get_extension_tile_height() + layout.get_extension_tile_gap(),
             episode_row: layout.get_episode_card_height() + layout.get_episode_gap(),
             tile: layout.get_tile_step(),
         }
@@ -82,9 +71,7 @@ mod tests {
                 home_continue: 364.0,
                 grid_row: 286.0,
                 channel_row: 60.0,
-                repository_row: 68.0,
-                installed_row: 66.0,
-                catalog_row: 76.0,
+                extension_row: 86.0,
                 episode_row: 118.0,
                 tile: 172.0,
             }

@@ -1,4 +1,4 @@
-//! The words of Settings > General > "Performance & memory": profile names, what the PC is, which
+//! The words of Settings > Performance: profile names, what the PC is, which
 //! preset is followed and the warning. Pure, so it is tested without a window.
 
 use app_services::PerformanceSummary;

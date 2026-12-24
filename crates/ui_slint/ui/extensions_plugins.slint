@@ -1,378 +1,284 @@
+// Settings > Plugins: the installed plugins and those the repositories offer, found and sorted by
+// one search. The plugins of a single repository use the same list (`extensions_repos.slint`).
+
 import { Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icons, TvIcon } from "icons.slint";
 import { AvailablePlugin, PluginItem, PluginUpdateState } from "types.slint";
 import { PluginUpdates } from "plugin_updates.slint";
 export { PluginUpdates } from "plugin_updates.slint";
-import { TvBadge, TvButton, TvSegmented, TvSelect, TvSwitch, TvTextInput } from "controls.slint";
-import { Card, MutedLabel } from "widgets.slint";
+import { TvButton } from "controls.slint";
+import { ShelfHeader } from "widgets.slint";
 import { PluginSettingsDialog } from "plugin_settings_dialog.slint";
-import { ExtensionIcon } from "extension_icon.slint";
-import { ViewportLayout } from "viewport_layout.slint";
+import { ActionEntry, ActionMenu, EmptyList, ExtensionTile, IconButton, ListToolbar, TileGrid } from "extension_tiles.slint";
+import { SettingsSection, SettingsView } from "settings_view.slint";
 
-/// The Plugins tab's search, filters, sort and paging (read by the app when `changed` fires).
+/// The Plugins list's search, filter, order and paging (read by the app when `changed` fires).
 export global PluginList {
     in-out property <string> search: "";
     /// "All languages", then the languages the plugins are in.
     in property <[string]> languages: ["All languages"];
     in-out property <string> language: "All languages";
-    in property <[string]> sorts: ["Sort: Name", "Sort: Language", "Sort: Size", "Sort: Date added"];
+    in property <[string]> sorts: ["Largest first", "Name A–Z", "Language", "Repository", "Newest installed"];
     /// Biggest plugins first until the viewer picks another order.
-    in-out property <string> sort: "Sort: Size";
-    /// 0 all, 1 not installed, 2 installed.
-    in-out property <int> view: 0;
-    /// "12 of 340".
-    in property <string> count-text: "";
+    in-out property <string> sort: "Largest first";
+    /// How many plugins are installed, whatever the search shows.
+    in property <int> installed-total: 0;
+    /// "3", or "1 of 3" while a search or filter narrows the list.
+    in property <string> installed-text: "";
+    in property <string> available-text: "";
+    /// "37 plugins that are not for video are hidden"; empty for none.
+    in property <string> hidden-text: "";
     in property <bool> has-more: false;
     callback changed();
     callback more();
 }
 
-/// Reusable searchable, filterable, sortable plugin catalog card (used by PluginsTab & RepositoryDetailView).
-export component PluginCatalogCard inherits Card {
-    in property <string> search-placeholder: "Search by name, author, language or repository…";
-    in-out property <string> search: "";
-    in property <[string]> languages: ["All languages"];
-    in-out property <string> language: "All languages";
-    in property <[string]> sorts: ["Sort: Name", "Sort: Language", "Sort: Size", "Sort: Date added"];
-    in-out property <string> sort: "Sort: Size";
-    in-out property <int> view: 0;
-    in property <string> count-text: "";
-    in property <bool> has-more: false;
+/// A list's name with how many it holds, and what can be done to all of it at the right.
+component CountedHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> count;
+
+    height: 34px;
+    spacing: 12px;
+    cross-axis-alignment: center;
+    ShelfHeader {
+        title: root.title;
+        horizontal-stretch: 0;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.count;
+        color: Theme.muted;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+/// "Loading…" with a spinner.
+export component LoadingNote inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 12px;
+    alignment: start;
+    cross-axis-alignment: center;
+    Spinner { width: 18px; height: 18px; indeterminate: true; }
+    Text {
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: 13.5px;
+        vertical-alignment: center;
+    }
+}
+
+/// The plugins a repository offers, as tiles, with "Show more" below.
+export component PluginOffers inherits VerticalLayout {
     in property <[AvailablePlugin]> items: [];
-    in property <bool> loading: false;
-    in property <string> busy-text: "";
-    in property <string> empty-text: "No plugins found.";
-    callback filter-changed();
-    callback load-more();
+    in property <bool> busy: false;
+    in property <bool> has-more: false;
     callback install(string);
+    callback load-more();
 
-    HorizontalLayout {
-        spacing: 10px;
-        cross-axis-alignment: center;
-        TvTextInput {
-            text <=> root.search;
-            placeholder-text: root.search-placeholder;
-            leading-icon: Icons.search;
-            horizontal-stretch: 1;
-            edited => { root.filter-changed(); }
-        }
-        TvSelect {
-            width: 158px;
-            model: root.languages;
-            current-value <=> root.language;
-            selected => { root.filter-changed(); }
-        }
-        TvSelect {
-            width: 176px;
-            model: root.sorts;
-            current-value <=> root.sort;
-            selected => { root.filter-changed(); }
-        }
-    }
+    spacing: 16px;
+    alignment: start;
 
-    HorizontalLayout {
-        spacing: 10px;
-        cross-axis-alignment: center;
-        TvSegmented {
-            model: ["All", "Not installed", "Installed"];
-            current-value: root.view == 1 ? "Not installed" : (root.view == 2 ? "Installed" : "All");
-            selected(choice) => {
-                root.view = choice == "Not installed" ? 1 : (choice == "Installed" ? 2 : 0);
-                root.filter-changed();
-            }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        if root.count-text != "": TvBadge {
-            text: root.count-text;
-            tone: "neutral";
-        }
-    }
-
-    if root.loading: HorizontalLayout {
-        spacing: 10px;
-        alignment: start;
-        padding-top: 4px;
-        Spinner { width: 18px; height: 18px; indeterminate: true; }
-        MutedLabel { text: "Loading the plugins your repositories offer…"; vertical-alignment: center; }
-    }
-
-    if !root.loading && root.items.length == 0: Rectangle {
-        min-height: 60px;
-        border-radius: 10px;
-        background: #ffffff05;
-        Text {
-            text: root.empty-text;
-            color: Theme.muted;
-            font-size: 13.5px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    if root.items.length > 0: VerticalLayout {
-        spacing: ViewportLayout.extension-row-spacing;
-        for plugin in root.items: Rectangle {
-            min-height: plugin.description != "" ? ViewportLayout.catalog-row-height : 56px;
-            border-radius: 10px;
-            background: avail-hover.has-hover ? #ffffff0f : #ffffff06;
-            border-width: 1px;
-            border-color: #ffffff0d;
-            animate background { duration: 120ms; }
-            avail-hover := TouchArea { }
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 10px;
-                spacing: 12px;
+    grid := TileGrid {
+        count: root.items.length;
+        for plugin[index] in root.items: ExtensionTile {
+            x: grid.left(index);
+            y: grid.top(index);
+            width: grid.tile-width;
+            icon: plugin.icon;
+            has-icon: plugin.has-icon;
+            fallback: Icons.puzzle;
+            name: plugin.name;
+            detail: plugin.detail;
+            note: plugin.description;
+            if plugin.installed: HorizontalLayout {
+                spacing: 6px;
+                padding-right: 6px;
                 cross-axis-alignment: center;
-                ExtensionIcon {
-                    icon: plugin.icon;
-                    has-icon: plugin.has-icon;
-                    fallback: Icons.puzzle;
+                TvIcon {
+                    commands: Icons.check;
+                    size: 14px;
+                    color: Theme.muted;
                 }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 3px;
-                    Text {
-                        text: plugin.name;
-                        color: Theme.text;
-                        font-size: 14.5px;
-                        font-weight: 600;
-                        overflow: elide;
-                    }
-                    MutedLabel {
-                        text: plugin.detail;
-                        overflow: elide;
-                    }
-                    if plugin.description != "": Text {
-                        text: plugin.description;
-                        color: Theme.text-secondary;
-                        font-size: 12px;
-                        overflow: elide;
-                    }
-                }
-                if plugin.installed: TvBadge {
+                Text {
                     text: "Installed";
-                    tone: "ok";
+                    color: Theme.muted;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
                 }
-                if !plugin.installed: TvButton {
-                    text: "Install";
-                    icon: Icons.download;
-                    kind: "primary";
-                    compact: true;
-                    enabled: root.busy-text == "";
-                    clicked => { root.install(plugin.key); }
-                }
+            }
+            if !plugin.installed: TvButton {
+                text: "Install";
+                compact: true;
+                enabled: !root.busy;
+                clicked => { root.install(plugin.key); }
             }
         }
     }
 
     if root.has-more: HorizontalLayout {
         alignment: center;
-        padding-top: 6px;
         TvButton {
-            text: "Show more plugins";
-            kind: "secondary";
+            text: "Show more";
             clicked => { root.load-more(); }
         }
     }
 }
 
-/// Settings > Extensions > Plugins tab: Installed plugins management card + Available catalog.
-export component PluginsTab inherits VerticalLayout {
+/// One installed plugin: Update when there is one, its settings, and a menu with the rest.
+component InstalledTile inherits ExtensionTile {
+    in property <PluginItem> plugin;
+    in property <bool> busy: false;
+    callback set-trusted(bool);
+    callback uninstall();
+
+    property <bool> outdated: root.plugin.supported && root.plugin.update == PluginUpdateState.outdated;
+    property <[ActionEntry]> remove-only: [
+        { id: "remove", label: "Remove", note: "", icon: Icons.trash, danger: true },
+    ];
+    property <ActionEntry> trust: root.plugin.trusted
+        ? { id: "untrust", label: "Stop trusting", note: "It runs in the sandbox again", icon: Icons.shield, danger: false }
+        : { id: "trust", label: "Trust this plugin", note: "Lets it out of the sandbox. Only for plugins you know", icon: Icons.shield, danger: false };
+    property <ActionEntry> revert: {
+        id: "revert", label: "Go back to " + root.plugin.rollback-version, note: "The version before the last update",
+        icon: Icons.rotate-ccw, danger: false
+    };
+
+    icon: root.plugin.icon;
+    has-icon: root.plugin.has-icon;
+    fallback: Icons.puzzle;
+    name: root.plugin.name;
+    mark: !root.plugin.supported ? (root.plugin.needs-reinstall ? "Needs reinstalling" : "Not supported")
+        : root.plugin.trusted ? "Trusted" : "";
+    mark-is-problem: !root.plugin.supported;
+    detail: !root.plugin.supported ? root.plugin.note
+        : root.outdated ? root.plugin.detail + " · " + root.plugin.latest + " is ready"
+        : root.plugin.update == PluginUpdateState.up-to-date ? root.plugin.detail + " · Up to date"
+        : root.plugin.detail;
+    note: root.plugin.supported ? root.plugin.update-note : "";
+    note-color: Theme.warn;
+
+    if root.outdated: TvButton {
+        text: "Update";
+        kind: "primary";
+        compact: true;
+        enabled: !root.busy;
+        clicked => { PluginUpdates.update(root.plugin.file-name); }
+    }
+    if root.plugin.supported: IconButton {
+        icon: Icons.settings;
+        label: "Settings of " + root.plugin.name;
+        enabled: !root.busy;
+        clicked => { PluginSettingsDialog.open-for(root.plugin.file-name); }
+    }
+    ActionMenu {
+        label: "More for " + root.plugin.name;
+        enabled: !root.busy;
+        entries: !root.plugin.supported ? root.remove-only
+            : root.plugin.rollback-version != "" ? [root.trust, root.revert, root.remove-only[0]]
+            : [root.trust, root.remove-only[0]];
+        chosen(id) => {
+            if id == "trust" { root.set-trusted(true); }
+            if id == "untrust" { root.set-trusted(false); }
+            if id == "revert" { PluginUpdates.revert(root.plugin.file-name); }
+            if id == "remove" { root.uninstall(); }
+        }
+    }
+}
+
+/// The search line of the Plugins list; it stays in place while the list scrolls.
+export component PluginsToolbar inherits ListToolbar {
+    placeholder: "Search plugins";
+    search <=> PluginList.search;
+    languages: PluginList.languages;
+    language <=> PluginList.language;
+    sorts: PluginList.sorts;
+    sort <=> PluginList.sort;
+    edited => {
+        PluginList.changed();
+        SettingsView.top-request += 1;
+    }
+}
+
+export component PluginsSettings inherits VerticalLayout {
     in property <[PluginItem]> plugins: [];
     in property <[AvailablePlugin]> available: [];
     in property <int> total-repositories: 0;
-    in property <string> busy-text: "";
+    in property <bool> busy: false;
     in property <bool> loading: false;
     callback install(string);
     callback set-trusted(string, bool);
     callback uninstall(string);
 
-    spacing: Theme.space-3;
+    property <bool> narrowed: PluginList.search != "" || PluginList.language != "All languages";
+
+    spacing: 14px;
     alignment: start;
 
-    Card {
-        title: "Installed plugins";
-        subtitle: "Manage sandbox trust and uninstall local extensions";
-        icon: Icons.shield;
-
-        if root.plugins.length == 0: Rectangle {
-            min-height: 54px;
-            border-radius: 10px;
-            background: #ffffff05;
-            Text {
-                text: "No plugins installed yet.";
-                color: Theme.muted;
-                font-size: 13.5px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-
-        // Several updates at once: one press updates them all (one after another).
-        if PluginUpdates.count > 1: Rectangle {
-            min-height: 48px;
-            border-radius: 10px;
-            background: Theme.warn-soft;
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 12px;
-                spacing: 12px;
-                cross-axis-alignment: center;
-                Text {
-                    horizontal-stretch: 1;
-                    text: PluginUpdates.count + " plugins have a newer version.";
-                    color: Theme.text;
-                    font-size: 13.5px;
-                    vertical-alignment: center;
-                }
-                TvButton {
-                    text: "Update all (" + PluginUpdates.count + ")";
-                    icon: Icons.download;
-                    kind: "primary";
-                    compact: true;
-                    enabled: root.busy-text == "";
-                    clicked => { PluginUpdates.update-all(); }
-                }
-            }
-        }
-
-        if root.plugins.length > 0: VerticalLayout {
-            spacing: ViewportLayout.extension-row-spacing;
-            for plugin in root.plugins: Rectangle {
-                property <bool> outdated: plugin.update == PluginUpdateState.outdated;
-                min-height: ViewportLayout.installed-row-height;
-                border-radius: 10px;
-                // An outdated plugin stands out (listed first) until it is updated.
-                background: self.outdated ? Theme.accent-soft
-                    : inst-hover.has-hover ? #ffffff0f : #ffffff06;
-                border-width: 1px;
-                border-color: self.outdated ? Theme.accent-border : #ffffff0e;
-                animate background { duration: 120ms; }
-                inst-hover := TouchArea { }
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 12px;
-                    padding-top: 10px;
-                    padding-bottom: 10px;
-                    spacing: 12px;
-                    cross-axis-alignment: center;
-                    ExtensionIcon {
-                        icon: plugin.icon;
-                        has-icon: plugin.has-icon;
-                        fallback: Icons.puzzle;
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 3px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            cross-axis-alignment: center;
-                            Text {
-                                text: plugin.name;
-                                color: Theme.text;
-                                font-size: 14.5px;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-                            if plugin.supported: TvBadge {
-                                text: plugin.trusted ? "Trusted" : "Sandboxed";
-                                tone: plugin.trusted ? "warn" : "ok";
-                            }
-                            if !plugin.supported: TvBadge {
-                                text: plugin.needs-reinstall ? "Needs reinstalling" : "Not supported";
-                                tone: "danger";
-                            }
-                            if plugin.supported && plugin.update == PluginUpdateState.outdated: TvBadge {
-                                text: "Update available · " + plugin.latest;
-                                tone: "warn";
-                            }
-                            if plugin.supported && plugin.update == PluginUpdateState.up-to-date: TvBadge {
-                                text: "Up to date";
-                                tone: "ok";
-                            }
-                        }
-                        MutedLabel {
-                            text: plugin.supported ? plugin.detail : plugin.note;
-                            overflow: elide;
-                        }
-                        if plugin.supported && plugin.update-note != "": Text {
-                            text: plugin.update-note;
-                            color: Theme.warn;
-                            font-size: 12px;
-                            overflow: elide;
-                        }
-                    }
-                    if plugin.supported && plugin.update == PluginUpdateState.outdated: TvButton {
-                        text: "Update";
-                        icon: Icons.download;
-                        kind: "primary";
-                        compact: true;
-                        enabled: root.busy-text == "";
-                        clicked => { PluginUpdates.update(plugin.file-name); }
-                    }
-                    if plugin.supported && plugin.rollback-version != "": TvButton {
-                        text: "Revert to " + plugin.rollback-version;
-                        kind: "secondary";
-                        compact: true;
-                        enabled: root.busy-text == "";
-                        clicked => { PluginUpdates.revert(plugin.file-name); }
-                    }
-                    if plugin.supported: Text {
-                        text: "Trust";
-                        color: Theme.muted;
-                        font-size: 12.5px;
-                        vertical-alignment: center;
-                    }
-                    if plugin.supported: TvSwitch {
-                        checked: plugin.trusted;
-                        enabled: root.busy-text == "";
-                        toggled => { root.set-trusted(plugin.file-name, self.checked); }
-                    }
-                    if plugin.supported: TvButton {
-                        text: "Settings";
-                        kind: "secondary";
-                        compact: true;
-                        enabled: root.busy-text == "";
-                        clicked => { PluginSettingsDialog.open-for(plugin.file-name); }
-                    }
-                    TvButton {
-                        text: "Remove";
-                        icon: Icons.trash;
-                        kind: "danger";
-                        compact: true;
-                        enabled: root.busy-text == "";
-                        clicked => { root.uninstall(plugin.file-name); }
-                    }
-                }
-            }
+    if root.plugins.length > 0 || !root.narrowed: CountedHeader {
+        title: "Installed";
+        count: PluginList.installed-text;
+        // Several updates at once: one press does them all, one after another.
+        if PluginUpdates.count > 1: TvButton {
+            text: "Update all (" + PluginUpdates.count + ")";
+            kind: "primary";
+            compact: true;
+            enabled: !root.busy;
+            clicked => { PluginUpdates.update-all(); }
         }
     }
-
-    PluginCatalogCard {
-        title: "Available plugins";
-        subtitle: "Filter and install plugins offered across all repositories";
+    if root.plugins.length > 0: installed := TileGrid {
+        count: root.plugins.length;
+        for item[index] in root.plugins: InstalledTile {
+            x: installed.left(index);
+            y: installed.top(index);
+            width: installed.tile-width;
+            plugin: item;
+            busy: root.busy;
+            set-trusted(on) => { root.set-trusted(item.file-name, on); }
+            uninstall => { root.uninstall(item.file-name); }
+        }
+    }
+    if root.plugins.length == 0 && !root.narrowed: EmptyList {
         icon: Icons.puzzle;
-        search <=> PluginList.search;
-        languages: PluginList.languages;
-        language <=> PluginList.language;
-        sorts: PluginList.sorts;
-        sort <=> PluginList.sort;
-        view <=> PluginList.view;
-        count-text: PluginList.count-text;
-        has-more: PluginList.has-more;
+        text: "No plugins yet";
+        hint: "Plugins bring the films and series. Install one from the list below";
+    }
+
+    Rectangle { height: 2px; }
+
+    if root.total-repositories > 0 || root.available.length > 0: CountedHeader {
+        title: "Available";
+        count: PluginList.available-text;
+    }
+    if root.loading: LoadingNote { text: "Reading your repositories…"; }
+    if root.available.length > 0: PluginOffers {
         items: root.available;
-        loading: root.loading;
-        busy-text: root.busy-text;
-        empty-text: root.total-repositories == 0 ? "Add a repository in the Repositories tab to browse plugins."
-            : PluginList.count-text == "" ? "Your repositories offer no plugins."
-            : "No plugin matches that search or filter.";
-        filter-changed => { PluginList.changed(); }
-        load-more => { PluginList.more(); }
+        busy: root.busy;
+        has-more: PluginList.has-more;
         install(key) => { root.install(key); }
+        load-more => { PluginList.more(); }
+    }
+    if !root.loading && root.available.length == 0: EmptyList {
+        icon: root.total-repositories == 0 ? Icons.link : Icons.search;
+        text: root.total-repositories == 0 ? "No repositories yet"
+            : root.narrowed ? "No plugin to install matches" : "Nothing more to install";
+        hint: root.total-repositories == 0 ? "A repository is a list of plugins somebody keeps. Add one to see what it offers"
+            : root.narrowed ? "Try another word, or all languages" : "";
+        if root.total-repositories == 0: TvButton {
+            text: "Add a repository";
+            kind: "primary";
+            compact: true;
+            clicked => { SettingsView.show(SettingsSection.repositories, ""); }
+        }
+    }
+    if PluginList.hidden-text != "": Text {
+        text: PluginList.hidden-text;
+        color: Theme.muted;
+        font-size: 12.5px;
     }
 }

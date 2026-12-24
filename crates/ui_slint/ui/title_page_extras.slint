@@ -19,10 +19,10 @@ export global TitlePageExtras {
     callback play-trailer();
 }
 
-/// Settings > Preferences > "Trailers" (the official `show_trailers_key`, on by default), set
+/// Settings > Home & titles > "Trailers" (the official `show_trailers_key`, on by default), set
 /// from Rust (`src/bridge/trailer_playback.rs`).
 export global TrailerPreference {
-    in property <bool> enabled: true;
+    in-out property <bool> enabled: true;
     /// The viewer switched trailers on or off.
     callback changed(bool);
 }

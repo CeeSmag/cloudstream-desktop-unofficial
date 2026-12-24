@@ -40,11 +40,11 @@ Run on **both** Linux (`CloudStream-<ver>-x86_64.AppImage`) and Windows (`CloudS
 - [ ] Windows without Vulkan SDK / GPU driver loads `libmpv-2.dll` using bundled `vulkan-1.dll` (see `docs/RELEASING.md`).
 
 ### Core User Journeys
-- [ ] **Extensions**: Add repository URL → browse plugin list → install `.cs3` → toggle Trust/Untrust → confirm providers appear in top bar → uninstall and verify providers disappear without restart.
+- [ ] **Plugins & repositories**: Settings → Repositories, add an address → open it, search and sort its plugins → install one → Settings → Plugins, "more" menu: Trust / Stop trusting → confirm providers appear in top bar → uninstall and verify providers disappear without restart.
 - [ ] **Catalog & Library**: Switch provider → Home shelves load with hydrated posters → Search returns results → open Details → toggle Bookmark → verify item appears in Library.
 - [ ] **Playback & Resume**: Start movie/episode → playback opens best working stream → seek, pause/resume, adjust volume, switch audio & subtitle tracks → leave player → verify item appears in Continue Watching at saved position → reopen and resume.
 - [ ] **Skip & Next Episode**: Verify Skip Intro / Skip Credits / Next Episode prompt appears at expected timestamps and advances episode cleanly.
-- [ ] **Settings & Diagnostics**: Toggle **Write detailed debug logs** on → trigger Home + Player action → inspect `<data>/logs/debug/*.jsonl` for valid JSON Lines across categories → run **Clean up storage now** and confirm UI stays responsive.
+- [ ] **Settings & Diagnostics**: Find "logs" with **Find a setting** → turn **Write detailed logs** on → trigger Home + Player action → inspect `<data>/logs/debug/*.jsonl` for valid JSON Lines across categories → run Storage → **Clean up now** and confirm UI stays responsive.
 - [ ] **Low-End Hardware**: Verify the Low-end performance profile (1 resident plugin process, 128 MB video cache) and compare process-tree memory with the budgets in `docs/MEMORY.md`.
 
 ---

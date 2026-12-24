@@ -5,7 +5,7 @@ use slint::ComponentHandle;
 
 use super::{policy_for, seek_policy, wire_seek_source_preference};
 use crate::bridge::test_bridge::TestBridge;
-use crate::SkipAheadSources;
+use crate::{SettingsSection, SettingsView, SkipAheadSources};
 use playback_session::SeekPolicy;
 
 #[test]
@@ -32,7 +32,7 @@ fn turning_the_switch_off_is_saved_shown_and_used_by_the_next_open() {
 }
 
 #[test]
-fn the_notice_opens_settings_preferences_with_the_switch_highlighted() {
+fn the_notice_opens_the_setting_and_points_it_out() {
     let bridge = TestBridge::new("skip_ahead_notice");
     wire_seek_source_preference(&bridge.ctx, &bridge.ui);
     let tabs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -41,10 +41,9 @@ fn the_notice_opens_settings_preferences_with_the_switch_highlighted() {
         .ui
         .on_select_tab(move |tab| seen.borrow_mut().push(tab));
     let sources = bridge.ui.global::<SkipAheadSources>();
-    let before = sources.get_reveal_request();
     sources.invoke_open_setting();
     assert_eq!(*tabs.borrow(), [4], "the Settings tab");
-    assert_eq!(bridge.ui.get_settings_page_index(), 1, "Preferences");
-    assert_eq!(sources.get_reveal_request(), before.wrapping_add(1));
-    assert!(sources.get_highlight());
+    let view = bridge.ui.global::<SettingsView>();
+    assert_eq!(view.get_section(), SettingsSection::Playback);
+    assert_eq!(view.get_pointed_row(), "from-start-sources");
 }

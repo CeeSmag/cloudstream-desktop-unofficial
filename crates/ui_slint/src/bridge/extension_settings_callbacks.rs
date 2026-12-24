@@ -1,4 +1,4 @@
-//! Settings > Extensions and the Home provider: wiring. Every plugin or repository change runs off
+//! Settings > Plugins and Repositories, and the Home provider: wiring. Every plugin or repository change runs off
 //! the UI thread ([`super::extension_changes`]); installing used to freeze the window.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,7 +9,7 @@ use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
-use super::extension_catalog::{load_extensions_catalog, sync_provider_has_settings};
+use super::extension_catalog::sync_provider_has_settings;
 use super::extension_changes::{
     add_repository, apply_set_trusted, install_plugin, remove_repository, uninstall,
 };
@@ -17,23 +17,10 @@ use super::home_expanded::close_expanded_shelf;
 use super::home_loading::load_home;
 use super::preference_callbacks::saved;
 use super::security_dialog::open_trust_confirm;
-use super::viewport_hydration::on_settings_page_changed;
-
-/// The Extensions page's index in the Settings side bar.
-const EXTENSIONS_PAGE: i32 = 2;
 
 pub(crate) fn wire_extension_settings(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_set_provider(move |name| set_provider(&c, name));
-    let c = ctx.clone();
-    ui.on_settings_page_shown(move |page| {
-        if let Some(ui) = c.window() {
-            on_settings_page_changed(&c, &ui, page);
-        }
-        if page == EXTENSIONS_PAGE {
-            load_extensions_catalog(&c);
-        }
-    });
     let c = ctx.clone();
     ui.on_set_trusted(move |file, trusted| request_set_trusted(&c, file.to_string(), trusted));
     let c = ctx.clone();

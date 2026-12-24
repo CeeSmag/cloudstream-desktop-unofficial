@@ -38,9 +38,9 @@ export global CloudflareBannerState {
     callback open-in-player();
 }
 
-/// Settings > General: whether a new site's check waits for a go-ahead.
+/// Settings > Site checks: whether a new site's check waits for a go-ahead.
 export global CheckPreference {
-    in property <bool> ask-first: false;
+    in-out property <bool> ask-first: false;
     callback changed(bool);
 }
 

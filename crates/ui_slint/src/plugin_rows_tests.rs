@@ -1,14 +1,6 @@
 use std::collections::HashMap;
 
-use slint::{Model, ModelRc};
-
 use super::*;
-
-fn rows<T: Clone + 'static>(model: &ModelRc<T>) -> Vec<T> {
-    (0..model.row_count())
-        .filter_map(|row| model.row_data(row))
-        .collect()
-}
 
 #[test]
 fn plugin_rows_show_the_version_and_the_trust_switch() {
@@ -23,7 +15,8 @@ fn plugin_rows_show_the_version_and_the_trust_switch() {
         extension: ext,
         support: app_services::Support::Supported,
     };
-    let [row] = rows(&plugin_rows(&[status], &HashMap::new(), &[]).model)
+    let [row] = plugin_rows(&[status], &HashMap::new(), &[])
+        .rows
         .try_into()
         .expect("one");
     assert_eq!(
@@ -51,7 +44,8 @@ fn plugin_rows_show_the_catalog_language_and_the_icon_address() {
         support: app_services::Support::Supported,
     };
     let languages = HashMap::from([("ExampleTube".to_owned(), "hi".to_owned())]);
-    let [row] = rows(&plugin_rows(&[status], &languages, &[]).model)
+    let [row] = plugin_rows(&[status], &languages, &[])
+        .rows
         .try_into()
         .expect("one");
     assert_eq!(row.detail.as_str(), "v3 · 🇮🇳\u{a0}Hindi");
@@ -69,22 +63,18 @@ fn a_plugin_that_is_not_video_says_why_and_one_not_judged_yet_shows_as_usual() {
         },
         support,
     };
-    let shown = rows(
-        &plugin_rows(
-            &[
-                status(
-                    "ExampleGame",
-                    app_services::Support::NotVideo(
-                        "not a video plugin (it declares Others)".into(),
-                    ),
-                ),
-                status("Old", app_services::Support::Unknown),
-            ],
-            &HashMap::new(),
-            &[],
-        )
-        .model,
-    );
+    let shown = plugin_rows(
+        &[
+            status(
+                "ExampleGame",
+                app_services::Support::NotVideo("not a video plugin (it declares Others)".into()),
+            ),
+            status("Old", app_services::Support::Unknown),
+        ],
+        &HashMap::new(),
+        &[],
+    )
+    .rows;
     assert!(!shown[0].supported);
     assert_eq!(
         shown[0].note.as_str(),
@@ -108,7 +98,7 @@ fn a_plugin_whose_file_matches_no_version_needs_reinstalling_and_offers_no_updat
             "its file matches no version the app recorded".into(),
         ),
     };
-    let shown = rows(&plugin_rows(&[status], &HashMap::new(), &[]).model);
+    let shown = plugin_rows(&[status], &HashMap::new(), &[]).rows;
     assert!(!shown[0].supported, "only Remove is offered");
     assert!(shown[0].needs_reinstall);
     assert_eq!(
@@ -159,7 +149,7 @@ fn plugin_rows_outdated_plugin_is_marked_and_listed_first() {
     let catalog = [offered("SampleCine", 5), offered("SampleLive", 4)];
     let shown = plugin_rows(&list, &HashMap::new(), &catalog);
     assert_eq!(shown.outdated, 1);
-    let rows = rows(&shown.model);
+    let rows = shown.rows;
     let order: Vec<(&str, PluginUpdateState, &str)> = rows
         .iter()
         .map(|row| (row.name.as_str(), row.update, row.latest.as_str()))
@@ -178,7 +168,7 @@ fn plugin_rows_without_a_catalog_marks_nothing() {
     let list = [installed("SampleLive", 3, app_services::Support::Supported)];
     let shown = plugin_rows(&list, &HashMap::new(), &[]);
     assert_eq!(shown.outdated, 0);
-    assert_eq!(rows(&shown.model)[0].update, PluginUpdateState::Unknown);
+    assert_eq!(shown.rows[0].update, PluginUpdateState::Unknown);
 }
 
 #[test]
@@ -190,14 +180,14 @@ fn plugin_rows_plugin_that_is_not_video_is_never_offered_an_update() {
     )];
     let shown = plugin_rows(&list, &HashMap::new(), &[offered("ExampleGame", 9)]);
     assert_eq!(shown.outdated, 0);
-    assert_eq!(rows(&shown.model)[0].update, PluginUpdateState::Unknown);
+    assert_eq!(shown.rows[0].update, PluginUpdateState::Unknown);
 }
 
 #[test]
 fn plugin_rows_always_update_listing_shows_latest() {
     let list = [installed("SampleLive", 3, app_services::Support::Supported)];
     let catalog = [offered("SampleLive", app_services::ALWAYS_UPDATE_VERSION)];
-    let row = rows(&plugin_rows(&list, &HashMap::new(), &catalog).model)[0].clone();
+    let row = plugin_rows(&list, &HashMap::new(), &catalog).rows[0].clone();
     assert_eq!(
         (row.update, row.latest.as_str()),
         (PluginUpdateState::Outdated, "latest")
@@ -218,7 +208,41 @@ fn plugin_rows_with_extras_projects_rollback_version_and_failure_note() {
         rollback_versions: Some(&rollbacks),
         failure_notes: Some(&notes),
     };
-    let row = rows(&plugin_rows_with_extras(&list, &HashMap::new(), &[], &extras).model)[0].clone();
+    let row = plugin_rows_with_extras(&list, &HashMap::new(), &[], &extras).rows[0].clone();
     assert_eq!(row.rollback_version.as_str(), "v6");
     assert_eq!(row.update_note.as_str(), "Update to v8 failed — kept v7");
+}
+
+#[test]
+fn arranged_follows_the_search_but_keeps_outdated_plugins_first() {
+    let supported = app_services::Support::Supported;
+    let list = [
+        installed("Alpha", 1, supported.clone()),
+        installed("Beta", 1, supported.clone()),
+        installed("Gamma", 1, supported),
+    ];
+    let shown = plugin_rows(&list, &HashMap::new(), &[offered("Beta", 2)]);
+    let order = ["Gamma.cs3", "Alpha.cs3", "Beta.cs3", "Gone.cs3"].map(str::to_owned);
+    let names: Vec<_> = shown
+        .arranged(&order)
+        .into_iter()
+        .map(|row| row.file_name.to_string())
+        .collect();
+    assert_eq!(names, ["Beta.cs3", "Gamma.cs3", "Alpha.cs3"]);
+}
+
+#[test]
+fn plugin_rows_show_the_name_of_the_listing_or_the_internal_one() {
+    let list = [
+        installed("SampleLive", 1, app_services::Support::Supported),
+        installed("Unlisted", 1, app_services::Support::Supported),
+    ];
+    let mut listing = offered("SampleLive", 1);
+    listing.plugin.name = "Sample Live".to_owned();
+    let names: Vec<_> = plugin_rows(&list, &HashMap::new(), &[listing])
+        .rows
+        .into_iter()
+        .map(|row| row.name.to_string())
+        .collect();
+    assert_eq!(names, ["Sample Live", "Unlisted"]);
 }

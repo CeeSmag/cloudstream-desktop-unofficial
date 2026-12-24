@@ -589,7 +589,7 @@ fn a_stale_record_never_undoes_a_committed_update() {
     let stale = run.service.recorded(FILE).expect("v7");
     Change::Update.run(&run.service).expect("updates to v8");
 
-    // The Extensions page still shows the v7 row when the viewer flips "trusted".
+    // The Plugins page still shows the v7 row when the viewer flips "trusted".
     run.service.set_trusted(&stale, true).expect("trusts");
     let record = run.service.recorded(FILE).expect("record");
     assert!(record.trusted);

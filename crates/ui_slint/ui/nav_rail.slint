@@ -3,12 +3,16 @@ import { Icons, TvIcon } from "icons.slint";
 
 /// One navigation entry inside the floating left rail.
 /// Icons stay anchored at a fixed x-offset while the pill and label expand smoothly on hover.
-component NavRailItem inherits Rectangle {
+export component NavRailItem inherits Rectangle {
     in property <string> label;
     in property <string> icon;
     in property <bool> selected;
     in property <bool> focused;
     in property <bool> expanded;
+    /// The room between the item's edge and its pill.
+    in property <length> inset: 10px;
+    /// A number at the right end ("41"); empty for none.
+    in property <string> trailing: "";
     callback clicked();
     callback hover-changed(bool);
 
@@ -33,10 +37,10 @@ component NavRailItem inherits Rectangle {
 
     // Translucent glass highlight pill extending smoothly with the rail.
     pill := Rectangle {
-        x: 10px;
+        x: root.inset;
         y: 2px;
         height: parent.height - 4px;
-        width: root.expanded ? (parent.width - 20px) : 44px;
+        width: root.expanded ? (parent.width - 2 * root.inset) : 44px;
         border-radius: 10px;
         clip: true;
         background: root.selected
@@ -66,7 +70,7 @@ component NavRailItem inherits Rectangle {
             x: 46px;
             y: 0px;
             height: parent.height;
-            width: max(0px, parent.width - 56px);
+            width: max(0px, parent.width - 56px - trailing-text.preferred-width);
             text: root.label;
             color: root.selected
                 ? Theme.accent-hi
@@ -77,6 +81,18 @@ component NavRailItem inherits Rectangle {
             overflow: elide;
             opacity: root.expanded ? 1.0 : 0.0;
             animate opacity { duration: 160ms; easing: ease-out; }
+        }
+
+        trailing-text := Text {
+            x: parent.width - self.width - 12px;
+            y: 0px;
+            height: parent.height;
+            text: root.trailing;
+            color: Theme.muted;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            visible: root.expanded;
         }
     }
 

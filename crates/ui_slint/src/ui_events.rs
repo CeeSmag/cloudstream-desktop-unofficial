@@ -255,12 +255,12 @@ pub(crate) enum PosterKind {
     Channel,
 }
 
-/// Which Extensions list an icon belongs to.
+/// Which plugin or repository list an icon belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum IconList {
-    /// The Repositories tab.
+    /// Settings > Repositories.
     Repositories,
-    /// The Plugins tab's catalog.
+    /// The plugins to install in Settings > Plugins.
     Catalog,
     /// The installed plugins.
     Installed,

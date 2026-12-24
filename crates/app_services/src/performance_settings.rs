@@ -1,4 +1,4 @@
-//! The profile and the viewer's own choices behind Settings > General > "Performance & memory".
+//! The profile and the viewer's own choices behind Settings > Performance.
 //!
 //! The limits themselves keep their old keys (`video_cache_mb`, `storage_cap_gb`,
 //! `plugin_worker_limit`, ...): a stored value is the viewer's override, a missing one follows the

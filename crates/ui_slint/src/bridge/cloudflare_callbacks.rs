@@ -20,7 +20,7 @@ pub(crate) fn wire_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
     wire_ask_first(ctx, ui);
 }
 
-/// Settings > General > "Ask before checking a new site".
+/// Settings > Site checks > "Ask me before checking a new site".
 fn wire_ask_first(ctx: &BridgeContext, ui: &CloudStream) {
     let preference = ui.global::<CheckPreference>();
     let ask = ctx.services.settings.ask_before_check();

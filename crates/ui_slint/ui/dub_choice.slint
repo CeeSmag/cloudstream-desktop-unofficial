@@ -10,13 +10,13 @@ export global DubChoice {
     callback chosen(int);
 }
 
-/// The group a title with both opens on and anime poster/search preferences (Settings > Preferences),
+/// The group a title with both opens on and anime poster/search preferences (Settings > Home & titles),
 /// set from Rust (`src/bridge/dub_picker.rs`).
 export global PreferredDub {
     /// The pill texts offered ("Sub", "Dub").
     in property <[string]> labels: ["Sub", "Dub"];
     /// The current choice.
-    in property <string> value: "Sub";
+    in-out property <string> value: "Sub";
     /// Show Dub badges on anime posters (official `show_dub_key`).
     in-out property <bool> show-dub-badges: true;
     /// Show Sub badges on anime posters (official `show_sub_key`).

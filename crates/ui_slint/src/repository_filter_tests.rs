@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use core_model::RepositoryEntry;
 
 use super::*;
@@ -42,7 +44,7 @@ fn filter_repositories_sorts_by_date_added_newest_first_with_unknown_last() {
         text: String::new(),
         sort: RepositorySort::DateAdded,
     };
-    let found = filter_repositories(&repos, &query);
+    let found = filter_repositories(&repos, &HashMap::new(), &query);
     assert_eq!(names(&found), ["Alpha Hub", "Zeta Repo", "beta streams"]);
 }
 
@@ -53,7 +55,7 @@ fn filter_repositories_sorts_by_name_case_insensitively() {
         text: String::new(),
         sort: RepositorySort::Name,
     };
-    let found = filter_repositories(&repos, &query);
+    let found = filter_repositories(&repos, &HashMap::new(), &query);
     assert_eq!(names(&found), ["Alpha Hub", "beta streams", "Zeta Repo"]);
 }
 
@@ -65,14 +67,17 @@ fn filter_repositories_searches_name_and_url_with_multiple_words() {
         sort: RepositorySort::DateAdded,
     };
     assert_eq!(
-        names(&filter_repositories(&repos, &by_host)),
+        names(&filter_repositories(&repos, &HashMap::new(), &by_host)),
         ["beta streams"]
     );
     let by_name = RepositoryQuery {
         text: "ALPHA".into(),
         sort: RepositorySort::DateAdded,
     };
-    assert_eq!(names(&filter_repositories(&repos, &by_name)), ["Alpha Hub"]);
+    assert_eq!(
+        names(&filter_repositories(&repos, &HashMap::new(), &by_name)),
+        ["Alpha Hub"]
+    );
 }
 
 #[test]
@@ -98,4 +103,19 @@ fn format_added_date_formats_known_utc_dates_and_ignores_non_positive() {
         format_added_date(1_795_046_400_000),
         Some("2026-11-19".to_owned())
     );
+}
+
+#[test]
+fn filter_repositories_sorts_by_most_plugins_with_unread_ones_last() {
+    let repos = sample_repos();
+    let counts = HashMap::from([
+        ("https://zeta.example/repo.json", 3),
+        ("https://raw.githubusercontent.com/beta/repo.json", 40),
+    ]);
+    let query = RepositoryQuery {
+        text: String::new(),
+        sort: RepositorySort::MostPlugins,
+    };
+    let found = filter_repositories(&repos, &counts, &query);
+    assert_eq!(names(&found), ["beta streams", "Zeta Repo", "Alpha Hub"]);
 }

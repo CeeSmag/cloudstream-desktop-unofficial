@@ -1,4 +1,4 @@
-//! How many plugin JVMs stay resident (Settings > General > "Plugin processes").
+//! How many plugin JVMs stay resident (Settings > Performance > "Plugins kept ready").
 
 use memory_budget::ResidentPlugins;
 

@@ -1,4 +1,4 @@
-//! Settings > General: video cache, storage limit, plugin processes, cleanup and data wipe.
+//! Settings > Playback, Storage and Performance: video cache, storage limit, plugin processes, cleanup and data wipe.
 
 use app_services::{clean_regenerable, measure_storage};
 use slint::SharedString;

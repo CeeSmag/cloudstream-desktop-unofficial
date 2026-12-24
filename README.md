@@ -31,7 +31,7 @@ Get the latest build from the [Releases page](https://github.com/CeeSmag/cloudst
 | `CloudStream_<version>_x64_portable.exe` | Windows (x64) — one file, nothing to install |
 | `CloudStream-<version>-x86_64.AppImage` / `-aarch64.AppImage` | Linux (Intel/AMD or ARM) |
 
-Everything the app needs (video player, plugin runtime, and Java) is included. After install, the app can check for updates itself under **Settings → General**.
+Everything the app needs (video player, plugin runtime, and Java) is included. After install, the app can check for updates itself under **Settings → Updates & logs**.
 
 ---
 
@@ -43,21 +43,21 @@ CloudStream comes with **no shows or movies of its own**. Plugins bring them in,
   <img src="docs/images/home-add-plugins.png" alt="Home page prompt: Add a plugin to fill your Home page" width="800">
 </p>
 
-### 1. Open Extensions
+### 1. Open Repositories
 
-On first launch you will see a short guide on Home. Click **Add plugins →**, or go to **Settings → Extensions**.
+On first launch Home is empty and tells you where to start: **Settings → Repositories**.
 
 ### 2. Add a repository
 
-Paste a repository link (a `repo.json` URL) and confirm with **+ Add**.
+Paste a repository link (a `repo.json` URL) and press **Add**.
 
 <p align="center">
-  <img src="docs/images/settings-repositories.png" alt="Settings → Extensions → Repositories: add a repository URL" width="800">
+  <img src="docs/images/settings-repositories.png" alt="Settings → Repositories: add a repository by its address" width="800">
 </p>
 
 ### 3. Install plugins
 
-Open the repository, install one or more plugins, then pick a provider from the dropdown in the top bar. Home fills with shelves and a featured banner right away.
+Open the repository (or **Settings → Plugins** for all of them at once), install one or more plugins, then pick a provider from the dropdown in the top bar. Home fills with shelves and a featured banner right away.
 
 ---
 
@@ -76,8 +76,8 @@ Open the repository, install one or more plugins, then pick a provider from the 
 
 - Switch providers with the dropdown in the top-right of the window.  
 - If a stream fails, the app tries other working sources automatically.  
-- Prefer trusted repositories only; you can remove a repository or uninstall a plugin anytime under **Settings → Extensions**.  
-- **Delete all saved data** (Settings → General) closes the app and runs a background wipe helper to remove all local settings, plugins, history, and caches.
+- Prefer trusted repositories only; you can remove a repository or uninstall a plugin anytime under **Settings → Plugins** and **Repositories**.  
+- **Delete all saved data** (Settings → Storage) closes the app and runs a background wipe helper to remove all local settings, plugins, history, and caches.
 
 ---
 

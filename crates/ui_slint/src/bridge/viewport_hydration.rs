@@ -9,8 +9,8 @@ use slint::{ComponentHandle, Model};
 
 use crate::ui_events::{IconList, PosterKind};
 use crate::{
-    CloudStream, HomeExpanded, HomeLayout, HomePreview, HomeScroll, LiveGuide, RepoDetail,
-    ViewportEvents,
+    CloudStream, ExtensionGrid, HomeExpanded, HomeLayout, HomePreview, HomeScroll, LiveGuide,
+    RepoDetail, SettingsSection, SettingsView, ViewportEvents,
 };
 use asset_residency::{
     compute_window, is_top_band_visible, row_window_to_items, ViewportMetrics, WindowBounds,
@@ -21,10 +21,8 @@ use super::details_viewport_hydration::{wire_details_viewport_events, DetailsVie
 use super::home_hero_surface::{hide_hero_pictures, show_hero_pictures};
 use super::icon_hydrate::hydrate_icons;
 use super::poster_hydrate::hydrate_poster_images;
-use super::surface_registry::reconcile_all_surfaces;
 use super::viewport_pitches::{
-    Pitches, BROWSE_GRID_TOP, CATALOG_TOP, EXPANDED_GRID_TOP, INSTALLED_TOP, REPOSITORIES_TOP,
-    REPOSITORY_DETAIL_TOP, RESULTS_GRID_TOP,
+    Pitches, BROWSE_GRID_TOP, CATALOG_TOP, EXPANDED_GRID_TOP, INSTALLED_TOP, RESULTS_GRID_TOP,
 };
 
 /// Hysteresis margin for top Home bands (Hero / Continue watching).
@@ -106,9 +104,9 @@ pub(crate) fn wire_viewport_events(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     events.on_settings(move |y, h| on_settings_viewport(&c, y, h));
     let c = ctx.clone();
-    events.on_extensions_tab_changed(move |tab| {
+    events.on_extension_columns_changed(move || {
         if let Some(ui) = c.window() {
-            on_extensions_tab_changed(&c, &ui, tab);
+            refresh_icons_if_window_changed(&c, &ui);
         }
     });
     wire_details_viewport_events(ctx, ui);
@@ -131,21 +129,29 @@ pub(crate) fn is_poster_kind_visible(ui: &CloudStream, kind: PosterKind) -> bool
     }
 }
 
-/// True when `list` belongs to the currently visible Settings > Extensions sub-tab.
+/// True when `list` is in the Settings category on screen.
 pub(crate) fn is_icon_list_visible(ui: &CloudStream, list: IconList) -> bool {
     if ui.get_player_open()
         || !ui.get_details_title().is_empty()
         || ui.get_tab() != 4
-        || ui.get_settings_page_index() != 2
+        || !ui.global::<SettingsView>().get_query().is_empty()
     {
         return false;
     }
     let repo_open = !ui.global::<RepoDetail>().get_open_url().is_empty();
     matches!(
-        (ui.get_extensions_tab(), repo_open, list),
-        (0, false, IconList::Repositories)
-            | (0, true, IconList::RepositoryDetail)
-            | (1, _, IconList::Installed | IconList::Catalog)
+        (ui.global::<SettingsView>().get_section(), repo_open, list),
+        (SettingsSection::Repositories, false, IconList::Repositories)
+            | (
+                SettingsSection::Repositories,
+                true,
+                IconList::RepositoryDetail
+            )
+            | (
+                SettingsSection::Plugins,
+                _,
+                IconList::Installed | IconList::Catalog
+            )
     )
 }
 
@@ -208,45 +214,37 @@ pub(crate) fn poster_window(
     }
 }
 
-/// Computes the hydrate/keep row window for an Extensions icon list.
+/// Computes the hydrate/keep window (tile indices) for a plugin or repository list.
 pub(crate) fn icon_window(ui: &CloudStream, state: &ViewportState, list: IconList) -> WindowBounds {
-    let pitches = Pitches::of(ui);
-    let (header_offset, item_pitch, total_items) = match list {
-        IconList::Repositories => (
-            REPOSITORIES_TOP,
-            pitches.repository_row,
-            ui.get_repositories().row_count(),
-        ),
-        IconList::RepositoryDetail => (
-            REPOSITORY_DETAIL_TOP,
-            pitches.catalog_row,
-            ui.global::<RepoDetail>().get_plugins().row_count(),
-        ),
-        IconList::Installed => (
-            INSTALLED_TOP,
-            pitches.installed_row,
-            ui.get_plugins().row_count(),
-        ),
+    let columns = usize::try_from(ui.global::<ExtensionGrid>().get_columns())
+        .unwrap_or(1)
+        .max(1);
+    let row = Pitches::of(ui).extension_row;
+    let installed = ui.get_plugins().row_count();
+    let (header_offset, total_items) = match list {
+        IconList::Repositories => (0.0, ui.get_repositories().row_count()),
+        IconList::RepositoryDetail => (0.0, ui.global::<RepoDetail>().get_plugins().row_count()),
+        IconList::Installed => (INSTALLED_TOP, installed),
         IconList::Catalog => {
             #[allow(clippy::cast_precision_loss)]
-            let installed_h = (ui.get_plugins().row_count() as f32) * pitches.installed_row;
+            let installed_height = installed.div_ceil(columns) as f32 * row;
             (
-                CATALOG_TOP + installed_h,
-                pitches.catalog_row,
+                CATALOG_TOP + installed_height,
                 ui.get_available_plugins().row_count(),
             )
         }
     };
-    compute_window(&ViewportMetrics {
+    let rows = compute_window(&ViewportMetrics {
         scroll_y: state.settings.scroll_y,
         viewport_height: state.settings.viewport_height,
         header_offset,
-        item_pitch,
-        total_items,
-        overscan: 10,
-        keep_margin: 30,
-        fallback_visible: 20,
-    })
+        item_pitch: row,
+        total_items: total_items.div_ceil(columns),
+        overscan: 6,
+        keep_margin: 15,
+        fallback_visible: 12,
+    });
+    row_window_to_items(rows, columns, total_items)
 }
 
 /// Hydrates or evicts the Home hero backdrop/logo based on whether Home is scrolled near the top.
@@ -265,16 +263,6 @@ pub(crate) fn sync_home_hero_visibility(ctx: &BridgeContext, ui: &CloudStream) {
     } else {
         hide_hero_pictures(ctx);
     }
-}
-
-/// Called when switching Settings side-nav pages (`2` = Extensions): the icon lists follow.
-pub(crate) fn on_settings_page_changed(ctx: &BridgeContext, _ui: &CloudStream, _page: i32) {
-    reconcile_all_surfaces(ctx);
-}
-
-/// Called when switching Extensions sub-tabs (`0` = Repositories, `1` = Plugins).
-pub(crate) fn on_extensions_tab_changed(ctx: &BridgeContext, _ui: &CloudStream, _ext_tab: i32) {
-    reconcile_all_surfaces(ctx);
 }
 
 /// Notifies the layer lifecycle when Details (`Layer 3`) opens over the current Layer 2 tab
@@ -333,14 +321,19 @@ fn on_settings_viewport(ctx: &BridgeContext, scroll_y: f32, viewport_height: f32
         scroll_y,
         viewport_height,
     };
+    refresh_icons_if_window_changed(ctx, &ui);
+}
+
+/// Loads and lets go of icons where the visible part of a list moved.
+fn refresh_icons_if_window_changed(ctx: &BridgeContext, ui: &CloudStream) {
     for list in [
         IconList::Repositories,
         IconList::RepositoryDetail,
         IconList::Installed,
         IconList::Catalog,
     ] {
-        if is_icon_list_visible(&ui, list) {
-            let next = icon_window(&ui, &ctx.session.borrow().viewports, list);
+        if is_icon_list_visible(ui, list) {
+            let next = icon_window(ui, &ctx.session.borrow().viewports, list);
             if ctx.session.borrow().icon_bounds_changed(list, next) {
                 hydrate_icons(ctx, list);
             }

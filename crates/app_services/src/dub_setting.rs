@@ -1,4 +1,4 @@
-//! Which language group of an anime opens first (Settings > Preferences > "Anime episodes").
+//! Which language group of an anime opens first (Settings > Home & titles > "Open anime in").
 //!
 //! The official app's `display_sub_key` prefers Dubbed when a title has both; this app opens the
 //! Subbed group unless the viewer chooses Dubbed (the owner's decision, written in the crate

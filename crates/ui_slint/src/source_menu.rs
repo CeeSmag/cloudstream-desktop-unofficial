@@ -32,7 +32,7 @@ pub(crate) fn tier_of(quality: i32) -> Option<Tier> {
     }
 }
 
-/// Dropdown labels for Settings > Preferences > "Preferred resolution".
+/// Dropdown labels for Settings > Playback > "Preferred resolution".
 pub(crate) fn preferred_resolution_labels() -> Vec<String> {
     PreferredResolution::ALL
         .iter()
@@ -110,7 +110,7 @@ pub(crate) struct SourceList<'a> {
     pub(crate) selected: usize,
     /// The viewer's preferred subtitle languages, in their order.
     pub(crate) preferred: &'a [Language],
-    /// Whether streams that can't skip ahead are offered (Settings > Preferences).
+    /// Whether streams that can't skip ahead are offered (Settings > Playback).
     pub(crate) allow_from_start: bool,
 }
 

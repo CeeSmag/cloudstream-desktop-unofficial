@@ -1,19 +1,18 @@
-//! Settings > Preferences > "Sources that can't skip ahead": whether the open and the Sources menu
+//! Settings > Playback > "Sources that can't skip ahead": whether the open and the Sources menu
 //! use streams whose host sends them only from their start, and the title page's notice while
 //! they are off, which opens the setting.
 
 use playback_session::SeekPolicy;
 use slint::ComponentHandle;
 
-use crate::{CloudStream, SkipAheadSources};
+use crate::{CloudStream, SettingsSection, SkipAheadSources};
 
 use super::bridge_context::BridgeContext;
+use super::settings_sections::open_settings_at;
 use super::source_picker::show_sources;
 
-/// The Settings tab's index in the top bar.
-const SETTINGS_TAB: i32 = 4;
-/// The Preferences page of Settings, whose Playback card holds the switch.
-const PREFERENCES_PAGE: i32 = 1;
+/// The switch's row in Settings > Playback (`key` in `settings_watching.slint`).
+const SETTING_ROW: &str = "from-start-sources";
 
 pub(crate) fn wire_seek_source_preference(ctx: &BridgeContext, ui: &CloudStream) {
     let sources = ui.global::<SkipAheadSources>();
@@ -65,15 +64,11 @@ fn set_allowed(ctx: &BridgeContext, allowed: bool) {
     show_sources(ctx);
 }
 
-/// Settings > Preferences, scrolled to the Playback card with the switch highlighted. Leaving the
-/// title page stops a source search still running, as any other tab does.
+/// Settings > Playback with the switch pointed out. Leaving the title page stops a source search
+/// still running, as any other tab does.
 pub(crate) fn open_seek_setting(ui: &CloudStream) {
     tracing::debug!("the notice about sources that can't skip ahead was pressed");
-    ui.set_settings_page_index(PREFERENCES_PAGE);
-    ui.invoke_select_tab(SETTINGS_TAB);
-    let sources = ui.global::<SkipAheadSources>();
-    sources.set_reveal_request(sources.get_reveal_request().wrapping_add(1));
-    sources.set_highlight(true);
+    open_settings_at(ui, SettingsSection::Playback, SETTING_ROW);
 }
 
 #[cfg(test)]

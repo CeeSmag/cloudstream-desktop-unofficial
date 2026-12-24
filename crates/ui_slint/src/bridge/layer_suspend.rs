@@ -6,7 +6,7 @@ use page_cache::PageId;
 use slint::{ComponentHandle, ModelRc};
 
 use crate::layer_stack::{Layer2Residency, MainTab};
-use crate::{CloudStream, HomeLayout, RepoDetail, SearchScope};
+use crate::{CloudStream, HomeLayout, RepoDetail, SearchScope, SettingsView};
 
 use super::bridge_context::BridgeContext;
 use super::extension_catalog::ExtensionsCatalog;
@@ -18,6 +18,7 @@ use super::layer_snapshots::{
     SettingsPageSnapshot,
 };
 use super::live_guide::clear_guide_state;
+use super::plugin_list::InstalledPlugins;
 use super::surface_registry::hide_tab_surfaces;
 use super::title_search::SearchSummary;
 
@@ -63,6 +64,7 @@ pub(crate) fn drop_tab_ram_without_saving(ctx: &BridgeContext, ui: &CloudStream,
             let mut session = ctx.session.borrow_mut();
             session.repositories = Vec::new();
             session.available = Vec::new();
+            session.installed = InstalledPlugins::default();
             session.installed_times = std::collections::HashMap::new();
             drop(session);
             clear_settings_ui(ui);
@@ -80,6 +82,7 @@ fn clear_settings_ui(ui: &CloudStream) {
     ui.set_repositories(ModelRc::default());
     ui.set_available_plugins(ModelRc::default());
     ui.global::<RepoDetail>().set_plugins(ModelRc::default());
+    ui.global::<SettingsView>().set_query("".into());
 }
 
 fn drop_stale_warm_tab(ctx: &BridgeContext, tab: MainTab) {
@@ -208,6 +211,7 @@ fn suspend_settings(ctx: &BridgeContext, ui: &CloudStream) {
             "suspended Settings to page_cache"
         );
     }
+    ctx.session.borrow_mut().installed = InstalledPlugins::default();
     clear_settings_ui(ui);
 }
 

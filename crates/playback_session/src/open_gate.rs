@@ -12,7 +12,7 @@ use std::cmp::Reverse;
 use app_services::{link_rank, LinkHealth, PreferredResolution, SeekSupport};
 use core_model::PlayableLink;
 
-/// Whether sources that can only be read from their start may be played (Settings > Preferences >
+/// Whether sources that can only be read from their start may be played (Settings > Playback >
 /// "Sources that can't skip ahead").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SeekPolicy {

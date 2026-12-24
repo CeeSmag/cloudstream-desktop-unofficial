@@ -1,4 +1,4 @@
-//! The preferred playback resolution (Settings > Preferences > "Preferred resolution").
+//! The preferred playback resolution (Settings > Playback > "Preferred resolution").
 
 use crate::{ServiceError, SettingsService};
 

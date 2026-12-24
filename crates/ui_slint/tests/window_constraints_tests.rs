@@ -17,7 +17,7 @@ use slint::{
 };
 use ui_slint::{
     CloudStream, CloudflareBannerPhase, CloudflareBannerState, HomeExpanded, PosterItem,
-    RepoDetail, ShelfSection,
+    RepoDetail, SettingsSection, SettingsView, ShelfSection,
 };
 
 const MAXIMIZED_WIDTH: u32 = 1920;
@@ -165,27 +165,37 @@ fn check_home_and_catalog_states(ui: &CloudStream, adapter: &RecordingWindowAdap
 
 fn check_settings_and_wipe_states(ui: &CloudStream, adapter: &RecordingWindowAdapter) {
     ui.set_tab(4);
-    ui.set_settings_page_index(0);
-    assert_unbounded_window(adapter, "settings_general");
+    let view = ui.global::<SettingsView>();
+    for section in [
+        SettingsSection::Languages,
+        SettingsSection::Home,
+        SettingsSection::Performance,
+        SettingsSection::Storage,
+        SettingsSection::SiteChecks,
+        SettingsSection::About,
+        SettingsSection::Playback,
+    ] {
+        view.set_section(section);
+        assert_unbounded_window(adapter, "settings_category");
+    }
+    view.set_query("video".into());
+    assert_unbounded_window(adapter, "settings_search");
+    view.set_query("".into());
 
     ui.set_show_wipe_confirm(true);
     assert_unbounded_window(adapter, "settings_wipe_confirm_dialog");
     ui.set_show_wipe_confirm(false);
 
-    ui.set_settings_page_index(1);
-    assert_unbounded_window(adapter, "settings_preferences");
-
-    ui.set_settings_page_index(2);
-    ui.set_extensions_tab(0);
-    assert_unbounded_window(adapter, "settings_extensions_repos");
+    view.set_section(SettingsSection::Repositories);
+    assert_unbounded_window(adapter, "settings_repositories");
 
     ui.global::<RepoDetail>()
         .set_open_url("https://example.invalid/repo.json".into());
-    assert_unbounded_window(adapter, "settings_extensions_repo_detail");
+    assert_unbounded_window(adapter, "settings_repository");
     ui.global::<RepoDetail>().set_open_url("".into());
 
-    ui.set_extensions_tab(1);
-    assert_unbounded_window(adapter, "settings_extensions_plugins");
+    view.set_section(SettingsSection::Plugins);
+    assert_unbounded_window(adapter, "settings_plugins");
 }
 
 fn check_details_and_player_states(ui: &CloudStream, adapter: &RecordingWindowAdapter) {
@@ -253,9 +263,8 @@ fn check_banner_and_toast_states(ui: &CloudStream, adapter: &RecordingWindowAdap
     assert_unbounded_window(adapter, "top_bar_debug_tooltip");
     ui.set_debug_indicator_hovered(false);
     ui.set_tab(4);
-    ui.set_settings_page_index(0);
-    ui.set_pending_diagnostics_scroll(true);
-    ui.set_diagnostics_focus_request(1);
+    ui.global::<SettingsView>()
+        .invoke_show(SettingsSection::About, "debug-logs".into());
     assert_unbounded_window(adapter, "settings_diagnostics_jump");
     ui.set_debug_logging(false);
 }

@@ -1,0 +1,381 @@
+// Settings about watching: Playback, Audio & subtitles, Home & titles.
+
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+import { TvSelect, TvSwitch } from "controls.slint";
+import { PreferredDub } from "dub_choice.slint";
+import { TrailerPreference } from "title_page_extras.slint";
+import { SkipAheadSources } from "skip_ahead.slint";
+import { SettingBlock, SettingGroup, SettingRow } from "settings_rows.slint";
+
+/// An on / off choice among several ("Sub", "Dub", "Other").
+component TogglePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    callback clicked();
+
+    height: 32px;
+    width: pill-label.preferred-width + 24px;
+    border-radius: 16px;
+    background: root.active ? #ffffff26 : (pill-touch.has-hover ? #ffffff14 : transparent);
+    border-width: 1px;
+    border-color: root.active ? #ffffff33 : Theme.border;
+    animate background { duration: 120ms; }
+    accessible-role: AccessibleRole.checkbox;
+    accessible-label: root.label;
+    accessible-checked <=> root.active;
+    accessible-action-default => { root.clicked(); }
+
+    pill-label := Text {
+        x: 12px;
+        height: 100%;
+        text: root.label;
+        color: root.active ? Theme.text : Theme.muted;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 500;
+        vertical-alignment: center;
+    }
+
+    pill-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A chosen subtitle language with its remove button.
+component LanguageChip inherits Rectangle {
+    in property <string> label;
+    callback removed();
+
+    height: 34px;
+    width: chip-row.preferred-width;
+    border-radius: 17px;
+    background: #ffffff1a;
+
+    chip-row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 6px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: remove-touch.has-hover ? #ffffff2b : transparent;
+            accessible-role: AccessibleRole.button;
+            accessible-label: "Remove " + root.label;
+            accessible-action-default => { root.removed(); }
+            TvIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                commands: Icons.close;
+                size: 11px;
+                color: Theme.text-secondary;
+            }
+            remove-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.removed(); }
+            }
+        }
+    }
+}
+
+export component PlaybackSettings inherits FlexboxLayout {
+    in property <length> group-width;
+    in property <[string]> preferred-resolution-labels: [];
+    in-out property <string> preferred-resolution-value: "";
+    in-out property <bool> autoplay-next: true;
+    in-out property <bool> skip-lookup: true;
+    in-out property <bool> stream-proxy: true;
+    in property <[string]> cache-size-labels: [];
+    in-out property <string> cache-size-value: "";
+    in property <[string]> ahead-labels: [];
+    in-out property <string> ahead-value: "";
+    callback set-preferred-resolution(string);
+    callback set-autoplay(bool);
+    callback set-skip-lookup(bool);
+    callback set-stream-proxy(bool);
+    callback set-video-cache(string);
+    callback set-ahead(string);
+
+    spacing-horizontal: Theme.column-gap;
+    cross-axis-alignment: start;
+    alignment: start;
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Playback";
+        title: "Picture quality";
+        shown: resolution.shown || from-start.shown;
+        resolution := SettingRow {
+            label: "Preferred resolution";
+            description: "Starts on the best source in this resolution, or in another one when there is none";
+            words: "quality 1080p 2160p 4k 2k hd";
+            TvSelect {
+                width: 200px;
+                model: root.preferred-resolution-labels;
+                current-value <=> root.preferred-resolution-value;
+                selected(value) => { root.set-preferred-resolution(value); }
+            }
+        }
+        from-start := SettingRow {
+            key: "from-start-sources";
+            label: "Sources that can't skip ahead";
+            description: "Some sites send a video only from its beginning, so resuming has to download everything before that point. Off hides these sources; on, they play when nothing else works";
+            words: "seek jump resume host";
+            TvSwitch {
+                checked <=> SkipAheadSources.allowed;
+                toggled => { SkipAheadSources.changed(self.checked); }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Playback";
+        title: "Episodes";
+        shown: autoplay.shown || skip.shown;
+        autoplay := SettingRow {
+            label: "Play the next episode";
+            description: "Goes on to the next episode when this one ends";
+            words: "autoplay auto play binge";
+            TvSwitch {
+                checked <=> root.autoplay-next;
+                toggled => { root.set-autoplay(self.checked); }
+            }
+        }
+        skip := SettingRow {
+            label: "Offer to skip intros and credits";
+            description: "Looks the times up in community lists (AniSkip, IntroDB) when a video has none of its own";
+            words: "opening ending recap outro";
+            TvSwitch {
+                checked <=> root.skip-lookup;
+                toggled => { root.set-skip-lookup(self.checked); }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Playback";
+        title: "Streaming";
+        shown: buffer.shown || ahead.shown || proxy.shown;
+        buffer := SettingRow {
+            label: "Video buffer";
+            description: "Memory for the video that plays. A bigger buffer rides out a slow connection";
+            words: "cache size ram buffering mb";
+            TvSelect {
+                width: 160px;
+                model: root.cache-size-labels;
+                current-value <=> root.cache-size-value;
+                selected(value) => { root.set-video-cache(value); }
+            }
+        }
+        ahead := SettingRow {
+            label: "Load ahead";
+            description: "How much of the buffer is for what comes next; the rest keeps what you just saw, for jumping back";
+            words: "read-ahead share cache percent";
+            TvSelect {
+                width: 160px;
+                model: root.ahead-labels;
+                current-value <=> root.ahead-value;
+                selected(value) => { root.set-ahead(value); }
+            }
+        }
+        proxy := SettingRow {
+            label: "Stream helper";
+            description: "Passes streams through a small helper on this PC, so that sites with special rules play. Turn it off only to find a problem";
+            words: "local hls proxy headers";
+            TvSwitch {
+                checked <=> root.stream-proxy;
+                toggled => { root.set-stream-proxy(self.checked); }
+            }
+        }
+    }
+}
+
+export component LanguageSettings inherits FlexboxLayout {
+    in property <length> group-width;
+    in property <[string]> audio-labels: [];
+    in-out property <string> audio-value: "";
+    in property <[string]> subtitle-labels: [];
+    in property <[string]> subtitle-chosen: [];
+    in property <bool> subtitle-full: false;
+    /// What the chosen languages download, or that downloads are off.
+    in property <string> subtitle-language-note: "";
+    in-out property <bool> auto-subtitles: true;
+    callback set-audio(string);
+    callback set-subtitle-add(string);
+    callback remove-subtitle(int);
+    callback set-auto-subtitles(bool);
+
+    spacing-horizontal: Theme.column-gap;
+    cross-axis-alignment: start;
+    alignment: start;
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Audio & subtitles";
+        title: "Audio";
+        shown: audio.shown;
+        audio := SettingRow {
+            label: "Preferred audio";
+            description: "The language a video starts in when it has more than one";
+            words: "language track dub sound";
+            TvSelect {
+                width: 200px;
+                model: root.audio-labels;
+                current-value <=> root.audio-value;
+                selected(value) => { root.set-audio(value); }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Audio & subtitles";
+        title: "Subtitles";
+        shown: languages.shown || auto.shown;
+        languages := SettingBlock {
+            label: "Subtitle languages";
+            description: root.subtitle-chosen.length == 0 ? root.subtitle-language-note
+                : "The first one is preferred. " + root.subtitle-language-note;
+            words: "caption cc preferred add track";
+            FlexboxLayout {
+                spacing: 8px;
+                alignment: start;
+                cross-axis-alignment: center;
+                for chip[i] in root.subtitle-chosen: LanguageChip {
+                    label: chip;
+                    removed => { root.remove-subtitle(i); }
+                }
+                TvSelect {
+                    width: 180px;
+                    height: 34px;
+                    enabled: !root.subtitle-full;
+                    model: root.subtitle-labels;
+                    placeholder: root.subtitle-full ? "No more fit" : "Add a language";
+                    selected(value) => {
+                        self.current-value = "";
+                        root.set-subtitle-add(value);
+                    }
+                }
+            }
+        }
+        auto := SettingRow {
+            label: "Turn subtitles on automatically";
+            description: "Shows the first of your languages that a video has";
+            words: "auto-select caption cc";
+            TvSwitch {
+                checked <=> root.auto-subtitles;
+                toggled => { root.set-auto-subtitles(self.checked); }
+            }
+        }
+    }
+}
+
+export component HomeSettings inherits FlexboxLayout {
+    in property <length> group-width;
+    in property <[string]> provider-labels: [];
+    in property <bool> has-installed-providers: false;
+    in-out property <string> selected-provider: "";
+    callback set-provider(string);
+
+    spacing-horizontal: Theme.column-gap;
+    cross-axis-alignment: start;
+    alignment: start;
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Home & titles";
+        title: "Home";
+        shown: provider.shown || trailers.shown;
+        provider := SettingRow {
+            label: "Home provider";
+            description: "The plugin that fills your Home page. You can also switch it at the top of the window";
+            words: "active source shelves site";
+            TvSelect {
+                width: 200px;
+                model: root.provider-labels;
+                current-value <=> root.selected-provider;
+                placeholder: root.has-installed-providers ? "None has a Home page" : "None installed";
+                selected(value) => { root.set-provider(value); }
+            }
+        }
+        trailers := SettingRow {
+            label: "Trailers";
+            description: "Looks for a title's trailer when you open it and offers a Trailer button";
+            words: "youtube teaser title page";
+            TvSwitch {
+                checked <=> TrailerPreference.enabled;
+                toggled => { TrailerPreference.changed(self.checked); }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Home & titles";
+        title: "Anime";
+        shown: opens-on.shown || in-search.shown || dub-badge.shown || sub-badge.shown;
+        opens-on := SettingRow {
+            label: "Open anime in";
+            description: "For a title that has both. A title you switch remembers your choice";
+            words: "episodes sub dub subbed dubbed language";
+            TvSelect {
+                width: 160px;
+                model: PreferredDub.labels;
+                current-value <=> PreferredDub.value;
+                selected(value) => { PreferredDub.chosen(value); }
+            }
+        }
+        in-search := SettingRow {
+            label: "Show in search";
+            description: "Which anime the search lists; other titles always show";
+            words: "filter sub dub other results";
+            HorizontalLayout {
+                spacing: 6px;
+                TogglePill {
+                    label: "Sub";
+                    active: PreferredDub.search-show-sub;
+                    clicked => { PreferredDub.toggle-search-dub("Sub"); }
+                }
+                TogglePill {
+                    label: "Dub";
+                    active: PreferredDub.search-show-dub;
+                    clicked => { PreferredDub.toggle-search-dub("Dub"); }
+                }
+                TogglePill {
+                    label: "Other";
+                    active: PreferredDub.search-show-other;
+                    clicked => { PreferredDub.toggle-search-dub("Other"); }
+                }
+            }
+        }
+        dub-badge := SettingRow {
+            label: "Dub badge on posters";
+            description: "Shows how many episodes are dubbed";
+            words: "label count";
+            TvSwitch {
+                checked <=> PreferredDub.show-dub-badges;
+                toggled => { PreferredDub.set-show-dub-badges(self.checked); }
+            }
+        }
+        sub-badge := SettingRow {
+            label: "Sub badge on posters";
+            description: "Shows how many episodes are subtitled";
+            words: "label count";
+            TvSwitch {
+                checked <=> PreferredDub.show-sub-badges;
+                toggled => { PreferredDub.set-show-sub-badges(self.checked); }
+            }
+        }
+    }
+}

@@ -1,0 +1,377 @@
+// What the Plugins and Repositories lists are made of: a grid of equal tiles that never lets a
+// button leave its tile, the search and sort line above it, and a small menu for the actions one
+// needs less often.
+
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+import { TvSelect, TvTextInput } from "controls.slint";
+import { ExtensionIcon } from "extension_icon.slint";
+import { ViewportEvents } from "viewport_events.slint";
+import { ViewportLayout } from "viewport_layout.slint";
+
+/// How many tiles stand side by side; the app counts rows with it when it loads icons.
+export global ExtensionGrid {
+    in-out property <int> columns: 1;
+}
+
+/// A round button with only a picture; `label` is what it is called.
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: root.active || (root.enabled && (touch.has-hover || fs.has-focus)) ? #ffffff1f : transparent;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.focus-ring;
+    opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: 120ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    TvIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.icon;
+        size: 16px;
+        color: touch.has-hover || root.active ? Theme.text : Theme.text-secondary;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// One entry of an [`ActionMenu`].
+export struct ActionEntry {
+    id: string,
+    label: string,
+    /// A line below the label; empty for none.
+    note: string,
+    icon: string,
+    danger: bool,
+}
+
+/// The "more" button of a tile and the menu it opens.
+export component ActionMenu inherits Rectangle {
+    in property <[ActionEntry]> entries: [];
+    in property <string> label: "More";
+    in property <bool> enabled: true;
+    callback chosen(string);
+
+    width: 34px;
+    height: 34px;
+
+    function choose(index: int) {
+        if index >= 0 && index < root.entries.length {
+            popup.close();
+            root.chosen(root.entries[index].id);
+        }
+    }
+
+    IconButton {
+        icon: Icons.more;
+        label: root.label;
+        enabled: root.enabled;
+        active: popup.is-open;
+        clicked => { popup.show(); }
+    }
+
+    popup := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + 4px;
+        width: 272px;
+        height: menu-rows.preferred-height;
+        close-policy: close-on-click-outside;
+        forward-focus: menu-keys;
+
+        menu-keys := FocusScope {
+            property <int> highlight: -1;
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    popup.close();
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    self.highlight = max(0, self.highlight - 1);
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    self.highlight = min(root.entries.length - 1, self.highlight + 1);
+                    return accept;
+                }
+                if event.text == Key.Return {
+                    root.choose(self.highlight);
+                    return accept;
+                }
+                return reject;
+            }
+
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: Theme.menu;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #000000b8;
+
+                menu-rows := VerticalLayout {
+                    padding: 6px;
+                    spacing: 2px;
+                    for entry[index] in root.entries: Rectangle {
+                        border-radius: Theme.radius-sm;
+                        background: entry-touch.has-hover || menu-keys.highlight == index ? #ffffff14 : transparent;
+                        accessible-role: AccessibleRole.button;
+                        accessible-label: entry.label;
+                        accessible-action-default => { root.choose(index); }
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 12px;
+                            TvIcon {
+                                commands: entry.icon;
+                                size: 16px;
+                                color: entry.danger ? Theme.danger : Theme.text-secondary;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: entry.label;
+                                    color: entry.danger ? Theme.danger : Theme.text;
+                                    font-size: 13.5px;
+                                    font-weight: 500;
+                                }
+                                if entry.note != "": Text {
+                                    text: entry.note;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        entry-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.choose(index); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A tile: icon, name, one or two lines, and its buttons, which keep their size while the texts
+/// give way.
+export component ExtensionTile inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <string> fallback;
+    in property <string> name;
+    /// A word that matters before the detail ("Trusted"); empty for none.
+    in property <string> mark;
+    in property <bool> mark-is-problem: false;
+    in property <string> detail;
+    in property <string> note;
+    in property <color> note-color: Theme.text-secondary;
+    in property <bool> clickable: false;
+    callback clicked();
+
+    height: ViewportLayout.extension-tile-height;
+    border-radius: Theme.radius;
+    background: hover.has-hover ? Theme.tile-hover : Theme.tile;
+    animate background { duration: 140ms; }
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.name;
+    accessible-action-default => { if root.clickable { root.clicked(); } }
+
+    hover := TouchArea {
+        mouse-cursor: root.clickable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.clickable { root.clicked(); } }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 14px;
+        cross-axis-alignment: center;
+        ExtensionIcon {
+            width: 42px;
+            height: 42px;
+            icon: root.icon;
+            has-icon: root.has-icon;
+            fallback: root.fallback;
+            glyph-size: 18px;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 60px;
+            spacing: 3px;
+            Text {
+                text: root.name;
+                color: Theme.text;
+                font-size: 14.5px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            // The mark stands here, so that the name keeps the whole width.
+            HorizontalLayout {
+                if root.mark != "": Text {
+                    horizontal-stretch: 0;
+                    text: root.mark;
+                    color: root.mark-is-problem ? Theme.danger : Theme.warn;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: (root.mark != "" && root.detail != "" ? " · " : "") + root.detail;
+                    color: Theme.muted;
+                    font-size: 12.5px;
+                    overflow: elide;
+                }
+            }
+            if root.note != "": Text {
+                text: root.note;
+                color: root.note-color;
+                font-size: 12.5px;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 4px;
+            cross-axis-alignment: center;
+            @children
+        }
+    }
+}
+
+/// The place of tile `index` in a grid of `columns`, each `tile-width` wide.
+export component TileGrid inherits Rectangle {
+    in property <int> count;
+    out property <int> columns: max(1, floor((root.width + ViewportLayout.extension-tile-gap)
+        / (Theme.tile-min-width + ViewportLayout.extension-tile-gap)));
+    out property <length> tile-width: (root.width - (root.columns - 1) * ViewportLayout.extension-tile-gap) / root.columns;
+    property <length> step: ViewportLayout.extension-tile-height + ViewportLayout.extension-tile-gap;
+
+    height: max(0px, ceil(root.count / root.columns) * root.step - ViewportLayout.extension-tile-gap);
+    vertical-stretch: 0;
+
+    public pure function left(index: int) -> length {
+        return mod(index, root.columns) * (root.tile-width + ViewportLayout.extension-tile-gap);
+    }
+    public pure function top(index: int) -> length {
+        return floor(index / root.columns) * root.step;
+    }
+
+    function tell() {
+        if ExtensionGrid.columns != root.columns {
+            ExtensionGrid.columns = root.columns;
+            ViewportEvents.extension-columns-changed();
+        }
+    }
+    init => { root.tell(); }
+    changed columns => { root.tell(); }
+}
+
+/// Search, then the filters and the sort order; what does not fit goes to the next line.
+export component ListToolbar inherits FlexboxLayout {
+    in property <string> placeholder;
+    in-out property <string> search: "";
+    in property <[string]> languages: [];
+    in-out property <string> language: "";
+    in property <[string]> sorts: [];
+    in-out property <string> sort: "";
+    callback edited();
+
+    spacing: 10px;
+    alignment: stretch;
+    cross-axis-alignment: center;
+
+    TvTextInput {
+        height: 40px;
+        min-width: 200px;
+        preferred-width: 260px;
+        max-width: 640px;
+        horizontal-stretch: 1;
+        placeholder-text: root.placeholder;
+        leading-icon: Icons.search;
+        text <=> root.search;
+        edited => { root.edited(); }
+    }
+    if root.languages.length > 0: TvSelect {
+        width: 168px;
+        model: root.languages;
+        current-value <=> root.language;
+        selected => { root.edited(); }
+    }
+    TvSelect {
+        width: 168px;
+        model: root.sorts;
+        current-value <=> root.sort;
+        selected => { root.edited(); }
+    }
+    @children
+}
+
+/// What a list says when it has nothing to show.
+export component EmptyList inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> hint: "";
+
+    min-height: 168px;
+    border-radius: Theme.radius;
+    background: Theme.tile;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 8px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            TvIcon {
+                commands: root.icon;
+                size: 26px;
+                color: Theme.muted;
+            }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14.5px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Theme.muted;
+            font-size: 12.5px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}

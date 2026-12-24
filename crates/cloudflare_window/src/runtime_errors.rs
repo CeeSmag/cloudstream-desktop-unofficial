@@ -5,7 +5,7 @@ const RUNTIME_NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
 
 /// What the viewer is told when the Microsoft Edge WebView2 Runtime is missing.
 pub const MISSING_RUNTIME: &str = "the Microsoft Edge WebView2 Runtime is not installed \
-(Windows 10 or newer is needed); install it from Settings > General or from \
+(Windows 10 or newer is needed); install it from Settings > Site checks or from \
 https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
 /// The sentence for a WebView2 error code the viewer can act on, if it is one.
@@ -36,6 +36,6 @@ mod tests {
     #[test]
     fn the_sentence_points_at_the_fix() {
         assert!(MISSING_RUNTIME.contains("WebView2 Runtime"));
-        assert!(MISSING_RUNTIME.contains("Settings > General"));
+        assert!(MISSING_RUNTIME.contains("Settings > Site checks"));
     }
 }

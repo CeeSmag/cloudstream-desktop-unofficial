@@ -6,7 +6,7 @@ use crate::episode_pickers::PickerPill;
 use crate::focus_grid::{Direction, FocusGrid, FocusPoint, NAV_ROW};
 use crate::{
     CloudStream, DubChoice, HomeExpanded, HomeLayout, HomePreview, PluginUpdates, RepoDetail,
-    SecurityDialog, TitlePageExtras,
+    SecurityDialog, SettingsSection, SettingsView, TitlePageExtras,
 };
 
 use super::bridge_context::BridgeContext;
@@ -269,12 +269,7 @@ fn go_back(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
         ui.global::<HomeExpanded>().invoke_close();
         return;
     }
-    if screen == FocusScreen::Settings
-        && ui.get_settings_page_index() == 2
-        && ui.get_extensions_tab() == 0
-        && !ui.global::<RepoDetail>().get_open_url().is_empty()
-    {
-        ui.global::<RepoDetail>().invoke_close();
+    if screen == FocusScreen::Settings && step_back_in_settings(ui) {
         return;
     }
     let point = focus_of(ctx, screen).point();
@@ -283,6 +278,21 @@ fn go_back(ctx: &BridgeContext, ui: &CloudStream, screen: FocusScreen) {
     } else if ui.get_tab() != 0 {
         ui.invoke_select_tab(0);
     }
+}
+
+/// Ends the search for a setting, or closes the opened repository; `false` when neither is there.
+fn step_back_in_settings(ui: &CloudStream) -> bool {
+    let view = ui.global::<SettingsView>();
+    if !view.get_query().is_empty() {
+        view.set_query("".into());
+        return true;
+    }
+    let detail = ui.global::<RepoDetail>();
+    if view.get_section() == SettingsSection::Repositories && !detail.get_open_url().is_empty() {
+        detail.invoke_close();
+        return true;
+    }
+    false
 }
 
 fn close_details(ctx: &BridgeContext, ui: &CloudStream) {

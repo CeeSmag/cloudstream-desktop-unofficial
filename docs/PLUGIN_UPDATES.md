@@ -24,7 +24,7 @@ The installed version is the listing's version recorded at install time.
 
 Once per launch, after Home is on screen, so it never slows the start
 (`extension_catalog::check_plugin_updates_at_launch`, called from `mark_home_arrived`). It reads the
-same catalog as the Extensions page and warms its index, so opening that page later is instant.
+same catalog as Settings → Plugins and warms its index, so opening that page later is instant.
 At launch a repository that cannot be read is only logged: being offline is not worth a pop-up.
 
 The count is computed again from the current installed list every time the rows are rebuilt (after
@@ -36,16 +36,16 @@ never bring back a plugin that was just updated (`outdated_plugins_late_catalog_
 - **Top bar:** "1 plugin update" or "N plugin updates" (just the count in a narrow window), while any
   plugin can be updated (`ui/plugin_updates.slint`, `PluginUpdatePill`). The remote reaches it after
   the five tabs.
-- **Pressing it** opens Settings → Extensions → Plugins, scrolled to the installed plugins
+- **Pressing it** opens Settings → Plugins at its top, without an earlier search
   (`bridge/plugin_update_callbacks.rs`).
 - **Installed plugins:**
-  - Outdated plugins come first, highlighted, with "Update available · v5" and an **Update** button.
+  - Outdated plugins come first whatever the order, with "v5 is ready" and an **Update** button.
   - Plugins confirmed current show "Up to date".
   - When two or more can be updated, **Update all (N)** updates them one after another.
 - A plugin that is not a video plugin is never offered an update; it only offers Remove.
 
-The count, the buttons and the scroll request share the `PluginUpdates` global, so `app.slint` does
-not grow.
+The count and the buttons share the `PluginUpdates` global, so `app.slint` does not grow. Trust, the
+way back to the version before and Remove are in each tile's "more" menu.
 
 ## Updating safely
 

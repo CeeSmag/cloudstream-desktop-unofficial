@@ -15,7 +15,8 @@ use ui_slint::{
     CloudflareBannerState, DetailsMeta, DubChoice, EpisodeItem, FilterChip, HomeExpanded,
     HomePreview, PaginationItem, PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog,
     PosterItem, RepoDetail, RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview,
-    ShelfSection, SourceItem, SourceMenuInfo, TitlePageExtras, TrackChoice, WebViewDialog,
+    SettingsSection, SettingsView, ShelfSection, SourceItem, SourceMenuInfo, TitlePageExtras,
+    TrackChoice, WebViewDialog,
 };
 
 const WIDTH: u32 = 1280;
@@ -173,7 +174,9 @@ fn populate_extensions(ui: &CloudStream) {
     repos.set_count_text("3 repositories".into());
     ui.set_repositories(sample_repositories());
     let plugins_list = ui.global::<PluginList>();
-    plugins_list.set_count_text("2 of 69".into());
+    plugins_list.set_installed_total(2);
+    plugins_list.set_installed_text("2".into());
+    plugins_list.set_available_text("2 of 69".into());
     ui.set_available_plugins(ModelRc::new(VecModel::from(vec![
         AvailablePlugin {
             key: "k1".into(),
@@ -458,33 +461,33 @@ fn populate_details(ui: &CloudStream) {
 fn verify_settings_and_browse(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     ui.set_focus_visible(false);
     ui.set_tab(4);
-    ui.set_settings_page_index(0);
+    let view = ui.global::<SettingsView>();
+    view.set_section(SettingsSection::Playback);
     assert_non_blank(
-        &render_frame(window, "03_settings_general"),
-        "settings_general",
+        &render_frame(window, "03_settings_playback"),
+        "settings_playback",
     );
-    ui.set_settings_page_index(1);
+    view.set_section(SettingsSection::Languages);
     assert_non_blank(
-        &render_frame(window, "04_settings_preferences"),
-        "settings_preferences",
+        &render_frame(window, "04_settings_languages"),
+        "settings_languages",
     );
-    ui.set_settings_page_index(2);
-    ui.set_extensions_tab(0);
+    view.set_section(SettingsSection::Repositories);
     ui.global::<RepoDetail>().set_open_url("".into());
     assert_non_blank(
-        &render_frame(window, "05a_settings_extensions_repos"),
-        "settings_extensions_repos",
+        &render_frame(window, "05a_settings_repositories"),
+        "settings_repositories",
     );
     populate_repo_detail(ui);
     assert_non_blank(
-        &render_frame(window, "05b_settings_extensions_repo_detail"),
-        "settings_extensions_repo_detail",
+        &render_frame(window, "05b_settings_repository"),
+        "settings_repository",
     );
     ui.global::<RepoDetail>().set_open_url("".into());
-    ui.set_extensions_tab(1);
+    view.set_section(SettingsSection::Plugins);
     assert_non_blank(
-        &render_frame(window, "05c_settings_extensions_plugins"),
-        "settings_extensions_plugins",
+        &render_frame(window, "05c_settings_plugins"),
+        "settings_plugins",
     );
     ui.set_tab(1);
     assert_non_blank(&render_frame(window, "06_browse"), "browse");
@@ -808,7 +811,8 @@ fn verify_overlays(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     ui.set_player_waiting("".into());
     ui.set_player_open(false);
     ui.set_tab(4);
-    ui.set_settings_page_index(0);
+    ui.global::<SettingsView>()
+        .set_section(SettingsSection::Storage);
     ui.set_show_wipe_confirm(true);
     assert_non_blank(&render_frame(window, "10_wipe_dialog"), "wipe_dialog");
     ui.set_show_wipe_confirm(false);

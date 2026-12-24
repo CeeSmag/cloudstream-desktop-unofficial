@@ -1,4 +1,4 @@
-//! The Extensions page's lists: repositories, the plugins they offer, the installed plugins.
+//! The catalog behind Settings > Plugins and Repositories: repositories, the plugins they offer, the installed plugins.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -14,21 +14,20 @@ use crate::plugin_filter::format_file_size;
 use crate::plugin_rows::{plugin_rows_with_extras, PluginRowExtras};
 use crate::posters::string_model;
 use crate::text_sanitize::clean_display_text;
-use crate::ui_events::{IconList, UiEvent};
+use crate::ui_events::UiEvent;
 use crate::{AvailablePlugin, CloudStream, HomeActions, PluginUpdates};
 
 use super::bridge_context::BridgeContext;
 use super::catalog_events::show_continue_watching;
-use super::icon_hydrate::hydrate_icons;
 use super::layer_lifecycle::{is_tab_foreground, mark_tab_resident_full};
 use super::layer_suspend::cache_settings_in_background;
-use super::plugin_list::show_new_catalog;
-use super::repo_list::{show_repositories, sync_open_repo_detail};
+use super::plugin_list::{show_installed, show_new_catalog, InstalledPlugins};
+use super::repo_list::{show_repositories, show_saved_repositories, sync_open_repo_detail};
 
 /// Why the catalog is read.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogLoad {
-    /// The Extensions page needs it (opened, or after a change): problems are shown.
+    /// Settings > Plugins or Repositories needs it (opened, or after a change): problems are shown.
     #[default]
     Page,
     /// The plugin-update check after Home appears (`docs/PLUGIN_UPDATES.md`): quiet, because
@@ -36,7 +35,7 @@ pub(crate) enum CatalogLoad {
     Launch,
 }
 
-/// What the Extensions page lists.
+/// What Settings > Plugins and Repositories list.
 #[derive(Debug, Default)]
 pub(crate) struct ExtensionsCatalog {
     pub(crate) reason: CatalogLoad,
@@ -56,8 +55,8 @@ pub(crate) fn load_extensions_catalog(ctx: &BridgeContext) {
 }
 
 /// Once per launch, after Home is on screen: reads the catalog so installed plugins with a newer
-/// version show in the top bar (`docs/PLUGIN_UPDATES.md`). It also warms the index the Extensions
-/// page uses.
+/// version show in the top bar (`docs/PLUGIN_UPDATES.md`). It also warms the index
+/// Settings uses.
 pub(crate) fn check_plugin_updates_at_launch(ctx: &BridgeContext) {
     {
         let mut session = ctx.session.borrow_mut();
@@ -73,6 +72,9 @@ pub(crate) fn check_plugin_updates_at_launch(ctx: &BridgeContext) {
 fn load_catalog(ctx: &BridgeContext, reason: CatalogLoad) {
     if let Some(ui) = ctx.window() {
         ui.set_plugins_loading(true);
+    }
+    if reason == CatalogLoad::Page {
+        show_saved_repositories(ctx);
     }
     let services = ctx.owned_services();
     let sender = ctx.sender();
@@ -122,7 +124,7 @@ fn installed_times(services: &app_services::UiServices) -> HashMap<String, i64> 
         .unwrap_or_default()
 }
 
-/// Shows the catalog on the Extensions page (Repositories tab, open RepoDetail, and Plugins tab).
+/// Shows the catalog in Settings (Repositories, the opened one, and Plugins).
 /// When Settings is not foreground (such as the launch update check), updates only the top-bar
 /// badge/providers and writes the catalog straight to `page_cache` without allocating RAM models.
 pub(crate) fn show_catalog(ctx: &BridgeContext, ui: &CloudStream, catalog: ExtensionsCatalog) {
@@ -222,7 +224,7 @@ pub(crate) fn refresh_plugins(ctx: &BridgeContext, ui: &CloudStream) -> usize {
     match ctx.services.extensions.installed_with_status() {
         Ok(list) => {
             let rollbacks = ctx.services.extensions.rollback_versions();
-            let shown = {
+            let rows = {
                 let session = ctx.session.borrow();
                 let languages = catalog_languages(&session.available);
                 let extras = PluginRowExtras {
@@ -231,11 +233,15 @@ pub(crate) fn refresh_plugins(ctx: &BridgeContext, ui: &CloudStream) -> usize {
                 };
                 plugin_rows_with_extras(&list, &languages, &session.available, &extras)
             };
-            ui.set_plugins(shown.model);
+            let outdated = rows.outdated;
+            ctx.session.borrow_mut().installed = InstalledPlugins {
+                statuses: list,
+                rows,
+            };
             ui.global::<PluginUpdates>()
-                .set_count(i32::try_from(shown.outdated).unwrap_or(i32::MAX));
-            hydrate_icons(ctx, IconList::Installed);
-            shown.outdated
+                .set_count(i32::try_from(outdated).unwrap_or(i32::MAX));
+            show_installed(ctx);
+            outdated
         }
         Err(error) => {
             tracing::warn!(%error, "could not list the installed plugins");

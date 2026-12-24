@@ -16,7 +16,7 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   thread. Dismissing the prompt retires the whole group; if the provider withdraws the owner, the oldest
   waiting request takes the prompt over.
 - **When a check starts.** A public site's check starts at once (`AllowedHosts::set_ask_first(true)`, Settings >
-  General, brings the question back). IP addresses and local names always ask. A site the viewer skipped, or
+  Site checks, brings the question back). IP addresses and local names always ask. A site the viewer skipped, or
   whose check failed, is left alone for 5 minutes (`skipped_sites.rs`; Refresh and Try again lift it), and at
   most `MAX_SITES_WAITING` sites wait at a time; the rest are answered "ask again next time".
 - **The card** (`card_placement.rs`, `WatchHandle::place_card`): where the app wants the check shown. It goes to

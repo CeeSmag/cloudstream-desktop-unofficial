@@ -10,6 +10,8 @@ import { HomePage } from "home.slint";
 import { LiveGuidePage } from "live_guide.slint";
 import { BrowsePage, SearchPage, LibraryPage } from "browse.slint";
 import { SettingsPage } from "settings.slint";
+import { SettingsSection, SettingsView } from "settings_view.slint";
+export { SettingsSection, SettingsView }
 import { DetailsOverlay } from "details.slint";
 import { PlayerOverlay } from "player.slint";
 import { CloudflareBanner, CloudflareBannerPhase, CloudflareBannerState } from "cloudflare_banner.slint";
@@ -30,6 +32,7 @@ export { PluginSettingsDialog, PluginSettingRow } from "plugin_settings_dialog.s
 export { PluginSettingsSurface } from "plugin_settings_surface.slint";
 export { PluginList, PluginUpdates } from "extensions_plugins.slint";
 export { RepoList, RepoDetail } from "extensions_repos.slint";
+export { ExtensionGrid } from "extension_tiles.slint";
 export { HomeExpanded, HomeScroll } from "home.slint";
 export { HomePreview } from "home_hero.slint";
 export { HomeActions } from "top_bar.slint";
@@ -153,13 +156,7 @@ export component CloudStream inherits Window {
     in-out property <string> subtitles-status: "";
     in-out property <bool> focus-subtitles: false;
     in-out property <bool> show-wipe-confirm: false;
-    in-out property <int> settings-page-index: 0;
     in-out property <bool> debug-indicator-hovered: false;
-    in-out property <int> diagnostics-focus-request: 0;
-    in-out property <bool> pending-diagnostics-scroll: false;
-    in-out property <int> updates-focus-request: 0;
-    in-out property <bool> pending-updates-scroll: false;
-    in-out property <int> extensions-tab: 0;
     in-out property <string> repo-url: "";
     in-out property <bool> player-chrome-visible: true;
     changed player-chrome-visible => { root.chrome-visibility-changed(); }
@@ -184,26 +181,26 @@ export component CloudStream inherits Window {
     in property <[string]> providers: [];
     in property <bool> has-installed-providers: false;
     in property <[string]> cache-size-labels: [];
-    in property <string> cache-size-value: "";
+    in-out property <string> cache-size-value: "";
     in property <[string]> ahead-labels: [];
-    in property <string> ahead-value: "";
+    in-out property <string> ahead-value: "";
     in property <[string]> storage-labels: [];
-    in property <string> storage-value: "";
+    in-out property <string> storage-value: "";
     in property <[string]> worker-labels: [];
-    in property <string> worker-value: "";
-    in property <bool> park-plugins-playback: true;
+    in-out property <string> worker-value: "";
+    in-out property <bool> park-plugins-playback: true;
     in property <[string]> helper-idle-labels: [];
-    in property <string> helper-idle-value: "";
+    in-out property <string> helper-idle-value: "";
     in property <[string]> helper-windows-labels: [];
-    in property <string> helper-windows-value: "";
+    in-out property <string> helper-windows-value: "";
     in property <[string]> perf-profile-labels: [];
-    in property <string> perf-profile-value: "";
+    in-out property <string> perf-profile-value: "";
     in property <string> perf-pc-text: "";
     in property <string> perf-state-text: "";
     in property <string> perf-warning: "";
     in property <bool> perf-can-reset: false;
     in property <[string]> audio-labels: [];
-    in property <string> audio-value: "";
+    in-out property <string> audio-value: "";
     in property <[string]> subtitle-labels: [];
     in property <string> subtitle-add-value: "";
     in property <[string]> subtitle-chosen: [];
@@ -217,13 +214,13 @@ export component CloudStream inherits Window {
     in property <[string]> season-labels: [];
     in property <[TrackChoice]> audio-tracks: [];
     in property <[TrackChoice]> subtitle-tracks: [];
-    in property <string> selected-provider: "";
+    in-out property <string> selected-provider: "";
     in property <[string]> preferred-resolution-labels: [];
-    in property <string> preferred-resolution-value: "";
-    in property <bool> autoplay-next: true;
-    in property <bool> skip-lookup: true;
-    in property <bool> stream-proxy: true;
-    in property <bool> auto-subtitles: true;
+    in-out property <string> preferred-resolution-value: "";
+    in-out property <bool> autoplay-next: true;
+    in-out property <bool> skip-lookup: true;
+    in-out property <bool> stream-proxy: true;
+    in-out property <bool> auto-subtitles: true;
     in property <string> storage-label: "";
     in property <string> update-label: "";
     in property <string> update-version: "";
@@ -272,7 +269,6 @@ export component CloudStream inherits Window {
     callback uninstall-plugin(string);
     callback remove-repo(string);
     callback install-plugin(string);
-    callback settings-page-shown(int);
     callback toggle-bookmark();
     callback set-preferred-resolution(string);
     callback set-autoplay(bool);
@@ -536,43 +532,41 @@ export component CloudStream inherits Window {
                 y: 0px;
                 width: 100%;
                 height: 100%;
-                page-index <=> settings-page-index;
                 menu-request: root.settings-menu-request;
                 cache-size-labels: root.cache-size-labels;
-                cache-size-value: root.cache-size-value;
+                cache-size-value <=> root.cache-size-value;
                 ahead-labels: root.ahead-labels;
-                ahead-value: root.ahead-value;
+                ahead-value <=> root.ahead-value;
                 storage-labels: root.storage-labels;
-                storage-value: root.storage-value;
+                storage-value <=> root.storage-value;
                 worker-labels: root.worker-labels;
-                worker-value: root.worker-value;
-                park-plugins-playback: root.park-plugins-playback;
+                worker-value <=> root.worker-value;
+                park-plugins-playback <=> root.park-plugins-playback;
                 helper-idle-labels: root.helper-idle-labels;
-                helper-idle-value: root.helper-idle-value;
+                helper-idle-value <=> root.helper-idle-value;
                 helper-windows-labels: root.helper-windows-labels;
-                helper-windows-value: root.helper-windows-value;
+                helper-windows-value <=> root.helper-windows-value;
                 perf-profile-labels: root.perf-profile-labels;
-                perf-profile-value: root.perf-profile-value;
+                perf-profile-value <=> root.perf-profile-value;
                 perf-pc-text: root.perf-pc-text;
                 perf-state-text: root.perf-state-text;
                 perf-warning: root.perf-warning;
                 perf-can-reset: root.perf-can-reset;
                 provider-labels: root.providers;
                 has-installed-providers: root.has-installed-providers;
-                selected-provider: root.selected-provider;
+                selected-provider <=> root.selected-provider;
                 audio-labels: root.audio-labels;
-                audio-value: root.audio-value;
+                audio-value <=> root.audio-value;
                 subtitle-labels: root.subtitle-labels;
-                subtitle-add-value: root.subtitle-add-value;
                 subtitle-chosen: root.subtitle-chosen;
                 subtitle-full: root.subtitle-full;
                 subtitle-language-note: root.subtitle-language-note;
                 preferred-resolution-labels: root.preferred-resolution-labels;
-                preferred-resolution-value: root.preferred-resolution-value;
-                autoplay-next: root.autoplay-next;
-                skip-lookup: root.skip-lookup;
-                stream-proxy: root.stream-proxy;
-                auto-subtitles: root.auto-subtitles;
+                preferred-resolution-value <=> root.preferred-resolution-value;
+                autoplay-next <=> root.autoplay-next;
+                skip-lookup <=> root.skip-lookup;
+                stream-proxy <=> root.stream-proxy;
+                auto-subtitles <=> root.auto-subtitles;
                 storage-label: root.storage-label;
                 update-label: root.update-label;
                 update-version: root.update-version;
@@ -586,7 +580,6 @@ export component CloudStream inherits Window {
                 available-plugins: root.available-plugins;
                 extensions-busy: root.extensions-busy;
                 plugins-loading: root.plugins-loading;
-                extensions-tab <=> root.extensions-tab;
                 repo-url <=> root.repo-url;
                 set-video-cache(v) => { set-video-cache(v); }
                 set-ahead(v) => { set-ahead(v); }
@@ -611,11 +604,7 @@ export component CloudStream inherits Window {
                 check-updates => { check-updates(); }
                 apply-update => { apply-update(); }
                 open-logs => { open-logs(); }
-                debug-logging: root.debug-logging;
-                diagnostics-request: root.diagnostics-focus-request;
-                pending-diagnostics-scroll <=> root.pending-diagnostics-scroll;
-                updates-request: root.updates-focus-request;
-                pending-updates-scroll <=> root.pending-updates-scroll;
+                debug-logging <=> root.debug-logging;
                 storage-fraction: root.storage-fraction;
                 storage-over: root.storage-over;
                 storage-rows: root.storage-rows;
@@ -625,7 +614,6 @@ export component CloudStream inherits Window {
                 uninstall-plugin(f) => { uninstall-plugin(f); }
                 remove-repo(u) => { remove-repo(u); }
                 install-plugin(k) => { install-plugin(k); }
-                changed page-index => { settings-page-shown(self.page-index); }
             }
 
             // Floating transparent left navigation rail (expands with shadow scrim on hover).
@@ -656,16 +644,12 @@ export component CloudStream inherits Window {
                 set-provider(name) => { set-provider(name); }
                 update: root.update-badge;
                 update-clicked => {
-                    root.settings-page-index = 0;
-                    root.pending-updates-scroll = true;
-                    root.updates-focus-request += 1;
+                    SettingsView.show(SettingsSection.about, "app-update");
                     select-tab(4);
                 }
                 open-debug-settings => {
                     root.debug-indicator-hovered = false;
-                    root.settings-page-index = 0;
-                    root.pending-diagnostics-scroll = true;
-                    root.diagnostics-focus-request += 1;
+                    SettingsView.show(SettingsSection.about, "debug-logs");
                     select-tab(4);
                 }
                 toggle-fullscreen => { toggle-fullscreen(); }

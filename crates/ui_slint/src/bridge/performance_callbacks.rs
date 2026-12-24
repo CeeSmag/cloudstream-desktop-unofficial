@@ -1,4 +1,4 @@
-//! Settings > General > "Performance & memory": the profile drop-down and Reset, and keeping the
+//! Settings > Performance: the profile drop-down and Reset, and keeping the
 //! card, the cards of the limits it controls and what is running in step with each other.
 
 use app_services::UiServices;

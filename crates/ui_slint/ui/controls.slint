@@ -100,15 +100,15 @@ export component TvSwitch inherits Rectangle {
     in property <bool> enabled: true;
     callback toggled();
 
-    width: 52px;
-    height: 28px;
+    width: 46px;
+    height: 26px;
     horizontal-stretch: 0;
     vertical-stretch: 0;
-    border-radius: 14px;
-    background: root.checked ? Theme.accent : (touch.has-hover ? #ffffff2e : #ffffff1c);
+    border-radius: 13px;
+    background: root.checked ? Theme.accent-calm : (touch.has-hover ? #ffffff2e : #ffffff1c);
     border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring : (root.checked ? Theme.accent-hi : Theme.border);
-    drop-shadow-blur: root.checked || fs.has-focus ? 12px : 0px;
+    border-color: fs.has-focus ? Theme.focus-ring : (root.checked ? transparent : Theme.border);
+    drop-shadow-blur: fs.has-focus ? 12px : 0px;
     drop-shadow-color: #5b8cff55;
     opacity: root.enabled ? 1 : 0.45;
     animate background, border-color { duration: 150ms; }
@@ -140,9 +140,9 @@ export component TvSwitch inherits Rectangle {
     Rectangle {
         x: root.checked ? parent.width - self.width - 3px : 3px;
         y: (parent.height - self.height) / 2;
-        width: 22px;
-        height: 22px;
-        border-radius: 11px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
         background: #ffffff;
         drop-shadow-blur: 6px;
         drop-shadow-color: #00000055;
@@ -266,7 +266,7 @@ export component TvSelect inherits Rectangle {
             Rectangle {
                 width: 100%;
                 height: 100%;
-                background: Theme.panel-glass;
+                background: Theme.menu;
                 border-radius: Theme.radius;
                 border-width: 1px;
                 border-color: Theme.border-hi;

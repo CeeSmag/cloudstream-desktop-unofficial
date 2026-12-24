@@ -1,4 +1,4 @@
-//! The size limit of the app's data folder (Settings > General > "Storage limit").
+//! The size limit of the app's data folder (Settings > Storage > "Storage limit").
 
 use crate::{ServiceError, SettingsService};
 

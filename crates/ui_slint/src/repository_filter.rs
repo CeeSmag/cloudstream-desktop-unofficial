@@ -1,6 +1,7 @@
-//! The Extensions > Repositories list: search, sort (Date added or Name), host & date formatting.
+//! The Repositories list: search, sort (Date added, Name or Most plugins), host & date formatting.
 
 use std::cmp::{Ordering, Reverse};
+use std::collections::HashMap;
 
 use core_model::RepositoryEntry;
 
@@ -12,6 +13,8 @@ pub(crate) enum RepositorySort {
     DateAdded,
     /// Alphabetical by display name (A–Z).
     Name,
+    /// The repository with the most plugins first.
+    MostPlugins,
 }
 
 /// What the viewer narrowed and sorted the Repositories list to.
@@ -21,9 +24,11 @@ pub(crate) struct RepositoryQuery {
     pub(crate) sort: RepositorySort,
 }
 
-/// Repositories matching `query`, ordered by `query.sort`.
+/// Repositories matching `query`, ordered by `query.sort`. `plugins` is how many plugins each
+/// repository offers, by its address.
 pub(crate) fn filter_repositories<'a>(
     repositories: &'a [RepositoryEntry],
+    plugins: &HashMap<&str, usize>,
     query: &RepositoryQuery,
 ) -> Vec<&'a RepositoryEntry> {
     let whole = query.text.trim().to_lowercase();
@@ -32,7 +37,16 @@ pub(crate) fn filter_repositories<'a>(
         .iter()
         .filter(|repo| matches_words(repo, &words))
         .collect();
-    kept.sort_by(|a, b| compare(a, b, query.sort));
+    kept.sort_by(|a, b| match query.sort {
+        RepositorySort::Name => by_name(a, b),
+        RepositorySort::DateAdded => date_key(a.added_at_ms)
+            .cmp(&date_key(b.added_at_ms))
+            .then_with(|| by_name(a, b)),
+        RepositorySort::MostPlugins => {
+            let count = |repo: &RepositoryEntry| Reverse(plugins.get(repo.url.as_str()).copied());
+            count(a).cmp(&count(b)).then_with(|| by_name(a, b))
+        }
+    });
     kept
 }
 
@@ -82,19 +96,11 @@ fn matches_words(repo: &RepositoryEntry, words: &[&str]) -> bool {
     words.iter().all(|word| haystack.contains(word))
 }
 
-fn compare(a: &RepositoryEntry, b: &RepositoryEntry, sort: RepositorySort) -> Ordering {
-    let by_name = || {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.url.cmp(&b.url))
-    };
-    match sort {
-        RepositorySort::Name => by_name(),
-        RepositorySort::DateAdded => date_key(a.added_at_ms)
-            .cmp(&date_key(b.added_at_ms))
-            .then_with(by_name),
-    }
+fn by_name(a: &RepositoryEntry, b: &RepositoryEntry) -> Ordering {
+    a.name
+        .to_lowercase()
+        .cmp(&b.name.to_lowercase())
+        .then_with(|| a.url.cmp(&b.url))
 }
 
 fn date_key(added_at_ms: i64) -> (u8, Reverse<i64>) {

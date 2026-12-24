@@ -3,7 +3,7 @@
 //! When a page opens, its trailers are looked for in the background (the official
 //! `loadTrailers`: the first three, extracted at once). The Trailer button shows only when that
 //! found streams (`resultPlayTrailer.isGone = extractedTrailerLinks.isEmpty()`), and pressing it
-//! plays them at once, without subtitles. Settings > Preferences > "Trailers" (the official
+//! plays them at once, without subtitles. Settings > Home & titles > "Trailers" (the official
 //! `show_trailers_key`, on by default) turns all of it off.
 //!
 //! The trailer opens like any video, through the same open ticket and events, so the player, its

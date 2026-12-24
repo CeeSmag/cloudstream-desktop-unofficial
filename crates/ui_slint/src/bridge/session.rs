@@ -128,6 +128,8 @@ pub(crate) struct Session {
     pub(crate) repositories: Vec<core_model::RepositoryEntry>,
     /// The plugins the repositories offer, in the repositories' order.
     pub(crate) available: Vec<app_services::PluginHit>,
+    /// The installed plugins and their tiles, before the page's search.
+    pub(crate) installed: super::plugin_list::InstalledPlugins,
     /// Installed plugins' internal names mapped to `installed_at_ms` (0 when unknown).
     pub(crate) installed_times: std::collections::HashMap<String, i64>,
     /// Per-plugin inline fallback notes after a failed update (`file_name` -> message).
@@ -136,7 +138,7 @@ pub(crate) struct Session {
     pub(crate) not_video_hidden: usize,
     /// The launch plugin-update check has run (it runs once per launch).
     pub(crate) plugin_check_started: bool,
-    /// How many plugins the Plugins tab shows ("Show more" adds a page).
+    /// How many plugins to install the Plugins page shows ("Show more" adds a page).
     pub(crate) plugin_page: usize,
     /// How many plugins the open repository detail view shows ("Show more" adds a page).
     pub(crate) repo_detail_page: usize,

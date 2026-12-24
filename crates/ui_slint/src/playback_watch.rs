@@ -31,7 +31,7 @@ pub(crate) struct WatchInput<'a> {
     pub(crate) sources: &'a [SourceCheck],
     pub(crate) autoplay: bool,
     pub(crate) has_next_episode: bool,
-    /// Whether sources that can't skip ahead may be played (Settings > Preferences).
+    /// Whether sources that can't skip ahead may be played (Settings > Playback).
     pub(crate) allow_from_start: bool,
 }
 

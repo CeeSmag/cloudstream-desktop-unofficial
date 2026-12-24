@@ -1,5 +1,5 @@
 //! The preferred subtitle languages as removable chips and the list to add another while there is
-//! room (like the old SubtitleLanguages.tsx), shown in Settings > Preferences and in the player's
+//! room (like the old SubtitleLanguages.tsx), shown in Settings > Audio & subtitles and in the player's
 //! subtitle language panel. Only these languages are downloaded, and they are the language tags of
 //! the player's Sources and Subtitles menus.
 

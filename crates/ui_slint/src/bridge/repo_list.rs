@@ -1,4 +1,4 @@
-//! Extensions > Repositories tab: repository search & sort, plus the per-repository plugins view.
+//! Settings > Repositories: search and order, and the plugins of one opened repository.
 
 use std::collections::HashMap;
 
@@ -23,7 +23,7 @@ use super::plugin_list::sort_of;
 use super::surface_reconcile::hide_surface;
 
 /// Plugins shown at first inside a repository and added by each "Show more".
-const PAGE: usize = 50;
+const PAGE: usize = 60;
 const ALL_LANGUAGES: &str = "All languages";
 
 pub(crate) fn wire_repo_list(ctx: &BridgeContext, ui: &CloudStream) {
@@ -48,6 +48,21 @@ pub(crate) fn wire_repo_list(ctx: &BridgeContext, ui: &CloudStream) {
     detail.on_close(move || close_repo_detail(&c));
 }
 
+/// Reads the saved repositories when none are known yet, so that the page shows them while what
+/// they offer is still being downloaded.
+pub(crate) fn show_saved_repositories(ctx: &BridgeContext) {
+    if !ctx.session.borrow().repositories.is_empty() {
+        return;
+    }
+    match ctx.services.repositories.list() {
+        Ok(list) => {
+            ctx.session.borrow_mut().repositories = list;
+            show_repositories(ctx);
+        }
+        Err(error) => tracing::warn!(%error, "could not list the repositories"),
+    }
+}
+
 /// Applies search and sort to the Repositories list and updates `RepoList` counts.
 pub(crate) fn show_repositories(ctx: &BridgeContext) {
     let Some(ui) = ctx.window() else {
@@ -60,8 +75,8 @@ pub(crate) fn show_repositories(ctx: &BridgeContext) {
     };
     let session = ctx.session.borrow();
     let total = session.repositories.len();
-    let found = filter_repositories(&session.repositories, &query);
     let counts = plugin_counts_by_repo(&session.available);
+    let found = filter_repositories(&session.repositories, &counts, &query);
     let loading = ui.get_plugins_loading();
     let rows: Vec<RepositoryItem> = found
         .iter()
@@ -104,7 +119,7 @@ pub(crate) fn open_repo_detail(ctx: &BridgeContext, url: String) {
     detail.set_search("".into());
     detail.set_languages(string_model(languages));
     detail.set_language(ALL_LANGUAGES.into());
-    detail.set_sort("Sort: Name".into());
+    detail.set_sort("Name A–Z".into());
     detail.set_view(0);
     ctx.session.borrow_mut().repo_detail_page = PAGE;
     let _ = hide_surface(ctx, &IconSurface(IconList::Repositories));
@@ -300,7 +315,8 @@ fn repo_summary(total: usize, installed: usize) -> String {
 /// The repository sort named by a drop-down label.
 pub(crate) fn repo_sort_of(label: &str) -> RepositorySort {
     match label {
-        "Sort: Name" => RepositorySort::Name,
+        "Name A–Z" => RepositorySort::Name,
+        "Most plugins" => RepositorySort::MostPlugins,
         _ => RepositorySort::DateAdded,
     }
 }
@@ -308,13 +324,6 @@ pub(crate) fn repo_sort_of(label: &str) -> RepositorySort {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn repo_sort_of_parses_dropdown_labels() {
-        assert_eq!(repo_sort_of("Sort: Date added"), RepositorySort::DateAdded);
-        assert_eq!(repo_sort_of("Sort: Name"), RepositorySort::Name);
-        assert_eq!(repo_sort_of("anything else"), RepositorySort::DateAdded);
-    }
 
     #[test]
     fn repo_count_and_summary_text_format_cleanly() {

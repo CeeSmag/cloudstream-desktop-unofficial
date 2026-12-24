@@ -1,5 +1,5 @@
-//! The Extensions page's plugin list: search, language filter, repository scope, installed filter,
-//! and sort (Name, Language, Size, Date added).
+//! The plugin lists of Settings: search, language filter, repository scope, installed filter,
+//! and sort (Name, Language, Repository, Size, Date added).
 //!
 //! Ported from the old app (`pluginCatalog.ts`, `pluginSort.ts`). A search looks through the name,
 //! description, authors, language and repository; plugins with the search in their name come
@@ -27,6 +27,8 @@ pub(crate) enum PluginSort {
     #[default]
     Name,
     Language,
+    /// By the repository that offers it.
+    Repository,
     /// Biggest first; unknown sizes last.
     Size,
     /// Most recently installed first; installed with unknown date next; not-installed last.
@@ -52,29 +54,45 @@ pub(crate) fn filter_plugins<'a>(
     installed: &HashMap<String, i64>,
     query: &PluginQuery,
 ) -> Vec<&'a PluginHit> {
-    let is_installed = |hit: &PluginHit| installed.contains_key(&hit.plugin.internal_name);
-    let mut kept: Vec<&PluginHit> = hits
+    filter_by(hits, |hit| hit, installed, query)
+}
+
+/// Like [`filter_plugins`], for `items` that each carry a listing (`hit_of`).
+pub(crate) fn filter_by<'a, T>(
+    items: &'a [T],
+    hit_of: impl Fn(&T) -> &PluginHit,
+    installed: &HashMap<String, i64>,
+    query: &PluginQuery,
+) -> Vec<&'a T> {
+    let mut kept: Vec<&T> = items
         .iter()
-        .filter(|hit| query.repository_url.is_empty() || hit.repository_url == query.repository_url)
-        .filter(|hit| match query.view {
-            PluginView::All => true,
-            PluginView::NotInstalled => !is_installed(hit),
-            PluginView::Installed => is_installed(hit),
-        })
-        .filter(|hit| query.language.is_empty() || language_key_of(hit) == query.language)
+        .filter(|item| fits(hit_of(item), installed, query))
         .collect();
-    kept.sort_by(|a, b| compare(a, b, installed, query.sort));
+    kept.sort_by(|a, b| compare(hit_of(a), hit_of(b), installed, query.sort));
     let whole = query.text.trim().to_lowercase();
     let words: Vec<&str> = whole.split_whitespace().collect();
     if words.is_empty() {
         return kept;
     }
-    let mut ranked: Vec<(u8, &PluginHit)> = kept
+    let mut ranked: Vec<(u8, &T)> = kept
         .into_iter()
-        .filter_map(|hit| rank_of(hit, &whole, &words).map(|rank| (rank, hit)))
+        .filter_map(|item| rank_of(hit_of(item), &whole, &words).map(|rank| (rank, item)))
         .collect();
     ranked.sort_by_key(|(rank, _)| *rank);
-    ranked.into_iter().map(|(_, hit)| hit).collect()
+    ranked.into_iter().map(|(_, item)| item).collect()
+}
+
+/// Whether `hit` is in the repository, the group and the language of `query`.
+fn fits(hit: &PluginHit, installed: &HashMap<String, i64>, query: &PluginQuery) -> bool {
+    let is_installed = installed.contains_key(&hit.plugin.internal_name);
+    let in_view = match query.view {
+        PluginView::All => true,
+        PluginView::NotInstalled => !is_installed,
+        PluginView::Installed => is_installed,
+    };
+    in_view
+        && (query.repository_url.is_empty() || hit.repository_url == query.repository_url)
+        && (query.language.is_empty() || language_key_of(hit) == query.language)
 }
 
 /// One entry of the language drop-down.
@@ -114,17 +132,21 @@ pub(crate) fn language_key_for_label(hits: &[PluginHit], label: &str) -> String 
         .unwrap_or_default()
 }
 
-/// The list's count ("12 of 732"), noting how many non-video plugins the catalog left out
-/// ("12 of 732 · 35 non-video hidden"). Empty while there is no catalog.
-pub(crate) fn catalog_count_text(shown: usize, total: usize, not_video_hidden: usize) -> String {
-    if total == 0 && not_video_hidden == 0 {
-        return String::new();
-    }
-    let count = format!("{shown} of {total}");
-    if not_video_hidden == 0 {
-        count
+/// A list's count beside its name: "732", or "12 of 732" while a search or filter narrows it.
+pub(crate) fn count_text(shown: usize, total: usize) -> String {
+    if shown == total {
+        total.to_string()
     } else {
-        format!("{count} · {not_video_hidden} non-video hidden")
+        format!("{shown} of {total}")
+    }
+}
+
+/// Says how many plugins the catalog left out because they are not for video; empty for none.
+pub(crate) fn hidden_text(not_video: usize) -> String {
+    match not_video {
+        0 => String::new(),
+        1 => "1 plugin that is not for video is hidden".to_owned(),
+        _ => format!("{not_video} plugins that are not for video are hidden"),
     }
 }
 
@@ -171,6 +193,11 @@ fn compare(
             let language = |hit: &PluginHit| language_sort_name(&language_of(hit));
             language(a).cmp(&language(b)).then_with(by_name)
         }
+        PluginSort::Repository => a
+            .repository_name
+            .to_lowercase()
+            .cmp(&b.repository_name.to_lowercase())
+            .then_with(by_name),
         PluginSort::Size => {
             let size = |hit: &PluginHit| Reverse(hit.plugin.file_size);
             size(a).cmp(&size(b)).then_with(by_name)

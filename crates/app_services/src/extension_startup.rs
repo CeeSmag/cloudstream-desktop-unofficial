@@ -145,7 +145,7 @@ fn format_startup_failure(extension: &InstalledExtension, error: ServiceError) -
     tracing::warn!(extension = %extension.file_name, error = %mapped, "extension failed to load");
     match mapped {
         ServiceError::SecurityBlocked(block) => format!(
-            "{} was blocked for security reasons. Open Settings → Extensions to trust or remove it.",
+            "{} was blocked for security reasons. Open Settings → Plugins to trust or remove it.",
             block.plugin
         ),
         other => other.to_string(),

@@ -1,0 +1,346 @@
+// Settings about the app itself: Performance, Storage, Site checks, Updates & logs.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { TvButton, TvProgressBar, TvSelect, TvSwitch } from "controls.slint";
+import { CheckPreference } from "cloudflare_banner.slint";
+import { WebViewDialog } from "webview_dialog.slint";
+import { SettingBlock, SettingGroup, SettingRow } from "settings_rows.slint";
+
+export component PerformanceSettings inherits FlexboxLayout {
+    in property <length> group-width;
+    in property <[string]> perf-profile-labels: [];
+    in-out property <string> perf-profile-value: "";
+    in property <string> perf-pc-text: "";
+    in property <string> perf-state-text: "";
+    in property <string> perf-warning: "";
+    in property <bool> perf-can-reset: false;
+    in property <[string]> worker-labels: [];
+    in-out property <string> worker-value: "";
+    in-out property <bool> park-plugins-playback: true;
+    callback set-performance-profile(string);
+    callback reset-performance();
+    callback set-worker-limit(string);
+    callback set-park-plugins-playback(bool);
+
+    spacing-horizontal: Theme.column-gap;
+    cross-axis-alignment: start;
+    alignment: start;
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Performance";
+        title: "This PC";
+        shown: profile.shown || reset.shown;
+        profile := SettingRow {
+            label: "Profile";
+            description: root.perf-pc-text + (root.perf-state-text != "" ? "\n" + root.perf-state-text : "");
+            words: "low-end balanced high-end memory ram speed laptop auto";
+            TvSelect {
+                width: 200px;
+                model: root.perf-profile-labels;
+                current-value <=> root.perf-profile-value;
+                selected(value) => { root.set-performance-profile(value); }
+            }
+        }
+        reset := SettingRow {
+            label: "Recommended limits";
+            description: root.perf-warning != "" ? root.perf-warning
+                : root.perf-can-reset ? "Forgets the limits you changed (buffer, storage, plugins, site checks)"
+                : "Every limit is at its recommended value";
+            words: "reset default profile";
+            warns: root.perf-warning != "";
+            TvButton {
+                text: "Reset";
+                compact: true;
+                enabled: root.perf-can-reset;
+                clicked => { root.reset-performance(); }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Performance";
+        title: "Plugins in memory";
+        shown: workers.shown || park.shown;
+        workers := SettingRow {
+            label: "Plugins kept ready";
+            description: "A plugin that is ready answers at once; each takes about 150 MB of memory";
+            words: "resident workers processes jvm java limit unlimited";
+            TvSelect {
+                width: 160px;
+                model: root.worker-labels;
+                current-value <=> root.worker-value;
+                selected(value) => { root.set-worker-limit(value); }
+            }
+        }
+        park := SettingRow {
+            label: "Close idle plugins while watching";
+            description: "20 seconds after a video starts, plugins it does not need are closed. They come back when needed";
+            words: "park idle pause memory playback";
+            TvSwitch {
+                checked <=> root.park-plugins-playback;
+                toggled => { root.set-park-plugins-playback(self.checked); }
+            }
+        }
+    }
+}
+
+export component StorageSettings inherits FlexboxLayout {
+    in property <length> group-width;
+    in property <[string]> storage-labels: [];
+    in-out property <string> storage-value: "";
+    in property <float> storage-fraction: 0;
+    in property <bool> storage-over: false;
+    in property <[string]> storage-rows: [];
+    in property <string> storage-label: "";
+    callback set-storage-cap(string);
+    callback clean-storage();
+    callback wipe-data();
+
+    spacing-horizontal: Theme.column-gap;
+    cross-axis-alignment: start;
+    alignment: start;
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Storage";
+        title: "Disk space";
+        shown: usage.shown || limit.shown;
+        usage := SettingBlock {
+            label: root.storage-label != "" ? root.storage-label : "Measuring…";
+            description: root.storage-over ? "Over the limit: old files will be removed" : "";
+            words: "space used disk clean up free cache posters subtitles logs";
+            TvProgressBar {
+                progress: root.storage-fraction;
+                fill: root.storage-over ? Theme.warn : Theme.accent;
+                bar-height: 6px;
+            }
+            FlexboxLayout {
+                spacing-horizontal: 18px;
+                spacing-vertical: 4px;
+                alignment: start;
+                for line in root.storage-rows: Text {
+                    text: line;
+                    color: Theme.muted;
+                    font-size: 12.5px;
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                TvButton {
+                    text: "Clean up now";
+                    compact: true;
+                    clicked => { root.clean-storage(); }
+                }
+            }
+        }
+        limit := SettingRow {
+            label: "Storage limit";
+            description: "Beyond this, old posters, subtitles and saved sources are removed";
+            words: "cap maximum gb cache";
+            TvSelect {
+                width: 160px;
+                model: root.storage-labels;
+                current-value <=> root.storage-value;
+                selected(value) => { root.set-storage-cap(value); }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Storage";
+        title: "Start over";
+        shown: wipe.shown;
+        wipe := SettingRow {
+            label: "Delete all saved data";
+            description: "Removes your plugins, repositories, settings, library and watch history. This cannot be undone";
+            words: "reset wipe erase factory clear history";
+            TvButton {
+                text: "Delete…";
+                kind: "danger";
+                compact: true;
+                clicked => { root.wipe-data(); }
+            }
+        }
+    }
+}
+
+export component SiteCheckSettings inherits FlexboxLayout {
+    in property <length> group-width;
+    in property <[string]> helper-idle-labels: [];
+    in-out property <string> helper-idle-value: "";
+    in property <[string]> helper-windows-labels: [];
+    in-out property <string> helper-windows-value: "";
+    callback set-helper-idle(string);
+    callback set-helper-windows(string);
+
+    spacing-horizontal: Theme.column-gap;
+    cross-axis-alignment: start;
+    alignment: start;
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Site checks";
+        title: "When a site asks if you are human";
+        shown: ask.shown || webview.shown;
+        ask := SettingRow {
+            label: "Ask me before checking a new site";
+            description: "Off: the check opens in a corner of the app at once. On: it waits until you press Verify";
+            words: "cloudflare captcha verify human permission";
+            TvSwitch {
+                checked <=> CheckPreference.ask-first;
+                toggled => { CheckPreference.changed(self.checked); }
+            }
+        }
+        webview := SettingRow {
+            present: WebViewDialog.row-visible;
+            label: "Microsoft Edge WebView2";
+            description: WebViewDialog.row-text;
+            words: "cloudflare install runtime browser";
+            if WebViewDialog.row-can-install: TvButton {
+                text: "Install";
+                icon: Icons.download;
+                compact: true;
+                clicked => { WebViewDialog.show(); }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Site checks";
+        title: "The browser behind the checks";
+        shown: idle.shown || windows.shown;
+        idle := SettingRow {
+            label: "Close it when unused";
+            description: "It takes 100 to 300 MB of memory and starts again at the next check";
+            words: "cloudflare helper verification idle minutes";
+            TvSelect {
+                width: 160px;
+                model: root.helper-idle-labels;
+                current-value <=> root.helper-idle-value;
+                selected(value) => { root.set-helper-idle(value); }
+            }
+        }
+        windows := SettingRow {
+            label: "Checked sites kept open";
+            description: "Each takes about 150 MB; the ones unused longest are closed. Counts from the browser's next start";
+            words: "cloudflare helper verified browser windows";
+            TvSelect {
+                width: 160px;
+                model: root.helper-windows-labels;
+                current-value <=> root.helper-windows-value;
+                selected(value) => { root.set-helper-windows(value); }
+            }
+        }
+    }
+}
+
+export component AboutSettings inherits FlexboxLayout {
+    in property <length> group-width;
+    in property <string> update-label: "";
+    in property <string> update-version: "";
+    in property <string> update-notes: "";
+    in property <bool> update-can-apply: false;
+    in property <bool> update-busy: false;
+    in property <bool> update-downloading: false;
+    in property <float> update-progress: 0;
+    in-out property <bool> debug-logging: false;
+    callback check-updates();
+    callback apply-update();
+    callback open-logs();
+    callback set-debug-logging(bool);
+
+    spacing-horizontal: Theme.column-gap;
+    cross-axis-alignment: start;
+    alignment: start;
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Updates & logs";
+        title: "App updates";
+        shown: update.shown;
+        update := SettingBlock {
+            key: "app-update";
+            label: root.update-version != "" ? "CloudStream " + root.update-version : "CloudStream";
+            description: root.update-label;
+            words: "version update upgrade new release download restart";
+            if root.update-notes != "": Rectangle {
+                height: min(notes-text.preferred-height + 24px, 200px);
+                border-radius: Theme.radius-sm;
+                background: Theme.input-bg;
+                ScrollView {
+                    x: 12px;
+                    y: 10px;
+                    width: parent.width - 24px;
+                    height: parent.height - 20px;
+                    notes-text := Text {
+                        width: parent.width - 8px;
+                        text: root.update-notes;
+                        color: Theme.text-secondary;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if root.update-downloading: TvProgressBar {
+                progress: root.update-progress;
+                fill: Theme.accent;
+                bar-height: 6px;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                if root.update-can-apply || root.update-downloading: TvButton {
+                    text: root.update-downloading ? "Updating…" : "Update and restart";
+                    icon: Icons.download;
+                    kind: "primary";
+                    compact: true;
+                    enabled: root.update-can-apply && !root.update-busy;
+                    clicked => { root.apply-update(); }
+                }
+                TvButton {
+                    text: "Check for updates";
+                    compact: true;
+                    enabled: !root.update-busy;
+                    clicked => { root.check-updates(); }
+                }
+            }
+        }
+    }
+
+    SettingGroup {
+        width: root.group-width;
+        section: "Updates & logs";
+        title: "Finding a problem";
+        shown: debug.shown || logs.shown;
+        debug := SettingRow {
+            key: "debug-logs";
+            label: "Write detailed logs";
+            description: root.debug-logging
+                ? "On. The files grow quickly and the app works harder: turn it off when you are done"
+                : "Records every step of the app, player and plugins. Leave it off unless you are looking for a problem";
+            words: "debug logging diagnostics trace troubleshoot jsonl";
+            warns: root.debug-logging;
+            TvSwitch {
+                checked <=> root.debug-logging;
+                toggled => { root.set-debug-logging(self.checked); }
+            }
+        }
+        logs := SettingRow {
+            label: "Log files";
+            description: "Opens the folder with the app's logs";
+            words: "debug diagnostics folder open troubleshoot";
+            TvButton {
+                text: "Open folder";
+                icon: Icons.folder;
+                compact: true;
+                clicked => { root.open-logs(); }
+            }
+        }
+    }
+}

@@ -78,7 +78,7 @@ pub(crate) fn filtered_search_summary(
 /// The line under the search box once a search finished ("" when there is nothing to say).
 pub(crate) fn search_message(summary: &SearchSummary) -> String {
     if summary.asked == 0 {
-        return "No provider to search. Add a plugin in Settings → Extensions.".to_owned();
+        return "No provider to search. Add a plugin in Settings → Plugins.".to_owned();
     }
     let failed = match summary.failed.as_slice() {
         [] => String::new(),

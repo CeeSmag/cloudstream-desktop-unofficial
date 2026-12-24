@@ -9,14 +9,14 @@ export component ExtensionIcon inherits Rectangle {
     in property <string> fallback;
     in property <length> glyph-size: 16px;
     in property <color> glyph-color: Theme.muted;
-    /// Space between the box's edge and the picture.
-    in property <length> inset: 4px;
+    /// Space between the box's edge and the picture; none, so that a picture fills its box.
+    in property <length> inset: 0px;
 
     width: 36px;
     height: 36px;
     border-radius: 10px;
     background: #ffffff0c;
-    border-width: 1px;
+    border-width: root.has-icon ? 0px : 1px;
     border-color: #ffffff12;
     clip: true;
 

@@ -1,0 +1,159 @@
+// The Settings menu: the same items as the app's left rail, always open, with the search that finds
+// any setting above them.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { TvTextInput } from "controls.slint";
+import { NavRailItem } from "nav_rail.slint";
+import { SettingsSection, SettingsView } from "settings_view.slint";
+
+struct MenuEntry {
+    section: SettingsSection,
+    label: string,
+    icon: string,
+    /// Set on the first entry of a part of the menu.
+    heading: string,
+}
+
+export component SettingsMenu inherits Rectangle {
+    /// How many plugins and repositories there are, and how many plugins can be updated.
+    in property <int> plugin-count: 0;
+    in property <int> repository-count: 0;
+    /// The app gives the remote to the menu.
+    in property <int> focus-request: 0;
+    changed focus-request => {
+        keys.used = true;
+        keys.focus();
+    }
+
+    property <[MenuEntry]> entries: [
+        { section: SettingsSection.playback, label: "Playback", icon: Icons.play, heading: "" },
+        { section: SettingsSection.languages, label: "Audio & subtitles", icon: Icons.subtitles, heading: "" },
+        { section: SettingsSection.home, label: "Home & titles", icon: Icons.film, heading: "" },
+        { section: SettingsSection.plugins, label: "Plugins", icon: Icons.puzzle, heading: "Extensions" },
+        { section: SettingsSection.repositories, label: "Repositories", icon: Icons.link, heading: "" },
+        { section: SettingsSection.performance, label: "Performance", icon: Icons.cpu, heading: "System" },
+        { section: SettingsSection.storage, label: "Storage", icon: Icons.hard-drive, heading: "" },
+        { section: SettingsSection.site-checks, label: "Site checks", icon: Icons.shield, heading: "" },
+        { section: SettingsSection.about, label: "Updates & logs", icon: Icons.info, heading: "" },
+    ];
+
+    function open(section: SettingsSection) {
+        SettingsView.show(section, "");
+    }
+
+    pure function count-of(section: SettingsSection) -> int {
+        return section == SettingsSection.plugins ? root.plugin-count
+            : section == SettingsSection.repositories ? root.repository-count : 0;
+    }
+
+    /// Where an entry starts: two parts of the menu have a heading above them.
+    pure function entry-top(section: SettingsSection) -> length {
+        return section == SettingsSection.playback ? 0px
+            : section == SettingsSection.languages ? 44px
+            : section == SettingsSection.home ? 88px
+            : section == SettingsSection.plugins ? 172px
+            : section == SettingsSection.repositories ? 216px
+            : section == SettingsSection.performance ? 300px
+            : section == SettingsSection.storage ? 344px
+            : section == SettingsSection.site-checks ? 388px : 432px;
+    }
+
+    function keep-in-view() {
+        list-area.content-y = clamp(list-area.content-y,
+            -root.entry-top(SettingsView.section),
+            min(0px, list-area.height - 52px - root.entry-top(SettingsView.section)));
+    }
+    property <SettingsSection> open-section: SettingsView.section;
+    changed open-section => { root.keep-in-view(); }
+    property <length> room: list-area.height;
+    changed room => { root.keep-in-view(); }
+
+    background: transparent;
+    forward-focus: keys;
+    accessible-role: AccessibleRole.navigation;
+    accessible-label: "Settings";
+
+    keys := FocusScope {
+        property <int> focused-entry: 0;
+        /// The ring shows where the keys are, not where the mouse clicked.
+        property <bool> used: false;
+        width: 0px;
+        height: 0px;
+        key-pressed(event) => {
+            self.used = true;
+            if event.text == Key.Return || event.text == " " {
+                root.open(root.entries[self.focused-entry].section);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                self.focused-entry = max(self.focused-entry - 1, 0);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                self.focused-entry = min(self.focused-entry + 1, root.entries.length - 1);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 14px;
+
+        Text {
+            text: "Settings";
+            color: Theme.text;
+            font-size: Theme.title-size;
+            font-weight: 700;
+            horizontal-alignment: left;
+        }
+
+        TvTextInput {
+            height: 40px;
+            placeholder-text: "Find a setting";
+            leading-icon: Icons.search;
+            text <=> SettingsView.query;
+            edited => { SettingsView.top-request += 1; }
+        }
+
+        // Scrolls in a window too low for every entry, and keeps the open one in view.
+        list-area := Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: list.preferred-height;
+
+            list := VerticalLayout {
+                x: 0px;
+                width: parent.width;
+                alignment: start;
+                for entry[index] in root.entries: VerticalLayout {
+                    if entry.heading != "": Text {
+                        height: 34px;
+                        text: entry.heading;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: bottom;
+                    }
+                    if entry.heading != "": Rectangle { height: 6px; }
+                    NavRailItem {
+                        inset: 0px;
+                        label: entry.label;
+                        icon: entry.icon;
+                        trailing: root.count-of(entry.section) > 0 ? root.count-of(entry.section) : "";
+                        expanded: true;
+                        selected: SettingsView.query == "" && SettingsView.section == entry.section;
+                        focused: keys.has-focus && keys.used && keys.focused-entry == index;
+                        clicked => {
+                            keys.focused-entry = index;
+                            keys.used = false;
+                            keys.focus();
+                            root.open(entry.section);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

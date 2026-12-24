@@ -1,96 +1,89 @@
-import { ScrollView } from "std-widgets.slint";
+// Settings: the menu on the left, one category on the right, and, while "Find a setting" is used,
+// every setting that fits in place of the category.
+
+import { ScrollView, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AvailablePlugin, PluginItem, RepositoryItem } from "types.slint";
-import { ExtensionsPage } from "extensions_page.slint";
-import { SettingsGeneralPage } from "settings_general.slint";
-import { SettingsPreferencesPage } from "settings_preferences.slint";
-import { SideNav } from "widgets.slint";
-import { PluginUpdates } from "plugin_updates.slint";
-import { SkipAheadSources } from "skip_ahead.slint";
+import { TvButton } from "controls.slint";
+import { PluginList, PluginsSettings, PluginsToolbar } from "extensions_plugins.slint";
+import { RepoDetail, RepoList, RepositoriesSettings, RepositoriesToolbar, RepositoryHeader, RepositoryPlugins } from "extensions_repos.slint";
+import { EmptyList } from "extension_tiles.slint";
+import { HomeSettings, LanguageSettings, PlaybackSettings } from "settings_watching.slint";
+import { AboutSettings, PerformanceSettings, SiteCheckSettings, StorageSettings } from "settings_system.slint";
+import { SettingsMenu } from "settings_menu.slint";
+import { SettingsSection, SettingsView } from "settings_view.slint";
 import { ViewportEvents } from "viewport_events.slint";
+import { MutedLabel, SectionTitle } from "widgets.slint";
+
+/// The category's name and what it is about.
+component PageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 4px;
+    SectionTitle { text: root.title; }
+    MutedLabel {
+        text: root.subtitle;
+        font-size: 13.5px;
+        wrap: word-wrap;
+    }
+}
+
+/// What the app is doing to the plugins right now.
+component BusyLine inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 12px;
+    alignment: start;
+    cross-axis-alignment: center;
+    Spinner { width: 16px; height: 16px; indeterminate: true; }
+    Text {
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: 13.5px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
 
 export component SettingsPage inherits Rectangle {
-    in-out property <int> page-index: 0;
-    /// Raised by the app to hand the remote to the side menu.
+    /// Raised by the app to hand the remote to the menu.
     in property <int> menu-request: 0;
-    changed menu-request => { menu.focus(); }
-    /// Raised when the viewer clicks the top-bar Debug indicator to jump straight to Diagnostics.
-    in property <int> diagnostics-request: 0;
-    in-out property <bool> pending-diagnostics-scroll: false;
-    property <length> diagnostics-target-y: 0px;
-    changed diagnostics-request => {
-        if root.page-index == 0 && root.diagnostics-target-y > 0px {
-            scroll.content-y = -max(0px, root.diagnostics-target-y - 24px);
-            root.pending-diagnostics-scroll = false;
-        }
-    }
-    changed diagnostics-target-y => {
-        if root.pending-diagnostics-scroll && root.page-index == 0 && root.diagnostics-target-y > 0px {
-            scroll.content-y = -max(0px, root.diagnostics-target-y - 24px);
-            root.pending-diagnostics-scroll = false;
-        }
-    }
-    /// Raised when the viewer clicks the top-bar Update pill to jump straight to App updates.
-    in property <int> updates-request: 0;
-    in-out property <bool> pending-updates-scroll: false;
-    property <length> updates-target-y: 0px;
-    changed updates-request => {
-        if root.page-index == 0 && root.updates-target-y > 0px {
-            scroll.content-y = -max(0px, root.updates-target-y - 24px);
-            root.pending-updates-scroll = false;
-        }
-    }
-    changed updates-target-y => {
-        if root.pending-updates-scroll && root.page-index == 0 && root.updates-target-y > 0px {
-            scroll.content-y = -max(0px, root.updates-target-y - 24px);
-            root.pending-updates-scroll = false;
-        }
-    }
-    /// The top-bar plugin-update notice was pressed: show the installed plugins from the top
-    /// (outdated ones are listed first).
-    property <int> plugin-reveal: PluginUpdates.reveal-request;
-    changed plugin-reveal => { scroll.content-y = 0px; }
-    /// The title page's notice was clicked: Preferences from the top, where its Playback card is.
-    property <int> skip-ahead-reveal: SkipAheadSources.reveal-request;
-    changed skip-ahead-reveal => { scroll.content-y = 0px; }
     in property <[string]> cache-size-labels: [];
-    in property <string> cache-size-value: "";
+    in-out property <string> cache-size-value: "";
     in property <[string]> ahead-labels: [];
-    in property <string> ahead-value: "";
+    in-out property <string> ahead-value: "";
     in property <[string]> storage-labels: [];
-    in property <string> storage-value: "";
+    in-out property <string> storage-value: "";
     in property <[string]> worker-labels: [];
-    in property <string> worker-value: "";
-    in property <bool> park-plugins-playback: true;
+    in-out property <string> worker-value: "";
+    in-out property <bool> park-plugins-playback: true;
     in property <[string]> helper-idle-labels: [];
-    in property <string> helper-idle-value: "";
+    in-out property <string> helper-idle-value: "";
     in property <[string]> helper-windows-labels: [];
-    in property <string> helper-windows-value: "";
+    in-out property <string> helper-windows-value: "";
     in property <[string]> perf-profile-labels: [];
-    in property <string> perf-profile-value: "";
+    in-out property <string> perf-profile-value: "";
     in property <string> perf-pc-text: "";
     in property <string> perf-state-text: "";
     in property <string> perf-warning: "";
     in property <bool> perf-can-reset: false;
     in property <[string]> provider-labels: [];
     in property <bool> has-installed-providers: false;
-    in property <string> selected-provider: "";
+    in-out property <string> selected-provider: "";
     in property <[string]> audio-labels: [];
-    in property <string> audio-value: "";
+    in-out property <string> audio-value: "";
     in property <[string]> subtitle-labels: [];
-    in property <string> subtitle-add-value: "";
     /// The chosen subtitle languages ("EN  English"), in the viewer's order.
     in property <[string]> subtitle-chosen: [];
     in property <bool> subtitle-full: false;
     in property <string> subtitle-language-note: "";
     in property <[string]> preferred-resolution-labels: [];
-    in property <string> preferred-resolution-value: "";
-    in property <bool> autoplay-next: true;
-    in property <bool> skip-lookup: true;
-    in property <bool> stream-proxy: true;
-    in property <bool> auto-subtitles: true;
-    in property <bool> debug-logging: false;
+    in-out property <string> preferred-resolution-value: "";
+    in-out property <bool> autoplay-next: true;
+    in-out property <bool> skip-lookup: true;
+    in-out property <bool> stream-proxy: true;
+    in-out property <bool> auto-subtitles: true;
+    in-out property <bool> debug-logging: false;
     /// How full the storage limit is (0..1), whether it is over, and the folders' sizes.
     in property <float> storage-fraction: 0;
     in property <bool> storage-over: false;
@@ -108,7 +101,6 @@ export component SettingsPage inherits Rectangle {
     in property <[AvailablePlugin]> available-plugins: [];
     in property <string> extensions-busy: "";
     in property <bool> plugins-loading: false;
-    in-out property <int> extensions-tab: 0;
     in-out property <string> repo-url: "";
 
     callback set-video-cache(string);
@@ -141,68 +133,211 @@ export component SettingsPage inherits Rectangle {
     callback remove-repo(string);
     callback install-plugin(string);
 
+    property <SettingsSection> section: SettingsView.section;
+    changed section => { SettingsView.section-shown(root.section); }
+    property <bool> searching: SettingsView.query != "";
+    property <bool> busy: root.extensions-busy != "";
+    property <bool> on-plugins: !root.searching && root.section == SettingsSection.plugins;
+    property <bool> on-repositories: !root.searching && root.section == SettingsSection.repositories
+        && RepoDetail.open-url == "";
+    property <bool> on-repository: !root.searching && root.section == SettingsSection.repositories
+        && RepoDetail.open-url != "";
+
+    // The page beside the menu: lists use all of it, settings stand in two columns once both have
+    // room, and a single column stays narrow enough to read across.
+    property <length> menu-width: root.width < 900px ? 184px : 216px;
+    property <length> page-x: Theme.page-left-pad + root.menu-width + Theme.column-gap;
+    property <length> page-width: max(200px, root.width - root.page-x - Theme.page-pad);
+    property <bool> two-columns: !root.searching && root.page-width >= 1120px;
+    property <length> group-width: root.two-columns ? min(760px, (root.page-width - Theme.column-gap) / 2)
+        : min(880px, root.page-width);
+
+    property <int> top-request: SettingsView.top-request;
+    changed top-request => { scroll.content-y = 0px; }
+    /// A row that is pointed out has its place: brings it below the header.
+    property <int> row-request: SettingsView.row-request;
+    changed row-request => {
+        scroll.content-y = clamp(
+            scroll.content-y - (SettingsView.row-y - scroll.absolute-position.y - 64px),
+            min(0px, scroll.visible-height - scroll.content-height), 0px);
+    }
+
     background: transparent;
     accessible-role: AccessibleRole.main;
 
-    HorizontalLayout {
-        padding-left: Theme.page-left-pad;
-        padding-right: Theme.page-pad;
-        padding-top: Theme.top-controls-pad;
-        padding-bottom: Theme.page-pad;
-        spacing: 28px;
+    SettingsMenu {
+        x: Theme.page-left-pad;
+        y: Theme.top-controls-pad;
+        width: root.menu-width;
+        height: parent.height - self.y;
+        plugin-count: PluginList.installed-total;
+        repository-count: RepoList.total-count;
+        focus-request: root.menu-request;
+    }
 
-        menu := SideNav {
-            title: "SETTINGS";
-            model: ["General", "Preferences", "Extensions"];
-            icons: [Icons.settings, Icons.sparkles, Icons.puzzle];
-            subtitles: ["Cache, storage & system", "Playback & languages", "Repositories & plugins"];
-            current-item <=> root.page-index;
+    // The header stays while the page below it scrolls, so a list's search is always at hand.
+    header := VerticalLayout {
+        x: root.page-x;
+        y: Theme.top-controls-pad;
+        width: root.page-width;
+        height: self.preferred-height;
+        spacing: 14px;
+        padding-bottom: 18px;
+
+        if root.searching: PageHeader {
+            title: "Results";
+            subtitle: "Every setting that fits. Change it right here";
         }
+        if !root.searching && root.section == SettingsSection.playback: PageHeader {
+            title: "Playback";
+            subtitle: "Which source plays and what happens while you watch";
+        }
+        if !root.searching && root.section == SettingsSection.languages: PageHeader {
+            title: "Audio & subtitles";
+            subtitle: "The languages you want to hear and read";
+        }
+        if !root.searching && root.section == SettingsSection.home: PageHeader {
+            title: "Home & titles";
+            subtitle: "What Home shows and how titles open";
+        }
+        if !root.searching && root.section == SettingsSection.performance: PageHeader {
+            title: "Performance";
+            subtitle: "How much of this PC the app may use";
+        }
+        if !root.searching && root.section == SettingsSection.storage: PageHeader {
+            title: "Storage";
+            subtitle: "What the app keeps on your disk";
+        }
+        if !root.searching && root.section == SettingsSection.site-checks: PageHeader {
+            title: "Site checks";
+            subtitle: "Some sites check that a person is visiting (Cloudflare)";
+        }
+        if !root.searching && root.section == SettingsSection.about: PageHeader {
+            title: "Updates & logs";
+            subtitle: "New versions, and help with finding a problem";
+        }
+        if root.on-plugins: PageHeader {
+            title: "Plugins";
+            subtitle: "They bring the films and series";
+        }
+        if root.on-plugins: PluginsToolbar { }
+        if root.on-repositories: PageHeader {
+            title: "Repositories";
+            subtitle: RepoList.search != "" && RepoList.count-text != "" ? RepoList.count-text + " shown"
+                : "Lists of plugins you added. Open one to see what it offers";
+        }
+        if root.on-repositories: RepositoriesToolbar {
+            url <=> root.repo-url;
+            busy: root.busy;
+            add-repository(url) => { root.install-repo(url); }
+        }
+        if root.on-repository: RepositoryHeader {
+            busy: root.busy;
+            remove-repository(url) => { root.remove-repo(url); }
+        }
+        if root.busy && (root.on-plugins || root.on-repositories || root.on-repository): BusyLine {
+            text: root.extensions-busy;
+        }
+    }
 
-        scroll := ScrollView {
-            horizontal-stretch: 1;
-            init => { ViewportEvents.settings(self.content-y, self.visible-height); }
-            changed content-y => { ViewportEvents.settings(self.content-y, self.visible-height); }
-            changed visible-height => { ViewportEvents.settings(self.content-y, self.visible-height); }
+    scroll := ScrollView {
+        x: root.page-x;
+        y: header.y + header.height;
+        width: parent.width - self.x;
+        height: parent.height - self.y;
+        content-width: self.visible-width;
+        content-height: page.preferred-height;
+        init => { ViewportEvents.settings(self.content-y, self.visible-height); }
+        changed content-y => { ViewportEvents.settings(self.content-y, self.visible-height); }
+        changed visible-height => { ViewportEvents.settings(self.content-y, self.visible-height); }
 
-            VerticalLayout {
-                width: min(max(scroll.visible-width - 16px, 420px), 920px);
-                padding-left: 4px;
-                padding-right: 16px;
-                padding-bottom: 120px;
+        page := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: root.page-width;
+            padding-bottom: Theme.page-pad;
+            alignment: start;
+
+            settings := VerticalLayout {
                 alignment: start;
-
-                if root.page-index == 0: general := SettingsGeneralPage {
-                    changed diagnostics-y => { root.diagnostics-target-y = self.diagnostics-y; }
-                    changed updates-y => { root.updates-target-y = self.updates-y; }
-                    init => {
-                        root.diagnostics-target-y = self.diagnostics-y;
-                        root.updates-target-y = self.updates-y;
-                    }
+                if root.searching || root.section == SettingsSection.playback: PlaybackSettings {
+                    group-width: root.group-width;
+                    preferred-resolution-labels: root.preferred-resolution-labels;
+                    preferred-resolution-value <=> root.preferred-resolution-value;
+                    autoplay-next <=> root.autoplay-next;
+                    skip-lookup <=> root.skip-lookup;
+                    stream-proxy <=> root.stream-proxy;
                     cache-size-labels: root.cache-size-labels;
-                    cache-size-value: root.cache-size-value;
+                    cache-size-value <=> root.cache-size-value;
                     ahead-labels: root.ahead-labels;
-                    ahead-value: root.ahead-value;
-                    storage-labels: root.storage-labels;
-                    storage-value: root.storage-value;
-                    storage-fraction: root.storage-fraction;
-                    storage-over: root.storage-over;
-                    storage-rows: root.storage-rows;
-                    storage-label: root.storage-label;
-                    worker-labels: root.worker-labels;
-                    worker-value: root.worker-value;
-                    park-plugins-playback: root.park-plugins-playback;
-                    helper-idle-labels: root.helper-idle-labels;
-                    helper-idle-value: root.helper-idle-value;
-                    helper-windows-labels: root.helper-windows-labels;
-                    helper-windows-value: root.helper-windows-value;
+                    ahead-value <=> root.ahead-value;
+                    set-preferred-resolution(v) => { root.set-preferred-resolution(v); }
+                    set-autoplay(v) => { root.set-autoplay(v); }
+                    set-skip-lookup(v) => { root.set-skip-lookup(v); }
+                    set-stream-proxy(v) => { root.set-stream-proxy(v); }
+                    set-video-cache(v) => { root.set-video-cache(v); }
+                    set-ahead(v) => { root.set-ahead(v); }
+                }
+                if root.searching || root.section == SettingsSection.languages: LanguageSettings {
+                    group-width: root.group-width;
+                    audio-labels: root.audio-labels;
+                    audio-value <=> root.audio-value;
+                    subtitle-labels: root.subtitle-labels;
+                    subtitle-chosen: root.subtitle-chosen;
+                    subtitle-full: root.subtitle-full;
+                    subtitle-language-note: root.subtitle-language-note;
+                    auto-subtitles <=> root.auto-subtitles;
+                    set-audio(v) => { root.set-audio(v); }
+                    set-subtitle-add(v) => { root.set-subtitle-add(v); }
+                    remove-subtitle(i) => { root.remove-subtitle(i); }
+                    set-auto-subtitles(v) => { root.set-auto-subtitles(v); }
+                }
+                if root.searching || root.section == SettingsSection.home: HomeSettings {
+                    group-width: root.group-width;
+                    provider-labels: root.provider-labels;
+                    has-installed-providers: root.has-installed-providers;
+                    selected-provider <=> root.selected-provider;
+                    set-provider(v) => { root.set-provider(v); }
+                }
+                if root.searching || root.section == SettingsSection.performance: PerformanceSettings {
+                    group-width: root.group-width;
                     perf-profile-labels: root.perf-profile-labels;
-                    perf-profile-value: root.perf-profile-value;
+                    perf-profile-value <=> root.perf-profile-value;
                     perf-pc-text: root.perf-pc-text;
                     perf-state-text: root.perf-state-text;
                     perf-warning: root.perf-warning;
                     perf-can-reset: root.perf-can-reset;
-                    debug-logging: root.debug-logging;
+                    worker-labels: root.worker-labels;
+                    worker-value <=> root.worker-value;
+                    park-plugins-playback <=> root.park-plugins-playback;
+                    set-performance-profile(v) => { root.set-performance-profile(v); }
+                    reset-performance => { root.reset-performance(); }
+                    set-worker-limit(v) => { root.set-worker-limit(v); }
+                    set-park-plugins-playback(v) => { root.set-park-plugins-playback(v); }
+                }
+                if root.searching || root.section == SettingsSection.storage: StorageSettings {
+                    group-width: root.group-width;
+                    storage-labels: root.storage-labels;
+                    storage-value <=> root.storage-value;
+                    storage-fraction: root.storage-fraction;
+                    storage-over: root.storage-over;
+                    storage-rows: root.storage-rows;
+                    storage-label: root.storage-label;
+                    set-storage-cap(v) => { root.set-storage-cap(v); }
+                    clean-storage => { root.clean-storage(); }
+                    wipe-data => { root.wipe-data(); }
+                }
+                if root.searching || root.section == SettingsSection.site-checks: SiteCheckSettings {
+                    group-width: root.group-width;
+                    helper-idle-labels: root.helper-idle-labels;
+                    helper-idle-value <=> root.helper-idle-value;
+                    helper-windows-labels: root.helper-windows-labels;
+                    helper-windows-value <=> root.helper-windows-value;
+                    set-helper-idle(v) => { root.set-helper-idle(v); }
+                    set-helper-windows(v) => { root.set-helper-windows(v); }
+                }
+                if root.searching || root.section == SettingsSection.about: AboutSettings {
+                    group-width: root.group-width;
                     update-label: root.update-label;
                     update-version: root.update-version;
                     update-notes: root.update-notes;
@@ -210,65 +345,70 @@ export component SettingsPage inherits Rectangle {
                     update-busy: root.update-busy;
                     update-downloading: root.update-downloading;
                     update-progress: root.update-progress;
-                    set-video-cache(v) => { root.set-video-cache(v); }
-                    set-ahead(v) => { root.set-ahead(v); }
-                    set-storage-cap(v) => { root.set-storage-cap(v); }
-                    set-worker-limit(v) => { root.set-worker-limit(v); }
-                    set-park-plugins-playback(v) => { root.set-park-plugins-playback(v); }
-                    set-helper-idle(v) => { root.set-helper-idle(v); }
-                    set-helper-windows(v) => { root.set-helper-windows(v); }
-                    set-performance-profile(v) => { root.set-performance-profile(v); }
-                    reset-performance() => { root.reset-performance(); }
-                    clean-storage => { root.clean-storage(); }
-                    set-debug-logging(v) => { root.set-debug-logging(v); }
-                    open-logs => { root.open-logs(); }
+                    debug-logging <=> root.debug-logging;
                     check-updates => { root.check-updates(); }
                     apply-update => { root.apply-update(); }
-                    wipe-data => { root.wipe-data(); }
+                    open-logs => { root.open-logs(); }
+                    set-debug-logging(v) => { root.set-debug-logging(v); }
                 }
+            }
 
-                if root.page-index == 1: SettingsPreferencesPage {
-                    preferred-resolution-labels: root.preferred-resolution-labels;
-                    preferred-resolution-value: root.preferred-resolution-value;
-                    autoplay-next: root.autoplay-next;
-                    skip-lookup: root.skip-lookup;
-                    stream-proxy: root.stream-proxy;
-                    auto-subtitles: root.auto-subtitles;
-                    provider-labels: root.provider-labels;
-                    has-installed-providers: root.has-installed-providers;
-                    selected-provider: root.selected-provider;
-                    audio-labels: root.audio-labels;
-                    audio-value: root.audio-value;
-                    subtitle-labels: root.subtitle-labels;
-                    subtitle-add-value: root.subtitle-add-value;
-                    subtitle-chosen: root.subtitle-chosen;
-                    subtitle-full: root.subtitle-full;
-                    subtitle-language-note: root.subtitle-language-note;
-                    set-preferred-resolution(v) => { root.set-preferred-resolution(v); }
-                    set-autoplay(v) => { root.set-autoplay(v); }
-                    set-skip-lookup(v) => { root.set-skip-lookup(v); }
-                    set-stream-proxy(v) => { root.set-stream-proxy(v); }
-                    set-provider(v) => { root.set-provider(v); }
-                    set-audio(v) => { root.set-audio(v); }
-                    set-subtitle-add(v) => { root.set-subtitle-add(v); }
-                    remove-subtitle(i) => { root.remove-subtitle(i); }
-                    set-auto-subtitles(v) => { root.set-auto-subtitles(v); }
+            if root.searching && settings.preferred-height < 8px: Rectangle {
+                height: nothing.preferred-height;
+                nothing := EmptyList {
+                    x: 0px;
+                    width: root.group-width;
+                    icon: Icons.search;
+                    text: "No setting matches";
+                    hint: "Try another word, or look among the plugins and repositories";
                 }
+            }
+            if root.searching: HorizontalLayout {
+                padding-top: 12px;
+                spacing: 10px;
+                alignment: start;
+                TvButton {
+                    text: "Search plugins";
+                    icon: Icons.puzzle;
+                    compact: true;
+                    clicked => {
+                        PluginList.search = SettingsView.query;
+                        PluginList.changed();
+                        SettingsView.show(SettingsSection.plugins, "");
+                    }
+                }
+                TvButton {
+                    text: "Search repositories";
+                    icon: Icons.link;
+                    compact: true;
+                    clicked => {
+                        RepoList.search = SettingsView.query;
+                        RepoList.changed();
+                        if RepoDetail.open-url != "" { RepoDetail.close(); }
+                        SettingsView.show(SettingsSection.repositories, "");
+                    }
+                }
+            }
 
-                if root.page-index == 2: ExtensionsPage {
-                    active-tab <=> root.extensions-tab;
-                    repositories: root.repositories;
-                    available: root.available-plugins;
-                    plugins: root.plugins;
-                    busy-text: root.extensions-busy;
-                    loading: root.plugins-loading;
-                    repo-url <=> root.repo-url;
-                    add-repository(url) => { root.install-repo(url); }
-                    remove-repository(url) => { root.remove-repo(url); }
-                    install(key) => { root.install-plugin(key); }
-                    set-trusted(file, on) => { root.set-trusted(file, on); }
-                    uninstall(file) => { root.uninstall-plugin(file); }
-                }
+            if root.on-plugins: PluginsSettings {
+                plugins: root.plugins;
+                available: root.available-plugins;
+                total-repositories: RepoList.total-count;
+                busy: root.busy;
+                loading: root.plugins-loading;
+                install(key) => { root.install-plugin(key); }
+                set-trusted(file, on) => { root.set-trusted(file, on); }
+                uninstall(file) => { root.uninstall-plugin(file); }
+            }
+            if root.on-repositories: RepositoriesSettings {
+                repositories: root.repositories;
+                busy: root.busy;
+                remove-repository(url) => { root.remove-repo(url); }
+            }
+            if root.on-repository: RepositoryPlugins {
+                busy: root.busy;
+                loading: root.plugins-loading;
+                install(key) => { root.install-plugin(key); }
             }
         }
     }

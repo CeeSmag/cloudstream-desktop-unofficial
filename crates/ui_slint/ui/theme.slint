@@ -23,6 +23,8 @@ export global Theme {
     // CloudStream electric blue accent & semantic tones
     out property <color> accent: #5b8cff;
     out property <color> accent-hi: #7aa3ff;
+    /// The accent on larger fills, such as a switch that is on: quieter beside many of its kind.
+    out property <color> accent-calm: #476cc4;
     out property <color> accent-soft: #5b8cff24;
     out property <color> accent-border: #5b8cff66;
     out property <color> danger: #ef5f6d;
@@ -40,6 +42,11 @@ export global Theme {
     out property <color> border-hi: #ffffff29;
     out property <color> divider: #ffffff0e;
 
+    // Settings: a tile lies on the page without a frame; menus float above it
+    out property <color> tile: #ffffff09;
+    out property <color> tile-hover: #ffffff12;
+    out property <color> menu: #171d2b;
+
     // Radii
     out property <length> radius-lg: 16px;
     out property <length> radius: 12px;
@@ -48,6 +55,8 @@ export global Theme {
     // Spacing & overlay shell chrome
     out property <length> space-2: 12px;
     out property <length> space-3: 20px;
+    out property <length> column-gap: 32px;
+    out property <length> tile-min-width: 400px;
     out property <length> page-pad: 36px;
     out property <length> rail-width: 64px;
     out property <length> rail-expanded-width: 208px;

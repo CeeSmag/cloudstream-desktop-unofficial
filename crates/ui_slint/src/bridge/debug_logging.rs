@@ -1,4 +1,4 @@
-//! Settings > General > Debug logging: detailed JSONL log files for tracing everything in the app,
+//! Settings > Updates & logs > "Write detailed logs": detailed JSONL log files for tracing everything in the app,
 //! UI, video player (mpv), Cloudflare helper, and plugin sidecar processes.
 
 use crate::background_work::spawn_work;

@@ -1,4 +1,4 @@
-//! Whether title pages offer trailers (Settings > Preferences > "Trailers").
+//! Whether title pages offer trailers (Settings > Home & titles > "Trailers").
 //!
 //! The official app's `show_trailers_key`, on by default: when it is off, trailers are neither
 //! extracted nor offered (`LoadResponse.isTrailersEnabled`).

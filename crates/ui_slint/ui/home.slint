@@ -4,7 +4,7 @@ import { Icons, TvIcon } from "icons.slint";
 import { PosterItem, ShelfSection } from "types.slint";
 import { TvBadge, TvButton } from "controls.slint";
 import { InlinePosterGrid, PosterRow } from "poster.slint";
-import { MutedLabel, SkeletonRow } from "widgets.slint";
+import { MutedLabel, ShelfHeader, SkeletonRow } from "widgets.slint";
 import { LoadingLine } from "browse.slint";
 import { SimplePager } from "pagination.slint";
 import { HomeHero, HomeHeroBackdrop, HomePreview } from "home_hero.slint";
@@ -46,28 +46,6 @@ export global HomeScroll {
     in property <int> end-built: 6;
     /// A Home row was scrolled sideways: its key (as in `row-x`) and its `content-x`.
     callback row-scrolled(int, length);
-}
-
-/// Clean shelf heading with an accent pip (used by Continue watching).
-component ShelfHeader inherits HorizontalLayout {
-    in property <string> title;
-    spacing: 10px;
-    cross-axis-alignment: center;
-    Rectangle {
-        width: 4px;
-        height: 20px;
-        border-radius: 2px;
-        background: Theme.accent;
-    }
-    Text {
-        text: root.title;
-        color: Theme.text;
-        font-size: 20px;
-        font-weight: 700;
-        vertical-alignment: center;
-        horizontal-stretch: 1;
-    }
-    @children
 }
 
 /// Clickable provider shelf heading with a `>` / `v` toggle chevron that expands inline downward.
@@ -342,7 +320,7 @@ export component HomePage inherits ScrollView {
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: root.has-providers ? "Switch providers in the top bar or in Settings → Preferences." : (root.has-installed-providers ? "Your installed providers are search-only. Use Search or Browse to find titles, or install a provider with a homepage in Settings → Extensions." : "Add a repository and install a plugin in Settings → Extensions to fill Home.");
+                    text: root.has-providers ? "Switch providers in the top bar or in Settings → Home & titles." : (root.has-installed-providers ? "Your installed providers are search-only. Use Search or Browse to find titles, or install one with a Home page in Settings → Plugins." : "To fill Home, add a repository in Settings → Repositories and install a plugin from it.");
                     color: Theme.muted;
                     font-size: 14.5px;
                     horizontal-alignment: center;

@@ -1,0 +1,42 @@
+// What Settings shows: its category, the "Find a setting" search, and the row the app was asked to
+// point out. Shared by the menu, the pages and every place that links to a setting.
+
+/// The categories of the Settings menu, in its order.
+export enum SettingsSection {
+    playback,
+    languages,
+    home,
+    plugins,
+    repositories,
+    performance,
+    storage,
+    site-checks,
+    about,
+}
+
+export global SettingsView {
+    in-out property <SettingsSection> section: SettingsSection.playback;
+    /// What is typed in "Find a setting"; the results take the place of the category while it is.
+    in-out property <string> query: "";
+    /// The `key` of the row to scroll to and mark for a moment; empty for none.
+    in-out property <string> pointed-row: "";
+    /// Raised by the pointed row once it has its place, `row-y`, in the window.
+    in-out property <int> row-request: 0;
+    in-out property <length> row-y: 0px;
+    /// Raised to bring the category back to its top.
+    in-out property <int> top-request: 0;
+
+    /// Whether every word of the search (first) is in the text of a row (second).
+    pure callback matches(string, string) -> bool;
+    /// Another category is on screen.
+    callback section-shown(SettingsSection);
+
+    /// Opens a category; `row` is the key of the setting to point out, or empty.
+    public function show(section: SettingsSection, row: string) {
+        root.query = "";
+        root.section = section;
+        root.pointed-row = "";
+        root.pointed-row = row;
+        root.top-request += 1;
+    }
+}

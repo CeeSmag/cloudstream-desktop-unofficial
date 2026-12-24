@@ -408,7 +408,7 @@ fn set_trusted_reverts_db_when_reload_is_security_blocked_and_startup_summarizes
     assert!(
         report.failures[0]
             .1
-            .contains("was blocked for security reasons. Open Settings → Extensions"),
+            .contains("was blocked for security reasons. Open Settings → Plugins"),
         "unexpected startup failure text: {}",
         report.failures[0].1
     );

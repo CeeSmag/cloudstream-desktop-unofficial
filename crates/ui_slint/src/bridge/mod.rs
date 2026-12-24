@@ -76,6 +76,7 @@ mod repository_discovery;
 mod security_dialog;
 mod seek_source_preference;
 mod session;
+mod settings_sections;
 mod skip_lookup_start;
 mod smoother_switch;
 mod source_picker;

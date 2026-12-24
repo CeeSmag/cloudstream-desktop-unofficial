@@ -25,7 +25,7 @@ pub struct AppExtras {
     pub data_dir: Option<PathBuf>,
     /// Schedules the data wipe.
     pub request_wipe: Option<WipeRequest>,
-    /// Settings > General > Debug logging.
+    /// Settings > Updates & logs > "Write detailed logs".
     pub debug_logs: Option<DebugLogSwitch>,
     /// Coordinated post-Home, hourly, and manual storage cleanup scheduler.
     pub cleanup: Option<CleanupHandle>,

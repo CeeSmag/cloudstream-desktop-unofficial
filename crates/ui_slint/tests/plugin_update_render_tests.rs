@@ -1,5 +1,5 @@
 //! Plugin updates on screen (docs/PLUGIN_UPDATES.md): an outdated installed plugin draws
-//! differently from an up-to-date one (highlight, badge, Update button), and the top bar shows the
+//! differently from an up-to-date one (the new version, an Update button), and the top bar shows the
 //! notice only while some plugin can be updated.
 //!
 //! Headless software renderer; one test per process because Slint's platform is set once.
@@ -10,16 +10,15 @@ use std::time::{Duration, Instant};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, VecModel};
-use ui_slint::{CloudStream, PluginItem, PluginUpdateState, PluginUpdates};
+use ui_slint::{
+    CloudStream, PluginItem, PluginUpdateState, PluginUpdates, SettingsSection, SettingsView,
+};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
 /// Longest wait for animations to settle.
 const SETTLE_LIMIT: Duration = Duration::from_secs(2);
-/// The Settings tab, its Extensions page and the Plugins tab.
 const SETTINGS_TAB: i32 = 4;
-const EXTENSIONS_PAGE: i32 = 2;
-const PLUGINS_TAB: i32 = 1;
 
 struct HeadlessPlatform(Rc<MinimalSoftwareWindow>);
 
@@ -79,12 +78,12 @@ fn verify_rows(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     let unchecked = render_settled(window);
     show_rows(ui, vec![row(PluginUpdateState::UpToDate)]);
     let current = render_settled(window);
-    assert!(current != unchecked, "an up-to-date plugin shows its badge");
+    assert!(current != unchecked, "an up-to-date plugin says so");
     show_rows(ui, vec![row(PluginUpdateState::Outdated)]);
     let outdated = render_settled(window);
     assert!(
         outdated != current,
-        "an outdated plugin is highlighted with its badge and Update button"
+        "an outdated plugin names the new version and offers Update"
     );
     let mut with_fallback = row(PluginUpdateState::Outdated);
     with_fallback.rollback_version = "v2".into();
@@ -93,7 +92,7 @@ fn verify_rows(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     let fallback_frame = render_settled(window);
     assert!(
         fallback_frame != outdated,
-        "rollback button and inline failure note render on the plugin row"
+        "what went wrong with the update is said on the tile"
     );
 }
 
@@ -128,8 +127,8 @@ fn plugin_updates_mark_the_rows_and_the_top_bar() {
     let ui = CloudStream::new().expect("CloudStream window");
     ui.set_starting(false);
     ui.set_tab(SETTINGS_TAB);
-    ui.set_settings_page_index(EXTENSIONS_PAGE);
-    ui.set_extensions_tab(PLUGINS_TAB);
+    ui.global::<SettingsView>()
+        .set_section(SettingsSection::Plugins);
     verify_rows(&ui, &window);
     verify_update_all(&ui, &window);
     verify_top_bar_notice(&ui, &window);

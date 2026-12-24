@@ -1,4 +1,4 @@
-//! Whether the app may play sources that can't skip ahead (Settings > Preferences > "Sources that
+//! Whether the app may play sources that can't skip ahead (Settings > Playback > "Sources that
 //! can't skip ahead").
 //!
 //! Some hosts ignore HTTP ranges: such a source can be started or jumped in only by reading

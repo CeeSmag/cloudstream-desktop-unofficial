@@ -1,20 +1,34 @@
-//! Settings > Extensions > Plugins: the rows of the installed plugins.
+//! Settings > Plugins: the tiles of the installed plugins.
 
 use std::collections::HashMap;
 
 use app_services::{
     format_version_tag, plugin_update, PluginHit, PluginUpdate, ALWAYS_UPDATE_VERSION,
 };
-use slint::{ModelRc, VecModel};
 
 use crate::icon_address::icon_address;
 use crate::language_flag::language_display;
+use crate::text_sanitize::clean_display_text;
 use crate::{PluginItem, PluginUpdateState};
 
 /// The installed plugin rows and how many of them can be updated (the top-bar notice's count).
+#[derive(Default)]
 pub(crate) struct PluginRows {
-    pub(crate) model: ModelRc<PluginItem>,
+    pub(crate) rows: Vec<PluginItem>,
     pub(crate) outdated: usize,
+}
+
+impl PluginRows {
+    /// The rows of the plugins in `files`, in that order, but outdated ones always first.
+    pub(crate) fn arranged(&self, files: &[String]) -> Vec<PluginItem> {
+        let mut rows: Vec<PluginItem> = files
+            .iter()
+            .filter_map(|file| self.rows.iter().find(|row| row.file_name == file.as_str()))
+            .cloned()
+            .collect();
+        rows.sort_by_key(|row| row.update != PluginUpdateState::Outdated);
+        rows
+    }
 }
 
 /// Optional per-plugin rollback versions and update-failure notes for [`plugin_rows_with_extras`].
@@ -56,10 +70,7 @@ pub(crate) fn plugin_rows_with_extras(
         .iter()
         .filter(|row| row.update == PluginUpdateState::Outdated)
         .count();
-    PluginRows {
-        model: ModelRc::new(VecModel::from(rows)),
-        outdated,
-    }
+    PluginRows { rows, outdated }
 }
 
 fn plugin_row(
@@ -78,7 +89,7 @@ fn plugin_row(
     };
     let (rollback_version, update_note) = row_fallback_fields(&ext.file_name, supported, extras);
     PluginItem {
-        name: ext.internal_name.clone().into(),
+        name: display_name(&ext.internal_name, catalog).into(),
         detail: installed_detail(ext.version, languages.get(&ext.internal_name)).into(),
         file_name: ext.file_name.clone().into(),
         trusted: ext.trusted,
@@ -94,6 +105,17 @@ fn plugin_row(
         update_note: update_note.into(),
         ..PluginItem::default()
     }
+}
+
+/// The name the plugin's listing gives it, so that it reads the same installed and offered; its
+/// internal name when no repository lists it.
+fn display_name(internal_name: &str, catalog: &[PluginHit]) -> String {
+    catalog
+        .iter()
+        .find(|hit| hit.plugin.internal_name == internal_name)
+        .map(|hit| clean_display_text(&hit.plugin.name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| internal_name.to_owned())
 }
 
 fn support_note(support: &app_services::Support) -> String {

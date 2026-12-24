@@ -190,16 +190,32 @@ fn format_file_size_handles_bytes_kb_and_mb() {
 }
 
 #[test]
-fn the_count_says_how_many_non_video_plugins_are_hidden() {
-    assert_eq!(catalog_count_text(0, 0, 0), "", "no catalog yet");
-    assert_eq!(catalog_count_text(12, 732, 0), "12 of 732");
+fn the_count_says_how_many_of_all_a_search_shows() {
+    assert_eq!(count_text(0, 0), "0");
+    assert_eq!(count_text(732, 732), "732");
+    assert_eq!(count_text(12, 732), "12 of 732");
+}
+
+#[test]
+fn hidden_text_tells_about_plugins_that_are_not_for_video() {
+    assert_eq!(hidden_text(0), "");
+    assert_eq!(hidden_text(1), "1 plugin that is not for video is hidden");
     assert_eq!(
-        catalog_count_text(12, 732, 35),
-        "12 of 732 · 35 non-video hidden"
+        hidden_text(35),
+        "35 plugins that are not for video are hidden"
     );
+}
+
+#[test]
+fn filter_plugins_sorts_by_repository_then_name() {
+    let mut hits = catalog();
+    hits[0].repository_name = "aaa".into();
+    let query = PluginQuery {
+        sort: PluginSort::Repository,
+        ..PluginQuery::default()
+    };
     assert_eq!(
-        catalog_count_text(0, 0, 3),
-        "0 of 0 · 3 non-video hidden",
-        "all hidden"
+        names(&filter_plugins(&hits, &HashMap::new(), &query)),
+        ["Zoro", "Anime World", "Animeflv", "Cine Stream"]
     );
 }

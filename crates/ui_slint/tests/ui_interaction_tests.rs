@@ -13,7 +13,8 @@ use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, PlatformError, Shared
 use ui_slint::{
     AvailablePlugin, BrowseFilter, CloudStream, CloudflareBannerPhase, CloudflareBannerState,
     DubChoice, EpisodeItem, PluginItem, PosterItem, PreferredDub, RepoDetail, RepoList,
-    RepositoryItem, SecurityDialog, ShelfSection, SourceItem, TitlePageExtras, TrackChoice,
+    RepositoryItem, SecurityDialog, SettingsSection, SettingsView, ShelfSection, SourceItem,
+    TitlePageExtras, TrackChoice,
 };
 
 struct HeadlessPlatform {
@@ -358,11 +359,13 @@ fn verify_updates_flow(ui: &CloudStream) {
     assert_eq!(*checked.borrow(), 1);
 
     ui.set_tab(4);
-    ui.set_settings_page_index(0);
-    ui.set_pending_updates_scroll(true);
-    ui.set_updates_focus_request(1);
+    ui.global::<SettingsView>()
+        .invoke_show(SettingsSection::About, "app-update".into());
     assert_eq!(ui.get_tab(), 4);
-    assert_eq!(ui.get_settings_page_index(), 0);
+    assert_eq!(
+        ui.global::<SettingsView>().get_section(),
+        SettingsSection::About
+    );
 }
 
 /// The Performance card's rows for the verification helper.

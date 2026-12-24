@@ -1,0 +1,149 @@
+// The rows every Settings category is made of: a quiet tile with a name, what it does, and its
+// control. A row hides itself while "Find a setting" looks for something else, and marks itself
+// when the app points it out.
+
+import { Theme } from "theme.slint";
+import { SettingsView } from "settings_view.slint";
+import { ShelfHeader } from "widgets.slint";
+
+/// The tile behind a setting. Its height includes the gap below it, so a hidden one leaves none.
+component SettingTile inherits Rectangle {
+    /// Names the row for `SettingsView.show`.
+    in property <string> key: "";
+    in property <string> label;
+    in property <string> description: "";
+    /// More words a viewer may look for.
+    in property <string> words: "";
+    /// Off for a setting that this PC has no use for.
+    in property <bool> present: true;
+    out property <bool> shown: root.present && (SettingsView.query == ""
+        || SettingsView.matches(SettingsView.query, root.label + " " + root.description + " " + root.words));
+    property <bool> pointed: root.key != "" && SettingsView.pointed-row == root.key;
+    property <bool> placed: false;
+    changed pointed => { root.placed = false; }
+
+    visible: root.shown;
+    height: root.shown ? body.preferred-height + 6px : 0px;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+
+    // The row has its place only after the category was laid out.
+    Timer {
+        interval: 60ms;
+        running: root.pointed && !root.placed;
+        triggered => {
+            root.placed = true;
+            SettingsView.row-y = root.absolute-position.y;
+            SettingsView.row-request += 1;
+        }
+    }
+    Timer {
+        interval: 2600ms;
+        running: root.pointed;
+        triggered => { SettingsView.pointed-row = ""; }
+    }
+
+    Rectangle {
+        y: 0px;
+        height: parent.height - 6px;
+        border-radius: Theme.radius;
+        background: root.pointed ? Theme.accent-soft : (hover.has-hover ? Theme.tile-hover : Theme.tile);
+        border-width: root.pointed ? 1px : 0px;
+        border-color: Theme.accent-border;
+        animate background { duration: 140ms; }
+        hover := TouchArea { }
+    }
+
+    body := VerticalLayout {
+        y: 0px;
+        height: self.preferred-height;
+        @children
+    }
+}
+
+/// The name of a setting and what it does.
+component SettingText inherits VerticalLayout {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> warns: false;
+    spacing: 3px;
+    alignment: center;
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 14.5px;
+        font-weight: 500;
+        wrap: word-wrap;
+    }
+    if root.description != "": Text {
+        text: root.description;
+        color: root.warns ? Theme.warn : Theme.muted;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+}
+
+/// A setting with its control on the right.
+export component SettingRow inherits SettingTile {
+    /// The description says something the viewer should act on.
+    in property <bool> warns: false;
+
+    HorizontalLayout {
+        min-height: 60px;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 11px;
+        padding-bottom: 11px;
+        spacing: Theme.space-3;
+        cross-axis-alignment: center;
+        SettingText {
+            horizontal-stretch: 1;
+            label: root.label;
+            description: root.description;
+            warns: root.warns;
+        }
+        @children
+    }
+}
+
+/// A setting whose content needs the whole width, below its name.
+export component SettingBlock inherits SettingTile {
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 13px;
+        spacing: 12px;
+        SettingText {
+            label: root.label;
+            description: root.description;
+        }
+        @children
+    }
+}
+
+/// Settings that belong together under one heading. `shown` names each of its rows
+/// (`a.shown || b.shown`), so that the heading goes when a search leaves none of them.
+export component SettingGroup inherits VerticalLayout {
+    in property <string> section;
+    in property <string> title;
+    in property <bool> shown: true;
+
+    alignment: start;
+    vertical-stretch: 0;
+
+    if root.shown && SettingsView.query == "": VerticalLayout {
+        padding-bottom: 10px;
+        ShelfHeader { title: root.title; }
+    }
+    // Among the results of a search: where the settings below are kept.
+    if root.shown && SettingsView.query != "": VerticalLayout {
+        padding-bottom: 8px;
+        Text {
+            text: root.section + "  ›  " + root.title;
+            color: Theme.text-secondary;
+            font-size: 13px;
+            font-weight: 600;
+        }
+    }
+    @children
+    if root.shown: Rectangle { height: SettingsView.query == "" ? 18px : 10px; }
+}

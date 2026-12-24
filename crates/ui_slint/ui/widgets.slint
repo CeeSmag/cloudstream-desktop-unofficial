@@ -1,227 +1,26 @@
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 
-/// Subtle hairline separator between rows inside a grouped Settings card.
-export component SettingDivider inherits Rectangle {
-    height: 1px;
-    background: Theme.divider;
-}
-
-/// Modern TV preference row with title, optional description, hover highlight, and right-aligned control.
-export component SettingRow inherits Rectangle {
-    in property <string> label;
-    in property <string> description: "";
-    /// Marks the row the app was asked to show (a deep link from elsewhere).
-    in property <bool> highlighted: false;
-
-    min-height: root.description != "" ? 58px : 46px;
-    vertical-stretch: 0;
-    border-radius: 10px;
-    background: root.highlighted ? Theme.accent-soft : (row-hover.has-hover ? #ffffff08 : transparent);
-    animate background { duration: 120ms; }
-
-    row-hover := TouchArea { }
-
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        spacing: Theme.space-3;
-        cross-axis-alignment: center;
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 3px;
-            alignment: center;
-            Text {
-                text: root.label;
-                color: Theme.text;
-                font-size: Theme.body-size;
-                font-weight: 500;
-            }
-            if root.description != "": Text {
-                text: root.description;
-                color: Theme.muted;
-                font-size: Theme.caption-size;
-                wrap: word-wrap;
-            }
-        }
-        @children
-    }
-}
-
-/// One category item in the Settings TV left rail.
-component SideNavItem inherits Rectangle {
-    in property <int> tab-index;
-    in property <bool> selected;
-    in property <bool> has-focus;
-    in property <string> icon;
-    in property <string> subtitle;
-    in-out property <string> text <=> label.text;
-    callback clicked <=> touch.clicked;
-
-    min-height: 58px;
-    border-radius: Theme.radius;
-    background: root.selected ? Theme.panel-hi : (touch.has-hover ? #ffffff0c : transparent);
-    border-width: root.has-focus ? 2px : (root.selected ? 1px : 0px);
-    border-color: root.has-focus ? Theme.focus-ring : (root.selected ? Theme.border-hi : transparent);
-    drop-shadow-blur: root.has-focus ? 14px : 0px;
-    drop-shadow-color: Theme.focus-glow;
-    animate background, border-color { duration: 140ms; }
-
-    accessible-role: AccessibleRole.tab;
-    accessible-label: root.text;
-    accessible-item-index: root.tab-index;
-    accessible-item-selectable: true;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { self.clicked(); }
-
-    // Left accent indicator pill on the active category
-    if root.selected: Rectangle {
-        x: 4px;
-        y: (parent.height - self.height) / 2;
-        width: 3.5px;
-        height: 26px;
+/// A heading with an accent pip (Home's shelves, the parts of Settings).
+export component ShelfHeader inherits HorizontalLayout {
+    in property <string> title;
+    spacing: 10px;
+    cross-axis-alignment: center;
+    Rectangle {
+        width: 4px;
+        height: 20px;
         border-radius: 2px;
         background: Theme.accent;
     }
-
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 12px;
-        spacing: 12px;
-        cross-axis-alignment: center;
-
-        if root.icon != "": Rectangle {
-            width: 34px;
-            height: 34px;
-            border-radius: 10px;
-            background: root.selected ? Theme.accent-soft : #ffffff0c;
-            TvIcon {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                commands: root.icon;
-                size: 17px;
-                color: root.selected ? Theme.accent-hi : Theme.muted;
-            }
-        }
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 2px;
-            alignment: center;
-            label := Text {
-                color: root.selected || root.has-focus ? Theme.text : Theme.text-secondary;
-                font-size: 14.5px;
-                font-weight: root.selected ? 700 : 500;
-                overflow: elide;
-                accessible-role: AccessibleRole.none;
-            }
-            if root.subtitle != "": Text {
-                text: root.subtitle;
-                color: Theme.muted;
-                font-size: 11.5px;
-                overflow: elide;
-                accessible-role: AccessibleRole.none;
-            }
-        }
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 20px;
+        font-weight: 700;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
     }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-    }
-}
-
-/// Settings left navigation rail (FocusScope + Up/Down/Enter/Space).
-export component SideNav inherits Rectangle {
-    in property <[string]> model: [];
-    in property <[string]> icons: [];
-    in property <[string]> subtitles: [];
-    in property <string> title <=> title-label.text;
-    in-out property <int> current-item: 0;
-    out property <int> current-focused: fs.has-focus ? fs.focused-tab : -1;
-
-    width: 248px;
-    horizontal-stretch: 0;
-    background: Theme.panel-glass;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: Theme.border;
-    forward-focus: fs;
-    accessible-role: AccessibleRole.navigation;
-
-    VerticalLayout {
-        padding: 14px;
-        spacing: 10px;
-        alignment: start;
-
-        HorizontalLayout {
-            padding-left: 8px;
-            padding-top: 4px;
-            padding-bottom: 4px;
-            title-label := Text {
-                color: Theme.muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1.4px;
-                horizontal-alignment: left;
-            }
-        }
-
-        navigation := VerticalLayout {
-            alignment: start;
-            spacing: 6px;
-            accessible-role: AccessibleRole.tab-list;
-            accessible-orientation: Orientation.vertical;
-            accessible-delegate-focus: root.current-focused >= 0 ? root.current-focused : root.current-item;
-            accessible-label: root.title;
-            accessible-item-count: root.model.length;
-
-            fs := FocusScope {
-                property <int> focused-tab: 0;
-                width: 0px;
-                height: 0px;
-
-                key-pressed(event) => {
-                    if (event.text == "\n" || event.text == Key.Return) {
-                        root.current-item = root.current-focused;
-                        return accept;
-                    }
-                    if (event.text == Key.UpArrow) {
-                        self.focused-tab = Math.max(self.focused-tab - 1, 0);
-                        return accept;
-                    }
-                    if (event.text == Key.DownArrow) {
-                        self.focused-tab = Math.min(self.focused-tab + 1, root.model.length - 1);
-                        return accept;
-                    }
-                    return reject;
-                }
-
-                key-released(event) => {
-                    if (event.text == " ") {
-                        root.current-item = root.current-focused;
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-
-            for item[index] in root.model: SideNavItem {
-                clicked => {
-                    root.current-item = index;
-                    fs.focused-tab = index;
-                }
-                tab-index: index;
-                has-focus: index == root.current-focused;
-                text: item;
-                icon: index < root.icons.length ? root.icons[index] : "";
-                subtitle: index < root.subtitles.length ? root.subtitles[index] : "";
-                selected: index == root.current-item;
-            }
-        }
-    }
+    @children
 }
 
 export component SectionTitle inherits Text {
@@ -324,65 +123,5 @@ export component SkeletonRow inherits HorizontalLayout {
             background: Theme.panel;
             opacity: max(0.22, 0.42 - index * 0.035);
         }
-    }
-}
-
-/// Elevated glass card for Settings & Extensions sections.
-export component Card inherits Rectangle {
-    in property <string> title;
-    in property <string> subtitle: "";
-    in property <string> icon: "";
-    in property <bool> danger: false;
-    in property <bool> warn: false;
-
-    background: root.danger ? #1d1218eb : Theme.panel-glass;
-    vertical-stretch: 0;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: root.danger ? Theme.danger-border : (root.warn ? #f5b94288 : Theme.border);
-    drop-shadow-blur: 18px;
-    drop-shadow-color: #00000044;
-
-    VerticalLayout {
-        padding: 20px;
-        spacing: 12px;
-
-        HorizontalLayout {
-            spacing: 12px;
-            cross-axis-alignment: center;
-            if root.icon != "": Rectangle {
-                width: 34px;
-                height: 34px;
-                border-radius: 10px;
-                background: root.danger ? Theme.danger-soft : (root.warn ? Theme.warn-soft : Theme.accent-soft);
-                border-width: 1px;
-                border-color: root.danger ? Theme.danger-border : (root.warn ? #f5b94288 : Theme.accent-border);
-                TvIcon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    commands: root.icon;
-                    size: 16px;
-                    color: root.danger ? Theme.danger : (root.warn ? Theme.warn : Theme.accent-hi);
-                }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                alignment: center;
-                Text {
-                    text: root.title;
-                    color: root.danger ? Theme.danger : Theme.text;
-                    font-size: 16.5px;
-                    font-weight: 700;
-                }
-                if root.subtitle != "": Text {
-                    text: root.subtitle;
-                    color: Theme.muted;
-                    font-size: Theme.caption-size;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        @children
     }
 }

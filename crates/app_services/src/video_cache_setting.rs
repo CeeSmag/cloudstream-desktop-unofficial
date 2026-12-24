@@ -1,4 +1,4 @@
-//! How much of the playing video is kept in memory (Settings > General > "Video cache"): a size,
+//! How much of the playing video is kept in memory (Settings > Playback > "Video buffer"): a size,
 //! and the share of it read ahead of the playing position; the rest keeps what was just watched.
 
 use player_api::CacheLimits;

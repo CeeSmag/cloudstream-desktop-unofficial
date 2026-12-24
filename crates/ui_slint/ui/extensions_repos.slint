@@ -1,25 +1,29 @@
-import { Theme } from "theme.slint";
-import { Icons, TvIcon } from "icons.slint";
-import { AvailablePlugin, RepositoryItem } from "types.slint";
-import { TvBadge, TvButton, TvSelect, TvTextInput } from "controls.slint";
-import { Card, MutedLabel, SettingDivider } from "widgets.slint";
-import { PluginCatalogCard } from "extensions_plugins.slint";
-import { ExtensionIcon } from "extension_icon.slint";
-import { ViewportLayout } from "viewport_layout.slint";
+// Settings > Repositories: the lists of plugins the viewer added, and the plugins of one of them.
 
-/// The Repositories tab's search, sort and open callback.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AvailablePlugin, RepositoryItem } from "types.slint";
+import { TvButton, TvSelect, TvTextInput } from "controls.slint";
+import { ExtensionIcon } from "extension_icon.slint";
+import { EmptyList, ExtensionTile, IconButton, ListToolbar, TileGrid } from "extension_tiles.slint";
+import { LoadingNote, PluginOffers } from "extensions_plugins.slint";
+import { SettingsView } from "settings_view.slint";
+
+/// The Repositories list's search, order and open callback.
 export global RepoList {
     in-out property <string> search: "";
-    in property <[string]> sorts: ["Sort: Date added", "Sort: Name"];
-    in-out property <string> sort: "Sort: Date added";
+    in property <[string]> sorts: ["Newest first", "Name A–Z", "Most plugins"];
+    in-out property <string> sort: "Newest first";
     /// "3 of 8" when filtered, or "8 repositories".
     in property <string> count-text: "";
     in property <int> total-count: 0;
+    /// The line for a new repository's address is open.
+    in-out property <bool> adding: false;
     callback changed();
     callback open(string);
 }
 
-/// Drill-down view for one clicked repository's plugins.
+/// The plugins of one opened repository.
 export global RepoDetail {
     /// Non-empty when a repository is open.
     in-out property <string> open-url: "";
@@ -33,8 +37,8 @@ export global RepoDetail {
     in-out property <string> search: "";
     in property <[string]> languages: ["All languages"];
     in-out property <string> language: "All languages";
-    in property <[string]> sorts: ["Sort: Name", "Sort: Language", "Sort: Size", "Sort: Date added"];
-    in-out property <string> sort: "Sort: Name";
+    in property <[string]> sorts: ["Name A–Z", "Largest first", "Language", "Newest installed"];
+    in-out property <string> sort: "Name A–Z";
     /// 0 all, 1 not installed, 2 installed.
     in-out property <int> view: 0;
     in property <string> count-text: "";
@@ -45,286 +49,206 @@ export global RepoDetail {
     callback close();
 }
 
-/// Settings > Extensions > Repositories tab: add, search, sort, remove, or open a repository.
-export component RepositoriesTab inherits VerticalLayout {
-    in property <[RepositoryItem]> repositories: [];
-    in property <string> busy-text: "";
-    in-out property <string> repo-url: "";
-    callback add-repository(string);
-    callback remove-repository(string);
+/// The line that takes the address of a new repository.
+component AddRepository inherits HorizontalLayout {
+    in-out property <string> url: "";
+    in property <bool> busy: false;
+    callback add(string);
 
-    spacing: Theme.space-3;
-    alignment: start;
-
-    Card {
-        title: "Add repository";
-        subtitle: "Paste a repo.json URL or short code to subscribe to new providers";
-        icon: Icons.plus;
-
-        HorizontalLayout {
-            spacing: 10px;
-            cross-axis-alignment: center;
-            TvTextInput {
-                text <=> root.repo-url;
-                placeholder-text: "https://…/repo.json or short code";
-                leading-icon: Icons.link;
-                horizontal-stretch: 1;
-                accepted => {
-                    if root.repo-url != "" && root.busy-text == "" {
-                        root.add-repository(root.repo-url);
-                    }
-                }
-            }
-            TvButton {
-                text: "Add";
-                icon: Icons.plus;
-                kind: "primary";
-                enabled: root.repo-url != "" && root.busy-text == "";
-                clicked => { root.add-repository(root.repo-url); }
-            }
+    function submit() {
+        if root.url != "" && !root.busy {
+            root.add(root.url);
+            RepoList.adding = false;
         }
     }
 
-    Card {
-        title: "Your repositories";
-        subtitle: "Select any repository to browse and install its plugins";
-        icon: Icons.link;
+    spacing: 10px;
+    cross-axis-alignment: center;
+    init => { address.focus(); }
 
-        HorizontalLayout {
-            spacing: 10px;
-            cross-axis-alignment: center;
-            TvTextInput {
-                text <=> RepoList.search;
-                placeholder-text: "Search repositories by name or URL…";
-                leading-icon: Icons.search;
-                horizontal-stretch: 1;
-                edited => { RepoList.changed(); }
-            }
-            TvSelect {
-                width: 186px;
-                model: RepoList.sorts;
-                current-value <=> RepoList.sort;
-                selected => { RepoList.changed(); }
-            }
-            if RepoList.count-text != "": TvBadge {
-                text: RepoList.count-text;
-                tone: "neutral";
-            }
+    address := TvTextInput {
+        height: 40px;
+        horizontal-stretch: 1;
+        text <=> root.url;
+        placeholder-text: "Address of its repo.json, or a short code";
+        leading-icon: Icons.link;
+        accepted => { root.submit(); }
+    }
+    TvButton {
+        text: "Add";
+        kind: "primary";
+        enabled: root.url != "" && !root.busy;
+        clicked => { root.submit(); }
+    }
+    if RepoList.total-count > 0: TvButton {
+        text: "Cancel";
+        kind: "ghost";
+        clicked => { RepoList.adding = false; }
+    }
+}
+
+/// The search line of the Repositories list and, below it, the line for a new one.
+export component RepositoriesToolbar inherits VerticalLayout {
+    in-out property <string> url: "";
+    in property <bool> busy: false;
+    callback add-repository(string);
+
+    spacing: 10px;
+    ListToolbar {
+        placeholder: "Search repositories";
+        search <=> RepoList.search;
+        sorts: RepoList.sorts;
+        sort <=> RepoList.sort;
+        edited => {
+            RepoList.changed();
+            SettingsView.top-request += 1;
         }
-
-        if root.repositories.length == 0: Rectangle {
-            min-height: 62px;
-            border-radius: 10px;
-            background: #ffffff05;
-            Text {
-                text: RepoList.total-count == 0
-                    ? "No repositories added yet. Paste a repo.json URL above to get started."
-                    : "No repository matches that search.";
-                color: Theme.muted;
-                font-size: 13.5px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        if !RepoList.adding && RepoList.total-count > 0: TvButton {
+            text: "Add repository";
+            icon: Icons.plus;
+            clicked => { RepoList.adding = true; }
         }
+    }
+    if RepoList.adding || RepoList.total-count == 0: AddRepository {
+        url <=> root.url;
+        busy: root.busy;
+        add(url) => { root.add-repository(url); }
+    }
+}
 
-        if root.repositories.length > 0: VerticalLayout {
-            spacing: ViewportLayout.extension-row-spacing;
-            padding-top: 2px;
-            for repository in root.repositories: Rectangle {
-                min-height: ViewportLayout.repository-row-height;
-                border-radius: 12px;
-                background: open-touch.has-hover ? #ffffff11 : #ffffff06;
-                border-width: 1px;
-                border-color: open-touch.has-hover ? Theme.border-hi : #ffffff0e;
-                animate background, border-color { duration: 120ms; }
+export component RepositoriesSettings inherits VerticalLayout {
+    in property <[RepositoryItem]> repositories: [];
+    in property <bool> busy: false;
+    callback remove-repository(string);
 
-                HorizontalLayout {
-                    padding-right: 10px;
-                    spacing: 8px;
-                    cross-axis-alignment: center;
+    alignment: start;
 
-                    // Clickable main surface opens the repository's plugins view
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        min-height: 62px;
-                        background: transparent;
-                        accessible-role: AccessibleRole.button;
-                        accessible-label: "Open " + repository.name;
-                        accessible-action-default => { RepoList.open(repository.url); }
-
-                        open-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { RepoList.open(repository.url); }
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 8px;
-                            padding-top: 10px;
-                            padding-bottom: 10px;
-                            spacing: 12px;
-                            cross-axis-alignment: center;
-
-                            ExtensionIcon {
-                                icon: repository.icon;
-                                has-icon: repository.has-icon;
-                                fallback: Icons.link;
-                                glyph-color: open-touch.has-hover ? Theme.accent-hi : Theme.muted;
-                                background: open-touch.has-hover ? Theme.accent-soft : #ffffff0c;
-                                border-color: open-touch.has-hover ? Theme.accent-border : #ffffff12;
-                                animate background, border-color { duration: 120ms; }
-                            }
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 3px;
-                                alignment: center;
-                                Text {
-                                    text: repository.name;
-                                    color: Theme.text;
-                                    font-size: 14.5px;
-                                    font-weight: 600;
-                                    overflow: elide;
-                                }
-                                MutedLabel {
-                                    text: repository.detail != "" ? repository.detail : repository.url;
-                                    overflow: elide;
-                                }
-                            }
-
-                            if repository.plugin-count != "": TvBadge {
-                                text: repository.plugin-count;
-                                tone: "accent";
-                            }
-
-                            TvIcon {
-                                commands: Icons.chevron-right;
-                                size: 16px;
-                                color: open-touch.has-hover ? Theme.text : Theme.muted;
-                            }
-                        }
-                    }
-
-                    TvButton {
-                        text: "Remove";
-                        icon: Icons.trash;
-                        kind: "ghost";
-                        compact: true;
-                        enabled: root.busy-text == "";
-                        clicked => { root.remove-repository(repository.url); }
-                    }
-                }
+    if root.repositories.length == 0: EmptyList {
+        icon: RepoList.total-count == 0 ? Icons.link : Icons.search;
+        text: RepoList.total-count == 0 ? "No repositories yet" : "No repository matches";
+        hint: RepoList.total-count == 0
+            ? "A repository is a list of plugins somebody keeps. Paste its address above"
+            : "Try a word from its name or address";
+    }
+    grid := TileGrid {
+        count: root.repositories.length;
+        for repository[index] in root.repositories: ExtensionTile {
+            x: grid.left(index);
+            y: grid.top(index);
+            width: grid.tile-width;
+            icon: repository.icon;
+            has-icon: repository.has-icon;
+            fallback: Icons.link;
+            name: repository.name;
+            detail: repository.plugin-count != "" ? repository.plugin-count + " · " + repository.detail : repository.detail;
+            clickable: true;
+            clicked => { RepoList.open(repository.url); }
+            IconButton {
+                icon: Icons.trash;
+                label: "Remove " + repository.name;
+                enabled: !root.busy;
+                clicked => { root.remove-repository(repository.url); }
+            }
+            IconButton {
+                icon: Icons.chevron-right;
+                label: "Open " + repository.name;
+                clicked => { RepoList.open(repository.url); }
             }
         }
     }
 }
 
-/// Drill-down page showing all plugins offered by a single clicked repository.
-export component RepositoryDetailView inherits VerticalLayout {
-    in property <string> busy-text: "";
-    in property <bool> loading: false;
+/// The opened repository's name, way back and search line.
+export component RepositoryHeader inherits VerticalLayout {
+    in property <bool> busy: false;
     callback remove-repository(string);
-    callback install(string);
 
-    spacing: Theme.space-3;
-    alignment: start;
-
-    // Navigation & repository header card
-    Rectangle {
-        background: Theme.panel-glass;
-        vertical-stretch: 0;
-        border-radius: Theme.radius-lg;
-        border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: 18px;
-        drop-shadow-color: #00000044;
-
+    spacing: 16px;
+    HorizontalLayout {
+        spacing: 14px;
+        cross-axis-alignment: center;
+        IconButton {
+            icon: Icons.back;
+            label: "Back to the repositories";
+            clicked => { RepoDetail.close(); }
+        }
+        ExtensionIcon {
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            icon: RepoDetail.icon;
+            has-icon: RepoDetail.has-icon;
+            fallback: Icons.link;
+            glyph-size: 20px;
+        }
         VerticalLayout {
-            padding: 18px;
-            spacing: 14px;
-
-            HorizontalLayout {
-                spacing: 10px;
-                cross-axis-alignment: center;
-                TvButton {
-                    text: "Back to repositories";
-                    icon: Icons.back;
-                    kind: "secondary";
-                    compact: true;
-                    clicked => { RepoDetail.close(); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                TvButton {
-                    text: "Remove repository";
-                    icon: Icons.trash;
-                    kind: "danger";
-                    compact: true;
-                    enabled: root.busy-text == "";
-                    clicked => { root.remove-repository(RepoDetail.open-url); }
-                }
+            horizontal-stretch: 1;
+            min-width: 80px;
+            spacing: 3px;
+            alignment: center;
+            Text {
+                text: RepoDetail.name != "" ? RepoDetail.name : "Repository";
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                overflow: elide;
             }
-
-            SettingDivider { }
-
-            HorizontalLayout {
-                spacing: 14px;
-                cross-axis-alignment: center;
-                ExtensionIcon {
-                    width: 44px;
-                    height: 44px;
-                    border-radius: 12px;
-                    background: Theme.accent-soft;
-                    border-color: Theme.accent-border;
-                    icon: RepoDetail.icon;
-                    has-icon: RepoDetail.has-icon;
-                    fallback: Icons.link;
-                    glyph-size: 20px;
-                    glyph-color: Theme.accent-hi;
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 3px;
-                    Text {
-                        text: RepoDetail.name != "" ? RepoDetail.name : "Repository";
-                        color: Theme.text;
-                        font-size: 19px;
-                        font-weight: 700;
-                        overflow: elide;
-                    }
-                    MutedLabel {
-                        text: RepoDetail.open-url;
-                        overflow: elide;
-                    }
-                }
-                if RepoDetail.summary != "": TvBadge {
-                    text: RepoDetail.summary;
-                    tone: "accent";
-                }
+            Text {
+                text: RepoDetail.summary != "" ? RepoDetail.summary + " · " + RepoDetail.open-url : RepoDetail.open-url;
+                color: Theme.muted;
+                font-size: 12.5px;
+                overflow: elide;
             }
         }
+        IconButton {
+            icon: Icons.trash;
+            label: "Remove this repository";
+            enabled: !root.busy;
+            clicked => { root.remove-repository(RepoDetail.open-url); }
+        }
     }
-
-    PluginCatalogCard {
-        title: "Repository plugins";
-        subtitle: "Search, filter and install extensions from this repository";
-        icon: Icons.puzzle;
-        search-placeholder: "Search plugins in this repository…";
+    ListToolbar {
+        placeholder: "Search this repository";
         search <=> RepoDetail.search;
         languages: RepoDetail.languages;
         language <=> RepoDetail.language;
         sorts: RepoDetail.sorts;
         sort <=> RepoDetail.sort;
-        view <=> RepoDetail.view;
-        count-text: RepoDetail.count-text;
-        has-more: RepoDetail.has-more;
+        edited => {
+            RepoDetail.changed();
+            SettingsView.top-request += 1;
+        }
+        TvSelect {
+            width: 168px;
+            model: ["All plugins", "Not installed", "Installed"];
+            current-value: RepoDetail.view == 1 ? "Not installed" : RepoDetail.view == 2 ? "Installed" : "All plugins";
+            selected(choice) => {
+                RepoDetail.view = choice == "Not installed" ? 1 : choice == "Installed" ? 2 : 0;
+                RepoDetail.changed();
+                SettingsView.top-request += 1;
+            }
+        }
+    }
+}
+
+/// The plugins the opened repository offers.
+export component RepositoryPlugins inherits VerticalLayout {
+    in property <bool> busy: false;
+    in property <bool> loading: false;
+    callback install(string);
+
+    spacing: 14px;
+    alignment: start;
+    if root.loading: LoadingNote { text: "Reading the repository…"; }
+    if !root.loading && RepoDetail.plugins.length == 0: EmptyList {
+        icon: RepoDetail.count-text == "" ? Icons.puzzle : Icons.search;
+        text: RepoDetail.count-text == "" ? "This repository offers no plugins" : "No plugin matches";
+    }
+    PluginOffers {
         items: RepoDetail.plugins;
-        loading: root.loading;
-        busy-text: root.busy-text;
-        empty-text: RepoDetail.count-text == ""
-            ? "This repository offers no plugins."
-            : "No plugin in this repository matches that search or filter.";
-        filter-changed => { RepoDetail.changed(); }
-        load-more => { RepoDetail.more(); }
+        busy: root.busy;
+        has-more: RepoDetail.has-more;
         install(key) => { root.install(key); }
+        load-more => { RepoDetail.more(); }
     }
 }
