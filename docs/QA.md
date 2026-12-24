@@ -41,6 +41,7 @@ Run on **both** Linux (`CloudStream-<ver>-x86_64.AppImage`) and Windows (`CloudS
 
 ### Core User Journeys
 - [ ] **Plugins & repositories**: Settings → Repositories, add an address → open it, search and sort its plugins → install one → Settings → Plugins, "more" menu: Trust / Stop trusting → confirm providers appear in top bar → uninstall and verify providers disappear without restart.
+- [ ] **Plugin settings**: Home, the provider list: the gear is there only for providers whose plugin has settings → open it: the plugin's own screen over the darkened app → scroll, switch something, type and paste with Ctrl+V → Escape goes back a page, then closes → "Saved the settings of ..." → open again: the change is still there. A plugin's web link and its "Paste" button ask first. Settings → Plugins, "more" → "Edit stored values" shows the plain list.
 - [ ] **Catalog & Library**: Switch provider → Home shelves load with hydrated posters → Search returns results → open Details → toggle Bookmark → verify item appears in Library.
 - [ ] **Playback & Resume**: Start movie/episode → playback opens best working stream → seek, pause/resume, adjust volume, switch audio & subtitle tracks → leave player → verify item appears in Continue Watching at saved position → reopen and resume.
 - [ ] **Skip & Next Episode**: Verify Skip Intro / Skip Credits / Next Episode prompt appears at expected timestamps and advances episode cleanly.

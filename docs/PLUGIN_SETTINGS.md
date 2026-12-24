@@ -1,19 +1,18 @@
 # Plugin settings on the desktop
 
-Status: **live plugin settings UI (`openSettings`) + preference fallback built and verified**, Dec 2 2026.
-When a plugin implements `Plugin.openSettings(context)`, the sidecar runs it inside an offscreen
-Compose Multiplatform (`ImageComposeScene`) host supporting both Jetpack Compose `ComposeView`
-dialogs (rendered edge-to-edge) and classic Android View / `AlertDialog` / `DialogFragment` trees
-(adapted `ShadowUiHost`), streaming zlib-compressed RGBA8888 frames to the native Slint
-`PluginSettingsSurface` overlay with full pointer, scroll, keyboard, clipboard-paste, and
-browser-consent handoff. Plugins without a live UI (or if headless rendering fails) seamlessly fall
-back to the generic preference editor (`PluginSettingsDialog`, which is also reachable via the
-**Raw settings** utility button).
+Status: **a plugin's own settings screens look and work as in the official Android app**, Dec 24 2026,
+with a plain list of the stored values for plugins that have no screen of their own.
+
+A plugin that sets `Plugin.openSettings` draws its settings itself. The official app hands it an
+Android activity and gets out of the way. Here the plugin's process has no Android, so the sidecar
+brings the parts of Android those screens use: views and their layout rules, themes, drawables, the
+plugin's own compiled layouts, icons, colours and texts, dialogs, and Jetpack Compose. The result is
+drawn off screen and sent as a picture; clicks, keys and the wheel go the other way.
 
 Some CloudStream plugins do nothing until the viewer sets them up: a server address, an account, an
 addon address, or provider toggles and speed tuning. On Android they open their own settings screen
 (`Plugin.openSettings`, a `BottomSheetDialogFragment`, `AlertDialog`, or Compose UI). This page
-documents both the live offscreen UI host and the fallback preference-scanning editor.
+describes how those screens are shown, and the plain list that stands in where there are none.
 
 ## What the plugins actually do (read from their bytecode)
 
@@ -48,60 +47,65 @@ stores each value as JSON under `<file>_<key>` in the `KeyValueStore` table of
 to `<plugin internal name>_` for the plugin that calls them. Every read also registers the key, its
 type and its default in `PluginSettingsSchemaRegistry`.
 
-## Architecture: Live `openSettings` UI + Preference Fallback
+## The plugin's own settings screens
 
-### Live Settings UI (`open_plugin_settings_ui` / `input` / `poll` / `close`)
+### As in the official app
 
-1. **Android-Compose & View Bridges (sidecar):**
-   - `sidecar/cs-sidecar` bundles Compose Multiplatform Desktop (`org.jetbrains.compose` 1.11.1,
-     Material 3, Skiko; `-Dskiko.data.path=<data>/skiko` so Skiko extracts inside the OS sandbox
-     write-allowlist).
-   - Binary bridges resolve the Android-only Compose entry points that real `.cs3` plugins reference:
-     `androidx.compose.ui.platform.ComposeView` (+ `ViewCompositionStrategy`), `LocalContext`,
-     `androidx.compose.material3.AndroidAlertDialog_androidKt` (`AlertDialog-Oix01E0`), and
-     `androidx.compose.ui.viewinterop.AndroidView_androidKt` (shows a safe desktop notice when a
-     plugin embeds an Android `WebView` login screen).
-   - `android.content.ClipboardManager` + `ClipData` stay strictly in-memory inside the sandbox
-     (no silent host clipboard sniffing).
-   - `ShadowUiTransform.VERSION = "10"` ensures converted plugin jars rebuild with Compose bytecode
-     preserved instead of neutralised.
+| Official app | Here |
+|---|---|
+| Settings button only for plugins that have settings | the same: on the plugin's tile, and beside the provider in Home's provider list and in the top bar |
+| The screen opens over the app, darkened behind | the same: only the windows are in the picture, the app darkens and stays visible |
+| Phone layout, the app's dark theme | a phone 411 dp wide, as tall as the window allows, drawn up to 1.35 times larger in a tall window |
+| Back closes a menu, a page, then the window | Escape, or a click beside the window |
+| "Save and restart" restarts the app | only the plugin is loaded anew |
+| Web pages open in the browser | the viewer is asked first |
+| The plugin may read the clipboard | Ctrl+V pastes; a "Paste" button of the plugin's makes the app ask first |
+| Sign-in pages inside the plugin (WebView) | **not available**: a plugin that signs in that way says so or shows an empty page |
 
-2. **Offscreen Renderer & Session (`sidecar/settingsui/`):**
-   - `PluginSettingsUiSession` invokes `plugin.openSettings(context)` on a dedicated single-thread
-     Skia executor and captures the dialog registered via `DialogHost` (`AlertDialog`, `Dialog`,
-     `DialogFragment`, or `BottomSheetDialogFragment`).
-   - If the dialog root is a `ComposeView`, `ShadowUiHost` renders its `@Composable` lambda
-     edge-to-edge inside an offscreen `ImageComposeScene`; otherwise it renders classic Android
-     Views (`LinearLayout`, `ScrollView`, `Switch`, `EditText`, `Spinner`, `RadioGroup`, `AlertDialog`,
-     etc.) via `ShadowUiHost` / `ShadowUiWidgets` with a dark Material 3 palette.
-   - `FrameEncoder` reads straight `RGBA_8888` (`UNPREMUL`) pixels, compresses them with
-     `Deflater(BEST_SPEED)`, and Base64-encodes the frame (clamped to `160..960` logical px /
-     `1920` physical px). `hasInvalidations()` drives adaptive animation polling.
-   - Closing or self-dismissing synchronously flushes any mutated `DesktopDataStore.rawKeyCache`
-     entries into SQLite (`KeyValueStore`) and returns `dirty: true` so the app reloads the plugin.
-   - Any `Context.startActivity(ACTION_VIEW)` URL is intercepted and returned as `external_url`
-     (never auto-opened by the JVM).
+The other known gaps, met in a few large plugins only: `ConnectivityManager` callbacks, `LiveData`,
+the app's own view models, its Android player's events, and loading another plugin file.
 
-3. **Rust Gateway & Worker Pinning (`core_model`, `extension_api`, `extension_runtime`, `app_services`):**
-   - `ProviderGateway::{open_settings_ui, input_settings_ui, poll_settings_ui, close_settings_ui}`
-     and `ExtensionService` equivalents.
-   - `PluginWorkerPool` pins workers with an active settings UI session (`settings_ui_to_path` inside
-     `has_open_hook`) so the resident-worker cap never parks a live settings session.
-   - `rpc_settings_ui.rs` inflates frames with a bounded 16 MiB cap (zip-bomb protection) and rejects
-     non-`http(s)` or oversized dimensions.
+### How a screen gets on the screen
 
-4. **Native Slint Surface & Seamless Fallback (`ui_slint`):**
-   - `ui/plugin_settings_surface.slint` (`PluginSettingsSurface` global) +
-     `bridge/plugin_settings_surface.rs` display the live RGBA frame inside a modal overlay with
-     `TouchArea` pointer/scroll forwarding (coalesced pointer moves), `FocusScope` keyboard input,
-     adaptive 33 ms animation polling, toast pill, a slim utility bar (**Paste**, **Raw settings**,
-     **Close**), a cross-platform quick-paste bar (native Slint `TvTextInput` sending `PasteText`),
-     and a safe browser-consent bar (**Open in browser** / **Cancel**) for `external_url` handoffs
-     (Option A: strict sandbox, no embedded WebView login).
-   - If `open_plugin_settings_ui` returns `mode == None` or fails, the bridge automatically opens
-     the generic preference form (`PluginSettingsDialog`).
+1. **Android's part** (`sidecar/overlay/android-stubs`): `View`, `ViewGroup`, the layouts and widgets
+   with AOSP's measuring and placing rules, touches, focus and keys; `Dialog`, `AlertDialog`,
+   `BottomSheetDialog`, `Activity`; `Drawable`s, `Canvas` and `Paint`; `Handler`, `Looper`,
+   animations. Everything runs on one thread, `android.os.DesktopMainThread`, as on Android. Classes
+   named `Desktop...` exist only here. They hold no drawing code: `DesktopGraphics` is the seam.
+2. **The plugin's resources** (`android/content/res`): `DesktopResourceTable` reads `resources.arsc`
+   out of the plugin's archive (`PluginArchiveAssets.readResource`: that table and `res/` only),
+   `BinaryXmlParser` its compiled layouts and drawables. Of several variants it takes the one for an
+   English phone in dark mode. Every read is checked against the file's size, because the file comes
+   from an untrusted plugin.
+3. **Compose** (`cs-sidecar`): Compose Multiplatform 1.11.1 with bridges for what only Android has:
+   `ComposeView`, `LocalContext`, `AndroidView`, `BackHandler`, `Bitmap.asImageBitmap`, and
+   `ComposeKeyCalls` / `AndroidKeyEvents` for key events. `androidx/compose/ui/focus/Focusability.desktop.kt`
+   takes the place of Compose's own file, because on a phone a tap does not leave a focus border; it
+   works as long as `cs-sidecar.jar` is first on the class path, as the start scripts keep it.
+4. **The picture** (`sidecar/settingsui`): `PluginSettingsUiSession` runs one visit;
+   `SettingsScreen` draws every open window (`AndroidWindows`, `AndroidViewTree`) with Skia
+   (`SkiaCanvas`, `SkiaText`); `FrameEncoder` sends the part that shows something, and only when it
+   changed; `SettingsKeys` brings the keyboard to the window on top; `PrefChanges` writes what was
+   changed to the disk before the visit ends.
+5. **The app** (`core_model::plugin_settings_ui`, `extension_runtime::rpc_settings_ui`): pictures are
+   unpacked with a 16 MiB cap and must lie inside the screen they name. A worker with an open visit is
+   never parked. `ui_slint::settings_ui_worker` runs a visit on a thread of its own, so a slow plugin
+   never holds up the window; the visits of one plugin take turns. `settings_ui_place` (pure) says
+   where the picture goes, `bridge/plugin_settings_surface.rs` and `ui/plugin_settings_surface.slint`
+   show it. A plugin whose screen cannot be shown gets the plain list instead.
 
-## Fallback Preference Editor Design
+### Things worth knowing
+
+- **Skiko's files.** Skiko unpacks its native library with `File.createTempFile`, which asks Windows
+  about the drive. The sandbox refuses that, so until Dec 24 2026 no plugin window could open in the
+  installed app. `DrawingLibrary` unpacks the files itself and tells Skiko where they are.
+- **Late windows.** A plugin may take a while before its first window (up to 8 s) and close one
+  window before it opens the next (1 s): the visit goes on. The last picture stays for that moment.
+- **Busy plugins.** A call from the app waits at most 0.4 s for the main thread. Clicks are not lost,
+  and an answer that was ready too late is given to the next call.
+- **Converted jars.** `ShadowUiTransform.VERSION = "11"`: raise it with every change of the rewriting.
+
+## The plain list of stored values
 
 ### 1. Discovery (sidecar)
 
@@ -164,8 +168,8 @@ methods route by the plugin's path; a parked plugin is revived first (a settings
 
 ### 5. UI (Slint)
 
-Settings > Plugins: a **Settings** button (the sliders) on each supported installed plugin. It opens
-the `PluginSettingsDialog` modal (`ui/plugin_settings_dialog.slint`, global `PluginSettingsDialog`,
+Shown for a plugin whose own screen cannot be opened, and for every plugin with settings through
+"Edit stored values" in its tile's menu (Settings > Plugins): the `PluginSettingsDialog` modal (`ui/plugin_settings_dialog.slint`, global `PluginSettingsDialog`,
 bridge `bridge/plugin_settings_dialog.rs`): a field per visible setting (text input, masked for
 secrets; a switch for on/off; numbers as text checked on save), the help line under each, Save and
 Cancel. Listing and saving run off the UI thread (`background_work`) with a request ticket so a late
@@ -197,20 +201,25 @@ Later, if many plugins need it: list editors for `addonhub_addon`, `addonhub_add
   the plugin's own code or its internal name, never from the reply.
 - Secrets (passwords, API keys) are typed into masked fields, never logged (the bridge and services log
   keys, not values), and stored where the plugin already stores them (in the clear, as on Android).
-- A plugin cannot open the dialog or fill it; only the viewer does, from the Plugins page.
+- A plugin cannot open the dialog or fill it; only the viewer does.
+- A plugin's own screen is a picture inside CloudStream: it cannot cover the app's window or read
+  keys while it is closed. It opens no web page and reads no clipboard text without the viewer's yes;
+  text handed over is gone from the plugin's clipboard after 3 seconds. Typed and pasted text is
+  never logged.
 
 ## Tests
 
-- Sidecar: `ComposeBridgeLinkageTest` (Compose Android-bridge JVM descriptors & linkage),
-  `PluginSettingsUiSessionTest` (Compose & Android View rendering, pointer/key/paste/resize,
-  self-dismiss toast/URL preservation, synchronous SQLDelight flush), `PluginSettingsUiRaceTest`
-  (8-thread concurrency), `PluginSettingsScanTest`, `PluginSettingsTest`, `SettingsLogTest` (secret
-  values and typed/pasted settings UI text never reach the debug log).
-- Rust: `plugin_settings_tests.rs` (labels, secret/hidden rules incl. timestamps & domain JSON,
-  cross-file deduplication, hints, change list), `t2_settings_ui_protocol.rs` (RPC framing &
-  bounded zlib inflate), `plugin_worker_settings_ui_tests.rs` (worker pinning under resident limit +
-  4-thread race test), `plugin_settings_input.rs` & `plugin_settings_surface_tests.rs` (live surface
-  lifecycle, URL consent, paste bar, automatic fallback to `PluginSettingsDialog`), `ExtensionService`
-  save + reload, `ui_render_tests`.
+- Sidecar, Android's part (`sidecar/overlay/plugin-runtime/src/test`): `ViewLayoutTest`,
+  `PluginResourcesTest` (made-up `resources.arsc` and layouts from `BinaryResources.kt`, and damaged
+  ones), `DesktopMainThreadTest` (race tests), `ClipboardManagerTest`, `ComposeKeyCallsTest`.
+- Sidecar, the visit (`sidecar/cs-sidecar/src/test/kotlin/sidecar/settingsui`):
+  `PluginSettingsUiSessionTest` (windows, typing, pasting, clipboard, restart, resizing, busy and late
+  plugins), `PluginSettingsUiRaceTest`, `DrawingLibraryTest` (many processes unpack at once), and
+  `ComposeBridgeLinkageTest`. The plain list: `PluginSettingsScanTest`, `PluginSettingsTest`,
+  `SettingsLogTest` (secret values and typed text never reach the debug log).
+- Rust: `settings_ui_worker_tests.rs` and `bridge/plugin_settings_surface_tests.rs` (with race tests),
+  `settings_ui_place.rs`, `plugin_settings_input.rs`, `rpc_settings_ui.rs`,
+  `t2_settings_ui_protocol.rs`, `plugin_worker_settings_ui_tests.rs` (a visit pins its worker),
+  `plugin_settings_tests.rs` (the plain list's labels, secret and hidden rules, change list).
 - Live: `cargo test -p extension_runtime --test t4_plugin_settings -- --ignored` with
   `CS_TEST_HOMEMEDIA_CS3=<HomeMedia.cs3>`.
