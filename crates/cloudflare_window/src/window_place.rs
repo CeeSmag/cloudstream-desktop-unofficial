@@ -88,7 +88,7 @@ impl WindowPlace {
 /// No other system lets a program place its windows, so checks have ordinary windows there.
 #[cfg(not(windows))]
 #[derive(Default)]
-pub(crate) struct WindowPlace;
+pub(crate) struct WindowPlace {}
 
 #[cfg(not(windows))]
 impl WindowPlace {
