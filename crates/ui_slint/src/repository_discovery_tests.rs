@@ -149,7 +149,14 @@ fn repeated_discoveries_coalesce_into_single_catalog_reload_after_settle() {
         move |update| emit_updates.lock().unwrap().push(update),
     );
 
-    wait_until("watcher to finish", || !discovery.is_running());
+    // The watcher counts as ended just before it tells so.
+    wait_until("watcher to finish", || {
+        !discovery.is_running()
+            && matches!(
+                updates.lock().unwrap().last(),
+                Some(DiscoveryUpdate::Finished)
+            )
+    });
     let recorded = updates.lock().unwrap();
     let added_counts: Vec<usize> = recorded
         .iter()
