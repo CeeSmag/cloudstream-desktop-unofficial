@@ -3,7 +3,9 @@
 #[path = "webview2_response.rs"]
 mod response;
 
+use cloudflare_window::check_box::{is_box_message, WATCH_SCRIPT};
 use serde_json::{json, Value};
+use windows_webview::ScriptId;
 
 use super::*;
 use crate::verification::{should_read_cookies, MainResponse, ObservedResponse};
@@ -37,8 +39,31 @@ impl Observer {
     }
 
     pub(super) fn initialize(self: &Rc<Self>) {
+        let Some(host) = self.host.upgrade() else {
+            return;
+        };
         let observer = Rc::clone(self);
-        self.call("Page.enable", "{}", move |_| observer.identify_frame());
+        let watching = move |result: windows_webview::Result<ScriptId>| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "the check's box will not be heard of");
+            }
+            let next = Rc::clone(&observer);
+            observer.call("Page.enable", "{}", move |_| next.identify_frame());
+        };
+        let webview = host.webview();
+        if let Err(error) =
+            webview.add_script_to_execute_on_document_created(WATCH_SCRIPT, watching)
+        {
+            self.source
+                .unavailable("interactive verification is unavailable", error);
+        }
+    }
+
+    /// The page on show says something; all that is listened for is its box.
+    fn heard(&self, message: &str) {
+        if let Some(document) = self.committed.get().filter(|_| is_box_message(message)) {
+            self.source.send(BrowserEvent::BoxAppeared(document));
+        }
     }
 
     fn identify_frame(self: &Rc<Self>) {
@@ -261,7 +286,11 @@ pub(super) fn subscribe(
     let request = Rc::clone(observer);
     let commit = Rc::clone(observer);
     let paused = Rc::clone(observer);
+    let page = Rc::clone(observer);
     native.retain_all([
+        native
+            .webview()
+            .on_web_message_received(move |args| page.heard(&args.web_message_as_json()))?,
         native
             .webview()
             .on_dev_tools_protocol_event("Network.requestWillBeSent", move |args| {

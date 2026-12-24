@@ -1,6 +1,8 @@
 //! Windows presentation under the foreground permission granted by CloudStream.
 use tao::{platform::windows::WindowExtWindows, window::Window};
-use winsafe::{co, prelude::*, HWND, RECT};
+use winsafe::{co, prelude::*, GetSystemMetrics, HMONITOR, HWND, RECT};
+
+use crate::window_place::{Screens, Spot};
 
 #[allow(unsafe_code)]
 fn with_handle(window: &Window, operation: impl FnOnce(&HWND)) {
@@ -32,6 +34,29 @@ fn client_area(owner: isize) -> Option<RECT> {
     let mut area = handle.GetClientRect().ok()?;
     handle.ClientToScreenRc(&mut area).ok()?;
     Some(area)
+}
+
+/// The smallest box around all screens.
+pub(super) fn screens() -> Screens {
+    let left = GetSystemMetrics(co::SM::XVIRTUALSCREEN);
+    let top = GetSystemMetrics(co::SM::YVIRTUALSCREEN);
+    let right = left.saturating_add(GetSystemMetrics(co::SM::CXVIRTUALSCREEN));
+    let bottom = top.saturating_add(GetSystemMetrics(co::SM::CYVIRTUALSCREEN));
+    (left, top, right, bottom)
+}
+
+/// True when Windows counts both places to the same screen: the one they are on or closest to.
+pub(super) fn is_same_screen(one: Spot, other: Spot) -> bool {
+    let screen = |(left, top, width, height): Spot| {
+        let area = RECT {
+            left,
+            top,
+            right: left.saturating_add_unsigned(width),
+            bottom: top.saturating_add_unsigned(height),
+        };
+        HMONITOR::MonitorFromRect(area, co::MONITOR::DEFAULTTONEAREST)
+    };
+    screen(one) == screen(other)
 }
 
 pub(super) fn show(window: &Window) {

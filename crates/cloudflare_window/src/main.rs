@@ -12,11 +12,11 @@
 mod browser_cookies;
 mod browser_view;
 mod card_desk;
+mod check_stage;
 mod context_reaper;
 mod context_slimming;
 mod helper_app;
 mod helper_events;
-mod input_grace;
 mod input_threads;
 mod outbox;
 mod page_fetches;
@@ -27,11 +27,13 @@ mod resolve_manager;
 mod resolve_view;
 mod site_window;
 mod verification;
+mod viewer_need;
 mod waiters;
 #[cfg(target_os = "linux")]
 mod webkit_environment;
 #[cfg(windows)]
 mod webview2_environment;
+mod window_place;
 #[cfg(windows)]
 mod windows_presentation;
 

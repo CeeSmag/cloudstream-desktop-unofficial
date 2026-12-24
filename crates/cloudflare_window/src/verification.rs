@@ -128,6 +128,9 @@ pub(crate) enum BrowserEvent {
     Committed(DocumentId, Url),
     Response(ObservedResponse),
     Identity(Result<BrowserIdentity, String>),
+    /// The box of this challenge page is there to be ticked.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    BoxAppeared(DocumentId),
     Unavailable(String),
 }
 

@@ -12,7 +12,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWi
 use tao::window::WindowId;
 
 use crate::browser_view::BrowserContext;
-use crate::card_desk::CardDesk;
+use crate::card_desk::{CardDesk, Wish};
 use crate::context_reaper::{contexts_to_release, ContextLimits, ContextState};
 use crate::helper_events::HelperEvent;
 use crate::input_threads::start_input_threads;
@@ -172,8 +172,23 @@ impl HelperState {
             HelperCommand::Verify(request) => self.verify(request, target, false),
             HelperCommand::Present(request) => self.verify(request, target, true),
             // Only Windows sends a separate command once the helper may come to the front.
-            HelperCommand::Show { id, .. } => self.show(&id, cfg!(not(windows))),
-            HelperCommand::Activate { id, .. } => self.show(&id, true),
+            HelperCommand::Show { id, .. } => {
+                let activate = cfg!(not(windows));
+                self.show(
+                    &id,
+                    Wish {
+                        look: true,
+                        activate,
+                    },
+                );
+            }
+            HelperCommand::Activate { id, .. } => {
+                let wish = Wish {
+                    look: false,
+                    activate: true,
+                };
+                self.show(&id, wish);
+            }
             HelperCommand::Cancel { id } => {
                 if let Some(key) = self.key_holding(&id) {
                     if let Some(site) = self.sites.get_mut(&key) {
@@ -214,13 +229,13 @@ impl HelperState {
         self.sites.values().filter(|site| site.busy()).count()
     }
 
-    fn show(&mut self, id: &str, activate: bool) {
+    fn show(&mut self, id: &str, wish: Wish) {
         if let Some(key) = self.key_holding(id) {
             if self.card.placement().is_some() {
-                self.card.prefer(&key, activate);
+                self.card.prefer(&key, wish);
                 self.card.serve(&mut self.sites, &self.outbox);
             } else if let Some(site) = self.sites.get_mut(&key) {
-                site.show(activate);
+                site.show(wish.activate);
             }
         }
     }
@@ -241,7 +256,7 @@ impl HelperState {
     ) {
         if !self.known.insert(request.id.clone()) {
             if present {
-                self.show(&request.id, false);
+                self.show(&request.id, Wish::default());
             }
             return;
         }
@@ -264,7 +279,7 @@ impl HelperState {
         if let Some(site) = self.sites.values_mut().find(|site| site.joins(&request)) {
             site.join(request.clone());
             if present {
-                self.show(&request.id, false);
+                self.show(&request.id, Wish::default());
             }
             return;
         }
@@ -278,9 +293,10 @@ impl HelperState {
         match SiteWindow::open(parts, request.clone(), own_window) {
             Ok(site) => {
                 site.status_open(&self.outbox);
-                self.windows.insert(site.window.id(), request.id.clone());
+                self.windows
+                    .insert(site.stage.window.id(), request.id.clone());
                 if present {
-                    self.card.prefer(&request.id, false);
+                    self.card.prefer(&request.id, Wish::default());
                 }
                 self.sites.insert(request.id, site);
                 tracing::debug!(windows = self.sites.len(), host = %request.host, "verification window opened");
@@ -419,7 +435,7 @@ impl HelperState {
     fn remove(&mut self, id: &str) {
         if let Some(mut site) = self.sites.remove(id) {
             site.fetches.abandon(&self.outbox);
-            self.windows.remove(&site.window.id());
+            self.windows.remove(&site.stage.window.id());
             tracing::debug!(windows = self.sites.len(), "verification window closed");
         }
     }

@@ -80,6 +80,12 @@ impl Rig {
         while !matches!(self.next(), CloudflareEvent::Shown { id: shown, .. } if shown == id) {}
     }
 
+    fn wait_until_running(&self, id: &str) {
+        while !matches!(self.next(), CloudflareEvent::Checking { id: running, .. } if running == id)
+        {
+        }
+    }
+
     fn file(&self, name: &str) -> String {
         let end = Instant::now() + LIMIT;
         while Instant::now() < end {
@@ -150,6 +156,57 @@ fn a_check_nobody_saw_ends_with_its_search() {
     rig.give_up("hold-1");
     assert!(matches!(rig.next(), CloudflareEvent::Dismissed { id } if id == "hold-1"));
     assert!(rig.has("cancel-hold-1.received"));
+}
+
+#[test]
+fn a_check_that_runs_out_of_sight_goes_on_after_the_search_gave_up() {
+    let rig = Rig::new("running");
+    rig.ask("run-1", "site.test");
+    rig.wait_until_running("run-1");
+    rig.give_up("run-1");
+    rig.settle();
+    assert!(!rig.has("cancel-run-1.received"), "the check goes on");
+    rig.watch.place_card(NO_CARD);
+    let passed = rig.next();
+    assert!(
+        matches!(&passed, CloudflareEvent::Passed { id, too_late: true, .. } if id == "run-1"),
+        "{passed:?}"
+    );
+}
+
+#[test]
+fn the_viewer_is_not_asked_for_a_search_that_is_over() {
+    let rig = Rig::new("forsaken");
+    rig.ask("box-1", "site.test");
+    rig.wait_until_running("box-1");
+    rig.give_up("box-1");
+    rig.settle();
+    rig.watch.place_card(CARD);
+    assert_eq!(
+        rig.next(),
+        CloudflareEvent::Dismissed { id: "box-1".into() }
+    );
+    assert!(rig.has("cancel-box-1.received"));
+    rig.ask("run-2", "site.test");
+    rig.wait_until_running("run-2");
+}
+
+#[test]
+fn the_viewer_is_asked_while_another_search_waits_for_the_site() {
+    let rig = Rig::new("shared");
+    rig.ask("box-1", "site.test");
+    rig.wait_until_running("box-1");
+    rig.ask("hold-2", "site.test");
+    rig.file("verify-hold-2.received");
+    rig.give_up("box-1");
+    rig.settle();
+    rig.watch.place_card(CARD);
+    let asked = rig.next();
+    assert!(
+        matches!(&asked, CloudflareEvent::NeedsInput { id, .. } if id == "box-1"),
+        "{asked:?}"
+    );
+    assert!(!rig.has("cancel-box-1.received"));
 }
 
 #[test]
@@ -285,5 +342,55 @@ fn race_giving_up_against_passing_ends_every_check_once() {
             ends.values().all(|times| *times == 1),
             "round {round}: {ends:?}"
         );
+    }
+}
+
+/// Searches give up at the very moment the boxes of their checks appear: every site either ends
+/// there or asks the viewer, never both, and every check still ends exactly once.
+#[test]
+fn race_giving_up_against_a_box_never_asks_for_a_check_that_ended() {
+    const SITES: usize = 8;
+    let rig = Rig::new("box_race");
+    for round in 0..6 {
+        rig.watch.place_card(NO_CARD);
+        let ids: Vec<String> = (0..SITES)
+            .map(|site| format!("box-{round}-{site}"))
+            .collect();
+        for (site, id) in ids.iter().enumerate() {
+            rig.ask(id, &format!("site{site}.test"));
+            rig.wait_until_running(id);
+        }
+        std::thread::scope(|scope| {
+            for (index, id) in ids.iter().enumerate() {
+                let file = rig.request_file(id);
+                scope.spawn(move || {
+                    let step = u64::try_from(index).expect("small");
+                    std::thread::sleep(Duration::from_millis(step * 12));
+                    let _ = std::fs::remove_file(file);
+                });
+            }
+            std::thread::sleep(Duration::from_millis(45));
+            rig.watch.place_card(CARD);
+        });
+        rig.settle();
+        rig.watch.place_card(NO_CARD);
+        let mut ended = std::collections::HashSet::new();
+        while ended.len() < SITES {
+            match rig.next() {
+                CloudflareEvent::NeedsInput { id, .. } => {
+                    assert!(
+                        !ended.contains(&id),
+                        "round {round}: {id} asks after its end"
+                    );
+                }
+                CloudflareEvent::Passed { id, .. } | CloudflareEvent::Dismissed { id } => {
+                    assert!(ended.insert(id), "round {round}: ended twice");
+                }
+                CloudflareEvent::Failed { id, reason, .. } => panic!("{id} failed: {reason}"),
+                _ => {}
+            }
+        }
+        rig.settle();
+        assert_eq!(rig.watch.events.try_iter().count(), 0, "round {round}");
     }
 }

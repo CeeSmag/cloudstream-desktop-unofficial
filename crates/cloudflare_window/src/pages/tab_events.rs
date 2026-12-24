@@ -13,6 +13,7 @@ use windows_webview::{
 
 use super::gate::{PageCall, Trust};
 use super::tab::TabCore;
+use crate::webview2_environment::prefer_dark;
 
 /// How much of a page is there, as far as the browser tells.
 const ASKED_FOR: u8 = 10;
@@ -109,8 +110,9 @@ fn listen_to_windows(core: &Rc<TabCore>, host: &WebViewHost) -> windows_webview:
 }
 
 /// What every browser window of a plugin is refused: downloads, the camera and the like, and the
-/// browser's own extras.
+/// browser's own extras. Its pages are asked for in the app's dark colours.
 pub(super) fn harden(host: &WebViewHost) -> windows_webview::Result<()> {
+    prefer_dark(host.webview());
     let settings = host.webview().settings()?;
     settings.set_dev_tools_enabled(false)?;
     settings.set_host_objects_allowed(false)?;

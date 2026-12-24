@@ -4,8 +4,6 @@ use std::time::Instant;
 
 use crate::{CloudflareEvent, HelperStatus, IssuedPass, Outcome, VerifyRequest};
 
-use crate::check_times::CheckTimes;
-
 use super::watch::{answer, published_status, Watcher};
 use super::watch_requests::{PendingRequest, RequestStage};
 
@@ -19,16 +17,17 @@ impl Watcher<'_> {
             HelperStatus::ResolveDone { id, gone, reason } => {
                 self.finish_resolve(id, gone, reason);
             }
+            HelperStatus::Checking { host, id } => {
+                if let Some(id) = self.note(&host, &id, |entry| entry.is_running = true) {
+                    self.emit(CloudflareEvent::Checking { host, id });
+                }
+            }
             HelperStatus::Shown { host, id } => {
-                if let Some(id) = self.mark_seen(&host, &id, |times| times.shown(Instant::now())) {
+                if let Some(id) = self.note(&host, &id, PendingRequest::was_shown) {
                     self.emit(CloudflareEvent::Shown { host, id });
                 }
             }
-            HelperStatus::NeedsInput { host, id } => {
-                if let Some(id) = self.mark_seen(&host, &id, |times| times.needed_input = true) {
-                    self.emit(CloudflareEvent::NeedsInput { host, id });
-                }
-            }
+            HelperStatus::NeedsInput { host, id } => self.needs_viewer(host, &id),
             status @ (HelperStatus::Passed { .. } | HelperStatus::Failed { .. }) => {
                 self.finish_helper_status(status);
             }
@@ -117,21 +116,66 @@ impl Watcher<'_> {
         }
     }
 
-    /// Notes that the viewer sees the check `id` belongs to, or is needed for it. Returns the
-    /// request that speaks for the site, or None when the helper does not hold it for `host`.
-    fn mark_seen(
+    /// The check `id` belongs to cannot go on without the viewer. They are asked only while
+    /// something still waits for the site, or when they had been asked before.
+    fn needs_viewer(&mut self, host: String, id: &str) {
+        if self.is_forsaken(id) {
+            tracing::debug!(%host, %id, "nobody waits for this check any more; the viewer is not asked");
+            self.withdraw_checks_like(id);
+        } else if let Some(id) = self.note(&host, id, PendingRequest::needed_viewer) {
+            self.emit(CloudflareEvent::NeedsInput { host, id });
+        }
+    }
+
+    /// The requests of the helper for the site that `id` asks for.
+    fn checks_like<'a>(
+        &'a self,
+        id: &str,
+    ) -> impl Iterator<Item = (&'a String, &'a PendingRequest)> {
+        let origin = self
+            .requests
+            .get(id)
+            .and_then(|entry| entry.request.origin_key());
+        self.requests.iter().filter(move |(_, entry)| {
+            matches!(entry.stage, RequestStage::Helper(_)) && entry.request.origin_key() == origin
+        })
+    }
+
+    /// True when every search that waited for this site gave up before the viewer was needed.
+    fn is_forsaken(&self, id: &str) -> bool {
+        self.requests.contains_key(id)
+            && self
+                .checks_like(id)
+                .all(|(_, entry)| entry.too_late && !entry.interactive)
+    }
+
+    fn withdraw_checks_like(&mut self, id: &str) {
+        let ids: Vec<String> = self.checks_like(id).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            let Some(entry) = self.requests.get_mut(&id) else {
+                continue;
+            };
+            if let RequestStage::Helper(pid) = entry.stage {
+                entry.stage = RequestStage::Withdrawing(pid);
+                self.cancel(id, pid);
+            }
+        }
+    }
+
+    /// Notes something about the check `id` belongs to. Returns the request that speaks for the
+    /// site, or None when the helper does not hold it for `host`.
+    fn note(
         &mut self,
         host: &str,
         id: &str,
-        note: impl FnOnce(&mut CheckTimes),
+        note: impl FnOnce(&mut PendingRequest),
     ) -> Option<String> {
         let speaker = self.owners.speaker_for(id);
         let entry = self.requests.get_mut(&speaker)?;
         if !entry.matches(host) || !matches!(entry.stage, RequestStage::Helper(_)) {
             return None;
         }
-        entry.interactive = true;
-        note(&mut entry.times);
+        note(entry);
         Some(speaker)
     }
 

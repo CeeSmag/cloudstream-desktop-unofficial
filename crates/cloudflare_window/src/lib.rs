@@ -4,6 +4,7 @@
 use cloudflare_bridge::{sanitize_identity_headers, IdentityHeaders};
 use serde::Deserialize;
 
+pub mod check_box;
 pub mod fetch_script;
 pub mod page_address;
 pub mod page_identity;

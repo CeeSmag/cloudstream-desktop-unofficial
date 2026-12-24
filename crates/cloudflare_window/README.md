@@ -9,13 +9,23 @@ and talks to it over stdin and stdout.
   `cancel` retires one request and leaves the check running for the others; a viewer's retry asks for a
   check of its own. Without a card the window starts concealed and may be shown only while the owner has a confirmed
   top-level challenge (Windows: the app's foreground grant is used at most once per presentation action).
-- **The card** (`card_desk.rs`): a browser runs a page it does not show at almost a standstill (measured on
-  Windows over 6 s: 1 frame against 991, 8 timer ticks against 113), so a check shows as soon as its challenge
-  has loaded. One check at a time: the one on the card stays until it is answered, then the one the viewer
-  chose, then the oldest. On Windows the window has no border, belongs to the app's window (above it, never
-  above other programs, hidden with it when minimised), follows it, and is shown without taking the keyboard.
-  On Linux it is a small ordinary window: Wayland does not let a program place its windows.
-- The page is never told that it is visible when it is not, and nothing in it is clicked for the viewer.
+- **Out of sight first** (Windows; `check_stage.rs`, `window_place.rs`): the viewer sees a check only when there
+  is something for them to do. A browser runs a page it does not show at almost a standstill (over 6 s: 1 frame
+  against 991), so until then the window is open but lies just outside every screen, where the page runs at full
+  speed. It lies next to the screen the app is on, so nothing changes size when it comes on the card.
+- **When the viewer is needed** (`viewer_need.rs`, `check_box.rs`): Cloudflare's widget tells the page around it
+  `interactiveBegin` when it wants a click; a script passes that on and scrolls the page to the box, which would
+  else often lie below the small card. Should that word ever
+  change, a page that has run for 12 s without an answer is shown as well. After a tick the page goes, and the
+  window goes out of sight again until the next box.
+- **The card** (`card_desk.rs`): one check at a time, the one on the card while its page is, then the one the
+  viewer chose, then the oldest that needs them. The window has no border, belongs to the app's window (above it,
+  never above other programs, hidden with it when minimised), follows it, and never takes the keyboard by itself.
+- **Linux** has no place out of sight: Wayland does not let a program place its windows. A check is a small
+  ordinary window there, shown as soon as its challenge has loaded.
+- **Dark** (`webview2_environment.rs::prefer_dark`, on Linux GTK's dark setting): pages are asked for their dark
+  version, as the app around them is dark; the pages in plugins' settings too. A page that has none stays light.
+- Nothing in the page is clicked, typed or answered for the viewer: the tick is theirs.
 - Navigation hides the previous document first; downloads and popups are refused. TLS uses the browser's
   default validation.
 - The helper reads the challenge origin's own response and takes a scoped cookie snapshot (domain, path,

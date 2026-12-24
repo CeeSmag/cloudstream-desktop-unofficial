@@ -2,8 +2,8 @@
 //!
 //! One site at a time is shown while the others wait behind it (`+N more`). The check on the card
 //! always comes first: it is what the viewer looks at. Then `NeedsPermission` > `NeedsInput` >
-//! `Failed` > `Verifying` > `Verified`. A check that only just began (`Starting`) is not shown at all:
-//! most pass or reach the card within a second.
+//! `Failed` > `Verifying` > `Verified`. A check that runs out of sight (`Starting`) is not shown at
+//! all: most pass by themselves.
 //!
 //! Key invariants:
 //! - A terminal `Verified` confirmation carries a mandatory expiry deadline and **never** blocks
@@ -25,7 +25,7 @@ pub(crate) const VERIFIED_SHOWN: Duration = Duration::from_millis(2_500);
 pub(crate) enum PromptPhase {
     /// The check is on the card; `needs_input` once it did not pass by itself.
     OnCard { needs_input: bool },
-    /// The check has begun and nobody needs to know yet.
+    /// The check runs out of sight and nobody needs to know.
     Starting,
     /// Waiting for the viewer to approve opening a verification window for this site.
     NeedsPermission,
@@ -201,18 +201,17 @@ impl PromptQueue {
             message,
             can_retry,
             needs_input: shown.prompt.phase == PromptPhase::OnCard { needs_input: true },
-            waiting_count: self.waiting_behind(&shown.prompt.phase),
+            waiting_count: self.waiting_behind(),
             can_cycle,
         }
     }
 
-    /// How many sites the viewer sees announced behind the shown one. Checks that only just began
-    /// count behind a check on the card, where they really are next.
-    fn waiting_behind(&self, shown: &PromptPhase) -> usize {
-        let on_card = matches!(shown, PromptPhase::OnCard { .. });
+    /// How many sites the viewer sees announced behind the shown one. Checks that run out of
+    /// sight do not count: most pass by themselves.
+    fn waiting_behind(&self) -> usize {
         self.waiting
             .iter()
-            .filter(|entry| on_card || entry.prompt.phase != PromptPhase::Starting)
+            .filter(|entry| entry.prompt.phase != PromptPhase::Starting)
             .count()
     }
 
@@ -288,6 +287,13 @@ impl PromptQueue {
             }
             CloudflareEvent::Verifying { host, id } => {
                 let phase = self.phase_when_checking(&id);
+                self.raise_fresh(id, host, phase);
+            }
+            CloudflareEvent::Checking { host, id } => {
+                let phase = match self.phase_of(&id) {
+                    Some(known @ PromptPhase::Verifying) => known.clone(),
+                    _ => PromptPhase::Starting,
+                };
                 self.raise_fresh(id, host, phase);
             }
             CloudflareEvent::Shown { host, id } => {

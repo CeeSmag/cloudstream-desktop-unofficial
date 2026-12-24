@@ -20,9 +20,11 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   whose check failed, is left alone for 5 minutes (`skipped_sites.rs`; Refresh and Try again lift it), and at
   most `MAX_SITES_WAITING` sites wait at a time; the rest are answered "ask again next time".
 - **The card** (`card_placement.rs`, `WatchHandle::place_card`): where the app wants the check shown. It goes to
-  the helper as the `card` command, first thing after every start. `shown` says which check is on it.
-- **A check that was seen is never wasted** (`watch_expiry.rs`): once it was shown, or needs the viewer, it goes
-  on after its search gave up. Its pass is kept, and `Passed { too_late: true }` tells the app to fetch again.
+  the helper as the `card` command, first thing after every start. `checking` says that a check runs out of
+  sight, `needs-input` that it cannot go on without the viewer, `shown` which one is on the card.
+- **A check that is under way is not wasted** (`watch_expiry.rs`): it goes on after its search gave up. Its pass
+  is kept, and `Passed { too_late: true }` tells the app to fetch again. But when it turns out to need the viewer
+  and nobody waits for the site any more, it is dropped instead of asking them.
 - One `info` line, "site check finished", says how each check went (`check_times.rs`: host, outcome, time until
   shown, total time, whether the box was needed, clicks).
 - Verify, Open, Dismiss, and terminal statuses refer to an individual request ID. A pending prompt

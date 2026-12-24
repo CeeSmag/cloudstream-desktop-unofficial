@@ -101,6 +101,9 @@ fn describe(event: &CloudflareEvent) -> (Value, Option<&str>) {
             json!({ "event": "verifying", "host": host, "id": id }),
             None,
         ),
+        CloudflareEvent::Checking { id, host } => {
+            (json!({ "event": "checking", "host": host, "id": id }), None)
+        }
         CloudflareEvent::Shown { id, host } => {
             (json!({ "event": "shown", "host": host, "id": id }), None)
         }

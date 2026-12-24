@@ -30,6 +30,13 @@ fn passed(host: &str, id: &str) -> CloudflareEvent {
     }
 }
 
+fn checking(host: &str, id: &str) -> CloudflareEvent {
+    CloudflareEvent::Checking {
+        host: host.to_owned(),
+        id: id.to_owned(),
+    }
+}
+
 fn shown_on_card(host: &str, id: &str) -> CloudflareEvent {
     CloudflareEvent::Shown {
         host: host.to_owned(),
@@ -612,7 +619,10 @@ fn the_check_on_the_card_comes_before_everything_else() {
         (BannerPhase::OnCard, "card.test")
     );
     assert!(!card.needs_input);
-    assert_eq!(card.waiting_count, 2);
+    assert_eq!(
+        card.waiting_count, 1,
+        "what runs out of sight is not announced"
+    );
 
     queue.apply_event(needs_input("card.test", "c"), now);
     assert!(queue.snapshot().needs_input);
@@ -624,6 +634,38 @@ fn the_check_on_the_card_comes_before_everything_else() {
 
     queue.apply_event(passed("card.test", "c"), now);
     assert_eq!(shown_id(&queue), Some("p"));
+}
+
+#[test]
+fn the_card_closes_when_the_check_goes_on_without_the_viewer() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    queue.apply_event(verifying("a.test", "a"), now);
+    queue.apply_event(checking("a.test", "a"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Hidden);
+    assert_eq!(queue.needing_viewer(), 0);
+
+    queue.apply_event(needs_input("a.test", "a"), now);
+    queue.apply_event(shown_on_card("a.test", "a"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::OnCard);
+    queue.apply_event(checking("a.test", "a"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Hidden, "ticked");
+    assert!(queue.is_checking());
+
+    queue.apply_event(needs_input("a.test", "a"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::NeedsInput, "once more");
+    queue.apply_event(checking("a.test", "a"), now);
+    let passed = queue.apply_event(passed("a.test", "a"), now);
+    assert!(passed.passed && !passed.changed, "nothing is announced");
+    assert!(!queue.is_checking());
+}
+
+#[test]
+fn a_check_the_viewer_started_stays_on_show_while_it_runs() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    queue.apply_event(needs_permission("a.test", "a"), now);
+    queue.apply_event(verifying("a.test", "a"), now);
+    queue.apply_event(checking("a.test", "a"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Verifying);
 }
 
 #[test]

@@ -59,7 +59,7 @@ export component CheckCard inherits Rectangle {
                 overflow: elide;
             }
             hint := Text {
-                text: CloudflareBannerState.needs-input ? "Tick the box below to continue" : "Checking that you are human…";
+                text: CloudflareBannerState.needs-input ? "Complete the check below" : "Checking that you are human…";
                 color: CloudflareBannerState.needs-input ? Theme.accent-hi : Theme.muted;
                 font-size: 12px;
                 overflow: elide;

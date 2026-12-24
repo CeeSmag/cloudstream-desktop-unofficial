@@ -26,21 +26,53 @@ MEASURE_SECS = 3
 
 
 class MeasuredPage(Page):
-    """The challenge page of the window checks, which also reports how fast the browser runs it."""
+    """The challenge page of the window checks, which also reports how fast the browser runs it.
+
+    Its box is far down the page and wants a click with the words of Cloudflare's widget.
+    """
+
+    def do_GET(self):
+        kind, _, name = self.path.strip("/").partition("/")
+        if kind != "told":
+            return super().do_GET()
+        if self.server.reload[name].is_set():
+            self.server.reload[name].clear()
+            return self.html("reload")
+        self.html("box" if self.server.box[name].is_set() else "")
 
     def do_POST(self):
         size = int(self.headers["Content-Length"])
-        self.server.speed[self.path.rsplit("/", 1)[-1]] = json.loads(self.rfile.read(size))
+        kind, _, name = self.path.strip("/").partition("/")
+        getattr(self.server, kind)[name] = json.loads(self.rfile.read(size))
         self.html("")
 
     def html(self, body, status=200, headers=None):
         if status == 403:
             mode = self.path.rsplit("/", 1)[-1]
-            body += f"""<h1>Card fixture {mode}</h1><script>
+            body += f"""<h1>Card fixture {mode}</h1>
+            <div id="box" style="margin: 300vh 0; height: 65px; background: orange">
+            <input type="hidden" name="cf-turnstile-response"></div><script>
             let frames = 0; const started = performance.now();
             (function count() {{ frames++; requestAnimationFrame(count); }})();
             setTimeout(() => fetch('/speed/{mode}', {{method: 'POST', body: JSON.stringify(
                 {{frames, visibility: document.visibilityState}})}}), {MEASURE_SECS * 1000});
+            let told = false;
+            setInterval(async () => {{
+                const word = await (await fetch('/told/{mode}')).text();
+                if (word === 'reload') location.reload();
+                if (word === 'box' && !told) {{
+                    told = true;
+                    window.dispatchEvent(new MessageEvent('message', {{
+                        origin: 'https://challenges.cloudflare.com',
+                        data: {{event: 'interactiveBegin'}}}}));
+                }}
+                if (told) {{
+                    const {{top, bottom}} = document.getElementById('box').getBoundingClientRect();
+                    fetch('/looks/{mode}', {{method: 'POST', body: JSON.stringify(
+                        {{inView: top >= 0 && bottom <= innerHeight, height: innerHeight,
+                        dark: matchMedia('(prefers-color-scheme: dark)').matches}})}});
+                }}
+            }}, 30);
             </script>"""
         super().html(body, status, headers)
 
@@ -106,8 +138,8 @@ def in_front(card, app):
     return False
 
 
-def place(helper, app, visible=True):
-    fields = (int(visible), app.handle, GAP_RIGHT, GAP_BOTTOM, WIDTH, HEIGHT)
+def place(helper, app, visible=True, height=HEIGHT):
+    fields = (int(visible), app.handle, GAP_RIGHT, GAP_BOTTOM, WIDTH, height)
     helper.send("card", *map(str, fields))
 
 
@@ -116,29 +148,75 @@ def ask(helper, name, host):
     helper.send("verify", name, host, url, "GET", "0")
 
 
+def on_screen(helper):
+    """The helper's windows of which something is on a screen."""
+    left, top = USER32.GetSystemMetrics(76), USER32.GetSystemMetrics(77)
+    right, bottom = left + USER32.GetSystemMetrics(78), top + USER32.GetSystemMetrics(79)
+    seen = set()
+    for window in visible_windows(helper.proc.pid):
+        area = area_of(window)
+        if area[2] > left and area[3] > top and area[0] < right and area[1] < bottom:
+            seen.add(window)
+    return seen
+
+
 def shown_card(helper, app):
-    app.until("one card", lambda: len(visible_windows(helper.proc.pid)) == 1)
-    card, = visible_windows(helper.proc.pid)
+    app.until("one card", lambda: len(on_screen(helper)) == 1)
+    card, = on_screen(helper)
     return card
 
 
-def check_card(helper, app):
+def answered(helper, app, name):
+    # The window closes first; the answer is written right after.
+    app.until(f"the answer for {name}", (helper.folder / f"result-{name}.txt").is_file)
+    assert f"cookie=cf_clearance={name}\n" in helper.result(name)
+
+
+def told(helper, word, name):
+    return any(line.split("\t")[::2] == [word, f"{name}\n"] for line in helper.logs)
+
+
+def check_unseen(helper, app):
+    """Checks that need nobody run at full speed, side by side, and are never seen."""
     server = helper.server
     USER32.SetForegroundWindow(app.handle)
     app.pump(0.2)
     place(helper, app)
     ask(helper, "same", HOST)
+    ask(helper, "second", SECOND)
+    end = time.monotonic() + 12
+    while not {"same", "second"} <= server.speed.keys():
+        app.pump(0.01)
+        assert not on_screen(helper), "A check that needs nobody is on screen"
+        assert time.monotonic() < end, "The pages do not run"
+    for name, speed in server.speed.items():
+        assert speed["visibility"] == "visible", (name, speed)
+        assert speed["frames"] > 20 * MEASURE_SECS, f"{name} is slowed down: {speed}"
+        assert told(helper, "checking", name), f"The app was not told that {name} runs"
+        assert not told(helper, "needs-input", name)
+    # Somebody may be using this PC, so the keyboard may move on; it must not move to a check.
+    taker = process_of(USER32.GetForegroundWindow())
+    assert taker != helper.proc.pid, "A check took the keyboard"
+    return dict(server.speed)
+
+
+def check_card(helper, app):
+    """A box opens the card, which follows the app and closes when the page goes."""
+    server = helper.server
+    server.box["same"].set()
+    started = time.monotonic()
     card = shown_card(helper, app)
-    app.until("the card's place", lambda: area_of(card) == app.card_area())
-    # Somebody may be using this PC, so the keyboard may move on; it must not move to the card.
+    waited = time.monotonic() - started
+    assert told(helper, "needs-input", "same") and told(helper, "shown", "same"), helper.logs[-5:]
+    app.until("the card's place", lambda: area_of(card) == app.card_area(), 1)
     taker = process_of(USER32.GetForegroundWindow())
     assert taker != helper.proc.pid, "The card took the keyboard"
     assert in_front(card, app.handle), "The card is behind the app"
     assert USER32.GetWindow(card, 4) == app.handle, "The card is not owned by the app"
 
-    ask(helper, "second", SECOND)
-    app.pump(1)
-    assert visible_windows(helper.proc.pid) == {card}, "Two checks at once"
+    server.box["second"].set()
+    app.pump(0.6)
+    assert on_screen(helper) == {card}, "Two checks at once"
 
     app.tk.geometry("1000x700+160+130")
     app.until("the card follows the app", lambda: area_of(card) == app.card_area(), 2)
@@ -146,40 +224,53 @@ def check_card(helper, app):
     app.pump(0.2)
     assert in_front(card, app.handle), "Raising the app covered the card"
 
-    app.until("the page's speed", lambda: "same" in server.speed)
-    speed = server.speed["same"]
-    assert speed["visibility"] == "visible", speed
-    assert speed["frames"] > 20 * MEASURE_SECS, f"The page is slowed down: {speed}"
-
     app.tk.iconify()
-    app.until("minimised with the app", lambda: not visible_windows(helper.proc.pid))
+    app.until("minimised with the app", lambda: not on_screen(helper))
     app.tk.deiconify()
-    app.until("back with the app", lambda: visible_windows(helper.proc.pid) == {card})
+    app.until("back with the app", lambda: on_screen(helper) == {card})
+    app.until("back in its place", lambda: area_of(card) == app.card_area(), 2)
 
     place(helper, app, visible=False)
-    app.until("the card closed", lambda: not visible_windows(helper.proc.pid))
+    app.until("the card closed", lambda: not on_screen(helper))
     place(helper, app)
-    app.until("the card opened again", lambda: visible_windows(helper.proc.pid) == {card})
+    app.until("the card opened again", lambda: on_screen(helper) == {card})
+    return card, waited
 
-    server.ready["same"].set()
-    next_card = None
 
-    def moved_on():
-        nonlocal next_card
-        windows = visible_windows(helper.proc.pid) - {card}
-        next_card = next(iter(windows), None)
-        return next_card is not None and card not in visible_windows(helper.proc.pid)
+def check_looks(helper, app):
+    """The box is in view, also after the card changed its size, and the page is a dark one."""
+    looks, seen = helper.server.looks, []
+    for height in (HEIGHT, HEIGHT + 180, HEIGHT):
+        place(helper, app, height=height)
+        looks.clear()
+        app.until("the box in view", lambda: looks.get("same", {}).get("inView"), 2)
+        app.pump(0.2)
+        assert looks["same"]["inView"], f"The box went out of view: {looks}"
+        assert looks["same"]["dark"], "The page was not asked for in dark"
+        seen.append(looks["same"]["height"])
+    assert seen[1] > seen[0] == seen[2], f"The page did not follow the card's size: {seen}"
 
-    app.until("the next site's turn", moved_on)
-    app.until("the next card's place", lambda: area_of(next_card) == app.card_area())
+
+def check_after_tick(helper, app, card):
+    """What follows a tick: a new page without the card, and the next site's box."""
+    server = helper.server
+    server.box["same"].clear()
+    server.reload["same"].set()
+    app.until("the next site's turn", lambda: len(on_screen(helper) - {card}) == 1)
+    next_card, = on_screen(helper) - {card}
+    app.until("the first site is gone", lambda: on_screen(helper) == {next_card}, 1)
+    app.until("the next card's place", lambda: area_of(next_card) == app.card_area(), 1)
     server.ready["second"].set()
-    app.until("no card left", lambda: not visible_windows(helper.proc.pid))
-    for name in ("same", "second"):
-        # The card closes first; the answer is written right after.
-        answer = helper.folder / f"result-{name}.txt"
-        app.until(f"the answer for {name}", answer.is_file)
-        assert f"cookie=cf_clearance={name}\n" in helper.result(name)
-    return speed
+    app.until("no card left", lambda: not on_screen(helper))
+    answered(helper, app, "second")
+
+    app.pump(0.5)
+    assert not on_screen(helper), "The second try is on screen without a box"
+    server.box["same"].set()
+    app.until("the box of the second try", lambda: on_screen(helper) == {card})
+    server.ready["same"].set()
+    app.until("no card at the end", lambda: not on_screen(helper))
+    answered(helper, app, "same")
 
 
 def main():
@@ -193,6 +284,7 @@ def main():
         tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary,
     ):
         server.ready, server.exposed, server.speed = defaultdict(Event), Event(), {}
+        server.box, server.reload, server.looks = defaultdict(Event), defaultdict(Event), {}
         Thread(target=server.serve_forever, daemon=True).start()
         folder = Path(temporary)
         command = [
@@ -205,7 +297,10 @@ def main():
         ) as proc:
             helper = Helper(proc, folder, server)
             try:
-                speed = check_card(helper, app)
+                speed = check_unseen(helper, app)
+                card, waited = check_card(helper, app)
+                check_looks(helper, app)
+                check_after_tick(helper, app, card)
             except Exception:
                 print("".join(helper.logs))
                 raise
@@ -216,7 +311,9 @@ def main():
                 except subprocess.TimeoutExpired:
                     proc.kill()
                 server.shutdown()
-    print(f"Check card passed; the page drew {speed['frames']} frames in {MEASURE_SECS} s")
+    frames = ", ".join(str(one["frames"]) for one in speed.values())
+    print(f"Checks nobody has to see: never on screen; {frames} frames in {MEASURE_SECS} s")
+    print(f"Check card: passed; on screen {waited * 1000:.0f} ms after the box")
 
 
 if __name__ == "__main__":

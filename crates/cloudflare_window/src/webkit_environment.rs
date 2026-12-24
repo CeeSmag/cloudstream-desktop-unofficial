@@ -9,7 +9,7 @@ use cloudflare_window::webview_memory::{
     webkit_cache_mode, webkit_gpu_env, webkit_page_settings, Gpu, WebKitCacheMode, WebKitGpuPolicy,
     WindowUse,
 };
-use gtk::prelude::{BoxExt, ContainerExt, WidgetExt};
+use gtk::prelude::{BoxExt, ContainerExt, GtkSettingsExt, WidgetExt};
 use javascriptcore::ValueExt;
 use webkit2gtk::gio::Cancellable;
 use webkit2gtk::glib::SourceId;
@@ -62,8 +62,16 @@ impl LinuxTickWakeup {
     }
 }
 
+/// Asks pages for their dark version, whatever the desktop is set to: the app around them is dark.
+fn prefer_dark() {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(true);
+    }
+}
+
 /// Builds a persistent `WebContext` storing cookies and data under `profile`, with downloads denied.
 pub(crate) fn build_persistent_context(profile: &Path) -> WebContext {
+    prefer_dark();
     let dir = profile.to_string_lossy();
     let data_manager = WebsiteDataManager::builder()
         .base_cache_directory(dir.as_ref())

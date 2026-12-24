@@ -22,6 +22,13 @@ pub enum CloudflareEvent {
         /// The site.
         host: String,
     },
+    /// The check runs out of sight; nothing is asked of the viewer (any more).
+    Checking {
+        /// The pending request.
+        id: String,
+        /// The site.
+        host: String,
+    },
     /// The check is on the card, in front of the viewer.
     Shown {
         /// The pending request.
@@ -29,7 +36,7 @@ pub enum CloudflareEvent {
         /// The site.
         host: String,
     },
-    /// A challenge did not pass by itself and needs the viewer.
+    /// The box of the check appeared, or it takes too long: it needs the viewer.
     NeedsInput {
         /// The pending request.
         id: String,
@@ -76,6 +83,7 @@ impl CloudflareEvent {
         match self {
             Self::NeedsPermission { id, .. }
             | Self::Verifying { id, .. }
+            | Self::Checking { id, .. }
             | Self::Shown { id, .. }
             | Self::NeedsInput { id, .. }
             | Self::Passed { id, .. }

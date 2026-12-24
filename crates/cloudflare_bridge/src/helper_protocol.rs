@@ -58,6 +58,13 @@ pub enum HelperStatus {
         /// The site.
         host: String,
     },
+    /// The site's challenge page runs out of sight; nothing is asked of the viewer (any more).
+    Checking {
+        /// The site.
+        host: String,
+        /// The request that owns the check.
+        id: String,
+    },
     /// The check is now on the card, in front of the viewer.
     Shown {
         /// The site.
@@ -65,7 +72,7 @@ pub enum HelperStatus {
         /// The request that owns the check.
         id: String,
     },
-    /// A challenge did not pass by itself within the grace time and needs the viewer's input.
+    /// The box of the check appeared, or it takes too long: it needs the viewer.
     NeedsInput {
         /// The site.
         host: String,
@@ -189,6 +196,9 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
 pub fn format_status(status: &HelperStatus) -> String {
     match status {
         HelperStatus::WindowOpen { host, id } => format!("open\t{}\t{}\n", field(host), field(id)),
+        HelperStatus::Checking { host, id } => {
+            format!("checking\t{}\t{}\n", field(host), field(id))
+        }
         HelperStatus::Shown { host, id } => format!("shown\t{}\t{}\n", field(host), field(id)),
         HelperStatus::NeedsInput { host, id } => {
             format!("needs-input\t{}\t{}\n", field(host), field(id))
@@ -246,8 +256,9 @@ pub enum StatusLine {
 }
 
 /// The status words; a line starting with one of them is a status, valid or not.
-const STATUS_VERBS: [&str; 7] = [
+const STATUS_VERBS: [&str; 8] = [
     "open",
+    "checking",
     "shown",
     "needs-input",
     "passed",
@@ -276,6 +287,7 @@ pub fn classify_status_line(line: &str) -> StatusLine {
     let (host, id) = (host.to_owned(), id.to_owned());
     match verb {
         "open" => StatusLine::Status(HelperStatus::WindowOpen { host, id }),
+        "checking" => StatusLine::Status(HelperStatus::Checking { host, id }),
         "shown" => StatusLine::Status(HelperStatus::Shown { host, id }),
         "needs-input" => StatusLine::Status(HelperStatus::NeedsInput { host, id }),
         "fetched" => StatusLine::Status(HelperStatus::Fetched { host, id }),
@@ -425,6 +437,10 @@ mod tests {
             HelperStatus::Fetched {
                 host: "a.test".into(),
                 id: "f1".into(),
+            },
+            HelperStatus::Checking {
+                host: "site.test".to_owned(),
+                id: "r1".to_owned(),
             },
         ];
         let parsed: Vec<_> = statuses

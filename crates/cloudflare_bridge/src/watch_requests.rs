@@ -27,6 +27,8 @@ pub(super) struct PendingRequest {
     pub(super) request: VerifyRequest,
     pub(super) stage: RequestStage,
     pub(super) expires: Instant,
+    /// The site's challenge page is loaded, so the check may well pass by itself.
+    pub(super) is_running: bool,
     /// True when the check was shown to the viewer or waits for them.
     pub(super) interactive: bool,
     /// The provider gave up while the check went on: nobody reads its answer file any more.
@@ -40,6 +42,7 @@ impl PendingRequest {
             request,
             stage,
             expires: Instant::now() + REQUEST_TIME,
+            is_running: false,
             interactive: false,
             too_late: false,
             times: CheckTimes::starting(Instant::now()),
@@ -51,15 +54,28 @@ impl PendingRequest {
         self
     }
 
-    /// Lets a check the viewer has seen go on after the provider gave up; false when there is
+    /// Lets a check that is under way go on after the provider gave up; false when there is
     /// nothing to go on with.
     pub(super) fn outlive_provider(&mut self) -> bool {
-        if !self.interactive || Instant::now() >= self.expires {
+        let is_under_way = self.is_running || self.interactive;
+        if !is_under_way || Instant::now() >= self.expires {
             return false;
         }
         self.request.standalone = true;
         self.too_late = true;
         true
+    }
+
+    /// The viewer sees the check.
+    pub(super) fn was_shown(&mut self) {
+        self.interactive = true;
+        self.times.shown(Instant::now());
+    }
+
+    /// The check waits for the viewer.
+    pub(super) fn needed_viewer(&mut self) {
+        self.interactive = true;
+        self.times.needed_input = true;
     }
 
     pub(super) fn matches(&self, host: &str) -> bool {

@@ -1,6 +1,5 @@
 //! A verification window owns one request and at most one verified browser context.
 
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
@@ -8,19 +7,19 @@ use cloudflare_bridge::{
     VerifyRequest,
 };
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
-use tao::window::Window;
 use url::{Origin, Url};
 
 use crate::browser_view::{open_view, BrowserContext, BrowserSource, BrowserView, RecycleParts};
+use crate::check_stage::CheckStage;
 use crate::context_slimming::{should_slim, slim_address, SlimState};
 use crate::helper_events::HelperEvent;
-use crate::input_grace::InputGrace;
 use crate::outbox::Outbox;
 use crate::page_fetches::PageFetches;
 use crate::verification::{
     BrowserEvent, BrowserIdentity, Cookies, Decision, DocumentId, MainResponse, ObservedResponse,
     Verification,
 };
+use crate::viewer_need::ViewerNeed;
 use crate::waiters::{Retired, Waiters};
 
 const VIEWER_TIME: Duration = Duration::from_secs(4 * 60);
@@ -33,10 +32,19 @@ enum Phase {
     Finished,
 }
 
+/// What a check wants of the card right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Standing {
+    /// There is a page to show.
+    pub(crate) has_page: bool,
+    /// The viewer has something to do on it.
+    pub(crate) needs_viewer: bool,
+}
+
 pub(crate) struct SiteWindow {
     view: BrowserView,
     browser_events: BrowserSource,
-    pub(crate) window: Rc<Window>,
+    pub(crate) stage: CheckStage,
     waiters: Waiters,
     target: Url,
     phase: Phase,
@@ -44,12 +52,6 @@ pub(crate) struct SiteWindow {
     deadline: Instant,
     agent: String,
     headers: IdentityHeaders,
-    requested: bool,
-    shown: bool,
-    /// Where the card was last put: left, top, width and height.
-    #[cfg(windows)]
-    spot: Option<(i32, i32, u32, u32)>,
-    foreground: bool,
     committed: Option<(DocumentId, Origin)>,
     pub(crate) fetches: PageFetches,
     /// When the window last did something for the sidecar (passed, or a browser fetch).
@@ -60,8 +62,8 @@ pub(crate) struct SiteWindow {
     needs_browser: bool,
     /// Same-origin waiters whose URL differed from the owner when a URL-specific redirect finished.
     deferred: Vec<VerifyRequest>,
-    /// Tracks concealed challenge dwell time before asking the viewer for input.
-    input_grace: InputGrace,
+    /// Whether the check can go on without the viewer.
+    need: ViewerNeed,
 }
 
 pub(crate) struct WindowParts<'a> {
@@ -91,7 +93,7 @@ impl SiteWindow {
         Ok(Self {
             view,
             browser_events: source,
-            window,
+            stage: CheckStage::new(window, parts.card, present),
             waiters: Waiters::new(request),
             target,
             phase: Phase::Loading,
@@ -99,18 +101,13 @@ impl SiteWindow {
             deadline: Instant::now() + VIEWER_TIME,
             agent: String::new(),
             headers: Vec::new(),
-            requested: present,
-            shown: false,
-            #[cfg(windows)]
-            spot: None,
-            foreground: false,
             committed: None,
             fetches,
             last_used: Instant::now(),
             slimmed: false,
             needs_browser: false,
             deferred: Vec::new(),
-            input_grace: InputGrace::default(),
+            need: ViewerNeed::default(),
         })
     }
 
@@ -127,8 +124,7 @@ impl SiteWindow {
 
     pub(crate) fn show(&mut self, activate: bool) {
         if self.is_pending() {
-            self.requested = true;
-            self.foreground |= activate;
+            self.stage.want(activate);
             self.reveal();
         }
     }
@@ -138,49 +134,47 @@ impl SiteWindow {
         self.opened_at
     }
 
-    /// True while a challenge page is loaded, so there is something to show.
-    pub(crate) fn has_challenge(&self) -> bool {
+    /// The challenge page that is loaded, if there is one.
+    fn challenge_page(&self) -> Option<DocumentId> {
         match &self.phase {
-            Phase::Checking(check) => check.visible_document().is_some(),
-            _ => false,
+            Phase::Checking(check) => check.visible_document(),
+            _ => None,
         }
     }
 
-    /// Keeps the window on its card. An ordinary window stays where the viewer put it.
-    pub(crate) fn follow(&mut self, card: &CardPlacement) {
-        #[cfg(windows)]
-        if card.is_attached() {
-            use crate::windows_presentation::client_corner;
-            let Some(spot) = client_corner(card.owner).map(|corner| card_spot(corner, card)) else {
-                return;
-            };
-            if self.spot.replace(spot) != Some(spot) {
-                self.window
-                    .set_inner_size(tao::dpi::PhysicalSize::new(card.width, card.height));
-                self.window
-                    .set_outer_position(tao::dpi::PhysicalPosition::new(spot.0, spot.1));
-            }
+    /// What the check wants of the card; None once it has its answer.
+    pub(crate) fn standing(&self, now: Instant) -> Option<Standing> {
+        if !self.is_pending() {
+            return None;
         }
-        #[cfg(not(windows))]
-        let _ = card;
+        let has_page = self.challenge_page().is_some();
+        Some(if self.stage.is_attached() {
+            Standing {
+                has_page,
+                needs_viewer: has_page && self.need.is_needed(now),
+            }
+        } else {
+            // Its page only runs while it is shown, so it stays open until it has its answer.
+            Standing {
+                has_page: has_page || self.stage.is_shown(),
+                needs_viewer: has_page,
+            }
+        })
     }
 
     /// Shows the check on the card; true when it was not there before.
     pub(crate) fn put_on_card(&mut self, activate: bool) -> bool {
-        let was_shown = self.shown;
+        let was_shown = self.stage.is_shown();
         if !was_shown || activate {
             self.show(activate);
         }
-        self.shown && !was_shown
+        self.stage.is_shown() && !was_shown
     }
 
-    /// The card closed while the check goes on.
+    /// The card is for another check, or closed, while this one goes on.
     pub(crate) fn take_off_card(&mut self) {
-        self.requested = false;
-        self.foreground = false;
-        if std::mem::take(&mut self.shown) {
+        if self.is_pending() && !self.stage.leave_card() {
             self.view.conceal();
-            self.conceal_window();
         }
     }
 
@@ -191,30 +185,36 @@ impl SiteWindow {
         }
     }
 
+    fn checking_status(&self) -> HelperStatus {
+        HelperStatus::Checking {
+            host: self.waiters.owner().host.clone(),
+            id: self.waiters.owner().id.clone(),
+        }
+    }
+
+    /// Lets the challenge page run where the window may be open.
     fn reveal(&mut self) {
-        let visible = match &self.phase {
-            Phase::Checking(verification) => verification.visible_document(),
-            _ => None,
-        };
-        self.input_grace.observe(visible, Instant::now());
-        let Some(document) = visible else {
-            return;
-        };
-        if !self.requested || !self.view.reveal(document) {
-            return;
+        let page = self.challenge_page().filter(|_| self.stage.may_run());
+        if page.is_some_and(|document| self.view.reveal(document)) {
+            self.stage.open();
         }
-        if !self.shown {
-            self.shown = true;
-            #[cfg(windows)]
-            crate::windows_presentation::show(&self.window);
-            #[cfg(not(windows))]
-            self.window.set_visible(true);
+    }
+
+    /// A challenge page may be on show now: it starts to run.
+    fn challenge_loaded(&mut self, out: &Outbox) {
+        if let Some(document) = self.challenge_page() {
+            if self.need.observe(document, Instant::now()) && self.stage.is_attached() {
+                out.status(&self.checking_status());
+            }
         }
-        if std::mem::take(&mut self.foreground) {
-            #[cfg(windows)]
-            crate::windows_presentation::activate(&self.window);
-            #[cfg(not(windows))]
-            self.window.set_focus();
+        self.reveal();
+    }
+
+    /// The page goes, after a tick for instance: nothing is asked of the viewer until the next one.
+    fn challenge_left(&mut self, out: &Outbox) {
+        let was_asked = self.need.leave_page() || self.stage.is_shown();
+        if was_asked && self.stage.is_attached() && self.is_pending() {
+            out.status(&self.checking_status());
         }
     }
 
@@ -233,24 +233,32 @@ impl SiteWindow {
             BrowserEvent::Started(document) => {
                 self.committed = None;
                 self.fetches.abandon(out);
+                self.challenge_left(out);
                 if let Phase::Checking(check) = &mut self.phase {
                     check.start(document);
                 }
             }
-            BrowserEvent::Committed(document, url) => {
-                self.committed = Some((document, url.origin()));
-                if matches!(self.phase, Phase::Passed) && url.origin() != self.target.origin() {
-                    self.phase = Phase::Finished;
-                }
-                if let Phase::Checking(check) = &mut self.phase {
-                    check.commit(document);
-                }
-                self.reveal();
+            BrowserEvent::Committed(document, url) => self.page_arrived(document, &url, out),
+            BrowserEvent::BoxAppeared(document) => {
+                tracing::debug!(id = %self.waiters.owner().id, "the check shows its box");
+                self.need.box_appeared(document);
+                self.tell_need(out);
             }
             BrowserEvent::Response(response) => self.response(response, out),
             BrowserEvent::Unavailable(reason) => self.fail_pending(&reason, out),
             _ => {}
         }
+    }
+
+    fn page_arrived(&mut self, document: DocumentId, url: &Url, out: &Outbox) {
+        self.committed = Some((document, url.origin()));
+        if matches!(self.phase, Phase::Passed) && url.origin() != self.target.origin() {
+            self.phase = Phase::Finished;
+        }
+        if let Phase::Checking(check) = &mut self.phase {
+            check.commit(document);
+        }
+        self.challenge_loaded(out);
     }
 
     fn response(&mut self, observed: ObservedResponse, out: &Outbox) {
@@ -306,7 +314,7 @@ impl SiteWindow {
                 self.complete_redirect(outcome, out);
             }
             Decision::Unconfirmed => self.fail_pending(UNCONFIRMED, out),
-            Decision::Wait => self.reveal(),
+            Decision::Wait => self.challenge_loaded(out),
         }
     }
 
@@ -365,18 +373,15 @@ impl SiteWindow {
 
     pub(crate) fn tick(&mut self, out: &Outbox) {
         self.fetches.poll(&self.view, out);
-        self.notify_input_if_needed(out);
+        self.tell_need(out);
         if self.is_pending() && Instant::now() >= self.deadline {
             self.close("the check was not passed in time", out);
         }
     }
 
-    fn notify_input_if_needed(&mut self, out: &Outbox) {
-        let active = match &self.phase {
-            Phase::Checking(check) => check.visible_document(),
-            _ => None,
-        };
-        if self.input_grace.take_due(active, Instant::now()) {
+    /// Tells the app once that the check waits for the viewer.
+    fn tell_need(&mut self, out: &Outbox) {
+        if self.challenge_page().is_some() && self.need.take_due(Instant::now()) {
             out.status(&HelperStatus::NeedsInput {
                 host: self.waiters.owner().host.clone(),
                 id: self.waiters.owner().id.clone(),
@@ -433,7 +438,7 @@ impl SiteWindow {
         self.slimmed = true;
         if let Some(address) = slim_address(&self.target) {
             tracing::debug!(id = %self.waiters.owner().id, %address, "moving a quiet verified window to a small page");
-            let parts = RecycleParts::new(context, &self.window, &self.browser_events);
+            let parts = RecycleParts::new(context, &self.stage.window, &self.browser_events);
             self.view.recycle(parts, &address);
         }
     }
@@ -461,17 +466,8 @@ impl SiteWindow {
     }
 
     fn hide_window(&mut self) {
-        self.requested = false;
-        self.foreground = false;
-        self.input_grace.clear();
-        self.conceal_window();
-    }
-
-    fn conceal_window(&self) {
-        #[cfg(windows)]
-        crate::windows_presentation::hide(&self.window);
-        #[cfg(not(windows))]
-        self.window.set_visible(false);
+        self.need.leave_page();
+        self.stage.close();
     }
 
     fn complete(&mut self, outcome: Outcome, out: &Outbox) {
@@ -532,39 +528,5 @@ impl SiteWindow {
             }
             Retired::Unknown => {}
         }
-    }
-}
-
-/// Left, top, width and height of a card that hangs from the bottom right `corner`.
-#[cfg(any(windows, test))]
-fn card_spot(corner: (i32, i32), card: &CardPlacement) -> (i32, i32, u32, u32) {
-    let from = |edge: i32, gap: u32, side: u32| {
-        edge.saturating_sub_unsigned(gap)
-            .saturating_sub_unsigned(side)
-    };
-    (
-        from(corner.0, card.right, card.width),
-        from(corner.1, card.bottom, card.height),
-        card.width,
-        card.height,
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_card_hangs_from_the_bottom_right_corner() {
-        let card = CardPlacement {
-            visible: true,
-            owner: 1,
-            right: 20,
-            bottom: 30,
-            width: 400,
-            height: 300,
-        };
-        assert_eq!(card_spot((1920, 1080), &card), (1500, 750, 400, 300));
-        assert_eq!(card_spot((-100, 200), &card), (-520, -130, 400, 300));
     }
 }

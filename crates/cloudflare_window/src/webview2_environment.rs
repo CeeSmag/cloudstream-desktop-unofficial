@@ -10,7 +10,7 @@ use std::path::Path;
 use cloudflare_window::webview_memory::{
     browser_arguments, memory_level, Gpu, MemoryLevel, WindowUse, EXTRA_ARGUMENTS_VARIABLE,
 };
-use windows_webview::{EnvironmentOptions, MemoryUsageTargetLevel, WebView};
+use windows_webview::{EnvironmentOptions, MemoryUsageTargetLevel, PreferredColorScheme, WebView};
 
 /// Options for every helper window: the browser profile folder (`--profile`) and the switches.
 pub(crate) fn shared_options(profile: &Path) -> EnvironmentOptions {
@@ -19,6 +19,17 @@ pub(crate) fn shared_options(profile: &Path) -> EnvironmentOptions {
     EnvironmentOptions::new()
         .user_data_folder(profile.to_string_lossy())
         .additional_browser_arguments(browser_arguments(&extra, gpu))
+}
+
+/// Asks pages for their dark version, whatever Windows is set to: the app around them is dark. A
+/// page that has none stays light.
+pub(crate) fn prefer_dark(webview: &WebView) {
+    let asked = webview
+        .profile()
+        .and_then(|profile| profile.set_preferred_color_scheme(PreferredColorScheme::Dark));
+    if let Err(error) = asked {
+        tracing::debug!(%error, "pages keep the colours Windows is set to");
+    }
 }
 
 /// Asks the page to hold the memory its use calls for. A runtime too old for it keeps its usual
