@@ -1,0 +1,92 @@
+{
+  "sessionId": "ui-1",
+  "mode": "views",
+  "open": true,
+  "dirty": false,
+  "hasMoreFrames": false,
+  "screenWidth": 400,
+  "screenHeight": 320,
+  "scale": 1.0,
+  "backdrop": 0.0,
+  "frame": null,
+  "toast": null,
+  "externalUrl": null,
+  "copied": null,
+  "wantsClipboard": false,
+  "restart": false,
+  "pages": [
+    {
+      "kind": "setCookie",
+      "revision": 1,
+      "cookie": {
+        "name": "seen",
+        "value": "1",
+        "domain": "site.test",
+        "path": "/",
+        "secure": true,
+        "httpOnly": false,
+        "expires": null
+      }
+    },
+    {
+      "kind": "expose",
+      "page": 1,
+      "object": "Android",
+      "methods": [
+        "fails",
+        "onToken"
+      ]
+    },
+    {
+      "kind": "load",
+      "page": 1,
+      "url": "https://site.test/login",
+      "headers": [
+        [
+          "X-From",
+          "app"
+        ]
+      ],
+      "userAgent": "Phone",
+      "opensWindows": true
+    },
+    {
+      "kind": "evaluate",
+      "page": 1,
+      "call": 0,
+      "script": "go()"
+    },
+    {
+      "kind": "act",
+      "page": 1,
+      "action": "back"
+    },
+    {
+      "kind": "showHtml",
+      "page": 1,
+      "baseUrl": "https://site.test/",
+      "html": "<p>own</p>",
+      "userAgent": "Phone",
+      "opensWindows": true
+    },
+    {
+      "kind": "clearCookies",
+      "revision": 2
+    },
+    {
+      "kind": "clearStorage"
+    },
+    {
+      "kind": "close",
+      "page": 1
+    }
+  ],
+  "pageView": {
+    "page": 1,
+    "x": 100,
+    "y": 80,
+    "width": 200,
+    "height": 160,
+    "zoom": 1.5
+  }
+}

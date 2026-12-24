@@ -95,5 +95,9 @@ public class WebStorage {
 
     public void deleteAllData() {
         origins.clear();
+        DesktopWebHost host = WebView.desktopHost;
+        if (host != null) {
+            host.clearStorage();
+        }
     }
 }

@@ -25,7 +25,10 @@ public class WebSettings {
     public static final String DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
 
-    private String userAgent = DEFAULT_USER_AGENT;
+    private static volatile String defaultUserAgent = DEFAULT_USER_AGENT;
+
+    /** What the plugin chose; null for the browser's own name. */
+    private volatile String userAgent = null;
     private boolean javaScriptEnabled = true;
     private boolean domStorageEnabled = true;
     private boolean mediaPlaybackRequiresUserGesture = false;
@@ -54,8 +57,14 @@ public class WebSettings {
     private int disabledActionModeMenuItems = 0;
 
     public static String getDefaultUserAgent(Context context) {
-        return DEFAULT_USER_AGENT;
+        return defaultUserAgent;
     }
+
+    /** The name of the browser that shows the pages, once it is known. Desktop only. */
+    public static void setDesktopUserAgent(String name) { defaultUserAgent = name; }
+
+    /** The name the plugin gave its pages; null when it left it to the browser. Desktop only. */
+    public String getChosenUserAgent() { return userAgent; }
 
     public void setJavaScriptEnabled(boolean flag) { this.javaScriptEnabled = flag; }
     public boolean getJavaScriptEnabled() { return this.javaScriptEnabled; }
@@ -70,10 +79,14 @@ public class WebSettings {
     public boolean getBlockNetworkImage() { return this.blockNetworkImage; }
 
     public void setUserAgentString(String ua) {
-        this.userAgent = (ua == null || ua.isEmpty()) ? DEFAULT_USER_AGENT : ua;
+        // Plugins read the name, change a part of it and set it again, or set it as it was.
+        this.userAgent = ua == null || ua.isEmpty() || ua.equals(defaultUserAgent) ? null : ua;
     }
 
-    public String getUserAgentString() { return this.userAgent; }
+    public String getUserAgentString() {
+        String chosen = userAgent;
+        return chosen != null ? chosen : defaultUserAgent;
+    }
 
     public void setAllowFileAccess(boolean flag) { this.allowFileAccess = flag; }
     public boolean getAllowFileAccess() { return this.allowFileAccess; }

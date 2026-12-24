@@ -23,7 +23,8 @@ class PluginSettingsUiHost(
         val width = params["width"]?.asInt() ?: 520
         val height = params["height"]?.asInt() ?: 740
         val scale = params["scale"]?.asDouble()?.toFloat() ?: 1.0f
-        return session.open(plugin, internalName, width, height, scale)
+        val showsPages = params["showsPages"]?.asBoolean() ?: false
+        return session.open(plugin, internalName, width, height, scale, showsPages)
     }
 
     fun input(params: JsonNode): SettingsUiUpdate {
@@ -43,6 +44,7 @@ class PluginSettingsUiHost(
             width = params["width"]?.asInt() ?: 0,
             height = params["height"]?.asInt() ?: 0,
             scale = params["scale"]?.asDouble()?.toFloat() ?: 1.0f,
+            events = params["events"],
         )
         return session.input(sessionId, input)
     }

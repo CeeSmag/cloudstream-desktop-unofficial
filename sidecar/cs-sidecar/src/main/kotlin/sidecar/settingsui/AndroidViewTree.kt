@@ -5,6 +5,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -25,6 +26,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -65,8 +67,11 @@ internal fun AndroidViewTree(
 ) {
     changes.version
     val composed = composeViewsIn(owner.root)
+    val trees = LocalPlacedTrees.current
+    val window = LocalWindowId.current
+    DisposableEffect(owner) { onDispose { trees.remove(owner) } }
     Layout(
-        modifier = modifier.touches(owner).drawBehind {
+        modifier = modifier.onGloballyPositioned { trees.put(owner, window, it) }.touches(owner).drawBehind {
             changes.version
             drawBelow()
             drawViews(owner)

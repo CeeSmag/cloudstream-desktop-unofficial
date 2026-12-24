@@ -1,0 +1,28 @@
+[
+  { "kind": "ready", "userAgent": "Browser" },
+  { "kind": "leaving", "page": 1, "url": "https://site.test/next" },
+  { "kind": "started", "page": 1, "url": "https://site.test/next" },
+  { "kind": "progress", "page": 1, "percent": 60 },
+  { "kind": "history", "page": 1, "back": true, "forward": false },
+  { "kind": "title", "page": 1, "title": "Next" },
+  { "kind": "called", "page": 1, "object": "Android", "method": "onToken", "arguments": "[\"tök\",7]" },
+  {
+    "kind": "cookies",
+    "revision": 0,
+    "cookies": [
+      {
+        "name": "session",
+        "value": "s",
+        "domain": ".site.test",
+        "path": "/",
+        "secure": true,
+        "httpOnly": true,
+        "expires": 4000000000.5
+      }
+    ]
+  },
+  { "kind": "finished", "page": 1, "url": "https://site.test/next" },
+  { "kind": "evaluated", "page": 1, "call": 1, "value": "\"Next\"" },
+  { "kind": "moved", "page": 1, "url": "https://site.test/next#in" },
+  { "kind": "failed", "page": 1, "reason": "no connection" }
+]

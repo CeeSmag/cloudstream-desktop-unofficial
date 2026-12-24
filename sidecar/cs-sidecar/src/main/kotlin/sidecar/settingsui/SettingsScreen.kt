@@ -56,6 +56,10 @@ internal class SettingsScreen(pluginContext: Context, size: ScreenSize) : AutoCl
         drawnVersion = -1
     }
 
+    /** Where the page of a web view is seen, if there is one on the topmost window. */
+    fun pageView(pages: PluginPages): PageView? =
+        state.windows.lastOrNull()?.let { pages.view(state.trees, it.id, size) }
+
     /** Whether something moves, so that another picture is wanted soon. */
     fun isMoving(): Boolean = DesktopTicker.isActive() || scene.hasInvalidations() || ShadowUi.version.value != drawnVersion
 

@@ -1,5 +1,6 @@
 package sidecar
 
+import android.webkit.CookieManager
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -8,6 +9,7 @@ import com.lagradost.runtime.loader.stubs.URLStub
 import com.lagradost.runtime.security.PluginSecurityBlockedException
 import com.lagradost.runtime.security.PluginSecurityVerifier
 import com.lagradost.runtime.security.RequiresPermissionException
+import sidecar.settingsui.PluginCookies
 import sidecar.settingsui.PluginSettingsUiHost
 import java.io.PrintStream
 import kotlin.system.exitProcess
@@ -43,7 +45,8 @@ fun main() {
 
 /**
  * What plugins and the library need before the first call: TLS, the network guard, Cloudflare
- * checks, and NewPipe's downloader for the YouTube extractor. Runs before any call thread starts.
+ * checks, NewPipe's downloader for the YouTube extractor, and the cookies of plugins' web pages.
+ * Runs before any call thread starts.
  */
 internal fun installRuntime() {
     CloudflareSetup.installTlsProvider()
@@ -51,6 +54,7 @@ internal fun installRuntime() {
     CloudflareSetup.install()
     NewPipeSetup.install()
     DeserializationAudit.install()
+    CookieManager.desktopCookies = PluginCookies.shared
 }
 
 /** A request's parameters for the debug log; secrets and stream addresses are left out. */

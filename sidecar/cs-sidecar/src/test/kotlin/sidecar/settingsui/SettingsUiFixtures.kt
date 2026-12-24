@@ -35,10 +35,14 @@ internal fun EncodedFrame.colors(): List<Int> {
 internal fun EncodedFrame.colorAt(screenX: Int, screenY: Int): Int = colors()[(screenY - y) * width + (screenX - x)]
 
 /** An open settings screen, used as the app does: clicks, keys, and looking again until something is there. */
-internal class OpenSettings(settings: (Context) -> Unit, firstWindowMillis: Long = 8_000L) : AutoCloseable {
+internal class OpenSettings(
+    settings: (Context) -> Unit,
+    firstWindowMillis: Long = 8_000L,
+    showsPages: Boolean = false,
+) : AutoCloseable {
     val store = MemoryPrefStore()
     val session = PluginSettingsUiSession(prefStore = store, firstWindowMillis = firstWindowMillis)
-    var last: SettingsUiUpdate = session.open(pluginWith(settings), NAME, WIDTH, HEIGHT, 1f)
+    var last: SettingsUiUpdate = session.open(pluginWith(settings), NAME, WIDTH, HEIGHT, 1f, showsPages)
         private set
     var picture: EncodedFrame? = last.frame
         private set

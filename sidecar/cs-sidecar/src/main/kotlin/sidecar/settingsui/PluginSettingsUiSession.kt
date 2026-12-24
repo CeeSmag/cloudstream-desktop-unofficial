@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.AbstractComposeView
+import com.fasterxml.jackson.databind.JsonNode
 import com.lagradost.cloudstream3.desktop.shadowui.ShadowUi
 import com.lagradost.cloudstream3.plugins.Plugin
 import sidecar.PrefStore
@@ -17,6 +18,7 @@ import sidecar.SidecarLog
 import sidecar.SidecarPrefStore
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BiConsumer
@@ -46,6 +48,10 @@ data class SettingsUiUpdate(
     val wantsClipboard: Boolean = false,
     /** The plugin asked for the app to start again; the host reloads the plugin. */
     val restart: Boolean = false,
+    /** What the browser of the plugin's web views is to do, in order (`core_model::PageCommand`). */
+    val pages: List<Map<String, Any?>> = emptyList(),
+    /** Where the page to be seen is. */
+    val pageView: PageView? = null,
 )
 
 /** One input event sent from the trusted Slint surface into the plugin's screen. */
@@ -64,6 +70,8 @@ data class SettingsUiInput(
     val width: Int = 0,
     val height: Int = 0,
     val scale: Float = 1f,
+    /** What happened in the browser of the plugin's web views (`core_model::PageEvent`). */
+    val events: JsonNode? = null,
 )
 
 /**
@@ -86,9 +94,18 @@ class PluginSettingsUiSession(
     /** The one that is open. Read by any thread, changed only on the main thread or by [open]. */
     private val active = AtomicReference<Session?>(null)
 
-    fun open(plugin: Plugin, internalName: String, width: Int, height: Int, scale: Float): SettingsUiUpdate {
+    /** [showsPages]: the app has a browser for the pages of web views. */
+    fun open(
+        plugin: Plugin,
+        internalName: String,
+        width: Int,
+        height: Int,
+        scale: Float,
+        showsPages: Boolean = false,
+    ): SettingsUiUpdate {
         val opener = plugin.openSettings ?: return SettingsUiUpdate("", "none", open = false)
-        val session = Session("ui-${UUID.randomUUID()}", internalName, ScreenSize.fitting(width, height, scale))
+        val pages = if (showsPages) PluginPages(onMissing = ::openOutside) else null
+        val session = Session("ui-${UUID.randomUUID()}", internalName, ScreenSize.fitting(width, height, scale), pages)
         val replaced = active.getAndSet(session)
         postOpening {
             replaced?.end()
@@ -133,18 +150,28 @@ class PluginSettingsUiSession(
         runCatching { close(null) }
     }
 
+    /** Without a browser for them, the page a plugin wants to show is offered to the viewer's own. */
+    private fun openOutside(addresses: List<String>) {
+        addresses.lastOrNull { WEB_ADDRESS.containsMatchIn(it) }?.let { active.get()?.offer(it) }
+    }
+
     private fun sessionOf(id: String): Session? = active.get()?.takeIf { it.id == id }
 
     private fun closedReply(sessionId: String) = SettingsUiUpdate(sessionId, "none", open = false)
 
     /** One opened settings screen. Except for [update], everything here runs on the main thread. */
-    private inner class Session(val id: String, private val plugin: String, private var size: ScreenSize) {
+    private inner class Session(
+        val id: String,
+        private val plugin: String,
+        private var size: ScreenSize,
+        private val pages: PluginPages?,
+    ) {
 
         /** When a window was last seen; before the first one, when the settings were opened. */
         private var lastWindow = System.nanoTime()
 
-        /** Pictures and messages that were ready after the caller stopped waiting, for the next one. */
-        private val late = AtomicReference<SettingsUiUpdate?>(null)
+        /** What was seen and not fetched yet: a caller may have stopped waiting for it. */
+        private val seen = ConcurrentLinkedQueue<SettingsUiUpdate>()
         private val url = AtomicReference<String?>(null)
         private val copied = AtomicReference<String?>(null)
         private var prefs: PrefChanges? = null
@@ -177,12 +204,16 @@ class PluginSettingsUiSession(
             ClipboardManager.copyListener = Consumer { text -> copied.set(text) }
             ClipboardManager.wantedListener = Runnable { DesktopMainThread.post(::clipboardWanted) }
             Context.externalUrlHandler = Consumer { address -> if (!address.isNullOrBlank()) url.set(address) }
-            WebView.loadUrlHandler = BiConsumer { _, address -> if (address != null && WEB_ADDRESS.containsMatchIn(address)) url.set(address) }
+            WebView.loadUrlHandler = BiConsumer { _, address -> if (address != null && WEB_ADDRESS.containsMatchIn(address)) offer(address) }
+            pages?.open()
             ShadowUi.beginSession(plugin)
             val context = DesktopContextProvider.createPluginContext(plugin, storageRootProvider(plugin).apply { mkdirs() })
             screen = SettingsScreen(context, size).also { keys = SettingsKeys(it) }
             opener(context)
         }
+
+        /** The app asks the viewer whether to open this address in their browser. */
+        fun offer(address: String) = url.set(address)
 
         fun apply(input: SettingsUiInput) {
             val screen = screen ?: return
@@ -206,6 +237,7 @@ class PluginSettingsUiSession(
                 "paste" -> keys.paste(input.text)
                 "clipboard" -> clickAgainWith(input.text)
                 "back" -> keys.back()
+                "pages" -> input.events?.let { pages?.apply(it) }
                 "resize" -> {
                     size = size.resizedTo(input.width, input.height)
                     screen.resize(size)
@@ -229,12 +261,14 @@ class PluginSettingsUiSession(
 
         /** What is new, waiting for it at most [waitMillis]. Any thread but the main one. */
         fun update(waitMillis: Long): SettingsUiUpdate {
-            late.getAndSet(null)?.let { return it }
-            return try {
-                DesktopMainThread.call({ look().also(late::set) }, waitMillis).also { late.compareAndSet(it, null) }
+            seen.poll()?.let { return it }
+            try {
+                // One that was given up while it drew has ended by now; what it saw is fetched first.
+                DesktopMainThread.call({ if (seen.isEmpty()) seen.add(look()) }, waitMillis)
             } catch (_: TimeoutException) {
-                late.getAndSet(null) ?: SettingsUiUpdate(id, "waiting", open = true, hasMoreFrames = true)
+                // The plugin keeps the main thread busy.
             }
+            return seen.poll() ?: waiting()
         }
 
         private fun look(): SettingsUiUpdate {
@@ -244,7 +278,7 @@ class PluginSettingsUiSession(
             if (windows.isNotEmpty()) {
                 shown = true
                 lastWindow = System.nanoTime()
-                return seen(windows.map { it.window.dim })
+                return picture(windows.map { it.window.dim })
             }
             val waited = (System.nanoTime() - lastWindow) / NANOS_PER_MILLI
             val limit = when {
@@ -257,7 +291,7 @@ class PluginSettingsUiSession(
 
         private fun waiting() = SettingsUiUpdate(id, "waiting", open = true, hasMoreFrames = true)
 
-        private fun seen(dims: List<Float>): SettingsUiUpdate {
+        private fun picture(dims: List<Float>): SettingsUiUpdate {
             val screen = checkNotNull(screen)
             val frame = screen.draw()
             return SettingsUiUpdate(
@@ -275,6 +309,8 @@ class PluginSettingsUiSession(
                 externalUrl = url.getAndSet(null),
                 copied = copied.getAndSet(null),
                 wantsClipboard = wantsClipboard.also { wantsClipboard = false },
+                pages = pages?.takeCommands().orEmpty(),
+                pageView = pages?.let(screen::pageView),
             )
         }
 
@@ -291,7 +327,7 @@ class PluginSettingsUiSession(
             val dirty = end()
             return SettingsUiUpdate(
                 id, "none", open = false, dirty = dirty, toast = newToast(), externalUrl = url.getAndSet(null),
-                copied = copied.getAndSet(null), restart = restart,
+                copied = copied.getAndSet(null), restart = restart, pages = pages?.takeCommands().orEmpty(),
             )
         }
 
@@ -307,6 +343,7 @@ class PluginSettingsUiSession(
             ShadowUi.endSession()
             Context.externalUrlHandler = null
             WebView.loadUrlHandler = null
+            pages?.close()
             ClipboardManager.copyListener = null
             ClipboardManager.wantedListener = null
             ClipboardManager.setHostInjectedText(null)

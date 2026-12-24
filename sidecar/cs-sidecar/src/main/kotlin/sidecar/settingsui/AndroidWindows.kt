@@ -26,6 +26,7 @@ import com.lagradost.cloudstream3.desktop.shadowui.ShadowDialog
 /** What the settings screen shows now. Only the session changes it, on the main thread. */
 internal class ScreenState {
     val changes = ViewChanges()
+    val trees = PlacedTrees()
     var windows by mutableStateOf(emptyList<ShadowDialog>())
 }
 
@@ -41,14 +42,17 @@ internal fun AndroidWindows(state: ScreenState, pluginContext: Context) {
         LocalClipboardManager provides PluginClipboard,
         LocalClipboard provides TextFieldClipboard,
         LocalViewChanges provides state.changes,
+        LocalPlacedTrees provides state.trees,
     ) {
         Box(Modifier.fillMaxSize()) {
             state.windows.forEachIndexed { index, open ->
                 key(open.id) {
                     val owner = remember { WindowOwner(open) }
-                    AndroidViewTree(owner, state.changes, Modifier.fillMaxSize()) {
-                        // The app darkens what is around the windows; here only the windows below are.
-                        if (index > 0) drawRect(Color.Black, alpha = open.window.dim, blendMode = BlendMode.SrcAtop)
+                    CompositionLocalProvider(LocalWindowId provides open.id) {
+                        AndroidViewTree(owner, state.changes, Modifier.fillMaxSize()) {
+                            // The app darkens what is around the windows; here only the windows below are.
+                            if (index > 0) drawRect(Color.Black, alpha = open.window.dim, blendMode = BlendMode.SrcAtop)
+                        }
                     }
                 }
             }
