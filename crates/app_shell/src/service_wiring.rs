@@ -11,7 +11,7 @@ use app_services::{
 use extension_api::ProviderGateway;
 use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
 use extension_runtime::{JvmProfile, PluginWorkerPool};
-use memory_budget::{SystemProbe, VideoRenderer};
+use memory_budget::SystemProbe;
 use player_api::VideoPlayer;
 use player_mpv::{MpvPlayer, PlayerOptions};
 use poster_artwork::{ArtworkLoader, ArtworkLoaderConfig, DiskCache, UreqArtworkFetcher};
@@ -47,7 +47,8 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
     let gateway = build_gateway(&paths.data_dir().join("sidecar"));
     let installer = ExtensionInstaller::new(Arc::clone(&fetcher), paths.extensions_dir());
     let settings = build_settings(&database);
-    let gl_video = initial_gl_video(&settings);
+    let asked_for = std::env::var("CS_VIDEO_RENDERER").ok();
+    let gl_video = Arc::new(AtomicBool::new(wants_gpu_video(asked_for.as_deref())));
     // Set by the window once it turns out to let the video through (`ui_slint::direct_video`).
     let direct_video = Arc::new(AtomicBool::new(false));
     let wiring = PlaybackWiring {
@@ -90,14 +91,6 @@ fn build_settings(database: &Arc<Database>) -> SettingsService {
         "this PC"
     );
     SettingsService::new(SettingsStore::new(Arc::clone(database))).with_system(system)
-}
-
-fn initial_gl_video(settings: &SettingsService) -> Arc<AtomicBool> {
-    let setting = settings.video_renderer().unwrap_or(VideoRenderer::Gpu);
-    Arc::new(AtomicBool::new(wants_gpu_video(
-        std::env::var("CS_VIDEO_RENDERER").ok().as_deref(),
-        setting,
-    )))
 }
 
 struct AssembleParts<'a> {
@@ -217,18 +210,11 @@ fn jvm_profile(setting: Option<&str>) -> JvmProfile {
     })
 }
 
-/// Whether the player should draw into the window's OpenGL context (zero-copy video): the
-/// environment variable `CS_VIDEO_RENDERER` (`gpu`, `cpu`, or `texture` = GPU without direct video)
-/// wins when set, else the viewer's setting.
-fn wants_gpu_video(environment: Option<&str>, setting: VideoRenderer) -> bool {
-    match environment
-        .map(|text| text.trim().to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("gpu" | "texture") => true,
-        Some("cpu") => false,
-        _ => setting.draws_into_the_window(),
-    }
+/// Every start of the app tries the graphics card; where that does not work the video falls back by
+/// itself, for this run only (nothing is stored). `CS_VIDEO_RENDERER=cpu` leaves the card out, for a
+/// PC that shows a wrong picture without noticing (`texture`: see `video_wiring`).
+fn wants_gpu_video(environment: Option<&str>) -> bool {
+    !environment.is_some_and(|text| text.trim().eq_ignore_ascii_case("cpu"))
 }
 
 fn build_gateway(sidecar_data_dir: &Path) -> Arc<dyn ProviderGateway> {
@@ -272,11 +258,9 @@ fn deferred_player(
 ) -> Arc<dyn VideoPlayer> {
     let embedded = player_options.embedded;
     let gl_video = Arc::clone(wiring.gl_video);
-    let direct_video = Arc::clone(wiring.direct_video);
     let factory: PlayerFactory = Box::new(move || {
         let options = PlayerOptions {
             gl_output: gl_video.load(Ordering::SeqCst),
-            direct_output: direct_video.load(Ordering::SeqCst),
             ..player_options.clone()
         };
         let player: Arc<dyn VideoPlayer> = Arc::new(MpvPlayer::auto_detect(&options)?);
@@ -303,7 +287,7 @@ fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>,
         wid: wiring.options.player_wid,
         // Set per player from what the window offers, in `deferred_player`.
         gl_output: false,
-        direct_output: false,
+        direct_output: Arc::clone(wiring.direct_video),
         program_cache: Some(wiring.program_cache.clone()),
     };
     // libmpv is loaded and initialized when the first video plays (about 40 MiB saved while the
@@ -333,15 +317,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_environment_decides_the_video_output_and_otherwise_the_setting_does() {
-        assert!(!wants_gpu_video(None, VideoRenderer::Cpu));
-        assert!(wants_gpu_video(None, VideoRenderer::Gpu));
-        assert!(wants_gpu_video(Some(" GPU "), VideoRenderer::Cpu));
-        assert!(!wants_gpu_video(Some("cpu"), VideoRenderer::Gpu));
-        assert!(
-            wants_gpu_video(Some("turbo"), VideoRenderer::Gpu),
-            "unknown: the setting"
-        );
+    fn every_start_tries_the_graphics_card_unless_the_environment_leaves_it_out() {
+        for environment in [None, Some("gpu"), Some("texture"), Some("turbo")] {
+            assert!(wants_gpu_video(environment), "{environment:?}");
+        }
+        assert!(!wants_gpu_video(Some(" CPU ")));
     }
 
     #[test]

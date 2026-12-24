@@ -365,7 +365,7 @@ fn verify_updates_flow(ui: &CloudStream) {
     assert_eq!(ui.get_settings_page_index(), 0);
 }
 
-/// The Performance card's rows for the verification helper and the video output.
+/// The Performance card's rows for the verification helper.
 fn verify_helper_and_video_rows(ui: &CloudStream) {
     ui.set_helper_idle_labels(strings(&["1 min", "2 min", "5 min", "15 min", "Never"]));
     ui.set_helper_idle_value("5 min".into());
@@ -389,18 +389,6 @@ fn verify_helper_and_video_rows(ui: &CloudStream) {
     ui.on_set_helper_windows(move |label| *windows_ref.borrow_mut() = label.to_string());
     ui.invoke_set_helper_windows("8 windows".into());
     assert_eq!(windows.borrow().as_str(), "8 windows");
-
-    ui.set_video_renderer_labels(strings(&[
-        "Software (works everywhere)",
-        "GPU (no picture copies)",
-    ]));
-    ui.set_video_renderer_value("Software (works everywhere)".into());
-    assert_eq!(ui.get_video_renderer_labels().row_count(), 2);
-    let output = Rc::new(RefCell::new(String::new()));
-    let output_ref = Rc::clone(&output);
-    ui.on_set_video_renderer(move |label| *output_ref.borrow_mut() = label.to_string());
-    ui.invoke_set_video_renderer("GPU (no picture copies)".into());
-    assert_eq!(output.borrow().as_str(), "GPU (no picture copies)");
 }
 
 fn verify_performance_card(ui: &CloudStream) {

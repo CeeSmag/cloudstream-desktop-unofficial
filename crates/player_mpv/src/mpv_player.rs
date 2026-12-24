@@ -67,7 +67,9 @@ impl MpvPlayer {
         let handle = Arc::new(MpvHandle::create(api)?);
         configure(&handle, options, embedded)?;
         let ways = OutputWays {
-            direct: embedded && options.direct_output && configure_direct(&handle),
+            direct: embedded
+                && options.direct_output.load(Ordering::SeqCst)
+                && configure_direct(&handle),
             texture: embedded && options.gl_output,
         };
         handle.initialize()?;
@@ -80,6 +82,7 @@ impl MpvPlayer {
             handle,
             tracker: Arc::new(StatusTracker::default()),
             gate: Arc::new(LoadGate::new(ways.is_ready_at_once(), load)),
+            direct_switch: Arc::clone(&options.direct_output),
         };
         let outputs = if embedded {
             VideoOutputs::start(&parts, ways)
@@ -94,6 +97,7 @@ impl MpvPlayer {
             handle,
             tracker,
             gate,
+            direct_switch: _,
         } = parts;
         let notice = Arc::new(StreamNotice::default());
         let external_tracks = Arc::new(ExternalTracks::default());

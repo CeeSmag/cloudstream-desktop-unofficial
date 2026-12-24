@@ -58,7 +58,7 @@ just memory --pid <pid> --label S1
 | **1f** | Close quiet Cloudflare helper after idle TTL (Low-end 2 min, Balanced 5 min, High-end never). | Covered by unit/T2 tests | Set **Never** in Settings |
 | **1g** | Bounded pipe/playlist reads (sidecar reply 32 MiB, log line 64 KiB, HLS subtitle 16 MiB). | Safety cap | Named constants |
 | **2b+2c** | Recycled tight-stride (16-px aligned) render buffers (`FrameShared::publish`), 1280x1080 cap. | CPU -21% (9.3 -> 7.3 s / 40 s), PSS -3 MiB | Revert commit |
-| **2e** | Zero-copy OpenGL video (`GlVideoTarget`, `mpv_gl_output.rs`, `gl_video.rs`). Verified Linux/Wayland; on Windows the fallback of M12. | 4K app CPU 60.6% -> 12.8% (-79%); RAM flat | Settings > Video output > Software / `CS_VIDEO_RENDERER=cpu` |
+| **2e** | Zero-copy OpenGL video (`GlVideoTarget`, `mpv_gl_output.rs`, `gl_video.rs`). Verified Linux/Wayland; on Windows the fallback of M12. | 4K app CPU 60.6% -> 12.8% (-79%); RAM flat | `CS_VIDEO_RENDERER=cpu` |
 | **2f** | `DeferredPlayer`: load/init libmpv on first play (`probe_libmpv` still checks presence at startup). | Idle Home 364 -> 320 MiB (-44 MiB) | Wire `MpvPlayer::auto_detect` directly |
 | **3b-1** | Collapsed Home rows load 10 posters; expanded `ShelfPager` pages 20; collapse frees models. | App 896 -> 356 MiB (-60%) | Constants in `ui_slint/src/shelf_pager.rs` |
 | **3b-2** | UI `ImageStore` (64 MiB LRU, pinned per screen), 240 px tile decode, loader cache 144 -> 16 MiB. | App 361 -> 160 MiB (Low-end) | `poster_limits.rs`, `poster_artwork`, `service_wiring.rs` |

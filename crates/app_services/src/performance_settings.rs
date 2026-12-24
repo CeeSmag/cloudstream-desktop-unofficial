@@ -13,7 +13,6 @@ use crate::cloudflare_setting::{HELPER_IDLE_KEY, HELPER_WINDOWS_KEY};
 use crate::plugin_worker_setting::{KEY as WORKER_KEY, PARK_DURING_PLAYBACK_KEY};
 use crate::storage_cap_setting::STORAGE_CAP_KEY;
 use crate::video_cache_setting::{AHEAD_KEY, SIZE_KEY};
-use crate::video_renderer_setting::VIDEO_RENDERER_KEY;
 use crate::{ServiceError, SettingsService};
 
 const PROFILE_KEY: &str = "perf_profile";
@@ -64,7 +63,6 @@ impl SettingsService {
             storage_limit_gb: self.stored_number(STORAGE_CAP_KEY)?,
             helper_idle: self.stored_helper_idle()?,
             helper_windows: self.stored_helper_windows()?,
-            video_renderer: self.stored_video_renderer()?,
             park_plugins_during_playback: self.stored_park_during_playback()?,
         })
     }
@@ -90,7 +88,6 @@ impl SettingsService {
             STORAGE_CAP_KEY,
             HELPER_IDLE_KEY,
             HELPER_WINDOWS_KEY,
-            VIDEO_RENDERER_KEY,
             PARK_DURING_PLAYBACK_KEY,
         ] {
             self.remove_value(key)?;

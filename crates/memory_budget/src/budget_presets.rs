@@ -1,6 +1,6 @@
 //! The preset of each tier. Data, not logic: a new tier or field is a new row or value here.
 
-use crate::{HelperIdle, HelperWindows, MemoryBudget, MemoryTier, ResidentPlugins, VideoRenderer};
+use crate::{HelperIdle, HelperWindows, MemoryBudget, MemoryTier, ResidentPlugins};
 
 /// The limits a PC of `tier` starts with. Values come from the S1 measurement in
 /// `docs/MEMORY.md`: a plugin process costs about 230 MiB, the video cache is read as written. The
@@ -14,7 +14,6 @@ pub(crate) fn preset(tier: MemoryTier) -> MemoryBudget {
             storage_limit_gb: 2,
             helper_idle: HelperIdle::After(2),
             helper_windows: HelperWindows::new(2),
-            video_renderer: VideoRenderer::Gpu,
             park_plugins_during_playback: true,
             image_pool_mib: 0,
         },
@@ -25,7 +24,6 @@ pub(crate) fn preset(tier: MemoryTier) -> MemoryBudget {
             storage_limit_gb: 2,
             helper_idle: HelperIdle::After(5),
             helper_windows: HelperWindows::new(4),
-            video_renderer: VideoRenderer::Gpu,
             park_plugins_during_playback: true,
             image_pool_mib: 32,
         },
@@ -36,7 +34,6 @@ pub(crate) fn preset(tier: MemoryTier) -> MemoryBudget {
             storage_limit_gb: 2,
             helper_idle: HelperIdle::Never,
             helper_windows: HelperWindows::new(8),
-            video_renderer: VideoRenderer::Gpu,
             park_plugins_during_playback: false,
             image_pool_mib: 64,
         },

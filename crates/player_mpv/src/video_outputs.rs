@@ -3,6 +3,7 @@
 //! in memory (`frame_renderer.rs`). A way that does not work on this PC hands over to the next one
 //! without the viewer doing anything.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use player_api::{DirectVideoTarget, GlVideoTarget, VideoFrame};
@@ -39,6 +40,8 @@ pub(crate) struct OutputParts {
     pub(crate) handle: Arc<MpvHandle>,
     pub(crate) tracker: Arc<StatusTracker>,
     pub(crate) gate: Arc<LoadGate>,
+    /// See `PlayerOptions::direct_output`.
+    pub(crate) direct_switch: Arc<AtomicBool>,
 }
 
 type SharedRenderer = Arc<Mutex<Option<FrameRenderer>>>;
@@ -197,6 +200,7 @@ impl OutputParts {
     /// Takes mpv off its own surface. The video that plays is closed and opened again, at the same
     /// place, by the output that takes over: mpv would give it up without one.
     fn leave_own_surface(&self) {
+        self.direct_switch.store(false, Ordering::SeqCst);
         let position_ms = self.tracker.snapshot().position_ms;
         if self.gate.close_and_reopen_later() {
             self.apply("stop", self.handle.command(&["stop"]));

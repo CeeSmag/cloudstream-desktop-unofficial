@@ -24,7 +24,7 @@ ranks nothing down.
 |---|---|
 | Linux, or the ANGLE files | The graphics driver draws the window; the video is a texture in it |
 | ANGLE cannot start or compose | The same: `is_usable()` stays false |
-| mpv has no such surface, or Windows refuses it | The player moves to the texture, then to memory, during the video |
+| mpv has no such surface, or Windows refuses it | The player moves to the texture, then to memory, during the video. Direct video stays off until the app starts again |
 
 `CS_WINDOW_LIBRARY=driver` leaves ANGLE out; `CS_VIDEO_RENDERER=texture` keeps ANGLE but not direct
 video.

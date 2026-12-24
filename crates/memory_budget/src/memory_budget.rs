@@ -2,9 +2,7 @@
 
 use crate::budget_choices::{is_offered_read_ahead, is_offered_storage_gb, is_offered_video_cache};
 use crate::budget_presets::preset;
-use crate::{
-    BudgetOverrides, HelperIdle, HelperWindows, MemoryTier, ResidentPlugins, VideoRenderer,
-};
+use crate::{BudgetOverrides, HelperIdle, HelperWindows, MemoryTier, ResidentPlugins};
 
 /// The limits in force: immutable, built once from a tier and the viewer's overrides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +19,6 @@ pub struct MemoryBudget {
     pub helper_idle: HelperIdle,
     /// How many verified browser windows the helper keeps.
     pub helper_windows: HelperWindows,
-    /// Where the video player draws its pictures.
-    pub video_renderer: VideoRenderer,
     /// Park idle plugin processes shortly after playback starts to free JVM RAM while watching.
     pub park_plugins_during_playback: bool,
     /// Decoded pictures kept after they leave the screen, MiB (0 = freed as soon as they leave).
@@ -60,10 +56,6 @@ impl MemoryBudget {
                 .helper_windows
                 .filter(|choice| HelperWindows::CHOICES.contains(choice))
                 .unwrap_or(base.helper_windows),
-            video_renderer: overrides
-                .video_renderer
-                .filter(|choice| VideoRenderer::CHOICES.contains(choice))
-                .unwrap_or(base.video_renderer),
             park_plugins_during_playback: overrides
                 .park_plugins_during_playback
                 .unwrap_or(base.park_plugins_during_playback),

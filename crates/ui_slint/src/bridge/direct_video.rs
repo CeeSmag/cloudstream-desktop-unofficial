@@ -21,14 +21,18 @@ use super::player_polling::follow_window_size;
 #[derive(Default)]
 pub(crate) struct DirectVideoState {
     is_shown: Cell<bool>,
+    /// Direct video was turned on once: it stays off when a player gave it up since then.
+    was_offered: Cell<bool>,
 }
 
 /// Turns direct video on when the window, which draws now, lets what is behind it through.
 pub(crate) fn enable_direct_video(ctx: &BridgeContext) {
     let extras = ctx.extras.borrow();
     let is_usable = extras.video_host.as_ref().is_some_and(|h| h.is_usable());
-    ctx.services.direct_video.store(is_usable, Ordering::SeqCst);
-    if is_usable {
+    if !is_usable {
+        ctx.services.direct_video.store(false, Ordering::SeqCst);
+    } else if !ctx.direct.was_offered.replace(true) {
+        ctx.services.direct_video.store(true, Ordering::SeqCst);
         tracing::info!("the window is composed over the video: direct video is available");
     }
 }

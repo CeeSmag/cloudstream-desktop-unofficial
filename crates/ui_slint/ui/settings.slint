@@ -67,8 +67,6 @@ export component SettingsPage inherits Rectangle {
     in property <string> helper-idle-value: "";
     in property <[string]> helper-windows-labels: [];
     in property <string> helper-windows-value: "";
-    in property <[string]> video-renderer-labels: [];
-    in property <string> video-renderer-value: "";
     in property <[string]> perf-profile-labels: [];
     in property <string> perf-profile-value: "";
     in property <string> perf-pc-text: "";
@@ -120,7 +118,6 @@ export component SettingsPage inherits Rectangle {
     callback set-park-plugins-playback(bool);
     callback set-helper-idle(string);
     callback set-helper-windows(string);
-    callback set-video-renderer(string);
     callback set-performance-profile(string);
     callback reset-performance();
     callback set-provider(string);
@@ -199,8 +196,6 @@ export component SettingsPage inherits Rectangle {
                     helper-idle-value: root.helper-idle-value;
                     helper-windows-labels: root.helper-windows-labels;
                     helper-windows-value: root.helper-windows-value;
-                    video-renderer-labels: root.video-renderer-labels;
-                    video-renderer-value: root.video-renderer-value;
                     perf-profile-labels: root.perf-profile-labels;
                     perf-profile-value: root.perf-profile-value;
                     perf-pc-text: root.perf-pc-text;
@@ -222,7 +217,6 @@ export component SettingsPage inherits Rectangle {
                     set-park-plugins-playback(v) => { root.set-park-plugins-playback(v); }
                     set-helper-idle(v) => { root.set-helper-idle(v); }
                     set-helper-windows(v) => { root.set-helper-windows(v); }
-                    set-video-renderer(v) => { root.set-video-renderer(v); }
                     set-performance-profile(v) => { root.set-performance-profile(v); }
                     reset-performance() => { root.reset-performance(); }
                     clean-storage => { root.clean-storage(); }

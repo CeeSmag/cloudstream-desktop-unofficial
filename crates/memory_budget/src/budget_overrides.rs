@@ -1,7 +1,7 @@
 //! What the viewer changed by hand. Only changed fields are set, so a later profile change still
 //! reaches every field they left alone.
 
-use crate::{HelperIdle, HelperWindows, ResidentPlugins, VideoRenderer};
+use crate::{HelperIdle, HelperWindows, ResidentPlugins};
 
 /// The viewer's own choices; `None` means "follow the profile".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -18,8 +18,6 @@ pub struct BudgetOverrides {
     pub helper_idle: Option<HelperIdle>,
     /// Verified browser windows the helper keeps.
     pub helper_windows: Option<HelperWindows>,
-    /// Where the video player draws its pictures.
-    pub video_renderer: Option<VideoRenderer>,
     /// Park idle plugin processes while watching video.
     pub park_plugins_during_playback: Option<bool>,
 }
@@ -34,7 +32,6 @@ impl BudgetOverrides {
             self.storage_limit_gb.is_some(),
             self.helper_idle.is_some(),
             self.helper_windows.is_some(),
-            self.video_renderer.is_some(),
             self.park_plugins_during_playback.is_some(),
         ]
         .into_iter()

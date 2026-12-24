@@ -47,11 +47,12 @@ pub struct UiServices {
     pub page_cache: Arc<PageCache>,
     /// Intro / recap / credits times from online databases (setting `skip_lookup`).
     pub skips: Arc<skip_times::SkipLookup>,
-    /// Whether the player draws straight into the window's OpenGL context (zero-copy video). The
-    /// shell sets it from the viewer's choice; the UI clears it at start-up when the window has no
-    /// OpenGL, which is before the first video builds the player that reads it.
+    /// Whether the player draws straight into the window's OpenGL context (zero-copy video). On at
+    /// every start of the app; the UI clears it, for this run only, when the window has no OpenGL
+    /// (known before the first video builds the player that reads it) or the player cannot use it.
     pub gl_video: Arc<std::sync::atomic::AtomicBool>,
     /// Whether the player presents on a surface of its own behind the window. The UI sets it once
-    /// the window turns out to let that surface through; it needs `gl_video` as the way back.
+    /// the window turns out to let that surface through; it needs `gl_video` as the way back. The
+    /// player clears it when it does not work: it stays off until the app starts again.
     pub direct_video: Arc<std::sync::atomic::AtomicBool>,
 }

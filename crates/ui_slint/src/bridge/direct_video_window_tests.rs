@@ -183,3 +183,24 @@ fn direct_video_is_offered_only_when_the_window_lets_it_through() {
     enable_direct_video(&rig.bridge.ctx);
     assert!(!offered());
 }
+
+#[test]
+fn direct_video_that_was_given_up_stays_off_when_the_window_starts_drawing_anew() {
+    let rig = rig("direct_stays_off");
+    enable_direct_video(&rig.bridge.ctx);
+    let switch = Arc::clone(&rig.bridge.ctx.services.direct_video);
+    // The player turns the switch off on a thread of its own when its surface never comes, while
+    // the window may be starting to draw anew.
+    let player = std::thread::spawn({
+        let switch = Arc::clone(&switch);
+        move || switch.store(false, Ordering::SeqCst)
+    });
+    while !player.is_finished() {
+        enable_direct_video(&rig.bridge.ctx);
+    }
+    player.join().expect("player");
+    for _ in 0..1_000 {
+        enable_direct_video(&rig.bridge.ctx);
+        assert!(!switch.load(Ordering::SeqCst), "until the app starts again");
+    }
+}

@@ -71,7 +71,6 @@ mod ui_services;
 mod video_cache_setting;
 mod video_format;
 mod video_interception;
-mod video_renderer_setting;
 
 pub use browse_fetcher::{BrowseFetcher, UreqBrowseFetcher};
 pub use browse_genres::{BrowseFilterRequest, BrowseItem, BrowsePage, TMDB_BASE_URL};

@@ -9,7 +9,6 @@ use super::preference_callbacks::apply_player_language_preferences;
 use super::subtitle_languages::show_subtitle_languages;
 use crate::performance_text::{
     helper_idle_label, helper_idle_labels, helper_windows_label, helper_windows_labels,
-    video_renderer_label, video_renderer_labels,
 };
 use crate::posters::string_model;
 use crate::source_menu::{preferred_resolution_label, preferred_resolution_labels};
@@ -45,15 +44,6 @@ pub(crate) fn show_tuning_values(ui: &CloudStream, services: &UiServices) {
     apply_storage_and_workers(ui, services);
     apply_helper_idle(ui, services);
     apply_helper_windows(ui, services);
-    apply_video_renderer(ui, services);
-}
-
-fn apply_video_renderer(ui: &CloudStream, services: &UiServices) {
-    ui.set_video_renderer_labels(string_model(video_renderer_labels()));
-    match services.settings.video_renderer() {
-        Ok(renderer) => ui.set_video_renderer_value(video_renderer_label(renderer).into()),
-        Err(error) => tracing::warn!(%error, "could not read the video output setting"),
-    }
 }
 
 fn apply_helper_idle(ui: &CloudStream, services: &UiServices) {

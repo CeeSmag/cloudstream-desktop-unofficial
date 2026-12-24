@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::mpv_api::MpvHandle;
 use player_api::PlayerError;
@@ -16,8 +18,9 @@ pub struct PlayerOptions {
     pub gl_output: bool,
     /// With `embedded`, on Windows: present on a surface of mpv's own that the app shows behind its
     /// window (see `VideoPlayer::direct_target`). `gl_output`, or pictures in memory, take over
-    /// when that does not work.
-    pub direct_output: bool,
+    /// when that does not work, and the player turns this switch off: the app hands the same one to
+    /// each of its players, so the next ones do not wait for a surface that never comes.
+    pub direct_output: Arc<AtomicBool>,
     /// With `gl_output` or `direct_output`: the folder where mpv keeps its compiled graphics programs,
     /// so that the first picture of the next run does not wait for them (120 ms become 60).
     pub program_cache: Option<PathBuf>,
@@ -165,7 +168,7 @@ pub(crate) fn configure(
         // prefers zero-copy hardware decoding when available and falls back to `-copy` / software.
         handle.set_option("vo", "libmpv")?;
         handle.set_option("hwdec", "auto-safe")?;
-        if options.gl_output || options.direct_output {
+        if options.gl_output || options.direct_output.load(Ordering::SeqCst) {
             keep_programs(handle, options);
         }
         if options.gl_output {
