@@ -1,7 +1,8 @@
 # Plugin settings on the desktop
 
 Status: **a plugin's own settings screens look and work as in the official Android app**, Dec 24 2026,
-with a plain list of the stored values for plugins that have no screen of their own.
+sign-in pages included on Windows (Dec 25 2026), with a plain list of the stored values for plugins
+that have no screen of their own.
 
 A plugin that sets `Plugin.openSettings` draws its settings itself. The official app hands it an
 Android activity and gets out of the way. Here the plugin's process has no Android, so the sidecar
@@ -58,9 +59,9 @@ type and its default in `PluginSettingsSchemaRegistry`.
 | Phone layout, the app's dark theme | a phone 411 dp wide, as tall as the window allows, drawn up to 1.35 times larger in a tall window |
 | Back closes a menu, a page, then the window | Escape, or a click beside the window |
 | "Save and restart" restarts the app | only the plugin is loaded anew |
-| Web pages open in the browser | the viewer is asked first |
+| Links open in the browser | the viewer is asked first |
 | The plugin may read the clipboard | Ctrl+V pastes; a "Paste" button of the plugin's makes the app ask first |
-| Sign-in pages inside the plugin (WebView) | **not available**: a plugin that signs in that way says so or shows an empty page |
+| Sign-in pages inside the plugin (WebView) | the same on Windows, with the page's address above it; elsewhere, and without the WebView2 runtime, the viewer is asked to open the page in their own browser |
 
 The other known gaps, met in a few large plugins only: `ConnectivityManager` callbacks, `LiveData`,
 the app's own view models, its Android player's events, and loading another plugin file.
@@ -93,6 +94,50 @@ the app's own view models, its Android player's events, and loading another plug
    never holds up the window; the visits of one plugin take turns. `settings_ui_place` (pure) says
    where the picture goes, `bridge/plugin_settings_surface.rs` and `ui/plugin_settings_surface.slint`
    show it. A plugin whose screen cannot be shown gets the plain list instead.
+
+### Web pages in a plugin's window
+
+Plugins let the viewer sign in on a site's own page: a `WebView` shows it, and the plugin reads the
+cookie, a value of the page, or what the page hands to one of the plugin's objects
+(`addJavascriptInterface`). The sidecar has no browser, and its sandbox could not start one, so the
+pages run in `cloudstream-verify --pages`, the program that also shows the site checks.
+
+```text
+WebView, CookieManager, WebStorage (android-stubs)
+  -> PluginPages, PluginCookies (cs-sidecar)       a view's wishes become PageCommands
+  -> SettingsUiUpdate.pages / pageView             with every answer to the app
+  -> settings_ui_worker -> plugin_pages::PageBrowser -> cloudstream-verify --pages
+  <- PageEvents, back the same way as SettingsUiInput::Pages
+```
+
+- **Where it is seen.** The page is a window without a frame that belongs to the app's window and lies
+  exactly on the plugin's web view (`settings_ui_place::page_parts`, `bridge/plugin_settings_pages.rs`).
+  It covers everything the app draws, so messages of the plugin go above it, and it makes room at the
+  bottom for a question of the app's.
+- **Whose page it is.** The first 30 px of the view belong to the app: its bar shows the address *the
+  browser* reports, never what the plugin says, whether it is encrypted, and that the plugin can see
+  the page. A long name keeps its end, which says whose site it is.
+- **What a page may do.** Nothing is clicked or typed for the viewer. Downloads, the camera and the
+  like, and saved passwords are off. A second window (some sites open one for another account) opens
+  only after a click and has the true address in its title.
+- **The viewer's own network is out of reach**, as for every request of a plugin: by address
+  (`page_address::is_public_page`) and by the computer that answered (`came_from_home`), after a
+  redirect too. Until the browser said where a page came from, the plugin can neither look into it nor
+  hear its calls (`pages/gate.rs`). `CS_PAGES_ALLOW_LOCAL=1` lifts this, for tests with local pages only.
+- **What is kept.** Every plugin has a browser profile of its own in `<data>/plugin_browser`, which
+  plugins cannot read; removing the plugin deletes it. The browser ends with the visit.
+- **Cookies.** The browser has the real ones and tells all of them whenever one changed;
+  `PluginCookies` answers `CookieManager` from that copy at once. Changes of the plugin carry a
+  number, so that an older list from the browser never undoes them.
+
+Known limits: a value that a plugin's object returns does not reach the page; `postUrl` loads the page
+without the data; `CookieManager` knows the cookies only from the first web page of a plugin's process
+on, so a plugin that asks for them while it searches gets what it stored itself or nothing;
+`onCreateWindow` is not called, because the browser opens the window itself. On Linux a program cannot
+place its window on another one's, so the pages open in the viewer's browser and the plugin does not
+hear of the sign-in. A site may refuse to sign anybody in inside an app; that is its decision.
+
+Try it with `scripts/check_plugin_pages.py <cloudstream-verify.exe>` (Windows, about 10 s).
 
 ### Things worth knowing
 
@@ -180,13 +225,9 @@ Like the other modals it takes every key first; Escape closes it.
 ## Phases
 
 1. **Typed values** (built): everything above. HomeMedia and AddonHubA become usable.
-2. **Sign-in through a web page** (not started): a "Sign in" button for plugins whose hints name a
-   login page and the request header or cookie to keep (CartoonSiteB: `Authorization` -> `auth_token`;
-   AccountSiteA: the site's cookies -> `ACCOUNTSITEA_LOGIN_COOKIES`). The app opens the page in
-   `cloudstream-verify` (already a sandboxed WebView2/WebKitGTK window with cookie readers,
-   `browser_cookies.rs`), waits for the named cookie or header, and saves it through
-   `save_plugin_settings`. Needs: a header capture in the verify window (it reads cookies today), and
-   a hints entry per plugin because the plugin's Kotlin code that does this cannot run.
+2. **Sign-in through a web page** (built for Windows): the plugin's own web view shows the page, see
+   "Web pages in a plugin's window". Open: Linux, and plugins that read a header off the page's
+   requests (`shouldInterceptRequest`, CartoonSiteB), which the browser does not hand over.
 3. **The plugin's own Cloudflare cookies** (not started): fill `*_CF_COOKIES` / `*_CF_USER_AGENT`
    from the app's saved Cloudflare pass for the plugin's host (`cloudflare_bridge`'s `DiskPassBook`),
    so CartoonSiteA works without its own WebView. Needs the host per plugin (its `mainUrl`) and care that a
