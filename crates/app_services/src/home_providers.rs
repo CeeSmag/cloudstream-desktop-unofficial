@@ -100,6 +100,28 @@ impl ExtensionService {
             .into_iter()
             .find(|ext| ext.file_name == file_name)
     }
+
+    /// The installed plugin files that have no settings of their own: they registered providers and
+    /// none of these comes with settings. A plugin without providers cannot say, so it is left out.
+    pub fn plugins_without_settings(&self) -> HashSet<String> {
+        let with_settings: HashSet<String> = self
+            .providers()
+            .into_iter()
+            .filter(|provider| provider.has_settings)
+            .map(|provider| provider.name)
+            .collect();
+        let provided_by = self
+            .provided_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        provided_by
+            .iter()
+            .filter(|(_, names)| {
+                !names.is_empty() && !names.iter().any(|name| with_settings.contains(name))
+            })
+            .map(|(file, _)| file.clone())
+            .collect()
+    }
 }
 
 #[cfg(test)]

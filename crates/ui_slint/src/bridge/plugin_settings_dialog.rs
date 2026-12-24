@@ -14,6 +14,7 @@ use crate::{CloudStream, PluginSettingRow, PluginSettingsDialog};
 
 use super::bridge_context::BridgeContext;
 use super::extension_changes::show_change_done;
+use super::plugin_settings_surface::{close_surface, open_surface_or_fallback};
 
 /// A plugin's settings, read for the dialog.
 #[derive(Debug)]
@@ -37,6 +38,13 @@ pub(crate) fn wire_plugin_settings_dialog(ctx: &BridgeContext, ui: &CloudStream)
     let c = ctx.clone();
     dialog.on_open_for(move |file| open_for(&c, file.to_string()));
     let c = ctx.clone();
+    dialog.on_open_stored(move |file| {
+        if let Some(ui) = c.window() {
+            close_surface(&c, &ui);
+            open_form_for(&c, file.to_string());
+        }
+    });
+    let c = ctx.clone();
     dialog.on_edited(move |index, text| {
         let mut session = c.session.borrow_mut();
         let slot = usize::try_from(index)
@@ -57,11 +65,11 @@ pub(crate) fn wire_plugin_settings_dialog(ctx: &BridgeContext, ui: &CloudStream)
 }
 
 pub(crate) fn open_for(ctx: &BridgeContext, file: String) {
-    super::plugin_settings_surface::open_surface_or_fallback(ctx, file);
+    open_surface_or_fallback(ctx, file);
 }
 
-/// Opens the generic preference-scanning settings form directly (used as fallback when a plugin
-/// has no live `openSettings` UI, or when the user chooses "Raw settings").
+/// Opens the form with the values a plugin stores: when it shows no settings of its own, or the
+/// viewer asks for it in the plugin's menu.
 pub(crate) fn open_form_for(ctx: &BridgeContext, file: String) {
     let Some(ui) = ctx.window() else {
         return;

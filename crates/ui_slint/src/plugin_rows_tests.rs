@@ -207,6 +207,7 @@ fn plugin_rows_with_extras_projects_rollback_version_and_failure_note() {
     let extras = PluginRowExtras {
         rollback_versions: Some(&rollbacks),
         failure_notes: Some(&notes),
+        without_settings: None,
     };
     let row = plugin_rows_with_extras(&list, &HashMap::new(), &[], &extras).rows[0].clone();
     assert_eq!(row.rollback_version.as_str(), "v6");
@@ -245,4 +246,31 @@ fn plugin_rows_show_the_name_of_the_listing_or_the_internal_one() {
         .map(|row| row.name.to_string())
         .collect();
     assert_eq!(names, ["Sample Live", "Unlisted"]);
+}
+
+#[test]
+fn only_plugins_with_settings_of_their_own_offer_them() {
+    let status = |file: &str, support| app_services::InstalledStatus {
+        extension: core_model::InstalledExtension {
+            file_name: file.to_owned(),
+            ..core_model::InstalledExtension::default()
+        },
+        support,
+    };
+    let list = [
+        status("Rich.cs3", app_services::Support::Supported),
+        status("Plain.cs3", app_services::Support::Supported),
+        status(
+            "Game.cs3",
+            app_services::Support::NotVideo("it is a game".to_owned()),
+        ),
+    ];
+    let plain = std::collections::HashSet::from(["Plain.cs3".to_owned()]);
+    let extras = PluginRowExtras {
+        without_settings: Some(&plain),
+        ..PluginRowExtras::default()
+    };
+    let shown = plugin_rows_with_extras(&list, &HashMap::new(), &[], &extras);
+    let offered: Vec<bool> = shown.rows.iter().map(|row| row.has_settings).collect();
+    assert_eq!(offered, [true, false, false]);
 }

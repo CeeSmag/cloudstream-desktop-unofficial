@@ -44,6 +44,8 @@ fn wire_home_actions(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     actions.on_open_settings(move || open_active_provider_settings(&c));
     let c = ctx.clone();
+    actions.on_open_settings_of(move |provider| open_provider_settings(&c, &provider));
+    let c = ctx.clone();
     actions.on_search_provider(move || search_active_provider(&c));
 }
 
@@ -80,14 +82,17 @@ pub(crate) fn open_active_provider_settings(ctx: &BridgeContext) {
         return;
     };
     let provider = ui.get_selected_provider().to_string();
-    if provider.is_empty() {
-        return;
+    if !provider.is_empty() {
+        open_provider_settings(ctx, &provider);
     }
-    let Some(extension) = ctx.services.extensions.extension_for_provider(&provider) else {
-        tracing::warn!(%provider, "active Home provider has no installed extension record");
+}
+
+fn open_provider_settings(ctx: &BridgeContext, provider: &str) {
+    let Some(extension) = ctx.services.extensions.extension_for_provider(provider) else {
+        tracing::warn!(%provider, "a Home provider has no installed extension record");
         return;
     };
-    tracing::debug!(%provider, file = %extension.file_name, "opening active provider settings");
+    tracing::debug!(%provider, file = %extension.file_name, "opening a provider's settings");
     open_plugin_settings(ctx, extension.file_name);
 }
 

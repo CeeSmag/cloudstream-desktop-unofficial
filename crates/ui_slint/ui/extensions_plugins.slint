@@ -148,6 +148,11 @@ component InstalledTile inherits ExtensionTile {
         icon: Icons.rotate-ccw, danger: false
     };
 
+    property <ActionEntry> stored: {
+        id: "stored", label: "Edit stored values", note: "What the plugin keeps, as a plain list",
+        icon: Icons.terminal, danger: false
+    };
+
     icon: root.plugin.icon;
     has-icon: root.plugin.has-icon;
     fallback: Icons.puzzle;
@@ -169,7 +174,7 @@ component InstalledTile inherits ExtensionTile {
         enabled: !root.busy;
         clicked => { PluginUpdates.update(root.plugin.file-name); }
     }
-    if root.plugin.supported: IconButton {
+    if root.plugin.supported && root.plugin.has-settings: IconButton {
         icon: Icons.settings;
         label: "Settings of " + root.plugin.name;
         enabled: !root.busy;
@@ -179,11 +184,12 @@ component InstalledTile inherits ExtensionTile {
         label: "More for " + root.plugin.name;
         enabled: !root.busy;
         entries: !root.plugin.supported ? root.remove-only
-            : root.plugin.rollback-version != "" ? [root.trust, root.revert, root.remove-only[0]]
-            : [root.trust, root.remove-only[0]];
+            : root.plugin.rollback-version != "" ? [root.trust, root.stored, root.revert, root.remove-only[0]]
+            : [root.trust, root.stored, root.remove-only[0]];
         chosen(id) => {
             if id == "trust" { root.set-trusted(true); }
             if id == "untrust" { root.set-trusted(false); }
+            if id == "stored" { PluginSettingsDialog.open-stored(root.plugin.file-name); }
             if id == "revert" { PluginUpdates.revert(root.plugin.file-name); }
             if id == "remove" { root.uninstall(); }
         }

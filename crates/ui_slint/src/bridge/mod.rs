@@ -112,7 +112,6 @@ pub(crate) use home_preview::HomePreviewBatch;
 pub(crate) use layer_preload::PreloadedMainTab;
 pub(crate) use layer_snapshots::HomePageSnapshot;
 pub(crate) use plugin_settings_dialog::ListedSettings;
-pub(crate) use plugin_settings_surface::OpenedSettingsSurface;
 pub(crate) use subtitle_delivery::SubtitleLoadSnapshot;
 pub(crate) use title_search::SearchSummary;
 pub(crate) use webview_dialog::WebViewEvent;

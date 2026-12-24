@@ -19,7 +19,7 @@ import { CheckCard, CheckCardState } from "check_card.slint";
 import { SecurityDialog, SecurityDialogOverlay } from "security_dialog.slint";
 import { WebViewDialog, WebViewDialogOverlay } from "webview_dialog.slint";
 import { PluginSettingsDialog, PluginSettingsDialogOverlay } from "plugin_settings_dialog.slint";
-import { PluginSettingsSurface, PluginSettingsSurfaceOverlay } from "plugin_settings_surface.slint";
+import { PluginSettingsNotices, PluginSettingsSurface, PluginSettingsSurfaceOverlay } from "plugin_settings_surface.slint";
 import { TopBar } from "top_bar.slint";
 import { NavRail } from "nav_rail.slint";
 import { Toast } from "toast.slint";
@@ -830,6 +830,7 @@ export component CloudStream inherits Window {
         if WebViewDialog.open: WebViewDialogOverlay { }
         if PluginSettingsDialog.open: PluginSettingsDialogOverlay { }
         if PluginSettingsSurface.open: PluginSettingsSurfaceOverlay { }
+        PluginSettingsNotices { }
 
         if !starting && !player-open && root.debug-logging && root.debug-indicator-hovered: Rectangle {
             x: max(16px, root.width - self.width - 24px);

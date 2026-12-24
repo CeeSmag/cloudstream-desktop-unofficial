@@ -7,6 +7,9 @@ pub enum SettingsUiMode {
     Compose,
     /// Plugin built an Android View / `AlertDialog` / `DialogFragment` tree.
     Views,
+    /// The plugin shows nothing now but may do so any moment: it is still opening its first window,
+    /// or closed one and is about to open the next.
+    Waiting,
     /// Plugin has no `openSettings` or produced no dialog; fall back to the preference form.
     #[default]
     None,
@@ -103,15 +106,35 @@ pub enum SettingsUiInput {
     Text(String),
     /// Explicit host-initiated clipboard paste (never read silently by the plugin).
     Paste(String),
+    /// The viewer's clipboard, handed over because the plugin asked for it
+    /// ([`SettingsUiUpdate::wants_clipboard`]); the button that asked is pressed again.
+    Clipboard(String),
     /// Back navigation / Escape.
     Back,
     /// Viewport resized or display scale changed.
     Resize(SettingsUiOpenSpec),
 }
 
-/// Decoded RGBA8888 frame ready to display in the desktop UI.
+/// The phone screen the plugin's windows are on, which is mostly see-through.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SettingsUiScreen {
+    /// Width in pixels; 0 while there is no window.
+    pub width: u32,
+    /// Height in pixels; 0 while there is no window.
+    pub height: u32,
+    /// How many of its pixels make one logical pixel of the app's window.
+    pub scale: f32,
+    /// How dark everything around the plugin's windows is, 0 to 1.
+    pub backdrop: f32,
+}
+
+/// Decoded RGBA8888 frame ready to display in the desktop UI: the part of the screen with windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsUiFrame {
+    /// Where its left edge is on the screen, in pixels.
+    pub x: u32,
+    /// Where its top edge is on the screen, in pixels.
+    pub y: u32,
     /// Physical frame width in pixels.
     pub width: u32,
     /// Physical frame height in pixels.
@@ -121,11 +144,11 @@ pub struct SettingsUiFrame {
 }
 
 /// State snapshot returned by the sidecar after open, input, poll, or close.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SettingsUiUpdate {
     /// Opaque session identifier allocated by the sidecar.
     pub session_id: String,
-    /// Active UI mode (`Compose`, `Views`, or `None`).
+    /// Which UI runtime shows something, or that nothing is shown (yet).
     pub mode: SettingsUiMode,
     /// `true` while the plugin dialog remains open.
     pub open: bool,
@@ -133,10 +156,18 @@ pub struct SettingsUiUpdate {
     pub dirty: bool,
     /// `true` when Compose still has pending animations/invalidations to poll.
     pub has_more_frames: bool,
+    /// The screen the frame is on.
+    pub screen: SettingsUiScreen,
     /// Newly rendered frame when pixels changed.
     pub frame: Option<SettingsUiFrame>,
     /// Transient toast message emitted by the plugin, if any.
     pub toast: Option<String>,
     /// External URL requested by the plugin (`Intent` / `WebView`) for user confirmation.
     pub external_url: Option<String>,
+    /// Text the plugin copied, for the viewer's own clipboard.
+    pub copied: Option<String>,
+    /// After a click the plugin looked for text on the clipboard; only the viewer can hand it over.
+    pub wants_clipboard: bool,
+    /// The plugin asked for the app to start again, which here means loading the plugin anew.
+    pub restart: bool,
 }

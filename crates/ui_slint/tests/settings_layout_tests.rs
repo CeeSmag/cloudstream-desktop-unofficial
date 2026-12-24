@@ -148,6 +148,7 @@ fn installed(name: &str, detail: &str, update: PluginUpdateState) -> PluginItem 
         supported: true,
         update,
         latest: "v772".into(),
+        has_settings: true,
         ..PluginItem::default()
     }
 }
@@ -399,7 +400,8 @@ fn a_tiles_menu_removes_the_plugin(screen: &Screen) {
     let open = screen.settled();
     open.save("more_menu");
     assert!(open != closed, "the menu opened");
-    for key in [Key::DownArrow, Key::DownArrow, Key::Return] {
+    // Past "Trust this plugin" and "Edit stored values" to "Remove".
+    for key in [Key::DownArrow, Key::DownArrow, Key::DownArrow, Key::Return] {
         let text = SharedString::from(key);
         screen
             .window

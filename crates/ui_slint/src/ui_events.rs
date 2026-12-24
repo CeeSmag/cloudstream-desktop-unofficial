@@ -82,10 +82,8 @@ pub(crate) enum UiEvent {
     PluginSettingsListed(Ticket, Result<crate::bridge::ListedSettings, String>),
     /// A save from the settings dialog finished; the message says how.
     PluginSettingsSaved(Ticket, Result<String, String>),
-    /// Result of opening a plugin's live `openSettings` UI (falls back to form on `None`/error).
-    PluginSettingsUiOpened(Ticket, Box<crate::bridge::OpenedSettingsSurface>),
-    /// One frame/state update from a live plugin settings UI input or animation poll.
-    PluginSettingsUiUpdated(Ticket, Result<core_model::SettingsUiUpdate, String>),
+    /// Something new from the open settings screen of a plugin, or why it failed.
+    PluginSettingsUiUpdated(Ticket, Box<crate::settings_ui_worker::Answer>),
     /// The streams of the open title page's trailers (empty when none plays).
     TrailersFound(Ticket, Vec<core_model::PlayableLink>),
     /// Background data-only warm-up of Layer 2 (`N-1`) after returning from Layer 4 to Layer 3.
@@ -114,7 +112,6 @@ impl UiEvent {
             | Self::SkipTimesFound(ticket, _)
             | Self::PluginSettingsListed(ticket, _)
             | Self::PluginSettingsSaved(ticket, _)
-            | Self::PluginSettingsUiOpened(ticket, _)
             | Self::PluginSettingsUiUpdated(ticket, _)
             | Self::TrailersFound(ticket, _)
             | Self::PagePreloaded(ticket, _)

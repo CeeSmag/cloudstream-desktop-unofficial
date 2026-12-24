@@ -5,7 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use core_model::{
-    SettingsUiFrame, SettingsUiInput, SettingsUiMode, SettingsUiOpenSpec, SettingsUiUpdate,
+    SettingsUiFrame, SettingsUiInput, SettingsUiMode, SettingsUiOpenSpec, SettingsUiScreen,
+    SettingsUiUpdate,
 };
 use extension_api::GatewayError;
 use flate2::read::ZlibDecoder;
@@ -19,6 +20,9 @@ use crate::{RpcProviderGateway, RpcTransport};
 const MAX_FRAME_DIMENSION: u32 = 1920;
 /// Maximum decompressed RGBA8888 payload accepted (`1920 * 1920 * 4` ≈ 14.7 MiB).
 const MAX_RGBA_BYTES: usize = 16 * 1024 * 1024;
+/// Screen pixels per logical pixel of the app's window that make sense.
+const MIN_SCALE: f32 = 0.25;
+const MAX_SCALE: f32 = 4.0;
 /// Timeout for opening a settings UI (allows first-time Skiko/Compose init).
 const SETTINGS_UI_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Timeout for a single UI input, poll, or close call.
@@ -27,12 +31,16 @@ const SETTINGS_UI_STEP_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WireFrame {
+    #[serde(default)]
+    x: u32,
+    #[serde(default)]
+    y: u32,
     width: u32,
     height: u32,
     zlib_rgba_base64: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct WireUpdate {
     #[serde(default)]
@@ -46,11 +54,25 @@ struct WireUpdate {
     #[serde(default)]
     has_more_frames: bool,
     #[serde(default)]
+    screen_width: u32,
+    #[serde(default)]
+    screen_height: u32,
+    #[serde(default)]
+    scale: f32,
+    #[serde(default)]
+    backdrop: f32,
+    #[serde(default)]
     frame: Option<WireFrame>,
     #[serde(default)]
     toast: Option<String>,
     #[serde(default)]
     external_url: Option<String>,
+    #[serde(default)]
+    copied: Option<String>,
+    #[serde(default)]
+    wants_clipboard: bool,
+    #[serde(default)]
+    restart: bool,
 }
 
 impl<T: RpcTransport> RpcProviderGateway<T> {
@@ -125,6 +147,9 @@ pub(crate) fn encode_input(session_id: &str, input: &SettingsUiInput) -> Value {
         SettingsUiInput::Paste(text) => {
             json!({ "sessionId": session_id, "kind": "paste", "text": text })
         }
+        SettingsUiInput::Clipboard(text) => {
+            json!({ "sessionId": session_id, "kind": "clipboard", "text": text })
+        }
         SettingsUiInput::Back => json!({ "sessionId": session_id, "kind": "back" }),
         SettingsUiInput::Resize(spec) => json!({
             "sessionId": session_id, "kind": "resize",
@@ -164,29 +189,61 @@ fn encode_key(session_id: &str, input: &SettingsUiInput) -> Value {
 }
 
 fn decode_update(method: &str, wire: WireUpdate) -> Result<SettingsUiUpdate, GatewayError> {
-    let frame = wire.frame.map(|f| decode_frame(method, f)).transpose()?;
+    let screen = decode_screen(&wire);
+    let frame = wire
+        .frame
+        .map(|f| decode_frame(method, screen, f))
+        .transpose()?;
     Ok(SettingsUiUpdate {
         session_id: wire.session_id,
         mode: parse_mode(&wire.mode),
         open: wire.open,
         dirty: wire.dirty,
         has_more_frames: wire.has_more_frames,
+        screen,
         frame,
         toast: wire.toast.filter(|t| !t.trim().is_empty()),
         external_url: wire.external_url.filter(|u| !u.trim().is_empty()),
+        copied: wire.copied.filter(|text| !text.is_empty()),
+        wants_clipboard: wire.wants_clipboard,
+        restart: wire.restart,
     })
+}
+
+/// The screen's numbers, made harmless: they place and darken things in the app's window.
+fn decode_screen(wire: &WireUpdate) -> SettingsUiScreen {
+    let or = |value: f32, instead: f32| if value.is_finite() { value } else { instead };
+    SettingsUiScreen {
+        width: wire.screen_width.min(MAX_FRAME_DIMENSION),
+        height: wire.screen_height.min(MAX_FRAME_DIMENSION),
+        scale: or(wire.scale, 1.0).clamp(MIN_SCALE, MAX_SCALE),
+        backdrop: or(wire.backdrop, 0.0).clamp(0.0, 1.0),
+    }
 }
 
 fn parse_mode(mode: &str) -> SettingsUiMode {
     match mode {
         "compose" => SettingsUiMode::Compose,
         "views" => SettingsUiMode::Views,
+        "waiting" => SettingsUiMode::Waiting,
         _ => SettingsUiMode::None,
     }
 }
 
-fn decode_frame(method: &str, wire: WireFrame) -> Result<SettingsUiFrame, GatewayError> {
+fn decode_frame(
+    method: &str,
+    screen: SettingsUiScreen,
+    wire: WireFrame,
+) -> Result<SettingsUiFrame, GatewayError> {
     let expected = expected_rgba_len(method, wire.width, wire.height)?;
+    let is_on_screen = wire.x.saturating_add(wire.width) <= screen.width
+        && wire.y.saturating_add(wire.height) <= screen.height;
+    if !is_on_screen {
+        return Err(GatewayError::Decode {
+            method: method.to_owned(),
+            reason: "the frame reaches out of its screen".to_owned(),
+        });
+    }
     let compressed =
         decode_base64(&wire.zlib_rgba_base64).map_err(|reason| GatewayError::Decode {
             method: method.to_owned(),
@@ -194,6 +251,8 @@ fn decode_frame(method: &str, wire: WireFrame) -> Result<SettingsUiFrame, Gatewa
         })?;
     let rgba = inflate_bounded(method, &compressed, expected)?;
     Ok(SettingsUiFrame {
+        x: wire.x,
+        y: wire.y,
         width: wire.width,
         height: wire.height,
         rgba,
@@ -251,6 +310,13 @@ mod tests {
     use flate2::Compression;
     use std::io::Write;
 
+    const LARGE: SettingsUiScreen = SettingsUiScreen {
+        width: MAX_FRAME_DIMENSION,
+        height: MAX_FRAME_DIMENSION,
+        scale: 1.0,
+        backdrop: 0.0,
+    };
+
     fn encode_b64(bytes: &[u8]) -> String {
         const TABLE: &[u8; 64] =
             b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -293,19 +359,38 @@ mod tests {
             open: true,
             dirty: true,
             has_more_frames: true,
+            screen_width: 10,
+            screen_height: 20,
+            scale: 1.5,
+            backdrop: 0.6,
             frame: Some(WireFrame {
+                x: 8,
+                y: 19,
                 width: 2,
                 height: 1,
                 zlib_rgba_base64: zlib_b64(&pixels),
             }),
             toast: Some("Saved".to_owned()),
             external_url: Some("https://example.test/login".to_owned()),
+            copied: Some("backup".to_owned()),
+            wants_clipboard: true,
+            restart: true,
         };
         let update = decode_update("open_plugin_settings_ui", wire).expect("decode");
         assert_eq!(update.session_id, "ui-7");
         assert_eq!(update.mode, SettingsUiMode::Compose);
         assert!(update.open && update.dirty && update.has_more_frames);
-        assert_eq!(update.frame.expect("frame").rgba, pixels);
+        let screen = SettingsUiScreen {
+            width: 10,
+            height: 20,
+            scale: 1.5,
+            backdrop: 0.6,
+        };
+        assert_eq!(update.screen, screen);
+        let frame = update.frame.expect("frame");
+        assert_eq!((frame.x, frame.y, frame.rgba), (8, 19, pixels));
+        assert_eq!(update.copied.as_deref(), Some("backup"));
+        assert!(update.wants_clipboard && update.restart);
         assert_eq!(update.toast.as_deref(), Some("Saved"));
         assert_eq!(
             update.external_url.as_deref(),
@@ -316,19 +401,68 @@ mod tests {
     #[test]
     fn decode_frame_rejects_oversized_dimensions_and_zip_bombs() {
         let oversized = WireFrame {
+            x: 0,
+            y: 0,
             width: 4000,
             height: 4000,
             zlib_rgba_base64: String::new(),
         };
-        assert!(decode_frame("poll_plugin_settings_ui", oversized).is_err());
+        assert!(decode_frame("poll_plugin_settings_ui", LARGE, oversized).is_err());
 
         // Compressed payload expands to 64 bytes while header claims 1x1 (4 bytes).
         let bomb = WireFrame {
+            x: 0,
+            y: 0,
             width: 1,
             height: 1,
             zlib_rgba_base64: zlib_b64(&[0u8; 64]),
         };
-        assert!(decode_frame("poll_plugin_settings_ui", bomb).is_err());
+        assert!(decode_frame("poll_plugin_settings_ui", LARGE, bomb).is_err());
+    }
+
+    #[test]
+    fn a_frame_that_reaches_out_of_its_screen_is_refused() {
+        let at = |x, y| WireFrame {
+            x,
+            y,
+            width: 2,
+            height: 1,
+            zlib_rgba_base64: zlib_b64(&[0u8; 8]),
+        };
+        let screen = SettingsUiScreen {
+            width: 4,
+            height: 4,
+            ..LARGE
+        };
+        assert!(decode_frame("poll", screen, at(2, 3)).is_ok());
+        assert!(decode_frame("poll", screen, at(3, 3)).is_err());
+        assert!(decode_frame("poll", screen, at(2, 4)).is_err());
+        assert!(decode_frame("poll", screen, at(u32::MAX, 0)).is_err());
+    }
+
+    #[test]
+    fn a_screen_with_senseless_numbers_is_made_harmless() {
+        let screen = decode_screen(&WireUpdate {
+            screen_width: 90_000,
+            screen_height: 3,
+            scale: f32::NAN,
+            backdrop: 7.0,
+            ..WireUpdate::default()
+        });
+        let harmless = SettingsUiScreen {
+            width: MAX_FRAME_DIMENSION,
+            height: 3,
+            scale: 1.0,
+            backdrop: 1.0,
+        };
+        assert_eq!(screen, harmless);
+    }
+
+    #[test]
+    fn every_mode_the_sidecar_names_is_known() {
+        assert_eq!(parse_mode("views"), SettingsUiMode::Views);
+        assert_eq!(parse_mode("waiting"), SettingsUiMode::Waiting);
+        assert_eq!(parse_mode("none"), SettingsUiMode::None);
     }
 
     #[test]
@@ -348,6 +482,12 @@ mod tests {
         let paste = encode_input("ui-1", &SettingsUiInput::Paste("tok".to_owned()));
         assert_eq!(paste["kind"], "paste");
         assert_eq!(paste["text"], "tok");
+
+        let handed = encode_input("ui-1", &SettingsUiInput::Clipboard("tok".to_owned()));
+        assert_eq!(
+            (&handed["kind"], &handed["text"]),
+            (&json!("clipboard"), &json!("tok"))
+        );
 
         let resize = encode_input(
             "ui-1",

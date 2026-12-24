@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use app_services::{home_providers, select_home_provider, PluginHit};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::background_work::spawn_work;
 use crate::icon_address::icon_address;
@@ -224,12 +224,14 @@ pub(crate) fn refresh_plugins(ctx: &BridgeContext, ui: &CloudStream) -> usize {
     match ctx.services.extensions.installed_with_status() {
         Ok(list) => {
             let rollbacks = ctx.services.extensions.rollback_versions();
+            let without_settings = ctx.services.extensions.plugins_without_settings();
             let rows = {
                 let session = ctx.session.borrow();
                 let languages = catalog_languages(&session.available);
                 let extras = PluginRowExtras {
                     rollback_versions: Some(&rollbacks),
                     failure_notes: Some(&session.plugin_update_notes),
+                    without_settings: Some(&without_settings),
                 };
                 plugin_rows_with_extras(&list, &languages, &session.available, &extras)
             };
@@ -285,13 +287,16 @@ pub(crate) fn sync_home_providers(ctx: &BridgeContext, ui: &CloudStream) -> Opti
     let chosen = select_home_provider(&eligible, preferred.as_deref());
     let chosen_name = chosen.as_ref().map(|info| info.name.clone());
     let has_settings = chosen.as_ref().is_some_and(|info| info.has_settings);
+    let with_settings: Vec<bool> = eligible.iter().map(|info| info.has_settings).collect();
     ui.set_has_installed_providers(!all.is_empty());
     ui.set_providers(string_model(names));
     let next = chosen_name.clone().unwrap_or_default();
     if current != next {
         ui.set_selected_provider(next.into());
     }
-    ui.global::<HomeActions>().set_has_settings(has_settings);
+    let actions = ui.global::<HomeActions>();
+    actions.set_has_settings(has_settings);
+    actions.set_with_settings(ModelRc::new(VecModel::from(with_settings)));
     chosen_name
 }
 

@@ -3,51 +3,34 @@
 use core_model::{SettingsUiFrame, SettingsUiInput, SettingsUiKeyModifiers};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-/// Maps a Slint key event string + modifier flags to a sidecar [`SettingsUiInput`].
-pub(crate) fn map_key_event(
+/// What a key of the app's window means to a plugin's settings screen. `None` for a key that types
+/// something: letters arrive as text, however they were typed.
+pub(crate) fn key_use(
     text: &str,
     down: bool,
     modifiers: SettingsUiKeyModifiers,
 ) -> Option<SettingsUiInput> {
-    if let Some(name) = named_key(text) {
-        return Some(if down {
-            SettingsUiInput::KeyDown {
-                key: name.to_owned(),
-                text: String::new(),
-                modifiers,
-            }
-        } else {
-            SettingsUiInput::KeyUp {
-                key: name.to_owned(),
-                text: String::new(),
-                modifiers,
-            }
-        });
-    }
-    if text.is_empty() {
-        return None;
-    }
-    if modifiers.ctrl || modifiers.alt || modifiers.meta {
-        let lower = text.to_ascii_lowercase();
-        return Some(if down {
-            SettingsUiInput::KeyDown {
-                key: lower,
-                text: String::new(),
-                modifiers,
-            }
-        } else {
-            SettingsUiInput::KeyUp {
-                key: lower,
-                text: String::new(),
-                modifiers,
-            }
-        });
-    }
-    if down {
-        Some(SettingsUiInput::Text(text.to_owned()))
+    // Alt Gr, with which many keyboards type "@" or "€", arrives as Ctrl and Alt together.
+    let is_shortcut = (modifiers.ctrl != modifiers.alt) || modifiers.meta;
+    let key = match named_key(text) {
+        Some(name) => name.to_owned(),
+        None if is_shortcut && !text.is_empty() => text.to_lowercase(),
+        None => return None,
+    };
+    let text = String::new();
+    Some(if down {
+        SettingsUiInput::KeyDown {
+            key,
+            text,
+            modifiers,
+        }
     } else {
-        None
-    }
+        SettingsUiInput::KeyUp {
+            key,
+            text,
+            modifiers,
+        }
+    })
 }
 
 /// Converts a decoded RGBA8888 frame from the sidecar into a Slint [`Image`].
@@ -102,31 +85,37 @@ fn named_key(text: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    fn key_down(key: &str, modifiers: SettingsUiKeyModifiers) -> Option<SettingsUiInput> {
+        Some(SettingsUiInput::KeyDown {
+            key: key.to_owned(),
+            text: String::new(),
+            modifiers,
+        })
+    }
+
     #[test]
-    fn map_key_event_translates_special_keys_and_plain_text() {
+    fn keys_that_do_something_go_to_the_plugin_and_letters_arrive_as_text() {
         let none = SettingsUiKeyModifiers::default();
-        assert_eq!(
-            map_key_event("\u{0008}", true, none),
-            Some(SettingsUiInput::KeyDown {
-                key: "backspace".to_owned(),
-                text: String::new(),
-                modifiers: none,
-            })
-        );
-        assert_eq!(
-            map_key_event("a", true, none),
-            Some(SettingsUiInput::Text("a".to_owned()))
-        );
-        assert_eq!(map_key_event("a", false, none), None);
-        let ctrl = SettingsUiKeyModifiers { ctrl: true, ..none };
-        assert_eq!(
-            map_key_event("A", true, ctrl),
-            Some(SettingsUiInput::KeyDown {
-                key: "a".to_owned(),
-                text: String::new(),
-                modifiers: ctrl,
-            })
-        );
+        assert_eq!(key_use("\u{0008}", true, none), key_down("backspace", none));
+        assert_eq!(key_use("a", true, none), None);
+        assert_eq!(key_use("", true, none), None);
+        let up = SettingsUiInput::KeyUp {
+            key: "enter".to_owned(),
+            text: String::new(),
+            modifiers: none,
+        };
+        assert_eq!(key_use("\n", false, none), Some(up));
+    }
+
+    #[test]
+    fn shortcuts_go_to_the_plugin_but_alt_gr_types() {
+        let ctrl = SettingsUiKeyModifiers {
+            ctrl: true,
+            ..SettingsUiKeyModifiers::default()
+        };
+        assert_eq!(key_use("A", true, ctrl), key_down("a", ctrl));
+        let alt_gr = SettingsUiKeyModifiers { alt: true, ..ctrl };
+        assert_eq!(key_use("@", true, alt_gr), None);
     }
 
     #[test]
@@ -142,12 +131,16 @@ mod tests {
     #[test]
     fn frame_to_image_validates_exact_rgba_byte_count() {
         let ok = SettingsUiFrame {
+            x: 0,
+            y: 0,
             width: 2,
             height: 1,
             rgba: vec![1, 2, 3, 255, 4, 5, 6, 255],
         };
         assert!(frame_to_image(&ok).is_some());
         let bad = SettingsUiFrame {
+            x: 0,
+            y: 0,
             width: 2,
             height: 2,
             rgba: vec![1, 2, 3, 255],

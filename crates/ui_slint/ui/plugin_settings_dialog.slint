@@ -28,6 +28,8 @@ export global PluginSettingsDialog {
     in property <[PluginSettingRow]> fields: [];
     /// Opens the dialog for the installed plugin with this file name.
     callback open-for(string);
+    /// Opens the form with the values this plugin stores, without the plugin's own windows.
+    callback open-stored(string);
     callback edited(int, string);
     callback save();
     callback cancel();

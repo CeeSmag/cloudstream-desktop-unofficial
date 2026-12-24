@@ -54,6 +54,8 @@ mod request_tickets;
 mod seek_bar;
 mod seek_scheduler;
 mod settings_search;
+mod settings_ui_place;
+mod settings_ui_worker;
 mod shelf_pager;
 mod skip_segments;
 mod smoother_source;

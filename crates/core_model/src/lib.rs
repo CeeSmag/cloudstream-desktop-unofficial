@@ -43,7 +43,7 @@ pub use plugin_listing::PluginListing;
 pub use plugin_setting::{PluginSetting, PluginSettingChange, PluginSettingKind};
 pub use plugin_settings_ui::{
     SettingsUiFrame, SettingsUiInput, SettingsUiKeyModifiers, SettingsUiMode, SettingsUiOpenSpec,
-    SettingsUiUpdate,
+    SettingsUiScreen, SettingsUiUpdate,
 };
 pub use provider_info::{MainPageEntry, ProviderInfo};
 pub use redact_url::{redact_url, redact_urls_in_text};

@@ -68,7 +68,8 @@ fn settings_ui_reply(method: &str, id: &Value, params: &Value) -> Option<Value> 
             "result": {
                 "sessionId": "fake-ui-1", "mode": "compose", "open": true,
                 "dirty": false, "hasMoreFrames": true,
-                "frame": { "width": 2, "height": 1, "zlibRgbaBase64": zlib_rgba_b64(&[10, 20, 30, 255, 40, 50, 60, 255]) }
+                "screenWidth": 4, "screenHeight": 6, "scale": 1.5, "backdrop": 0.6,
+                "frame": { "x": 1, "y": 3, "width": 2, "height": 1, "zlibRgbaBase64": zlib_rgba_b64(&[10, 20, 30, 255, 40, 50, 60, 255]) }
             }
         })),
         "input_plugin_settings_ui" => {
@@ -78,6 +79,7 @@ fn settings_ui_reply(method: &str, id: &Value, params: &Value) -> Option<Value> 
                 "result": {
                     "sessionId": text("sessionId"), "mode": "compose", "open": !closing,
                     "dirty": closing, "hasMoreFrames": false,
+                    "screenWidth": 4, "screenHeight": 6, "scale": 1.5, "restart": closing,
                     "frame": { "width": 2, "height": 1, "zlibRgbaBase64": zlib_rgba_b64(&[99, 88, 77, 255, 66, 55, 44, 255]) },
                     "toast": if closing { json!("Saved") } else { Value::Null },
                 }

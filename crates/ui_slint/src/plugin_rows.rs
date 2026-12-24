@@ -1,6 +1,6 @@
 //! Settings > Plugins: the tiles of the installed plugins.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use app_services::{
     format_version_tag, plugin_update, PluginHit, PluginUpdate, ALWAYS_UPDATE_VERSION,
@@ -31,11 +31,13 @@ impl PluginRows {
     }
 }
 
-/// Optional per-plugin rollback versions and update-failure notes for [`plugin_rows_with_extras`].
+/// Optional per-plugin rollback versions, update-failure notes and what has no settings, for [`plugin_rows_with_extras`].
 #[derive(Default)]
 pub(crate) struct PluginRowExtras<'a> {
     pub(crate) rollback_versions: Option<&'a HashMap<String, i64>>,
     pub(crate) failure_notes: Option<&'a HashMap<String, String>>,
+    /// The files of plugins that have no settings of their own.
+    pub(crate) without_settings: Option<&'a HashSet<String>>,
 }
 
 /// Settings' installed plugins. One that is not a video plugin says so and why, and offers only
@@ -88,7 +90,11 @@ fn plugin_row(
         (PluginUpdateState::Unknown, String::new())
     };
     let (rollback_version, update_note) = row_fallback_fields(&ext.file_name, supported, extras);
+    let is_plain = extras
+        .without_settings
+        .is_some_and(|files| files.contains(&ext.file_name));
     PluginItem {
+        has_settings: supported && !is_plain,
         name: display_name(&ext.internal_name, catalog).into(),
         detail: installed_detail(ext.version, languages.get(&ext.internal_name)).into(),
         file_name: ext.file_name.clone().into(),

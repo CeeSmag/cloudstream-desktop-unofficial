@@ -9,7 +9,10 @@ import { PluginUpdatePill, PluginUpdates } from "plugin_updates.slint";
 export global HomeActions {
     in-out property <bool> has-settings: false;
     in-out property <bool> refreshing: false;
+    /// For each provider of the list, whether its plugin has settings.
+    in property <[bool]> with-settings: [];
     callback open-settings();
+    callback open-settings-of(string);
     callback refresh-home();
     callback search-provider();
 }
@@ -49,7 +52,9 @@ component ProviderActionButton inherits Rectangle {
 component ProviderMenuRow inherits Rectangle {
     in property <string> name;
     in property <bool> selected;
+    in property <bool> has-settings;
     callback clicked();
+    callback open-settings();
 
     height: 38px;
     border-radius: Theme.radius-sm;
@@ -62,7 +67,7 @@ component ProviderMenuRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 10px;
+        padding-right: root.has-settings ? 40px : 10px;
         spacing: 8px;
         cross-axis-alignment: center;
         Text {
@@ -84,6 +89,14 @@ component ProviderMenuRow inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+
+    if root.has-settings: ProviderActionButton {
+        x: parent.width - self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        icon: Icons.settings;
+        label: "Settings of " + root.name;
+        clicked => { root.open-settings(); }
     }
 }
 
@@ -333,7 +346,7 @@ export component TopBar inherits Rectangle {
             provider-menu := PopupWindow {
                 x: min(0px, provider-chip.width - self.width);
                 y: 44px;
-                width: 216px;
+                width: 248px;
                 height: min(menu-body.preferred-height, 300px);
                 close-policy: close-on-click-outside;
                 Rectangle {
@@ -364,8 +377,13 @@ export component TopBar inherits Rectangle {
                                     horizontal-alignment: left;
                                 }
                             }
-                            for name in root.providers: ProviderMenuRow {
+                            for name[index] in root.providers: ProviderMenuRow {
                                 name: name;
+                                has-settings: index < HomeActions.with-settings.length && HomeActions.with-settings[index];
+                                open-settings => {
+                                    provider-menu.close();
+                                    HomeActions.open-settings-of(name);
+                                }
                                 selected: name == root.provider;
                                 clicked => {
                                     root.set-provider(name);
