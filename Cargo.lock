@@ -319,6 +319,7 @@ dependencies = [
  "storage",
  "stream_proxy",
  "subtitle_store",
+ "subtitle_sync",
  "sysinfo",
  "title_cache",
  "tracing",

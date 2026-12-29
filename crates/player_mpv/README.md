@@ -24,6 +24,8 @@ if it is missing.
   Seen with the real libmpv: a lowered behind limit trims at once, a lowered ahead limit keeps what was
   read, a raised one is read up to once playback goes on (`cache_limit_live_tests.rs`, needs
   `CS_CACHE_VIDEO`).
+- **Sound for the subtitle sync:** `sound_copy` writes a stretch of mpv's cache to a file, `sound_reader` has a
+  second, silent mpv turn it into samples; both files are gone when it returns (`docs/SUBTITLE_SYNC.md`).
 - **Seeking per stream:** `PlaybackRequest.seeking` sets `force-seekable` before each `loadfile`:
   `Anywhere` (`yes`, the default) or `WithinDownloaded` (`no`) for a host that sends the stream only
   from its start, so mpv plays it at once from 0 instead of reading up to a start point.
