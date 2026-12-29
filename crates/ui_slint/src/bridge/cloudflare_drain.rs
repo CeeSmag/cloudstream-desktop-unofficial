@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED};
+use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED, CHECK_STOOD_STILL};
 use slint::ComponentHandle;
 
 use crate::cloudflare_prompts::{BannerPhase, BannerSnapshot, PromptQueue};
@@ -17,6 +17,7 @@ use super::preference_callbacks::saved;
 /// Said over the video, where the banner never shows. Any other failure says nothing there: the card
 /// that closes is enough.
 const REFUSED_IN_PLAYER: &str = "A site does not accept the check here; it is left out";
+const STOOD_STILL_IN_PLAYER: &str = "A site's check did not load; it is left out for now";
 
 /// Projects `queue`'s current snapshot into the `CloudflareBannerState` Slint global.
 pub(crate) fn render_banner(ui: &CloudStream, queue: &PromptQueue) {
@@ -149,19 +150,25 @@ fn take_pending_events(ctx: &BridgeContext) -> Vec<CloudflareEvent> {
     });
     if let (true, Some(ui)) = (failed, ctx.window()) {
         super::webview_dialog::on_cloudflare_failed(ctx, &ui);
-        tell_refusal_in_player(&ui, &events);
+        tell_lost_check_in_player(&ui, &events);
     }
     events
 }
 
-/// There is no banner in the player, so a viewer who just ticked a box over the video would only see
-/// the card close.
-pub(super) fn tell_refusal_in_player(ui: &CloudStream, events: &[CloudflareEvent]) {
-    let refused = events.iter().any(
-        |event| matches!(event, CloudflareEvent::Failed { reason, .. } if reason == CHECK_REFUSED),
-    );
-    if refused && ui.get_player_open() {
-        show_feedback(ui, "source", REFUSED_IN_PLAYER.to_owned(), None);
+/// There is no banner in the player, so a viewer who looked at a check over the video would only see
+/// the card close. These two ends come about only while they do.
+pub(super) fn tell_lost_check_in_player(ui: &CloudStream, events: &[CloudflareEvent]) {
+    let words = events.iter().find_map(|event| match event {
+        CloudflareEvent::Failed { reason, .. } if reason == CHECK_REFUSED => {
+            Some(REFUSED_IN_PLAYER)
+        }
+        CloudflareEvent::Failed { reason, .. } if reason == CHECK_STOOD_STILL => {
+            Some(STOOD_STILL_IN_PLAYER)
+        }
+        _ => None,
+    });
+    if let Some(words) = words.filter(|_| ui.get_player_open()) {
+        show_feedback(ui, "source", words.to_owned(), None);
     }
 }
 
