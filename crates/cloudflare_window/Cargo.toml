@@ -34,5 +34,8 @@ winsafe = { version = "=0.0.19", features = ["user"] }
 # asynchronous host constructor while keeping native navigation and protocol subscriptions.
 windows-webview = { git = "https://github.com/microsoft/windows-rs", rev = "d1ee6f58a8d713edf908d68538b54b7c61ab97b2", default-features = false }
 
+[dev-dependencies]
+log_capture = { path = "../log_capture" }
+
 [lints]
 workspace = true

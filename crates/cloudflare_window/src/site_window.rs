@@ -12,8 +12,10 @@ use url::{Origin, Url};
 use crate::browser_view::{open_view, BrowserContext, BrowserSource, BrowserView, RecycleParts};
 use crate::check_log;
 use crate::check_stage::CheckStage;
+use crate::check_story::CheckStory;
 use crate::context_slimming::{should_slim, slim_address, SlimDelays, SlimState};
 use crate::helper_events::HelperEvent;
+use crate::log_switch::is_detailed;
 use crate::outbox::Outbox;
 use crate::page_fetches::PageFetches;
 use crate::verification::{
@@ -23,6 +25,8 @@ use crate::verification::{
 use crate::viewer_need::ViewerNeed;
 use crate::waiters::{Retired, Waiters};
 
+#[path = "site_window_story.rs"]
+mod story;
 #[path = "site_window_view.rs"]
 mod view;
 
@@ -63,6 +67,10 @@ pub(crate) struct SiteWindow {
     need: ViewerNeed,
     /// The browser pauses the page until the viewer sees it.
     is_resting: bool,
+    /// The browser is told that its page is seen.
+    is_revealed: bool,
+    /// The check's course, for the detailed log only.
+    story: Option<CheckStory>,
 }
 
 pub(crate) struct WindowParts<'a> {
@@ -89,6 +97,7 @@ impl SiteWindow {
             source.clone(),
         )?;
         let fetches = PageFetches::new(parts.proxy, request.id.clone());
+        let story = CheckStory::begin(is_detailed(), &request.id, Instant::now());
         Ok(Self {
             view,
             browser_events: source,
@@ -108,6 +117,8 @@ impl SiteWindow {
             deferred: Vec::new(),
             need: ViewerNeed::default(),
             is_resting: false,
+            is_revealed: false,
+            story,
         })
     }
 
@@ -140,7 +151,9 @@ impl SiteWindow {
                 self.identified(result, out)
             }
             BrowserEvent::Started(document) => {
+                self.tell(CheckStory::loading);
                 self.committed = None;
+                self.is_revealed = false;
                 self.fetches.abandon(out);
                 self.challenge_left(out);
                 if let Phase::Checking(check) = &mut self.phase {
@@ -149,12 +162,14 @@ impl SiteWindow {
             }
             BrowserEvent::Committed(document, url) => self.page_arrived(document, &url, out),
             BrowserEvent::BoxAppeared(document) => {
+                self.tell(CheckStory::box_appeared);
                 let is_seen = self.stage.is_shown();
-                tracing::debug!(id = %self.waiters.owner().id, is_seen, "the check shows its box");
                 self.need.box_appeared(document, is_seen, Instant::now());
                 self.tell_need(out);
             }
+            BrowserEvent::Note(note) => self.tell(|story, now| story.note(note, now)),
             BrowserEvent::ViewerSeen(document, sign) => {
+                self.tell(|story, now| story.viewer_seen(sign, now));
                 self.need.viewer_seen(document, sign, Instant::now());
             }
             BrowserEvent::Response(response) => self.response(response, out),
@@ -172,12 +187,11 @@ impl SiteWindow {
             check.commit(document);
         }
         self.challenge_loaded(out);
+        self.tell_start();
     }
 
     fn response(&mut self, observed: ObservedResponse, out: &Outbox) {
-        if matches!(self.phase, Phase::Checking(_)) {
-            check_log::response(self.waiters.owner(), &self.target, &observed);
-        }
+        self.tell(|story, now| story.answered(&observed, now));
         let ObservedResponse {
             document,
             response,
@@ -218,6 +232,7 @@ impl SiteWindow {
             _ => None,
         };
         check_log::refusal(self.waiters.owner(), refusal, response, new_pass);
+        self.tell(|story, now| story.asked_again(&refusal, new_pass, now));
         refusal.is_final()
     }
 
@@ -254,6 +269,7 @@ impl SiteWindow {
     fn identified(&mut self, result: Result<BrowserIdentity, String>, out: &Outbox) {
         match result {
             Ok(identity) => {
+                self.tell(|story, now| story.held_before(&identity.cookies, now));
                 self.agent = identity.agent;
                 self.headers = identity.headers;
                 self.phase = Phase::Checking(Box::new(Verification::new(
@@ -382,6 +398,7 @@ impl SiteWindow {
     }
 
     fn complete(&mut self, outcome: Outcome, out: &Outbox) {
+        self.tell_end(&outcome);
         self.phase = Phase::Finished;
         self.hide_window();
         for (index, request) in self.waiters.take_all().into_iter().enumerate() {
@@ -390,20 +407,21 @@ impl SiteWindow {
                 self.phase = Phase::Passed;
                 self.touch();
             }
-            tracing::debug!(id = %request.id, host = %request.host, ?status, "verification finished");
+            if index > 0 {
+                tracing::debug!(id = %request.id, "this request gets the answer of the check it waited for");
+            }
             out.status(&status);
         }
     }
 
     fn complete_redirect(&mut self, outcome: Outcome, out: &Outbox) {
+        self.tell_end(&outcome);
         self.phase = Phase::Finished;
         self.hide_window();
         let (matched, deferred) = self.waiters.split_same_url();
         self.deferred = deferred;
         for request in matched {
-            let status = out.deliver(&request, &outcome);
-            tracing::debug!(id = %request.id, host = %request.host, ?status, "verification finished");
-            out.status(&status);
+            out.status(&out.deliver(&request, &outcome));
         }
     }
 
@@ -431,9 +449,16 @@ impl SiteWindow {
                 self.phase = Phase::Finished;
                 self.hide_window();
                 let outcome = Outcome::Waiting(reason.to_owned());
+                self.tell_end(&outcome);
                 out.status(&out.deliver_if_unanswered(&request, &outcome));
             }
-            Retired::Owner(request) | Retired::Waiter(request) => {
+            Retired::Owner(request) => {
+                let next = self.waiters.owner().id.clone();
+                self.tell(|story, now| story.goes_on_for(&next, now));
+                let outcome = Outcome::Waiting(reason.to_owned());
+                out.status(&out.deliver_if_unanswered(&request, &outcome));
+            }
+            Retired::Waiter(request) => {
                 let outcome = Outcome::Waiting(reason.to_owned());
                 out.status(&out.deliver_if_unanswered(&request, &outcome));
             }

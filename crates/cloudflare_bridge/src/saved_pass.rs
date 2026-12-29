@@ -145,6 +145,11 @@ impl SavedPass {
         &self.clearance
     }
 
+    /// When the check was passed.
+    pub(crate) fn obtained_at(&self) -> SystemTime {
+        self.parts.obtained_at
+    }
+
     /// When its clearance ends (at most [`MAX_PASS_LIFETIME`] after it was obtained).
     pub fn valid_until(&self) -> SystemTime {
         self.valid_until

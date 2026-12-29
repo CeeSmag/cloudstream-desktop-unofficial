@@ -30,6 +30,8 @@ pub struct HelperLaunch {
 struct RunningHelper {
     child: Child,
     stdin: ChildStdin,
+    /// Its log tells checks in full.
+    is_detailed: bool,
 }
 
 /// The helper process, started when first needed.
@@ -71,6 +73,16 @@ fn write_command(child: &mut RunningHelper, command: &HelperCommand) -> std::io:
     };
     child.stdin.write_all(line.as_bytes())?;
     child.stdin.flush()
+}
+
+/// Has a running helper follow the app's switch for the detailed log. It is told with the next command,
+/// so the next check goes by it.
+fn set_log(running: &mut RunningHelper, is_detailed: bool) -> std::io::Result<()> {
+    if running.is_detailed == is_detailed {
+        return Ok(());
+    }
+    running.is_detailed = is_detailed;
+    write_command(running, &HelperCommand::DetailedLog(is_detailed))
 }
 
 impl VerifyHelper {
@@ -141,8 +153,11 @@ impl VerifyHelper {
             if !self.is_running() {
                 self.start()?;
             }
+            let is_detailed = self.debug_logging.load(Ordering::SeqCst);
             let written = match self.running.as_mut() {
-                Some(running) => write_command(running, command).map(|()| running.child.id()),
+                Some(running) => set_log(running, is_detailed)
+                    .and_then(|()| write_command(running, command))
+                    .map(|()| running.child.id()),
                 None => Err(std::io::Error::other(
                     "the verification helper did not start",
                 )),
@@ -204,7 +219,8 @@ impl VerifyHelper {
             command.creation_flags(CREATE_NO_WINDOW);
         }
         command.args(&self.launch.args);
-        if self.debug_logging.load(Ordering::SeqCst) {
+        let is_detailed = self.debug_logging.load(Ordering::SeqCst);
+        if is_detailed {
             command.arg("--debug");
         }
         let windows = self.max_windows.load(Ordering::SeqCst);
@@ -224,7 +240,11 @@ impl VerifyHelper {
             .name("cloudflare-helper-out".into())
             .spawn(move || forward_statuses(stdout, &statuses))?;
         tracing::info!(pid = child.id(), "verification helper started");
-        let running = self.running.insert(RunningHelper { child, stdin });
+        let running = self.running.insert(RunningHelper {
+            child,
+            stdin,
+            is_detailed,
+        });
         match self.card {
             Some(card) => write_command(running, &HelperCommand::Card(card)),
             None => Ok(()),
@@ -287,15 +307,13 @@ fn status_of(line: &str) -> Option<HelperStatus> {
     }
 }
 
+/// A line begins with its time and level. What follows may quote a site, which has no say in the level.
 fn log_helper_line(line: &str) {
-    if line.contains(" ERROR ") {
-        tracing::error!(%line, "verification helper");
-    } else if line.contains(" WARN ") {
-        tracing::warn!(%line, "verification helper");
-    } else if line.contains(" DEBUG ") {
-        tracing::debug!(%line, "verification helper");
-    } else {
-        tracing::info!(%line, "verification helper");
+    match line.split_whitespace().nth(1) {
+        Some("ERROR") => tracing::error!(%line, "verification helper"),
+        Some("WARN") => tracing::warn!(%line, "verification helper"),
+        Some("DEBUG") => tracing::debug!(%line, "verification helper"),
+        _ => tracing::info!(%line, "verification helper"),
     }
 }
 

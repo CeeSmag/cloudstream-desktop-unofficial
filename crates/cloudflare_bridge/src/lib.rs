@@ -9,6 +9,7 @@
 
 mod allowed_hosts;
 mod ask_reason;
+mod build_mark;
 mod card_placement;
 mod check_times;
 mod cookie_value;
@@ -46,6 +47,7 @@ mod watch_resolves;
 
 pub use allowed_hosts::AllowedHosts;
 pub use ask_reason::{AskReason, RejectedPass, RequestNeed};
+pub use build_mark::build_mark;
 pub use card_placement::{CardPlacement, ANSWER_TIME};
 pub use cookie_value::CookieValue;
 pub use disk_pass_book::{DiskPassBook, MAX_PASS_FILE_BYTES};

@@ -39,8 +39,9 @@ impl LogFile {
             .open(&self.path)?;
         self.written = file.metadata()?.len();
         let marker = format!(
-            "{{\"event\":\"debug_session_started\",\"version\":\"{}\",\"os\":\"{}\",\"pid\":{}}}\n",
+            "{{\"event\":\"debug_session_started\",\"version\":\"{}\",\"build\":\"{}\",\"os\":\"{}\",\"pid\":{}}}\n",
             env!("CARGO_PKG_VERSION"),
+            cloudflare_bridge::build_mark(),
             std::env::consts::OS,
             std::process::id()
         );
@@ -147,6 +148,9 @@ mod tests {
             serde_json::from_str(lines.first().copied().unwrap_or("")).expect("valid json marker");
         assert_eq!(marker["event"], "debug_session_started");
         assert_eq!(marker["os"], std::env::consts::OS);
+        assert!(marker["build"]
+            .as_str()
+            .is_some_and(|build| build.contains(" bytes of ")));
         assert!(text.contains("first line"));
         assert!(!text.contains("dropped"));
         let _ = fs::remove_dir_all(path.parent().expect("has parent"));

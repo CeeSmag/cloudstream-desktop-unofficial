@@ -40,7 +40,7 @@ fn the_helper_s_own_log_lines_are_logged_at_their_level() {
         [
             "2026 ERROR boom",
             "2026 WARN careful",
-            "2026 DEBUG detail",
+            "2026 DEBUG detail, says a site: ERROR ",
             "plain line",
         ]
         .map(status_of)

@@ -358,6 +358,10 @@ fn no_cookie_value_reaches_the_log() {
         "{logs}"
     );
     assert!(logs.contains("is retired"), "{logs}");
+    assert_eq!(logs.matches("age_secs=Some(0)").count(), 2, "{logs}");
+    for id in ["id=r1", "id=r2", "id=r3"] {
+        assert!(logs.contains(id), "{id} in {logs}");
+    }
     assert!(!logs.contains(SECRET), "{logs}");
 }
 

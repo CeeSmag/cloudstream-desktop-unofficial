@@ -94,7 +94,10 @@ impl PendingRequest {
 
 impl Watcher<'_> {
     pub(super) fn route(&mut self, request: VerifyRequest) {
-        tracing::debug!(host = %request.host, id = %request.id, "verification request arrived");
+        tracing::debug!(
+            host = %request.host, id = %request.id, helps = ?request.reason.need,
+            refused_pass = ?request.reason.rejected, "a plugin asks for a check"
+        );
         self.retire_rejected_pass(&request);
         let Some(origin) = request
             .can_navigate()
@@ -259,8 +262,9 @@ impl Watcher<'_> {
             }
             if matches!(entry.stage, RequestStage::Helper(_)) {
                 let host = &entry.request.host;
-                entry.times.log(host, "skipped", Instant::now());
+                entry.times.log(host, "skipped", None, Instant::now());
             }
+            tracing::debug!(%id, "the viewer skipped the check");
             self.expire(entry);
         }
     }
@@ -273,6 +277,15 @@ impl Watcher<'_> {
             Some(origin) => self.skipped.skip(&origin, now),
             None => {}
         }
+        tracing::debug!(id = %entry.request.id, for_secs = ?self.rest_of(entry, now), "the site is left alone for a while");
+    }
+
+    /// For how many seconds more the site of `entry` is left alone.
+    fn rest_of(&self, entry: &PendingRequest, now: Instant) -> Option<u64> {
+        let origin = entry.request.origin_key()?;
+        self.skipped
+            .time_left(&origin, now)
+            .map(|left| left.as_secs())
     }
 
     fn launch(&mut self, request: VerifyRequest, present: bool) {

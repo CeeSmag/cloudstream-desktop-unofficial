@@ -54,6 +54,12 @@ impl SkippedSites {
         self.resting.insert(origin.to_owned(), rest);
     }
 
+    /// How long `origin` is still left alone.
+    pub(crate) fn time_left(&self, origin: &str, now: Instant) -> Option<Duration> {
+        let rest = self.resting.get(origin)?;
+        rest.until.checked_duration_since(now)
+    }
+
     /// True while `origin` is left alone.
     pub(crate) fn is_skipped(&self, origin: &str, now: Instant) -> bool {
         self.resting

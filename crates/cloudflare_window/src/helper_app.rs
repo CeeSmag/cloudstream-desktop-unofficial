@@ -18,6 +18,7 @@ use crate::context_reaper::{contexts_to_release, ContextLimits, ContextState};
 use crate::context_slimming::SlimDelays;
 use crate::helper_events::HelperEvent;
 use crate::input_threads::start_input_threads;
+use crate::log_switch::{tell_setup, LogSwitch};
 use crate::outbox::Outbox;
 use crate::resolve_manager::{ResolveHost, ResolveManager};
 use crate::resolve_view::ResolveProfiles;
@@ -66,11 +67,14 @@ struct HelperState {
     proxy: EventLoopProxy<HelperEvent>,
     next_tick: Instant,
     limits: ContextLimits,
+    max_windows: usize,
+    log: LogSwitch,
     #[cfg(target_os = "linux")]
     tick_wakeup: crate::webkit_environment::LinuxTickWakeup,
 }
 
-pub(crate) fn run(config: HelperConfig) -> ! {
+pub(crate) fn run(config: HelperConfig, log: LogSwitch) -> ! {
+    tell_setup(config.max_windows);
     let event_loop = EventLoopBuilder::<HelperEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     start_input_threads(&proxy, config.exchange.clone());
@@ -95,6 +99,8 @@ pub(crate) fn run(config: HelperConfig) -> ! {
         next_tick: Instant::now() + TICK,
         limits: ContextLimits::new(config.max_windows, CONTEXT_IDLE_TTL, CONTEXT_GRACE)
             .with_cookie_pass_ttl(COOKIE_PASS_IDLE_TTL),
+        max_windows: config.max_windows,
+        log,
         #[cfg(target_os = "linux")]
         tick_wakeup: crate::webkit_environment::LinuxTickWakeup::default(),
     };
@@ -229,6 +235,10 @@ impl HelperState {
                 self.resolves.cancel(&id, host);
                 self.schedule_fast_tick_if_needed();
             }
+            HelperCommand::DetailedLog(is_on) => {
+                self.log.set(is_on);
+                tell_setup(self.max_windows);
+            }
             HelperCommand::Quit => {}
         }
     }
@@ -306,8 +316,8 @@ impl HelperState {
                 if present {
                     self.card.prefer(&request.id, Wish::default());
                 }
-                self.sites.insert(request.id, site);
-                tracing::debug!(windows = self.sites.len(), host = %request.host, "verification window opened");
+                self.sites.insert(request.id.clone(), site);
+                tracing::debug!(id = %request.id, host = %request.host, windows = self.sites.len(), "verification window opened");
             }
             Err(reason) => self.refuse(&request, reason),
         }
@@ -445,7 +455,7 @@ impl HelperState {
         if let Some(mut site) = self.sites.remove(id) {
             site.fetches.abandon(&self.outbox);
             self.windows.remove(&site.stage.window.id());
-            tracing::debug!(windows = self.sites.len(), "verification window closed");
+            tracing::debug!(%id, windows = self.sites.len(), "verification window closed");
         }
     }
 }

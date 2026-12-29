@@ -1115,6 +1115,7 @@ dependencies = [
  "core_model",
  "gtk",
  "javascriptcore-rs",
+ "log_capture",
  "plugin_pages",
  "regex",
  "serde",

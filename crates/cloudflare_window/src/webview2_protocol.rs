@@ -4,14 +4,17 @@
 //! that pages the app itself had asked for lost: they began as hidden ones. So the response waits
 //! here until the check has judged it and, if its page may be seen, shown it (`Observer::admit`).
 
+#[path = "webview2_reports.rs"]
+mod reports;
 #[path = "webview2_response.rs"]
 mod response;
 
-use cloudflare_window::check_box::{box_word, BoxWord, WATCH_SCRIPT};
+use cloudflare_window::check_box::{box_word, report_script, widget_report, BoxWord, WATCH_SCRIPT};
 use serde_json::{json, Value};
 use windows_webview::ScriptId;
 
 use super::*;
+use crate::page_notes::PageNote;
 use crate::verification::{should_read_cookies, MainResponse, ObservedResponse};
 use crate::viewer_need::ViewerSign;
 use response::PausedResponse;
@@ -73,6 +76,15 @@ impl Observer {
             observer.call("Page.enable", "{}", move |_| next.identify_frame());
         };
         let webview = host.webview();
+        if self.source.is_detailed {
+            let added = webview.add_script_to_execute_on_document_created(
+                &report_script(),
+                |_: windows_webview::Result<ScriptId>| {},
+            );
+            if let Err(error) = added {
+                tracing::debug!(%error, "the detailed log lacks the widget's reports");
+            }
+        }
         if let Err(error) =
             webview.add_script_to_execute_on_document_created(WATCH_SCRIPT, watching)
         {
@@ -83,6 +95,10 @@ impl Observer {
 
     /// The page on show says something; all that is listened for is its box.
     fn heard(&self, message: &str) {
+        if let Some(report) = widget_report(message).filter(|_| self.source.is_detailed) {
+            self.source
+                .send(BrowserEvent::Note(PageNote::Widget(report)));
+        }
         let (Some(document), Some(word)) = (self.committed.get(), box_word(message)) else {
             return;
         };
@@ -241,6 +257,10 @@ impl Observer {
             );
             None
         })?;
+        if self.source.is_detailed {
+            self.source
+                .send(BrowserEvent::Note(PageNote::Gate(paused.gate())));
+        }
         Some((document, response))
     }
 
@@ -370,6 +390,9 @@ pub(super) fn subscribe(
     native: &WebViewHost,
     observer: &Rc<Observer>,
 ) -> windows_webview::Result<()> {
+    if observer.source.is_detailed {
+        reports::listen(native, observer);
+    }
     let request = Rc::clone(observer);
     let commit = Rc::clone(observer);
     let paused = Rc::clone(observer);

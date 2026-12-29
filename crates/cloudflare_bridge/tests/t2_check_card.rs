@@ -332,6 +332,26 @@ fn every_event_wakes_the_ui() {
     assert!(wakes.load(Ordering::SeqCst) >= 2, "one for each event");
 }
 
+/// The switch works while the helper runs: it hears of it before its next check, and only then.
+#[test]
+fn a_running_helper_follows_the_switch_for_the_detailed_log_with_its_next_check() {
+    let rig = Rig::new("log");
+    rig.ask("run-1", "one.test");
+    rig.wait_until_running("run-1");
+    rig.watch.set_debug_logging(true);
+    rig.settle();
+    assert_eq!(rig.file("commands.log"), "verify\trun-1\n");
+    for (id, host) in [("run-2", "two.test"), ("run-3", "three.test")] {
+        rig.ask(id, host);
+        rig.wait_until_running(id);
+    }
+    rig.watch.set_debug_logging(false);
+    rig.ask("run-4", "four.test");
+    rig.wait_until_running("run-4");
+    let expected = "verify\trun-1\nlog\t1\nverify\trun-2\nverify\trun-3\nlog\t0\nverify\trun-4\n";
+    assert_eq!(rig.file("commands.log"), expected);
+}
+
 /// Searches give up at the very moment their checks pass: every check still ends exactly once.
 #[test]
 fn race_giving_up_against_passing_ends_every_check_once() {

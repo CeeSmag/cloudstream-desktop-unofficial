@@ -7,6 +7,7 @@ use cloudflare_bridge::{HelperStatus, CHECK_STOOD_STILL};
 
 use super::{Phase, SiteWindow};
 use crate::browser_view::BrowserView;
+use crate::check_story::Why;
 use crate::outbox::Outbox;
 use crate::verification::DocumentId;
 use crate::viewer_need::Standstill;
@@ -27,17 +28,17 @@ impl SiteWindow {
         if self.is_pending() {
             self.stage.want(activate);
             if !self.stage.is_out_of_view() && self.need.take_fresh_start(Instant::now()) {
-                self.start_afresh();
+                self.start_afresh(Why::WhereSeen);
             } else {
                 self.reveal();
             }
         }
     }
 
-    /// Loads the page once more, now that the viewer sees where it starts. The window waits for it
-    /// on the card.
-    fn start_afresh(&mut self) {
-        tracing::info!(host = %self.waiters.owner().host, "the check starts again where the viewer sees it");
+    /// Loads the page once more before the viewer's eyes. The window waits for it on the card.
+    fn start_afresh(&mut self, why: Why) {
+        tracing::info!(host = %self.waiters.owner().host, "the check's page is loaded once more: {why}");
+        self.tell(|story, _| story.asks(why));
         self.stage.await_page();
         self.view.navigate(&self.target);
     }
@@ -48,7 +49,7 @@ impl SiteWindow {
         let is_seen = self.stage.is_shown() && !self.stage.is_out_of_view();
         self.need.note_view(is_seen, now);
         match self.need.take_standstill(now) {
-            Some(Standstill::LoadAgain) => self.start_afresh(),
+            Some(Standstill::LoadAgain) => self.start_afresh(Why::StoodStill),
             Some(Standstill::GiveUp) => self.fail_pending(CHECK_STOOD_STILL, out),
             None => {}
         }
@@ -114,7 +115,9 @@ impl SiteWindow {
     pub(crate) fn take_off_card(&mut self) {
         if self.is_pending() && !self.stage.leave_card() {
             self.view.conceal();
+            self.is_revealed = false;
         }
+        self.tell_sight();
     }
 
     pub(crate) fn shown_status(&self) -> HelperStatus {
@@ -147,7 +150,9 @@ impl SiteWindow {
         } else {
             self.is_resting = true;
             self.view.conceal();
+            self.is_revealed = false;
         }
+        self.tell_sight();
     }
 
     /// Lets the challenge page run where the window may be open.
@@ -158,7 +163,9 @@ impl SiteWindow {
         self.is_resting = false;
         let page = self.challenge_page().filter(|_| self.stage.may_run());
         if page.is_some_and(|document| self.view.reveal(document)) {
+            self.is_revealed = true;
             self.stage.open();
+            self.tell_sight();
         }
     }
 

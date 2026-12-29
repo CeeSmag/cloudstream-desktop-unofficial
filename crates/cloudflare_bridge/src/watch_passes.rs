@@ -13,8 +13,9 @@ use crate::disk_pass_book::DiskPassBook;
 use crate::exchange::write_saved_result;
 use crate::issued_pass::IssuedPass;
 use crate::pass_book::{PassBook, PassStoreError};
-use crate::pass_ids::{PassIds, RunId};
+use crate::pass_ids::{PassId, PassIds, RunId};
 use crate::pass_policy::{decide, pass_for_page, PassDecision, PassQuery};
+use crate::pass_scope::SaveOutcome;
 use crate::reask_guard::ReaskGuard;
 use crate::saved_pass::{PassParts, SavedPass};
 use crate::wall_clock::{SystemClock, WallClock};
@@ -67,6 +68,19 @@ impl PassDesk {
         self.passes.clock.now()
     }
 
+    /// Says in the detailed log how old the pass is that `request` got, or reports as refused.
+    fn tell_age(&self, pass: &PassId, request: &str) {
+        if !tracing::enabled!(tracing::Level::DEBUG) {
+            return;
+        }
+        let now = self.now();
+        let live = self.passes.book.live_passes(now);
+        let kept = live.iter().find(|kept| kept.id() == pass);
+        let age = kept.and_then(|kept| now.duration_since(kept.obtained_at()).ok());
+        let age_secs = age.map(|age| age.as_secs());
+        tracing::debug!(id = %request, %pass, ?age_secs, "age of the saved pass");
+    }
+
     fn prune(&self) {
         match self.passes.book.prune(self.now()) {
             Ok(report) if report != crate::PruneReport::default() => {
@@ -90,9 +104,10 @@ impl Watcher<'_> {
         else {
             return;
         };
+        desk.tell_age(id, &request.id);
         match desk.passes.book.reject(id, desk.now()) {
             Ok(true) => {
-                tracing::info!(pass = %id, host = %request.host, request = %request.id, "the site refused a saved Cloudflare pass; it is retired and the site is checked again")
+                tracing::info!(pass = %id, host = %request.host, id = %request.id, "the site refused a saved Cloudflare pass; it is retired and the site is checked again")
             }
             Ok(false) => {
                 tracing::debug!(pass = %id, host = %request.host, "a refused pass was already retired")
@@ -122,17 +137,18 @@ impl Watcher<'_> {
         let served = match decision {
             PassDecision::Serve(served) => served,
             PassDecision::Bypass(reason) => {
-                tracing::debug!(host = %request.host, request = %request.id, reason = reason.as_str(), "not answered from a saved pass");
+                tracing::debug!(host = %request.host, id = %request.id, reason = reason.as_str(), "not answered from a saved pass");
                 return false;
             }
         };
         if let Err(error) = write_saved_result(&self.dir, &request.id, &served) {
-            tracing::warn!(%error, request = %request.id, "could not hand a saved pass over; checking the site instead");
+            tracing::warn!(%error, id = %request.id, "could not hand a saved pass over; checking the site instead");
             return false;
         }
         desk.guard.note_served(origin, &served.id, now);
+        desk.tell_age(&served.id, &request.id);
         let left = served.valid_until.duration_since(now).unwrap_or_default();
-        tracing::info!(host = %request.host, request = %request.id, pass = %served.id, cookies = served.cookies.len(), valid_for_secs = left.as_secs(), "answered from a saved Cloudflare pass");
+        tracing::info!(host = %request.host, id = %request.id, pass = %served.id, cookies = served.cookies.len(), valid_for_secs = left.as_secs(), "answered from a saved Cloudflare pass");
         true
     }
 
@@ -168,14 +184,19 @@ impl Watcher<'_> {
         let pass = match SavedPass::new(parts) {
             Ok(pass) => pass,
             Err(refusal) => {
-                tracing::debug!(host = %request.host, request = %request.id, %refusal, "the check's pass is not kept");
+                tracing::debug!(host = %request.host, id = %request.id, %refusal, "the check's pass is not kept");
                 return;
             }
         };
         let (id, scope) = (pass.id().clone(), pass.scope().to_browser());
+        let left = pass.valid_until().duration_since(now).unwrap_or_default();
         match desk.passes.book.save(pass, now) {
+            Ok(outcome @ (SaveOutcome::Saved { .. } | SaveOutcome::AlreadyKept(_))) => {
+                tracing::info!(host = %request.host, pass = %id, %scope, ?outcome, "kept the check's Cloudflare pass");
+                tracing::debug!(id = %request.id, pass = %id, valid_for_secs = left.as_secs(), "this check's pass is kept for later requests");
+            }
             Ok(outcome) => {
-                tracing::info!(host = %request.host, pass = %id, %scope, ?outcome, "kept the check's Cloudflare pass")
+                tracing::info!(host = %request.host, pass = %id, %scope, ?outcome, "the check's Cloudflare pass is not kept")
             }
             Err(error) => {
                 tracing::warn!(host = %request.host, %error, "could not keep the check's Cloudflare pass")

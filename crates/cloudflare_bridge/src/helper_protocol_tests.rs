@@ -45,6 +45,8 @@ fn command_round_trip() {
             width: 3,
             height: 4,
         }),
+        HelperCommand::DetailedLog(true),
+        HelperCommand::DetailedLog(false),
         HelperCommand::Quit,
     ] {
         assert_eq!(parse_command(&format_command(&command)), Some(command));

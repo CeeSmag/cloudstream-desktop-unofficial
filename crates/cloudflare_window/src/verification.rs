@@ -3,6 +3,7 @@
 use cloudflare_bridge::{IdentityHeaders, PassCookie, CLEARANCE_COOKIE};
 use url::Url;
 
+use crate::page_notes::PageNote;
 use crate::viewer_need::ViewerSign;
 
 /// The browser's cookies for the challenged address, with their attributes.
@@ -135,6 +136,9 @@ pub(crate) enum BrowserEvent {
     BoxAppeared(DocumentId),
     /// The viewer did something in this page.
     ViewerSeen(DocumentId, ViewerSign),
+    /// Something for the detailed log alone.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Note(PageNote),
     Unavailable(String),
 }
 
