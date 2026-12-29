@@ -59,6 +59,7 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         gl_video: &gl_video,
         direct_video: &direct_video,
         program_cache: paths.data_dir().join("cache").join("player_programs"),
+        sound_folder: paths.data_dir().join("cache").join("sound"),
     };
     let (playback, player_problem) = build_playback(&wiring);
     apply_worker_limit(&settings, gateway.as_ref());
@@ -278,6 +279,8 @@ struct PlaybackWiring<'a> {
     direct_video: &'a Arc<AtomicBool>,
     /// Where the player keeps its compiled graphics programs.
     program_cache: PathBuf,
+    /// Where a copy of the sound lies while subtitles are synced by it.
+    sound_folder: PathBuf,
 }
 
 fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>, Option<String>) {
@@ -289,6 +292,7 @@ fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>,
         gl_output: false,
         direct_output: Arc::clone(wiring.direct_video),
         program_cache: Some(wiring.program_cache.clone()),
+        sound_folder: Some(wiring.sound_folder.clone()),
     };
     // libmpv is loaded and initialized when the first video plays (about 40 MiB saved while the
     // viewer browses); the probe keeps a missing library a start-up message, as before.

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use player_api::{
     CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
-    PlaybackStatus, PlayerError, PlayerNotice, SubtitleDelay, SubtitleSource, TrackKind,
+    PlaybackStatus, PlayerError, PlayerNotice, SoundCopy, SubtitleDelay, SubtitleSource, TrackKind,
     VideoFrame, VideoPlayer,
 };
 
@@ -234,6 +234,22 @@ impl VideoPlayer for DeferredPlayer {
 
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         self.ready().and_then(|player| player.shown_subtitle_file())
+    }
+
+    fn copy_sound(
+        &self,
+        longest_ms: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        let player = self
+            .ready()
+            .ok_or_else(|| PlayerError::Unavailable("nothing plays".to_owned()))?;
+        player.copy_sound(longest_ms, keep_going)
+    }
+
+    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
+        self.ready()
+            .map_or(Ok(()), |player| player.read_ahead(ahead_ms))
     }
 
     fn pending_subtitles(&self) -> usize {

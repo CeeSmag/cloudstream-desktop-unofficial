@@ -111,6 +111,24 @@ impl VideoPlayer for ScriptedPlayer {
             language: "English".to_owned(),
         })
     }
+    fn copy_sound(
+        &self,
+        longest_ms: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        note(
+            &self.log,
+            &format!("copy_sound {longest_ms} {}", keep_going()),
+        );
+        Ok(SoundCopy {
+            start_ms: 7,
+            samples: vec![1],
+        })
+    }
+    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
+        note(&self.log, &format!("read_ahead {ahead_ms:?}"));
+        Ok(())
+    }
     fn pending_subtitles(&self) -> usize {
         3
     }
@@ -323,6 +341,23 @@ fn the_shown_subtitle_file_is_the_players() {
     let (player, _log) = routed(false);
     let shown = player.shown_subtitle_file();
     assert!(shown.is_some_and(|file| file.url == "/saved/en.srt"));
+}
+
+#[test]
+fn the_sound_is_the_players() {
+    let (player, log) = routed(false);
+    let copy = player.copy_sound(60_000, &|| false).expect("a copy");
+    assert_eq!(copy.start_ms, 7);
+    player.read_ahead(Some(9_000)).expect("reads on");
+    player.read_ahead(None).expect("the usual");
+    assert_eq!(
+        entries(&log),
+        [
+            "copy_sound 60000 false",
+            "read_ahead Some(9000)",
+            "read_ahead None"
+        ]
+    );
 }
 
 #[test]

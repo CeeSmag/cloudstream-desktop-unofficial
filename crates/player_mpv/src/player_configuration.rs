@@ -24,6 +24,9 @@ pub struct PlayerOptions {
     /// With `gl_output` or `direct_output`: the folder where mpv keeps its compiled graphics programs,
     /// so that the first picture of the next run does not wait for them (120 ms become 60).
     pub program_cache: Option<PathBuf>,
+    /// Where a copy of the sound (`VideoPlayer::copy_sound`) is put while it is read, up to 0.5 GB for
+    /// a second or two, in a folder of nothing else; one in the system's temporary folder when not given.
+    pub sound_folder: Option<PathBuf>,
     /// Window ID (HWND on Windows, X11 Window ID on Linux) to attach mpv to directly.
     pub wid: Option<i64>,
 }

@@ -29,6 +29,8 @@ mod playback_health;
 mod player_configuration;
 mod preferred_audio;
 mod preferred_subtitles;
+mod sound_copy;
+mod sound_reader;
 mod status_tracker;
 mod stream_notice;
 mod subtitle_delay;

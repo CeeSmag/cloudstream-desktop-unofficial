@@ -1,15 +1,16 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use player_api::{
     describe_languages, CacheLimits, DirectVideoTarget, GlVideoTarget, Language, MediaTrack,
-    PlaybackRequest, PlaybackStatus, PlayerError, PlayerNotice, SubtitleDelay, SubtitleSource,
-    TrackKind, VideoFrame, VideoPlayer,
+    PlaybackRequest, PlaybackState, PlaybackStatus, PlayerError, PlayerNotice, SoundCopy,
+    SubtitleDelay, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
 };
 
 use crate::audio_attacher::{attach_external_audio_in_background, ExternalAudioRequest};
+use crate::cache_limits::ReadAhead;
 use crate::event_worker::EventWorker;
 use crate::external_tracks::{remove_external_tracks, virtual_index, ExternalTracks};
 use crate::frame_renderer::wants_embedding;
@@ -22,6 +23,7 @@ pub use crate::player_configuration::PlayerOptions;
 use crate::player_configuration::{configure, configure_direct};
 use crate::preferred_audio::{alang_value, AudioPreference};
 use crate::preferred_subtitles::SubtitlePreference;
+use crate::sound_copy::copy_sound;
 use crate::status_tracker::StatusTracker;
 use crate::stream_notice::StreamNotice;
 use crate::track_reader::read_tracks;
@@ -41,6 +43,9 @@ pub struct MpvPlayer {
     event_thread: Option<JoinHandle<()>>,
     outputs: VideoOutputs,
     notice: Arc<StreamNotice>,
+    read_ahead: ReadAhead,
+    /// Where a copy of the sound is put for the moment it takes.
+    sound_folder: PathBuf,
     /// The one way a video is opened.
     gate: Arc<LoadGate>,
     handle: Arc<MpvHandle>,
@@ -89,10 +94,24 @@ impl MpvPlayer {
         } else {
             VideoOutputs::default()
         };
-        Self::assemble(parts, outputs)
+        let sound_folder = options
+            .sound_folder
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("cloudstream-sound"));
+        Self::assemble(parts, outputs, sound_folder)
     }
 
-    fn assemble(parts: OutputParts, outputs: VideoOutputs) -> Result<Self, PlayerError> {
+    /// For tests that need an option the app does not set.
+    #[cfg(test)]
+    pub(crate) fn handle(&self) -> &MpvHandle {
+        &self.handle
+    }
+
+    fn assemble(
+        parts: OutputParts,
+        outputs: VideoOutputs,
+        sound_folder: PathBuf,
+    ) -> Result<Self, PlayerError> {
         let OutputParts {
             handle,
             tracker,
@@ -127,6 +146,8 @@ impl MpvPlayer {
             event_thread: Some(event_thread),
             outputs,
             notice,
+            read_ahead: ReadAhead::default(),
+            sound_folder,
             gate,
             handle,
         })
@@ -233,6 +254,7 @@ impl VideoPlayer for MpvPlayer {
     #[tracing::instrument(level = "debug", skip_all, err)]
     fn play(&self, request: &PlaybackRequest) -> Result<(), PlayerError> {
         apply_request_options(&self.handle, request)?;
+        self.read_ahead.begin_stream(&self.handle, request)?;
         // Register external subtitles and separate audio metadata under one lock with the new
         // stream generation: only the active track of each kind is ever attached to libmpv.
         let _generation = self.external_tracks.reset_for_stream(
@@ -267,6 +289,33 @@ impl VideoPlayer for MpvPlayer {
         let generation = self.stream_generation.load(Ordering::SeqCst);
         self.external_tracks
             .subtitle_at(generation, virtual_index(shown.id)?)
+    }
+
+    fn copy_sound(
+        &self,
+        longest_ms: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        let generation = self.stream_generation.load(Ordering::SeqCst);
+        // Another stream's sound would be compared with this one's subtitles.
+        let is_same = || {
+            self.stream_generation.load(Ordering::SeqCst) == generation
+                && self.tracker.snapshot().state != PlaybackState::Loading
+        };
+        let wanted = || keep_going() && is_same();
+        let opened = self.handle.get_string("path");
+        let copy = copy_sound(&self.handle, &self.sound_folder, longest_ms, &wanted)?;
+        if is_same() && self.handle.get_string("path") == opened {
+            Ok(copy)
+        } else {
+            Err(PlayerError::Unavailable(
+                "another stream started".to_owned(),
+            ))
+        }
+    }
+
+    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
+        self.read_ahead.change(&self.handle, ahead_ms)
     }
 
     fn pending_subtitles(&self) -> usize {

@@ -171,6 +171,11 @@ impl MpvHandle {
         &self.api
     }
 
+    /// The loaded API, to create another instance with.
+    pub(crate) fn shared_api(&self) -> &Arc<MpvApi> {
+        &self.api
+    }
+
     /// Finishes configuration; options set afterwards go through `set_property`.
     pub(crate) fn initialize(&self) -> Result<(), PlayerError> {
         // SAFETY: `raw` is a live handle owned by `self`.
