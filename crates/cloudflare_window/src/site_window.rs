@@ -374,7 +374,7 @@ impl SiteWindow {
     }
 
     fn hide_window(&mut self) {
-        self.need.leave_page(false);
+        self.need.leave_page(false, Instant::now());
         self.stage.close();
     }
 

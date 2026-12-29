@@ -1,4 +1,13 @@
-//! Where the check card sits on the app's window, and its line for the helper.
+//! Where the check card sits on the app's window, how long it waits for a site, and its line for the
+//! helper.
+
+use std::time::Duration;
+
+/// How long the card stays with a site after its page went, a tick for instance, until the site has
+/// answered: it passed, failed or asks once more. In the logs that took a tenth of a second to a few
+/// seconds; one that never answers must not keep the others waiting. The app and the helper both go
+/// by it.
+pub const ANSWER_TIME: Duration = Duration::from_secs(10);
 
 /// Largest side of a card in pixels; a line with more is not a card.
 const MAX_SIDE: u32 = 10_000;

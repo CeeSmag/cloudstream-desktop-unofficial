@@ -17,6 +17,8 @@ pub(crate) struct Standing {
     pub(crate) has_page: bool,
     /// The viewer has something to do on it.
     pub(crate) needs_viewer: bool,
+    /// The card stays with it, once it is there.
+    pub(crate) keeps_card: bool,
 }
 
 impl SiteWindow {
@@ -35,7 +37,7 @@ impl SiteWindow {
     /// on the card.
     fn start_afresh(&mut self) {
         tracing::info!(host = %self.waiters.owner().host, "the check starts again where the viewer sees it");
-        self.stage.open();
+        self.stage.await_page();
         self.view.navigate(&self.target);
     }
 
@@ -73,12 +75,15 @@ impl SiteWindow {
                 has_page,
                 needs_viewer: has_page
                     && (self.need.is_starting_afresh() || self.need.is_needed(now)),
+                keeps_card: has_page || self.need.awaits_answer(now),
             }
         } else {
             // Its page only runs while it is shown, so it stays open until it has its answer.
+            let is_open = has_page || self.stage.is_shown();
             Standing {
-                has_page: has_page || self.stage.is_shown(),
+                has_page: is_open,
                 needs_viewer: has_page,
+                keeps_card: is_open,
             }
         })
     }
@@ -147,7 +152,8 @@ impl SiteWindow {
     /// A challenge page may be on show now: it starts to run.
     pub(super) fn challenge_loaded(&mut self, out: &Outbox) {
         if let Some(document) = self.challenge_page() {
-            if self.need.observe(document, Instant::now()) {
+            let starts_seen = !self.stage.is_attached() || self.stage.is_shown();
+            if self.need.observe(document, starts_seen, Instant::now()) {
                 self.new_challenge(out);
             }
         }
@@ -165,7 +171,10 @@ impl SiteWindow {
     /// The page goes, after a tick for instance: nothing is asked of the viewer until the next one.
     pub(super) fn challenge_left(&mut self, out: &Outbox) {
         let is_seen = self.stage.is_shown();
-        let was_asked = self.need.leave_page(is_seen) || is_seen;
+        if is_seen {
+            self.stage.await_page();
+        }
+        let was_asked = self.need.leave_page(is_seen, Instant::now()) || is_seen;
         if self.need.is_starting_afresh() {
             return; // the app keeps the card open for the page to come
         }

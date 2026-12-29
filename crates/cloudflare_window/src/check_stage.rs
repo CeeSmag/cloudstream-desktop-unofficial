@@ -100,12 +100,25 @@ impl CheckStage {
         }
     }
 
+    /// Takes the window's place for a page that is on its way, or whose answer is. The window itself
+    /// closes meanwhile: without a page it is a black hole in the app's card, which has something to
+    /// say. It is in its place before the page starts, and the page takes that in.
+    pub(crate) fn await_page(&mut self) {
+        if !self.is_attached() {
+            return self.open();
+        }
+        self.put_in_place();
+        if self.is_shown {
+            self.hide();
+        }
+    }
+
     /// Keeps the window where the app wants its card. An ordinary window stays where the viewer
     /// put it.
     pub(crate) fn follow(&mut self, card: &CardPlacement) {
         if let Some(known) = self.card.as_mut() {
             *known = *card;
-            if self.is_open {
+            if self.is_open || self.is_shown {
                 self.put_in_place();
             }
         }
@@ -130,6 +143,10 @@ impl CheckStage {
         self.is_wanted = false;
         self.takes_keyboard = false;
         self.is_shown = false;
+        self.hide();
+    }
+
+    fn hide(&mut self) {
         self.is_open = false;
         #[cfg(windows)]
         crate::windows_presentation::hide(&self.window);

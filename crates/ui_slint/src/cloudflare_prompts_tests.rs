@@ -711,6 +711,37 @@ fn a_card_between_two_pages_goes_to_the_next_site_at_once() {
 }
 
 #[test]
+fn the_card_waits_a_little_longer_for_an_answer_than_the_check_program() {
+    let now = t0();
+    let mut queue = ticked(now);
+    queue.apply_event(needs_input("b.test", "b"), now);
+    assert!(!queue.expire(now + cloudflare_bridge::ANSWER_TIME));
+    assert_eq!(
+        shown_id(&queue),
+        Some("a"),
+        "the site still has to answer; the next one is not announced yet"
+    );
+    assert!(!queue.snapshot().needs_input);
+}
+
+#[test]
+fn only_the_check_the_viewer_asked_for_is_on_the_card() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    for event in [
+        needs_input("a.test", "a"),
+        shown_on_card("a.test", "a"),
+        needs_input("b.test", "b"),
+        shown_on_card("b.test", "b"),
+    ] {
+        queue.apply_event(event, now);
+    }
+    assert_eq!(shown_id(&queue), Some("b"));
+    let snapshot = queue.snapshot();
+    assert!(snapshot.needs_input && snapshot.phase == BannerPhase::OnCard);
+    assert_eq!(snapshot.waiting_count, 1, "a waits for its turn again");
+}
+
+#[test]
 fn an_empty_card_that_is_closed_does_not_come_back_by_itself() {
     let mut queue = ticked(t0());
     assert!(queue.primary_action().is_none());
