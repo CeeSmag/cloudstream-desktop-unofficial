@@ -188,6 +188,23 @@ def close_window(handle):
         subprocess.run(["xdotool", "windowactivate", "--sync", str(handle), "key", "alt+F4"], check=True, timeout=5)
 
 
+def read_exchanged(path):
+    """The text of a file the helper writes, or None while there is none to read. Windows refuses one that is
+    there for as long as the helper's rename has it open, so whoever waits for a file has to look again."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (FileNotFoundError, PermissionError):
+        return None
+
+
+def wait_for_file(path, seconds):
+    deadline = time.monotonic() + seconds
+    while (text := read_exchanged(path)) is None:
+        assert time.monotonic() < deadline, f"No {path.name} within {seconds} s"
+        time.sleep(0.02)
+    return text
+
+
 class Helper:
     def __init__(self, proc, folder, server, resolve_profiles=None):
         self.proc = proc
@@ -237,7 +254,7 @@ class Helper:
         raise AssertionError(f"Expected {count} visible verification windows")
 
     def result(self, request):
-        return (self.folder / f"result-{request}.txt").read_text()
+        return wait_for_file(self.folder / f"result-{request}.txt", 5)
 
     def browser_fetch(self, request, host, path, header, timeout=15):
         """Asks the helper for a GET in the window of `host`, the way the sidecar does, and returns the answer."""
@@ -245,13 +262,7 @@ class Helper:
         pending = self.folder / f"fetch-{request}.tmp"
         pending.write_text(f"id={request}\nhost={host}\nmethod=GET\nurl={url}\nheader={header}\n")
         pending.rename(self.folder / f"fetch-{request}.txt")
-        answer = self.folder / f"fetchresult-{request}.txt"
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if answer.is_file():
-                return answer.read_text()
-            time.sleep(0.05)
-        raise AssertionError(f"No browser fetch answer for {request}")
+        return wait_for_file(self.folder / f"fetchresult-{request}.txt", timeout)
 
 
 def check_redirect(helper):
@@ -449,8 +460,7 @@ def check_page_resolve(helper):
     while time.monotonic() < deadline:
         assert not visible_windows(helper.proc.pid), "WebViewResolver window must stay hidden"
         event_path = helper.folder / f"resolveevent-{req_id}-{seq}.txt"
-        if event_path.is_file():
-            text = event_path.read_text(encoding="utf-8")
+        if text := read_exchanged(event_path):
             events.append(text)
             stop = "matched=intercept\n" in text
             reply_tmp = helper.folder / f"resolvereply-{req_id}-{seq}.tmp"
@@ -466,7 +476,7 @@ def check_page_resolve(helper):
     status = helper.resolved.get(timeout=5)
     assert status[:3] == ["resolved", req_id, "0"], status
 
-    result_text = result_path.read_text(encoding="utf-8")
+    result_text = wait_for_file(result_path, 5)
     assert "ok=true\n" in result_text and "gone=false\n" in result_text, result_text
     assert "userAgent=" in result_text, result_text
     assert f"url=http://{HOST}:{helper.server.server_port}/resolve-stream/master.m3u8?token=ok\n" in result_text, result_text
@@ -505,8 +515,7 @@ def check_page_resolve(helper):
     deadline2 = time.monotonic() + 20
     while time.monotonic() < deadline2 and not res2_path.is_file():
         event_path = helper.folder / f"resolveevent-{req2}-{seq2}.txt"
-        if event_path.is_file():
-            text = event_path.read_text(encoding="utf-8")
+        if text := read_exchanged(event_path):
             stop = "matched=intercept\n" in text
             reply_tmp = helper.folder / f"resolvereply-{req2}-{seq2}.tmp"
             reply_tmp.write_text("action=stop\n" if stop else "action=continue\n", encoding="utf-8")

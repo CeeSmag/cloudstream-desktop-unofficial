@@ -282,6 +282,37 @@ class PageResolveTest {
         }
     }
 
+    /** Losing the final answer loses the video that was found. */
+    @Test
+    fun `an answer that cannot be opened yet is read at a later look`() {
+        val dir = tempDir("page-resolve-held")
+        try {
+            withFakeApp(
+                dir,
+                onRequest = { id, _ ->
+                    val ready = File(dir, "held.tmp")
+                    ready.writeText("ok=true\ngone=false\nurl=https://cdn.example/held.m3u8\nmethod=GET\n")
+                    putInPlaceHeld(ready, File(dir, "resolveresult-$id.txt"), 300)
+                },
+            ) {
+                val spec = PageResolveSpec(
+                    request = Request.Builder().url("https://embed.example/held").build(),
+                    interceptUrl = Regex("""\.m3u8"""),
+                    additionalUrls = emptyList(),
+                    userAgent = null,
+                    useOkhttp = false,
+                    script = null,
+                    scriptCallback = null,
+                    timeoutMs = 5_000L,
+                )
+                val outcome = runBlocking { PageResolve.resolve(spec, dir) { false } }
+                assertEquals("https://cdn.example/held.m3u8", outcome.fixedRequest?.url?.toString())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun `installBackend is set-once and updates webViewUserAgent`() {
         val dir = tempDir("page-resolve-backend")

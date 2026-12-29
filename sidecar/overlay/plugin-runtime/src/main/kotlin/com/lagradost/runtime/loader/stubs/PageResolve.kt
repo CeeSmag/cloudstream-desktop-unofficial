@@ -51,6 +51,8 @@ object PageResolve {
                     isOpen = true
                     deadline = System.currentTimeMillis() + spec.timeoutMs.coerceAtLeast(1_000L) + HELPER_GRACE_MS
                 }
+                // Looked for before the events: the app writes it after them, so none is missed.
+                val answer = CloudflareSolver.readAnswer(resultFile)
                 nextSeq = drainEvents(
                     dir,
                     id,
@@ -60,17 +62,8 @@ object PageResolve {
                     onFixed = { fixedRequest = it },
                     onExtra = { extraRequests.add(it) },
                 )
-                if (resultFile.isFile) {
-                    nextSeq = drainEvents(
-                        dir,
-                        id,
-                        nextSeq,
-                        spec.scriptCallback,
-                        requestCallBack,
-                        onFixed = { fixedRequest = it },
-                        onExtra = { extraRequests.add(it) },
-                    )
-                    val result = PageResolveExchangeFormat.decodeResult(resultFile.readText())
+                if (answer != null) {
+                    val result = PageResolveExchangeFormat.decodeResult(answer)
                     if (result.gone) {
                         CloudflareSolver.log("WARN", "webview resolve $id unavailable: ${result.reason ?: "gone"}")
                         return PageResolveOutcome(null, emptyList(), result.userAgent)
@@ -99,9 +92,7 @@ object PageResolve {
     ): Int {
         var seq = startSeq
         while (true) {
-            val eventFile = File(dir, "resolveevent-$id-$seq.txt")
-            if (!eventFile.isFile) break
-            val text = runCatching { eventFile.readText() }.getOrNull() ?: break
+            val text = CloudflareSolver.readAnswer(File(dir, "resolveevent-$id-$seq.txt")) ?: break
             val stop = handleEvent(text, scriptCallback, requestCallBack, onFixed, onExtra)
             writeAtomic(
                 File(dir, "resolvereply-$id-$seq.txt"),

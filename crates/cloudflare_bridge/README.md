@@ -33,7 +33,9 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
 - Try again starts a fresh check of the failed request's exact destination. If the
   original sidecar call has ended, the retry reports its result to the app.
 - The folder is looked at up to 33 times a second; a file is opened only when its name says that it is new and
-  wanted (`exchange.rs::fresh_files`).
+  wanted (`exchange.rs::fresh_files`). A reader on Windows that does not let others delete the file (Java's and
+  Python's do not) is refused while our rename still has it open, so the sidecar looks again at its next poll
+  (`CloudflareSolver.readAnswer`). Rust's readers let others delete and are not refused.
 - `VerifyHelper` starts the helper on demand. The watcher tracks which child owns
   an active request. If it exits after publishing the answer, the watcher recovers
   the status from that answer. Only viewer-initiated presentation can request Windows

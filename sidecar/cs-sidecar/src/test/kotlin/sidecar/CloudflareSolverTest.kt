@@ -106,12 +106,14 @@ class CloudflareSolverTest {
     /**
      * The app. `verifications` are the answers to verification requests and `fetches` the answers to
      * browser-fetch requests, each used in turn (the last one for every later request); it counts both.
+     * Its answers cannot be opened for the first `heldMs`.
      */
     private class FakeApp(
         val exchange: File,
         val verifications: List<String>,
         val fetches: List<String> = emptyList(),
         val delayMs: Long = 100,
+        val heldMs: Long? = null,
     ) {
         val verified = AtomicInteger()
         val fetched = AtomicInteger()
@@ -144,7 +146,8 @@ class CloudflareSolverTest {
             val partial = File(exchange, name.removePrefix(kind.first) + ".part")
             partial.writeText(text)
             answeredAt.set(System.nanoTime())
-            check(partial.renameTo(File(exchange, kind.second + name.removePrefix(kind.first))))
+            val target = File(exchange, kind.second + name.removePrefix(kind.first))
+            if (heldMs == null) check(partial.renameTo(target)) else putInPlaceHeld(partial, target, heldMs)
         }
 
         fun stop() = worker.interrupt()
@@ -184,6 +187,14 @@ class CloudflareSolverTest {
         assertEquals(200, get(client()).first)
         assertEquals(1, app.verified.get())
         assertTrue(exchange.listFiles().orEmpty().isEmpty(), "request and result files are cleaned up")
+    }
+
+    @Test
+    fun `answers that cannot be opened yet are read at a later look`() {
+        val app = FakeApp(exchange, listOf(passed), listOf(browserAnswer), heldMs = 300)
+        assertEquals(200 to "from the browser", get(pickyClient()))
+        app.stop()
+        assertEquals(1 to 1, app.verified.get() to app.fetched.get())
     }
 
     /** Someone waits for the page while the solver looks for the answer: ten looks cost ten times the wait. */

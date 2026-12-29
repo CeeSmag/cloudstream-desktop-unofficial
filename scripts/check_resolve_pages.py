@@ -25,7 +25,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_verify_window import HOST, Helper, Page  # noqa: E402
+from check_verify_window import HOST, Helper, Page, read_exchanged  # noqa: E402
 
 SITE = "guarded.localhost"
 TICKET = "ticket-5309"
@@ -92,19 +92,20 @@ class Sidecar:
         folder, now = self.helper.folder, time.monotonic()
         if name not in self.opened and (folder / f"resolveopen-{name}.txt").is_file():
             self.opened[name] = now
-        event = folder / f"resolveevent-{name}-{self.sequence[name]}.txt"
-        if event.is_file():
-            action = "stop" if "matched=intercept\n" in event.read_text(encoding="utf-8") else "continue"
+        # Looked for before the events: the helper writes it after them, so none is missed.
+        answer = read_exchanged(folder / f"resolveresult-{name}.txt")
+        event = read_exchanged(folder / f"resolveevent-{name}-{self.sequence[name]}.txt")
+        if event:
+            action = "stop" if "matched=intercept\n" in event else "continue"
             reply = folder / f"resolvereply-{name}-{self.sequence[name]}.tmp"
             reply.write_text(f"action={action}\n", encoding="utf-8")
             reply.rename(reply.with_suffix(".txt"))
             self.sequence[name] += 1
-        answer = folder / f"resolveresult-{name}.txt"
         begun = self.opened.get(name)
         # The plugin's own time runs once the page is open.
         patience = PLUGIN_TIMEOUT + SIDECAR_GRACE if begun else self.patience
-        if answer.is_file():
-            self.ended[name] = (now - self.asked[name], answer.read_text(encoding="utf-8"))
+        if answer is not None:
+            self.ended[name] = (now - self.asked[name], answer)
         elif now - (begun or self.asked[name]) > patience:
             self.ended[name] = (now - self.asked[name], "given up")
             (folder / f"resolve-{name}.txt").unlink(missing_ok=True)

@@ -536,7 +536,7 @@ object CloudflareSolver {
         val giveUpAt = startedAt + solveTimeoutMs
         var nextBeat = startedAt + heartbeatMs
         while (System.currentTimeMillis() < giveUpAt) {
-            if (result.isFile) return interpret(result.readText(), host, System.currentTimeMillis() - startedAt, method, syntheticProbe)
+            readAnswer(result)?.let { return interpret(it, host, System.currentTimeMillis() - startedAt, method, syntheticProbe) }
             refuseIfCancelled(call, host)
             if (System.currentTimeMillis() >= nextBeat) {
                 log("INFO", "still waiting for the viewer to verify $host (${(System.currentTimeMillis() - startedAt) / 1000}s)")
@@ -547,6 +547,13 @@ object CloudflareSolver {
         log("WARN", "no answer from the app for $host after ${solveTimeoutMs / 1000}s (is the app's verification watcher running?)")
         return Answer(null, "no answer within ${solveTimeoutMs / 1000}s", true)
     }
+
+    /**
+     * The text of a file the app puts into the exchange folder; null while there is none to read. Windows refuses a file
+     * that is there for as long as the app's rename has it open, so whoever waits for one looks again at the next poll.
+     */
+    internal fun readAnswer(file: File): String? =
+        if (file.isFile) try { file.readText() } catch (_: IOException) { null } else null
 
     private fun interpret(text: String, host: String, tookMs: Long, method: String, syntheticProbe: Boolean): Answer {
         val clearance = parseResult(text)
