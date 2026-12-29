@@ -45,8 +45,10 @@ export global SubtitleTiming {
 
     /// Whether the subtitle that shows can be synced by itself; `sync-text` says why not.
     in property <bool> can-sync;
-    /// While the film is listened to.
+    /// While the film is listened to with the video stopped.
     in property <bool> syncing;
+    /// Nothing was certain yet: it goes on with whatever is watched.
+    in property <bool> sync-goes-on;
     /// What the sync does, how the last one ended, or why there can be none; may be empty.
     in property <string> sync-text;
     /// Whether that is a refusal: nothing was changed.
@@ -239,13 +241,17 @@ export component SubtitleTimingPanel inherits Rectangle {
                 }
 
                 TvButton {
-                    text: "Automatic sync";
-                    icon: Icons.sparkles;
+                    text: SubtitleTiming.sync-goes-on ? "Stop syncing" : "Automatic sync";
+                    icon: SubtitleTiming.sync-goes-on ? Icons.close : Icons.sparkles;
                     kind: "tonal";
                     compact: true;
-                    enabled: SubtitleTiming.can-sync;
+                    enabled: SubtitleTiming.can-sync || SubtitleTiming.sync-goes-on;
                     clicked => {
-                        SubtitleTiming.sync();
+                        if SubtitleTiming.sync-goes-on {
+                            SubtitleTiming.cancel-sync();
+                        } else {
+                            SubtitleTiming.sync();
+                        }
                         root.release-keyboard();
                     }
                 }

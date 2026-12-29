@@ -90,7 +90,12 @@ impl VideoPlayer for SpeakingPlayer {
             language: "Arabic".to_owned(),
         })
     }
-    fn copy_sound(&self, _: i64, keep_going: &dyn Fn() -> bool) -> Result<SoundCopy, PlayerError> {
+    fn copy_sound(
+        &self,
+        _: i64,
+        _: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
         while self.patience.fetch_sub(1, Ordering::SeqCst) > 0 {
             if !keep_going() {
                 return Err(PlayerError::Unavailable("stopped".to_owned()));
@@ -183,6 +188,25 @@ impl Rig {
         rig
     }
 
+    /// The same, once the first minutes were not enough.
+    fn listening_while_watching(label: &str) -> Self {
+        let rig = Self::listening(label);
+        show_stage(&rig.bridge.ctx, SyncStage::WhileWatching);
+        assert!(!rig.timing().get_syncing());
+        assert!(rig.timing().get_sync_goes_on());
+        rig
+    }
+
+    /// Lets the sync come to its answer.
+    fn answer(&self) {
+        self.player.patience.store(0, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.timing().get_sync_goes_on() || self.timing().get_syncing() {
+            assert!(Instant::now() < deadline, "the sync never ended");
+            self.settle();
+        }
+    }
+
     fn timing(&self) -> SubtitleTiming<'_> {
         self.bridge.ui.global::<SubtitleTiming>()
     }
@@ -259,6 +283,47 @@ fn cancel_leaves_everything_as_it_was_and_the_video_goes_on() {
     rig.timing().invoke_cancel_sync();
     assert!(!rig.timing().get_syncing(), "at once");
     assert!(!rig.player.state().is_paused);
+    rig.settle();
+    assert_eq!(rig.player.state().delay_ms, 0);
+    assert_eq!(rig.text(), "");
+}
+
+#[test]
+fn the_video_goes_on_while_it_still_listens_and_the_answer_comes_over_it() {
+    let rig = Rig::listening_while_watching("sync_goes_on");
+    assert!(!rig.player.state().is_paused, "it ran before");
+    assert_eq!(
+        rig.text(),
+        "No sure match yet. It goes on listening while you watch."
+    );
+    rig.timing().invoke_sync();
+    assert!(!rig.player.state().is_paused, "it is under way already");
+    rig.player.state().is_paused = true;
+    rig.answer();
+    let moved = rig.player.state().delay_ms;
+    assert!((moved + 2_000).abs() <= 150, "{moved}");
+    assert!(rig.player.state().is_paused, "the viewer stopped it");
+    let popup = rig.bridge.ui.get_player_feedback();
+    assert_eq!(popup.as_str(), "Subtitles synced");
+}
+
+#[test]
+fn moving_the_subtitles_by_hand_ends_a_sync_that_goes_on() {
+    let rig = Rig::listening_while_watching("sync_by_hand");
+    assert!(rig.timing().invoke_key("x".into(), false, false));
+    assert!(!rig.timing().get_sync_goes_on(), "at once");
+    assert!(!rig.player.state().is_paused);
+    rig.player.patience.store(0, Ordering::SeqCst);
+    rig.settle();
+    assert_eq!(rig.player.state().delay_ms, 100, "theirs stays");
+}
+
+#[test]
+fn a_sync_that_goes_on_can_be_stopped() {
+    let rig = Rig::listening_while_watching("sync_stopped");
+    rig.timing().invoke_cancel_sync();
+    assert!(!rig.timing().get_sync_goes_on(), "at once");
+    rig.player.patience.store(0, Ordering::SeqCst);
     rig.settle();
     assert_eq!(rig.player.state().delay_ms, 0);
     assert_eq!(rig.text(), "");

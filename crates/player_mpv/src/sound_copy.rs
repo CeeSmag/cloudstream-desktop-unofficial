@@ -41,19 +41,20 @@ struct Stretch {
     is_from_the_start: bool,
 }
 
-/// Copies at most `longest_ms` of sound around the playing position. `folder` takes the
-/// temporary files; they are gone when this returns.
+/// Copies the sound around the playing position: nothing before `from_ms`, and at most `longest_ms`.
+/// `folder` takes the temporary files; they are gone when this returns.
 pub(crate) fn copy_sound(
     handle: &MpvHandle,
     folder: &Path,
-    longest_ms: i64,
+    (from_ms, longest_ms): (i64, i64),
     keep_going: &dyn Fn() -> bool,
 ) -> Result<SoundCopy, PlayerError> {
     let position = handle
         .get_double("time-pos")
         .ok_or_else(|| failed("nothing plays"))?;
     let state = handle.get_string("demuxer-cache-state").unwrap_or_default();
-    let stretch = choose_stretch(&state, position, longest_ms as f64 / 1000.0)
+    let (first, longest) = (from_ms as f64 / 1000.0, longest_ms as f64 / 1000.0);
+    let stretch = choose_stretch(&state, position, (first, longest))
         .ok_or_else(|| failed("too little of the stream is held"))?;
     let scratch = Scratch::new(folder)?;
     let copy = scratch.path("stretch.mkv");
@@ -88,9 +89,13 @@ fn seconds(value: f64) -> String {
     format!("{value:.6}")
 }
 
-/// Picks what to copy from the cached range that `position` lies in: all of it when it is short
-/// enough, else `longest` seconds, two thirds of them ahead of the position.
-fn choose_stretch(cache_state_json: &str, position: f64, longest: f64) -> Option<Stretch> {
+/// Picks what to copy from the cached range that `position` lies in: all of it from `first` on
+/// when that is short enough, else `longest` seconds, two thirds of them ahead of the position.
+fn choose_stretch(
+    cache_state_json: &str,
+    position: f64,
+    (first, longest): (f64, f64),
+) -> Option<Stretch> {
     let state: serde_json::Value = serde_json::from_str(cache_state_json).ok()?;
     let ranges: Vec<(f64, f64)> = state
         .get("seekable-ranges")?
@@ -109,8 +114,9 @@ fn choose_stretch(cache_state_json: &str, position: f64, longest: f64) -> Option
     let bytes = state.get("total-bytes").and_then(|value| value.as_f64());
     let fitting = bytes.map_or(longest, |bytes| MAX_COPY_BYTES * held / bytes.max(1.0));
     let longest = longest.min(fitting);
-    let to = end.min((position + longest * 2.0 / 3.0).max(start + longest));
-    let from = start.max(to - longest);
+    let earliest = start.max(first);
+    let to = end.min((position + longest * 2.0 / 3.0).max(earliest + longest));
+    let from = earliest.max(to - longest);
     (to - from >= MIN_SECONDS).then_some(Stretch {
         from,
         to,

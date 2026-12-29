@@ -1,6 +1,10 @@
 //! Syncs the open video's subtitles by themselves: hears where people speak in the sound the player
 //! already holds and moves the subtitles to it, once that is proven (`docs/SUBTITLE_SYNC.md`).
 //!
+//! First the sound at hand is compared, with the video stopped. When that does not prove anything the
+//! video goes on, and each minute that comes in is listened to and compared together with
+//! everything before it, until the answer is certain either way.
+//!
 //! Nothing runs, and nothing is kept, while no sync is under way. A sync is stopped by everything
 //! that makes its answer worthless: a cancel, another sync, a move by the viewer, another stream
 //! or the end of playback. The proof is `SubtitleTiming`, which gives out one number per sync and
@@ -10,9 +14,9 @@ use std::path::Path;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-use player_api::{PlaybackState, SoundCopy, SubtitleDelay};
+use player_api::{PlaybackState, SoundCopy, SubtitleDelay, TimeRange, VideoPlayer};
 use subtitle_store::read_subtitle_lines;
-use subtitle_sync::{judge, spoken_spans, Heard, Listener, Span, Verdict};
+use subtitle_sync::{judge, spoken_spans, Fix, Heard, Listener, Span, Verdict};
 
 use crate::playback_service::PlaybackService;
 
@@ -25,8 +29,10 @@ pub struct SyncTicket(pub(crate) u64);
 pub enum SyncStage {
     /// Comparing the sound that is at hand.
     Listening,
-    /// That was not enough: waiting for more of the film.
+    /// That was not enough: waiting for more of the film, with the video still stopped.
     ListeningToMore,
+    /// Still not enough: the video can go on, and what comes in meanwhile is listened to.
+    WhileWatching,
 }
 
 /// How a sync ended. Only [`SyncOutcome::Moved`] changed anything.
@@ -53,8 +59,6 @@ pub enum SyncRefusal {
     NoSpeech,
     /// Too few lines are shown there.
     TooFewLines,
-    /// The lines run faster or slower than the film.
-    OtherSpeed,
     /// The lines fit nowhere.
     DoesNotFit,
     /// Something fits, but not for sure.
@@ -73,29 +77,36 @@ pub(crate) struct FoundDelay {
     pub(crate) unseen_ms: i64,
 }
 
-/// How long a sync may listen and wait.
+/// How long a sync waits.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SyncPace {
-    /// After this no more sound is waited for.
-    pub(crate) time_limit: Duration,
+    /// The video is stopped for no longer than this.
+    pub(crate) stopped_for: Duration,
+    /// Nothing more came in for this long: the host is done or too slow, and the video goes on.
+    pub(crate) stalled_after: Duration,
     /// How often the player is asked how much more it holds.
     pub(crate) look_every: Duration,
-    /// Nothing more came in for this long: the host is done or too slow.
-    pub(crate) stalled_after: Duration,
 }
 
 impl SyncPace {
     const STANDARD: Self = Self {
-        time_limit: Duration::from_secs(40),
-        look_every: Duration::from_millis(200),
+        stopped_for: Duration::from_secs(15),
         stalled_after: Duration::from_secs(6),
+        look_every: Duration::from_millis(200),
     };
 }
 
-/// The most sound listened to: five minutes are 10 MB of samples and a hundred lines.
+/// The most sound listened to at a time: five minutes are 10 MB of samples and a hundred lines.
 const LONGEST_MS: i64 = 5 * 60 * 1000;
 /// How much more must have come in before it is worth comparing again.
 const WORTH_MORE_MS: i64 = 45_000;
+/// And when no more is coming, because the host rests or the cache is full.
+const WORTH_THE_REST_MS: i64 = 10_000;
+/// The same once the video goes on and nobody waits.
+const WORTH_MORE_LATER_MS: i64 = 60_000;
+/// Then nothing will be proven any more: with real films seven minutes were enough, and a
+/// quarter of an hour for a file of another speed.
+const MOST_LOOKS: usize = 25;
 /// A difference nobody sees.
 const UNSEEN_MS: i64 = 80;
 /// The answer is good to a few hundredths of a second; the panel shows it without odd digits.
@@ -107,13 +118,13 @@ impl PlaybackService {
         self.subtitle_timing.begin_sync()
     }
 
-    /// Stops the sync that runs, if one does. It ends within a tenth of a second.
+    /// Stops the sync that runs, if one does. It ends within a fifth of a second.
     pub fn stop_subtitle_sync(&self) {
         self.subtitle_timing.end_sync();
     }
 
     /// Moves the subtitles in `file`, which must be the one that shows, to the voices of the film.
-    /// Takes from half a second to 40 s; for a background thread.
+    /// Takes from a tenth of a second to minutes of watching; for a background thread.
     pub fn sync_subtitles(
         &self,
         ticket: SyncTicket,
@@ -180,7 +191,7 @@ impl SyncRun<'_> {
             return SyncOutcome::Stopped;
         }
         match found {
-            Ok(shift_ms) => self.apply(shift_ms),
+            Ok(fix) => self.apply(fix),
             Err(refusal) => SyncOutcome::Refused(refusal),
         }
     }
@@ -195,79 +206,107 @@ impl SyncRun<'_> {
     }
 
     /// Listens to what is at hand, then to more and more of it, until the answer is certain.
-    fn listen_until_proven(&self, spans: &[Span]) -> Result<i64, SyncRefusal> {
-        let _reading_on = ReadingOn { run: self };
-        let started = Instant::now();
-        loop {
-            let held_ms = self.held_ms();
-            let refusal = match self.listen(spans) {
-                Some(Verdict::Shift(shift_ms)) => return Ok(shift_ms),
-                Some(Verdict::OtherSpeed) => return Err(SyncRefusal::OtherSpeed),
-                Some(Verdict::DoesNotFit) => SyncRefusal::DoesNotFit,
+    fn listen_until_proven(&self, spans: &[Span]) -> Result<Fix, SyncRefusal> {
+        let player = &*self.service.player;
+        let mut stopped = Some((ReadingOn { player }, Instant::now()));
+        let mut listened = Listened::default();
+        let mut refusal = SyncRefusal::NoSound;
+        for _ in 0..MOST_LOOKS {
+            refusal = match self.listen(spans, &mut listened) {
+                Some(Verdict::Fits(fix)) => return Ok(fix),
+                Some(Verdict::DoesNotFit) => return Err(SyncRefusal::DoesNotFit),
                 Some(Verdict::TooFewLines) => SyncRefusal::TooFewLines,
                 Some(Verdict::NoSpeech) => SyncRefusal::NoSpeech,
                 Some(Verdict::Unsure) => SyncRefusal::Unsure,
                 None => SyncRefusal::NoSound,
             };
-            if held_ms >= LONGEST_MS || !self.wait_for_more(held_ms, started) {
-                return Err(refusal);
+            if let Some((_, since)) = &stopped {
+                if self.wait_stopped(&listened, *since) {
+                    continue;
+                }
+                stopped = None;
+                tracing::info!("not sure yet: the subtitle sync goes on while the film is watched");
+                (self.on_stage)(SyncStage::WhileWatching);
+            }
+            if !self.wait_while_watching(&listened) {
+                break;
             }
         }
+        Err(refusal)
     }
 
-    /// Compares the lines with the sound that is at hand now.
-    fn listen(&self, spans: &[Span]) -> Option<Verdict> {
-        let copy = self
-            .service
-            .player
-            .copy_sound(LONGEST_MS, &|| self.is_wanted());
+    /// Compares the lines with what was heard before and with the sound that has come in since.
+    fn listen(&self, spans: &[Span], listened: &mut Listened) -> Option<Verdict> {
+        let held = self.held()?;
+        let (from_ms, wanted) = (listened.goes_on_at(&held), || self.is_wanted());
+        listened.to_ms = held.end_ms;
+        let player = &self.service.player;
+        let copy = player.copy_sound(from_ms, LONGEST_MS, &wanted);
         let copy = copy
             .inspect_err(|error| tracing::info!(%error, "no sound to sync the subtitles by"))
             .ok()?;
-        let heard = hear(&copy);
+        let new = hear(&copy);
         drop(copy);
-        let answer = judge(spans, &heard);
+        listened.to_ms = new.end_ms();
+        listened.heard.add(new);
+        let heard = &listened.heard;
+        let answer = judge(spans, heard);
         let seconds = (heard.end_ms() - heard.start_ms) / 1000;
         tracing::info!(seconds, ?answer, "subtitles compared with the voices");
         Some(answer.verdict)
     }
 
-    /// Lets the player read on until enough more is held; false when no more will come.
-    fn wait_for_more(&self, held_ms: i64, started: Instant) -> bool {
+    /// With the video stopped, has the player read on until enough more is held, or as much as
+    /// there will be; false when that is next to nothing.
+    fn wait_stopped(&self, listened: &Listened, since: Instant) -> bool {
         (self.on_stage)(SyncStage::ListeningToMore);
         if let Err(error) = self.service.player.read_ahead(Some(LONGEST_MS)) {
             tracing::warn!(%error, "the player does not read on");
-            return false;
         }
-        let wanted_ms = (held_ms + WORTH_MORE_MS).min(LONGEST_MS);
-        let (mut most_ms, mut grew) = (held_ms, Instant::now());
-        while self.is_wanted() && started.elapsed() < self.pace.time_limit {
-            std::thread::sleep(self.pace.look_every);
-            let now_ms = self.held_ms();
-            if now_ms > most_ms {
-                (most_ms, grew) = (now_ms, Instant::now());
-            }
-            if now_ms >= wanted_ms {
+        let (mut most_ms, mut grew) = (0, Instant::now());
+        while self.is_wanted() && since.elapsed() < self.pace.stopped_for {
+            let new_ms = self.new_ms(listened);
+            if new_ms >= WORTH_MORE_MS {
                 return true;
             }
-            if grew.elapsed() > self.pace.stalled_after {
+            if new_ms > most_ms {
+                (most_ms, grew) = (new_ms, Instant::now());
+            }
+            let patience = match new_ms {
+                WORTH_THE_REST_MS.. => self.pace.stalled_after / 4,
+                _ => self.pace.stalled_after,
+            };
+            if grew.elapsed() > patience {
                 break;
             }
+            std::thread::sleep(self.pace.look_every);
         }
-        // What came in until then may still be worth a last look.
-        self.is_wanted() && most_ms >= held_ms + WORTH_MORE_MS / 3
+        self.new_ms(listened) >= WORTH_THE_REST_MS
     }
 
-    /// How much of the stream around the position is held.
-    fn held_ms(&self) -> i64 {
+    /// Lets the viewer watch until enough more has come in; false when the sync is over.
+    fn wait_while_watching(&self, listened: &Listened) -> bool {
+        while self.is_wanted() && self.shows_file() {
+            if self.new_ms(listened) >= WORTH_MORE_LATER_MS {
+                return true;
+            }
+            std::thread::sleep(self.pace.look_every);
+        }
+        false
+    }
+
+    /// How much sound is held that was not listened to yet.
+    fn new_ms(&self, listened: &Listened) -> i64 {
+        let held = self.held();
+        held.map_or(0, |held| held.end_ms - listened.goes_on_at(&held))
+    }
+
+    /// What is held of the stream around the position.
+    fn held(&self) -> Option<TimeRange> {
         let status = self.service.player.status();
         let is_open = matches!(status.state, PlaybackState::Playing | PlaybackState::Paused);
-        let around = status
-            .downloaded
-            .iter()
-            .find(|range| range.contains(status.position_ms))
-            .filter(|_| is_open);
-        around.map_or(0, |range| range.end_ms - range.start_ms)
+        let mut held = status.downloaded.into_iter();
+        held.find(|range| is_open && range.contains(status.position_ms))
     }
 
     fn shows_file(&self) -> bool {
@@ -275,11 +314,11 @@ impl SyncRun<'_> {
         shown.is_some_and(|shown| Path::new(&shown.url) == self.file)
     }
 
-    fn apply(&self, shift_ms: i64) -> SyncOutcome {
-        let rounded = (shift_ms as f64 / ROUND_TO_MS as f64).round() as i64 * ROUND_TO_MS;
+    fn apply(&self, fix: Fix) -> SyncOutcome {
+        let rounded = (fix.shift_ms as f64 / ROUND_TO_MS as f64).round() as i64 * ROUND_TO_MS;
         let found = FoundDelay {
             ticket: self.ticket,
-            delay: SubtitleDelay::from_ms(rounded),
+            delay: SubtitleDelay::from_ms(rounded).at_speed(fix.speed),
             unseen_ms: UNSEEN_MS,
         };
         let timing = &self.service.subtitle_timing;
@@ -298,14 +337,34 @@ fn hear(copy: &SoundCopy) -> Heard {
     listener.finish()
 }
 
-/// Has the player read ahead as usual again, however the sync ends.
+/// What a sync has heard so far.
+#[derive(Default)]
+struct Listened {
+    heard: Heard,
+    /// The film time up to which the sound was taken, or tried to.
+    to_ms: i64,
+}
+
+impl Listened {
+    /// Where in the held sound the new part begins: after the last one, or all of it once the
+    /// viewer is at another place.
+    fn goes_on_at(&self, held: &TimeRange) -> i64 {
+        if held.contains(self.to_ms) {
+            self.to_ms
+        } else {
+            held.start_ms
+        }
+    }
+}
+
+/// Has the player read ahead as usual again once the video goes on, however that comes.
 struct ReadingOn<'a> {
-    run: &'a SyncRun<'a>,
+    player: &'a dyn VideoPlayer,
 }
 
 impl Drop for ReadingOn<'_> {
     fn drop(&mut self) {
-        if let Err(error) = self.run.service.player.read_ahead(None) {
+        if let Err(error) = self.player.read_ahead(None) {
             tracing::warn!(%error, "the player keeps reading further ahead than usual");
         }
     }

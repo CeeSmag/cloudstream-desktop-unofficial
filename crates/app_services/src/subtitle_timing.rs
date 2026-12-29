@@ -93,6 +93,16 @@ impl SubtitleTiming {
         self.lock().sync += 1;
     }
 
+    /// The viewer chooses another subtitle, which keeps the delay. One that also stretches the times
+    /// was made for the file that showed until now, and goes with it.
+    pub(crate) fn change_subtitle(&self, player: &dyn VideoPlayer) {
+        let mut timing = self.lock();
+        timing.sync += 1;
+        if timing.delay.is_stretched() {
+            timing.clear(player);
+        }
+    }
+
     pub(crate) fn is_newest_sync(&self, ticket: SyncTicket) -> bool {
         self.lock().sync == ticket.0
     }
@@ -108,7 +118,8 @@ impl SubtitleTiming {
             return Ok(SyncOutcome::Stopped);
         }
         timing.sync += 1;
-        if (timing.delay.ms() - found.delay.ms()).abs() <= found.unseen_ms {
+        let is_same_speed = timing.delay.speed() == found.delay.speed();
+        if is_same_speed && (timing.delay.ms() - found.delay.ms()).abs() <= found.unseen_ms {
             return Ok(SyncOutcome::InTime);
         }
         player.set_subtitle_delay(found.delay)?;

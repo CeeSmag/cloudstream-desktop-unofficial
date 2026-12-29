@@ -238,13 +238,14 @@ impl VideoPlayer for DeferredPlayer {
 
     fn copy_sound(
         &self,
+        from_ms: i64,
         longest_ms: i64,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<SoundCopy, PlayerError> {
         let player = self
             .ready()
             .ok_or_else(|| PlayerError::Unavailable("nothing plays".to_owned()))?;
-        player.copy_sound(longest_ms, keep_going)
+        player.copy_sound(from_ms, longest_ms, keep_going)
     }
 
     fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {

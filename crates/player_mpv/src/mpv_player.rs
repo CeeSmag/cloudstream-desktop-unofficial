@@ -299,6 +299,7 @@ impl VideoPlayer for MpvPlayer {
 
     fn copy_sound(
         &self,
+        from_ms: i64,
         longest_ms: i64,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<SoundCopy, PlayerError> {
@@ -310,7 +311,12 @@ impl VideoPlayer for MpvPlayer {
         };
         let wanted = || keep_going() && is_same();
         let opened = self.handle.get_string("path");
-        let copy = copy_sound(&self.handle, &self.sound_folder, longest_ms, &wanted)?;
+        let copy = copy_sound(
+            &self.handle,
+            &self.sound_folder,
+            (from_ms, longest_ms),
+            &wanted,
+        )?;
         if is_same() && self.handle.get_string("path") == opened {
             Ok(copy)
         } else {

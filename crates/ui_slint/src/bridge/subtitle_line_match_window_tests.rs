@@ -187,6 +187,26 @@ fn the_chosen_line_is_moved_to_that_moment_and_the_video_goes_on() {
     assert_eq!(rig.timing().get_line_now(), 0, "moved with the delay");
 }
 
+/// The file belongs to a film that ran faster; matching a line or typing a delay keeps that.
+#[test]
+fn a_stretched_file_stays_stretched_when_a_line_is_matched_or_a_delay_typed() {
+    let rig = Rig::new("line_stretched", THREE_LINES);
+    let playback = rig.bridge.ctx.services.playback.as_ref().expect("a player");
+    let delay = SubtitleDelay::NONE.at_speed(25.0 / 24.0);
+    playback.set_subtitle_delay(delay).expect("stretched");
+    rig.match_line();
+    assert_eq!(rig.listed(), ["1:02 One", "1:06 Two", "2:05 Three"]);
+    rig.timing().invoke_choose_line(0);
+    assert_eq!(
+        playback.subtitle_delay(),
+        delay.with_ms(POSITION_MS - 62_500)
+    );
+    assert!(rig.timing().invoke_typed("-300".into()));
+    assert_eq!(playback.subtitle_delay(), delay.with_ms(-300));
+    rig.timing().invoke_reset();
+    assert_eq!(playback.subtitle_delay(), SubtitleDelay::NONE);
+}
+
 #[test]
 fn cancelling_changes_nothing_and_a_paused_video_stays_paused() {
     let rig = Rig::new("line_cancel", THREE_LINES);
@@ -240,8 +260,12 @@ fn line_at_is_the_last_one_that_started() {
             text: "x".to_owned(),
         })
         .to_vec();
-    assert_eq!(line_at(&lines, 0), 0, "before the first line");
-    assert_eq!(line_at(&lines, 1_999), 0);
-    assert_eq!(line_at(&lines, 2_000), 2);
-    assert_eq!(line_at(&lines, 90_000), 3);
+    let plain = SubtitleDelay::NONE;
+    assert_eq!(line_at(&lines, plain, 0), 0, "before the first line");
+    assert_eq!(line_at(&lines, plain, 1_999), 0);
+    assert_eq!(line_at(&lines, plain, 2_000), 2);
+    assert_eq!(line_at(&lines, plain, 90_000), 3);
+    let stretched = SubtitleDelay::from_ms(1_000).at_speed(1.5);
+    assert_eq!(line_at(&lines, stretched, 8_499), 2);
+    assert_eq!(line_at(&lines, stretched, 8_500), 3);
 }

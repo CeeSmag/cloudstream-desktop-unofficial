@@ -211,12 +211,21 @@ fn race_a_synced_delay_never_lands_after_what_ended_its_sync() {
         assert_eq!(told_before, told_after.len(), "told after the cancel");
         let (_, told_after) = race_with_a_result(SubtitleTiming::move_and_count);
         assert_eq!(told_after.last(), Some(&100), "the viewer's move counts");
+        // The found delay stretches the times of the file that showed until now.
+        let (told_before, told_after) = race_with_a_result(SubtitleTiming::change_file_and_count);
+        assert_eq!(told_before, told_after.len(), "told after the change");
+        assert!(matches!(told_after.last(), None | Some(0)), "none is left");
     }
 }
 
 impl SubtitleTiming {
     fn end_sync_and_count(&self, player: &FakePlayer) -> usize {
         self.end_sync();
+        told(player).len()
+    }
+
+    fn change_file_and_count(&self, player: &FakePlayer) -> usize {
+        self.change_subtitle(player);
         told(player).len()
     }
 
@@ -233,7 +242,7 @@ fn race_with_a_result(act: fn(&SubtitleTiming, &FakePlayer) -> usize) -> (usize,
     let (timing, player) = (SubtitleTiming::default(), FakePlayer::default());
     let found = FoundDelay {
         ticket: timing.begin_sync(),
-        delay: SubtitleDelay::from_ms(7_000),
+        delay: SubtitleDelay::from_ms(7_000).at_speed(25.0 / 24.0),
         unseen_ms: 0,
     };
     let start = Barrier::new(2);

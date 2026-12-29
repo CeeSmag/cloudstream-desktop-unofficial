@@ -20,7 +20,7 @@ const ENOUGH_SHIFTS: f32 = 0.4;
 /// How well the lines fit at the shifts that can be compared, by the place of the shift.
 type Curve = Vec<(usize, f32)>;
 
-/// The best shift and how sure it is.
+/// The best shift and how far it stands out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Peak {
     pub(crate) shift_ms: i64,
@@ -28,6 +28,13 @@ pub(crate) struct Peak {
     pub(crate) height: f32,
     /// How many deviations it stands above the best shift elsewhere.
     pub(crate) lead: f32,
+}
+
+impl Peak {
+    /// Both in one number: a chance hit may be high or alone, hardly ever both.
+    pub(crate) fn clearness(&self) -> f32 {
+        self.height + self.lead
+    }
 }
 
 /// The fit for the shifts from `-MAX_SHIFT_MS` to `MAX_SHIFT_MS`, in steps of `STEP_MS`, that can be
@@ -42,13 +49,6 @@ pub(crate) fn curve(evidence: &Evidence, lines: &[Span]) -> Curve {
         return Curve::new();
     }
     together(&compared)
-}
-
-/// The shift that fits best, however little it stands out. Every shift counts: in a short piece the
-/// lines per shift differ widely, and the right one may have few.
-pub(crate) fn best_shift(evidence: &Evidence, lines: &[Span]) -> Option<i64> {
-    let curve = together(&every_fit(evidence, lines));
-    highest(curve.into_iter()).map(|(place, _)| shift_at(place))
 }
 
 fn every_fit(evidence: &Evidence, lines: &[Span]) -> Vec<(usize, Fit)> {
@@ -91,7 +91,7 @@ pub(crate) fn peak(curve: &[(usize, f32)]) -> Option<Peak> {
     })
 }
 
-pub(crate) fn highest(values: impl Iterator<Item = (usize, f32)>) -> Option<(usize, f32)> {
+fn highest(values: impl Iterator<Item = (usize, f32)>) -> Option<(usize, f32)> {
     values.max_by(|a, b| a.1.total_cmp(&b.1))
 }
 

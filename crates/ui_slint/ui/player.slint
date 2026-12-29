@@ -138,7 +138,7 @@ export component PlayerOverlay inherits Rectangle {
         // However the Timing panel was left, a video stopped for it goes on.
         if root.open-panel != 4 {
             SubtitleTiming.cancel-match();
-            SubtitleTiming.cancel-sync();
+            if SubtitleTiming.syncing { SubtitleTiming.cancel-sync(); }
         }
     }
 
@@ -454,6 +454,14 @@ export component PlayerOverlay inherits Rectangle {
                 kind: "tonal";
                 compact: true;
                 clicked => { CloudflareBannerState.open-in-player(); }
+            }
+
+            if SubtitleTiming.sync-goes-on && root.open-panel != 4: TvButton {
+                text: "Syncing subtitles…";
+                icon: Icons.sparkles;
+                kind: "tonal";
+                compact: true;
+                clicked => { root.toggle-track-panel(4); }
             }
 
             HorizontalLayout {

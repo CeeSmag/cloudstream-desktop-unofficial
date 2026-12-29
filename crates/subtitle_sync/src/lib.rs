@@ -19,4 +19,4 @@ pub use heard::{Heard, Listener, SAMPLE_RATE, STEP_MS};
 pub use lines::{spoken_spans, Span};
 #[cfg(any(test, feature = "test-support"))]
 pub use made_up_speech::made_up_speech;
-pub use verdict::{judge, Answer, Measure, Verdict};
+pub use verdict::{judge, Answer, Fix, Measure, Verdict};

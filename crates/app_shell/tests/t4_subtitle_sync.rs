@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use app_services::{PlaybackItem, PlaybackService, StreamSelection, SyncOutcome, UiServices};
+use app_services::{
+    PlaybackItem, PlaybackService, StreamSelection, SyncOutcome, SyncRefusal, SyncStage, UiServices,
+};
 use app_shell::{build_services, AppPaths, ServiceOptions};
 use core_model::{PlayableLink, SubtitleTrack};
 use player_api::{PlaybackState, Seeking, SubtitleDelay, TrackKind};
@@ -230,7 +232,12 @@ impl App {
         let cost = Cost::watch(late_ms == 0);
         let started = Instant::now();
         let ticket = playback.begin_subtitle_sync();
-        let outcome = playback.sync_subtitles(ticket, &file, &|stage| println!("  {stage:?}"));
+        let outcome = playback.sync_subtitles(ticket, &file, &|stage| {
+            println!("  {stage:?} after {:?}", started.elapsed());
+            if stage == SyncStage::WhileWatching {
+                playback.set_paused(false).expect("goes on");
+            }
+        });
         println!(
             "{late_ms} ms late: {outcome:?} after {:?}",
             started.elapsed()
@@ -297,7 +304,7 @@ fn subtitles_of_a_made_up_film_are_moved_to_its_voices() {
     let url = serve(&film_file);
     check_shifts(&app, &url, (&lines, 300_000));
     let other = app.sync(&url, &dialogue(2), (0, 300_000));
-    assert!(matches!(other, SyncOutcome::Refused(_)), "{other:?}");
+    assert_eq!(other, SyncOutcome::Refused(SyncRefusal::DoesNotFit));
     assert_eq!(app.playback().subtitle_delay(), SubtitleDelay::NONE);
 }
 

@@ -1,5 +1,6 @@
 //! "Automatic sync": the video stops, the film is listened to in the background, the subtitles are
-//! moved when the answer is certain, and the video goes on if it ran before.
+//! moved when the answer is certain, and the video goes on if it ran before. When the first minutes
+//! are not enough it goes on too, and is listened to while the viewer watches.
 //!
 //! The listening and the decision are in `app_services` (`sync_subtitles`); here is the button.
 //! Like "Match a line" it is for subtitles the app keeps as files.
@@ -12,14 +13,15 @@ use slint::ComponentHandle;
 
 use crate::background_work::spawn_work;
 use crate::request_tickets::RequestKind;
-use crate::subtitle_sync_text::{outcome_text, stage_text, INSIDE_VIDEO_TEXT};
+use crate::subtitle_sync_text::{outcome_text, popup_text, stage_text, INSIDE_VIDEO_TEXT};
 use crate::ui_events::UiEvent;
 use crate::{CloudStream, SubtitleTiming};
 
 use super::bridge_context::BridgeContext;
 use super::player_callbacks::report;
+use super::player_feedback::show_feedback;
 use super::subtitle_line_match::shown_file;
-use super::subtitle_timing::sync_subtitle_timing;
+use super::subtitle_timing::{sync_subtitle_timing, TIMING_PANEL};
 
 /// What the panel says after a sync, and whether that is a refusal.
 pub(crate) type Note = Option<(&'static str, bool)>;
@@ -38,18 +40,20 @@ impl AutoSync {
         self.note = note;
         self.running.take()
     }
-
-    /// The subtitles were moved by hand, or changed: what the last sync said is over.
-    pub(crate) fn forget_note(&mut self) {
-        self.note = None;
-    }
 }
 
 /// A sync that runs.
 pub(crate) struct Running {
     stage: SyncStage,
-    /// Whether the video ran, and goes on afterwards.
+    /// Whether the video was stopped for this, and goes on afterwards.
     was_playing: bool,
+}
+
+impl Running {
+    /// The viewer can do as they like meanwhile.
+    fn goes_on_while_watching(&self) -> bool {
+        self.stage == SyncStage::WhileWatching
+    }
 }
 
 pub(crate) fn wire_auto_sync(ctx: &BridgeContext, ui: &CloudStream) {
@@ -72,7 +76,9 @@ pub(crate) fn show_auto_sync(ctx: &BridgeContext, ui: &CloudStream) {
     };
     let timing = ui.global::<SubtitleTiming>();
     timing.set_can_sync(can_sync);
-    timing.set_syncing(running.is_some());
+    let goes_on = running.as_ref().map(Running::goes_on_while_watching);
+    timing.set_syncing(goes_on == Some(false));
+    timing.set_sync_goes_on(goes_on == Some(true));
     timing.set_sync_text(text.into());
     timing.set_sync_refused(is_refusal);
 }
@@ -110,8 +116,13 @@ fn begin(ctx: &BridgeContext) {
 }
 
 pub(crate) fn show_stage(ctx: &BridgeContext, stage: SyncStage) {
+    let mut goes_on = false;
     if let Some(running) = &mut ctx.session.borrow_mut().auto_sync.running {
         running.stage = stage;
+        goes_on = running.goes_on_while_watching() && std::mem::take(&mut running.was_playing);
+    }
+    if goes_on {
+        play_on(ctx);
     }
     refresh(ctx);
 }
@@ -119,6 +130,16 @@ pub(crate) fn show_stage(ctx: &BridgeContext, stage: SyncStage) {
 /// The sync ended by itself: says how, and lets the video go on if it ran before.
 pub(crate) fn show_outcome(ctx: &BridgeContext, outcome: SyncOutcome) {
     end(ctx, outcome_text(outcome));
+    if let (Some(ui), Some(text)) = (ctx.window(), popup_text(outcome)) {
+        if ui.get_player_open_panel() != TIMING_PANEL {
+            show_feedback(&ui, "subtitles", text.to_owned(), None);
+        }
+    }
+}
+
+/// The viewer moved the subtitles themselves: a sync that runs is over, and what the last one said.
+pub(crate) fn end_for_a_change_by_hand(ctx: &BridgeContext) {
+    end(ctx, None);
 }
 
 /// The viewer had enough of it, or left the panel; the subtitles stay as they are.
@@ -131,12 +152,16 @@ fn cancel(ctx: &BridgeContext) {
 
 fn end(ctx: &BridgeContext, note: Note) {
     let ended = ctx.session.borrow_mut().forget_auto_sync(note);
-    if let (Some(ended), Some(playback)) = (ended, &ctx.services.playback) {
-        if ended.was_playing {
-            report("pause", playback.set_paused(false));
-        }
+    if ended.is_some_and(|ended| ended.was_playing) {
+        play_on(ctx);
     }
     refresh(ctx);
+}
+
+fn play_on(ctx: &BridgeContext) {
+    if let Some(playback) = &ctx.services.playback {
+        report("pause", playback.set_paused(false));
+    }
 }
 
 fn refresh(ctx: &BridgeContext) {

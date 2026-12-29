@@ -1,4 +1,5 @@
-//! Moving the subtitles against the video (`sub-delay`).
+//! Moving the subtitles against the video (`sub-delay`), and stretching a file made for a film of
+//! another speed (`sub-speed`): a line at `t` shows at `t * speed + delay`.
 //!
 //! mpv moves whatever the primary subtitle track is, a separate file or one inside the stream,
 //! text or pictures, at once and also while paused. The option is in seconds, above zero later,
@@ -14,6 +15,7 @@ pub(crate) fn apply_subtitle_delay(
     handle: &MpvHandle,
     delay: SubtitleDelay,
 ) -> Result<(), PlayerError> {
+    handle.set_property("sub-speed", &format!("{:.6}", delay.speed()))?;
     handle.set_property("sub-delay", &seconds_text(delay))
 }
 

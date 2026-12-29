@@ -11,6 +11,7 @@ pub(crate) const fn stage_text(stage: SyncStage) -> &'static str {
     match stage {
         SyncStage::Listening => "Listening to the film…",
         SyncStage::ListeningToMore => "Listening to more of the film…",
+        SyncStage::WhileWatching => "No sure match yet. It goes on listening while you watch.",
     }
 }
 
@@ -24,6 +25,16 @@ pub(crate) const fn outcome_text(outcome: SyncOutcome) -> Option<(&'static str, 
     }
 }
 
+/// The pop-up over the video when the panel is not open; it says why.
+pub(crate) const fn popup_text(outcome: SyncOutcome) -> Option<&'static str> {
+    match outcome {
+        SyncOutcome::Moved(_) => Some("Subtitles synced"),
+        SyncOutcome::InTime => Some("The subtitles are in time already"),
+        SyncOutcome::Refused(_) => Some("Subtitles not synced"),
+        SyncOutcome::Stopped => None,
+    }
+}
+
 const fn refusal_text(refusal: SyncRefusal) -> &'static str {
     match refusal {
         SyncRefusal::NoLines => "Nothing changed: this subtitle has no spoken lines.",
@@ -33,14 +44,11 @@ const fn refusal_text(refusal: SyncRefusal) -> &'static str {
         SyncRefusal::NoSpeech | SyncRefusal::TooFewLines => {
             "Nothing changed: too little is said here. Try again where people talk."
         }
-        SyncRefusal::OtherSpeed => {
-            "Nothing changed: this subtitle runs at another speed than the video. Choose another one."
-        }
         SyncRefusal::DoesNotFit => {
             "Nothing changed: this subtitle does not seem to belong to this video. Choose another one."
         }
         SyncRefusal::Unsure => {
-            "Nothing changed: no sure match here. Try again at another place, or match a line."
+            "Nothing changed: no sure match was found. Match a line, or choose another subtitle."
         }
         SyncRefusal::Live => "Nothing changed: a live channel cannot be synced.",
         SyncRefusal::NotTaken => "Nothing changed: the player did not take the new timing.",
@@ -53,12 +61,11 @@ mod tests {
 
     use super::*;
 
-    const REFUSALS: [SyncRefusal; 9] = [
+    const REFUSALS: [SyncRefusal; 8] = [
         SyncRefusal::NoLines,
         SyncRefusal::NoSound,
         SyncRefusal::NoSpeech,
         SyncRefusal::TooFewLines,
-        SyncRefusal::OtherSpeed,
         SyncRefusal::DoesNotFit,
         SyncRefusal::Unsure,
         SyncRefusal::Live,
@@ -84,5 +91,6 @@ mod tests {
             Some(false)
         );
         assert_eq!(outcome_text(SyncOutcome::Stopped), None);
+        assert_eq!(popup_text(SyncOutcome::Stopped), None);
     }
 }

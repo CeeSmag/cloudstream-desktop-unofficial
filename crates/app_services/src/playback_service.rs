@@ -240,7 +240,9 @@ impl PlaybackService {
         kind: player_api::TrackKind,
         id: Option<i64>,
     ) -> Result<(), ServiceError> {
-        self.subtitle_timing.end_sync();
+        if kind == player_api::TrackKind::Subtitle {
+            self.subtitle_timing.change_subtitle(&*self.player);
+        }
         Ok(self.player.select_track(kind, id)?)
     }
 
