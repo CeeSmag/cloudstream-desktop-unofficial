@@ -54,7 +54,9 @@ pub struct Answer {
 
 /// Fewer lines than this prove nothing.
 const MIN_LINES: usize = 15;
-const MIN_HEIGHT: f32 = 7.0;
+/// Chance peaks of other films stayed below 7 on made-up scenes. Real films are not measured yet, so
+/// this keeps a distance to that; where it refuses, more sound mostly settles it.
+const MIN_HEIGHT: f32 = 8.0;
 const MIN_LEAD: f32 = 3.0;
 const MIN_AGREEMENT: f32 = 0.6;
 /// Parts of the sound that find the same shift without the others count as one.
