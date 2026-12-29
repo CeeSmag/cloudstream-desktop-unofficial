@@ -209,4 +209,7 @@ impl BrowserView {
     }
 
     pub(crate) fn resize(&self, _width: u32, _height: u32) {}
+
+    /// GTK tells the browser itself.
+    pub(crate) fn moved(&self) {}
 }

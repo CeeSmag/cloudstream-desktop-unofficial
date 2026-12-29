@@ -215,6 +215,11 @@ def check_place(pages, app):
     assert abs(width * scale - PLACE["width"]) <= 2, (width, scale)
     app.tk.geometry("1000x700+160+130")
     app.until("it follows the app", lambda: area_of(window) == spot(), 2)
+    app.pump(0.3)
+    zoom = PLACE["zoom"]  # what the app adds; the place on the screen is counted without it
+    knows = pages.value(app, f"[screenX, screenY].map(side => side * devicePixelRatio / {zoom})")
+    is_near = all(abs(one - other) <= 2 for one, other in zip(knows, spot()))
+    assert is_near, f"the page takes itself to be at {knows}, not {spot()}"
     return window
 
 

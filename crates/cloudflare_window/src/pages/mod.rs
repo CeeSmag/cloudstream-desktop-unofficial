@@ -238,6 +238,13 @@ impl Pages {
                     popup.resize(*size);
                 }
             }
+            WindowEvent::Moved(_) => {
+                if let Some(tab) = self.tabs.values().find(|tab| tab.is_in(window)) {
+                    tab.moved();
+                } else if let Some(popup) = self.popups.iter().find(|popup| popup.is_in(window)) {
+                    popup.moved();
+                }
+            }
             _ => {}
         }
     }

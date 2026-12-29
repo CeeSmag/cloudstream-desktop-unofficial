@@ -1,4 +1,5 @@
-//! When a check cannot go on without the viewer: its box appeared, or it takes suspiciously long.
+//! When a check cannot go on without the viewer: its box appeared, it takes suspiciously long, or the
+//! site asks once more after the viewer was called.
 
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,8 @@ struct Page {
 pub(crate) struct ViewerNeed {
     page: Option<Page>,
     told: bool,
+    /// The app heard of an earlier page of this check that it needs the viewer.
+    asked_before: bool,
 }
 
 impl ViewerNeed {
@@ -48,10 +51,18 @@ impl ViewerNeed {
         }
     }
 
+    /// True once an earlier page of this check needed the viewer. The next one runs before their eyes
+    /// from its start: some sites ask for the box only because the page is out of sight.
+    pub(crate) fn was_asked_before(&self) -> bool {
+        self.asked_before
+    }
+
     /// True while the check waits for the viewer.
     pub(crate) fn is_needed(&self, now: Instant) -> bool {
         self.page.is_some_and(|page| {
-            page.has_box || now.saturating_duration_since(page.since) >= PATIENCE
+            self.asked_before
+                || page.has_box
+                || now.saturating_duration_since(page.since) >= PATIENCE
         })
     }
 
@@ -63,6 +74,7 @@ impl ViewerNeed {
     /// The page is gone; true when the app had heard that it needs the viewer.
     pub(crate) fn leave_page(&mut self) -> bool {
         self.page = None;
+        self.asked_before |= self.told;
         std::mem::take(&mut self.told)
     }
 }
@@ -97,19 +109,34 @@ mod tests {
     }
 
     #[test]
-    fn the_next_page_starts_afresh() {
+    fn a_page_after_one_that_needed_nobody_starts_afresh() {
         let (mut need, now) = (ViewerNeed::default(), Instant::now());
         need.observe(FIRST, now);
         assert!(!need.leave_page(), "nobody was told");
-        need.observe(FIRST, now);
-        need.box_appeared(FIRST);
-        need.take_due(now);
-        assert!(need.leave_page());
-        assert!(!need.is_needed(now + PATIENCE), "no page");
+        assert!(!need.was_asked_before());
         need.observe(SECOND, now);
         need.box_appeared(FIRST);
         assert!(!need.is_needed(now), "a late word of the page before");
         need.box_appeared(SECOND);
-        assert!(need.take_due(now), "it is told of every page");
+        assert!(need.take_due(now));
+    }
+
+    #[test]
+    fn a_page_after_a_tick_is_the_viewers_from_its_start() {
+        let (mut need, now) = (ViewerNeed::default(), Instant::now());
+        need.observe(FIRST, now);
+        need.box_appeared(FIRST);
+        need.take_due(now);
+        assert!(!need.was_asked_before(), "this page is the first");
+        assert!(need.leave_page());
+        assert!(!need.is_needed(now + PATIENCE), "no page");
+        assert!(!need.take_due(now + PATIENCE), "no page");
+        need.observe(SECOND, now);
+        assert!(need.was_asked_before());
+        assert!(
+            need.take_due(now),
+            "it is told of every page, without a box"
+        );
+        assert!(!need.take_due(now), "told once");
     }
 }

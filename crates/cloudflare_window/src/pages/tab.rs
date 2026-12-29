@@ -188,6 +188,14 @@ impl Tab {
         }
     }
 
+    /// The browser does not notice by itself that its window moved.
+    pub(super) fn moved(&self) {
+        if let Some(host) = self.core.host() {
+            let told = host.controller().notify_parent_window_position_changed();
+            report("a page's place", told);
+        }
+    }
+
     pub(super) fn look(&self) {
         self.core.notice_move();
     }

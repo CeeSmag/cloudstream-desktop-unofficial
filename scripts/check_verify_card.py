@@ -70,6 +70,7 @@ class MeasuredPage(Page):
                     const {{top, bottom}} = document.getElementById('box').getBoundingClientRect();
                     fetch('/looks/{mode}', {{method: 'POST', body: JSON.stringify(
                         {{inView: top >= 0 && bottom <= innerHeight, height: innerHeight,
+                        place: [screenX, screenY].map(side => side * devicePixelRatio),
                         dark: matchMedia('(prefers-color-scheme: dark)').matches}})}});
                 }}
             }}, 30);
@@ -207,7 +208,8 @@ def check_card(helper, app):
     started = time.monotonic()
     card = shown_card(helper, app)
     waited = time.monotonic() - started
-    assert told(helper, "needs-input", "same") and told(helper, "shown", "same"), helper.logs[-5:]
+    assert told(helper, "needs-input", "same"), helper.logs[-5:]
+    app.until("the word that it is shown", lambda: told(helper, "shown", "same"), 1)
     app.until("the card's place", lambda: area_of(card) == app.card_area(), 1)
     taker = process_of(USER32.GetForegroundWindow())
     assert taker != helper.proc.pid, "The card took the keyboard"
@@ -237,6 +239,21 @@ def check_card(helper, app):
     return card, waited
 
 
+def check_place(helper, app, card):
+    """The page knows where on the screen it is. One that takes itself to be elsewhere gets presses
+    that do not fit, and Cloudflare then asks for its box again and again."""
+    looks = helper.server.looks
+
+    def knows():
+        page, real = looks.get("same", {}).get("place"), area_of(card)[:2]
+        return page and all(abs(one - other) <= 2 for one, other in zip(page, real))
+
+    app.until("the page knows its place on the card", knows, 2)
+    app.tk.geometry("1000x700+220+170")
+    app.until("the card follows the app", lambda: area_of(card) == app.card_area(), 2)
+    app.until("the page knows that it moved with the app", knows, 2)
+
+
 def check_looks(helper, app):
     """The box is in view, also after the card changed its size, and the page is a dark one."""
     looks, seen = helper.server.looks, []
@@ -252,7 +269,7 @@ def check_looks(helper, app):
 
 
 def check_after_tick(helper, app, card):
-    """What follows a tick: a new page without the card, and the next site's box."""
+    """What follows a tick: the next site's box, then the first site's next try, in full view."""
     server = helper.server
     server.box["same"].clear()
     server.reload["same"].set()
@@ -261,13 +278,11 @@ def check_after_tick(helper, app, card):
     app.until("the first site is gone", lambda: on_screen(helper) == {next_card}, 1)
     app.until("the next card's place", lambda: area_of(next_card) == app.card_area(), 1)
     server.ready["second"].set()
-    app.until("no card left", lambda: not on_screen(helper))
     answered(helper, app, "second")
 
-    app.pump(0.5)
-    assert not on_screen(helper), "The second try is on screen without a box"
-    server.box["same"].set()
-    app.until("the box of the second try", lambda: on_screen(helper) == {card})
+    # Its viewer was asked already, so the next try does not wait for a box out of sight.
+    app.until("the second try", lambda: on_screen(helper) == {card})
+    assert not server.box["same"].is_set()
     server.ready["same"].set()
     app.until("no card at the end", lambda: not on_screen(helper))
     answered(helper, app, "same")
@@ -299,6 +314,7 @@ def main():
             try:
                 speed = check_unseen(helper, app)
                 card, waited = check_card(helper, app)
+                check_place(helper, app, card)
                 check_looks(helper, app)
                 check_after_tick(helper, app, card)
             except Exception:

@@ -408,6 +408,7 @@ impl HelperState {
                     site.close("the viewer closed the verification window", &self.outbox)
                 }
                 WindowEvent::Resized(size) => site.resize(size.width, size.height),
+                WindowEvent::Moved(_) => site.moved(),
                 _ => {}
             }
         }

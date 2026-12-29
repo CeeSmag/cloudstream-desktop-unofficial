@@ -171,5 +171,6 @@ mod platform {
             Err("interactive verification is unavailable on this platform".to_owned())
         }
         pub(crate) fn resize(&self, _width: u32, _height: u32) {}
+        pub(crate) fn moved(&self) {}
     }
 }

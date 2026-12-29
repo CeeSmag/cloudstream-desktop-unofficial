@@ -178,6 +178,17 @@ impl BrowserView {
         }
     }
 
+    /// The browser does not notice by itself that its window moved. Its page would go on reporting the
+    /// old place, which a press does not fit; such ticks were refused and the box asked for again.
+    pub(crate) fn moved(&self) {
+        let told = self
+            .host()
+            .map(|host| host.controller().notify_parent_window_position_changed());
+        if let Some(Err(error)) = told {
+            tracing::warn!(%error, "the verification browser does not know that its window moved");
+        }
+    }
+
     fn host(&self) -> Option<Rc<WebViewHost>> {
         self.slot
             .borrow()

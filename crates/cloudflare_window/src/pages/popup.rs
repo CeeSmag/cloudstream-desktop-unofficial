@@ -108,6 +108,14 @@ impl Popup {
             report("a window's size", fit(host, size));
         }
     }
+
+    /// The browser does not notice by itself that its window moved.
+    pub(super) fn moved(&self) {
+        if let Some(host) = self.core.host.borrow().as_ref() {
+            let told = host.controller().notify_parent_window_position_changed();
+            report("a window's place", told);
+        }
+    }
 }
 
 impl Drop for Popup {

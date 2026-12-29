@@ -122,6 +122,11 @@ impl SiteWindow {
         self.view.resize(width, height);
     }
 
+    /// The window is in another place on the screen.
+    pub(crate) fn moved(&self) {
+        self.view.moved();
+    }
+
     pub(crate) fn show(&mut self, activate: bool) {
         if self.is_pending() {
             self.stage.want(activate);
@@ -203,11 +208,20 @@ impl SiteWindow {
     /// A challenge page may be on show now: it starts to run.
     fn challenge_loaded(&mut self, out: &Outbox) {
         if let Some(document) = self.challenge_page() {
-            if self.need.observe(document, Instant::now()) && self.stage.is_attached() {
-                out.status(&self.checking_status());
+            if self.need.observe(document, Instant::now()) {
+                self.new_challenge(out);
             }
         }
         self.reveal();
+    }
+
+    fn new_challenge(&mut self, out: &Outbox) {
+        if self.need.was_asked_before() {
+            tracing::info!(host = %self.waiters.owner().host, "the site asks again after the viewer saw its check");
+            self.tell_need(out);
+        } else if self.stage.is_attached() {
+            out.status(&self.checking_status());
+        }
     }
 
     /// The page goes, after a tick for instance: nothing is asked of the viewer until the next one.
