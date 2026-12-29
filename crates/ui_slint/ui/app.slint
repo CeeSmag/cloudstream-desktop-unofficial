@@ -657,7 +657,9 @@ export component CloudStream inherits Window {
             }
         }
 
-        if !starting && CloudflareBannerState.phase != CloudflareBannerPhase.hidden
+        // Never in the player, which has a button of its own for checks that wait. The player would
+        // not hide it: a video shown behind the window is seen through everything in between.
+        if !starting && !player-open && CloudflareBannerState.phase != CloudflareBannerPhase.hidden
             && (CloudflareBannerState.phase != CloudflareBannerPhase.on-card || CloudflareBannerState.in-window): CloudflareBanner {
             x: Theme.page-left-pad;
             y: 62px;

@@ -207,6 +207,19 @@ impl PromptQueue {
             .collect()
     }
 
+    /// Drops every failed check, as if the viewer had dismissed it, and returns their requests.
+    /// This is for a video: failures say nothing about it, and are old news once it is over.
+    pub(crate) fn forget_failures(&mut self) -> Vec<String> {
+        let has_failed =
+            |entry: &mut QueuedPrompt| matches!(entry.prompt.phase, PromptPhase::Failed { .. });
+        let shown = self.shown.take_if(has_failed);
+        let waiting = self.waiting.extract_if(.., has_failed);
+        let forgotten = shown.into_iter().chain(waiting);
+        let forgotten = forgotten.map(|entry| entry.prompt.request_id).collect();
+        self.reconcile();
+        forgotten
+    }
+
     /// True while a check may still pass.
     pub(crate) fn is_checking(&self) -> bool {
         self.all_phases().any(|phase| {

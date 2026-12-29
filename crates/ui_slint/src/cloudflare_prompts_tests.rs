@@ -760,3 +760,60 @@ fn a_late_pass_is_reported_as_late() {
     assert!(queue.apply_event(late, now).passed_late);
     assert!(!queue.apply_event(passed("a.test", "a"), now).passed_late);
 }
+
+#[test]
+fn failures_are_forgotten_for_a_video_and_everything_else_stays() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    assert!(queue.forget_failures().is_empty());
+    queue.apply_event(failed("a.test", "a", "closed", true), now);
+    queue.apply_event(needs_permission("b.test", "b"), now);
+    queue.apply_event(failed("c.test", "c", "refused", false), now);
+    queue.apply_event(verifying("d.test", "d"), now);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Failed);
+
+    assert_eq!(queue.forget_failures(), ["a", "c"]);
+    let left = queue.snapshot();
+    assert_eq!(
+        (left.phase, left.host.as_str()),
+        (BannerPhase::NeedsPermission, "b.test")
+    );
+    assert_eq!(left.waiting_count, 0);
+    queue.dismiss_shown();
+    assert!(queue.is_checking(), "a check out of sight goes on");
+    assert!(queue.forget_failures().is_empty(), "each only once");
+}
+
+/// In the player a button with a count stands in for the bar: it counts exactly the checks for
+/// which the bar has something to press, but for a failure and a check the viewer started.
+#[test]
+fn the_player_counts_every_check_that_asks_something_of_the_viewer() {
+    let until = t0();
+    let failed = |can_retry| PromptPhase::Failed {
+        reason: "closed".into(),
+        can_retry,
+    };
+    let phases = [
+        (PromptPhase::OnCard { needs_input: true }, 1),
+        (PromptPhase::OnCard { needs_input: false }, 1),
+        (PromptPhase::BetweenPages { until }, 1),
+        (PromptPhase::NeedsPermission, 1),
+        (PromptPhase::NeedsInput, 1),
+        (PromptPhase::Starting, 0),
+        (PromptPhase::Verifying, 0),
+        (PromptPhase::Verified { until }, 0),
+        (failed(true), 0),
+        (failed(false), 0),
+    ];
+    for (phase, counted) in phases {
+        let mut queue = PromptQueue::default();
+        queue.raise_phase("a".into(), "a.test".into(), phase.clone());
+        queue.reconcile();
+        assert_eq!(queue.needing_viewer(), counted, "shown: {phase:?}");
+        queue.raise_phase(
+            "b".into(),
+            "b.test".into(),
+            PromptPhase::OnCard { needs_input: true },
+        );
+        assert_eq!(queue.needing_viewer(), counted + 1, "with another");
+    }
+}
