@@ -154,6 +154,40 @@ fn check_lines(screen: &Screen, closed: &Picture) {
     }
 }
 
+/// The panel while the film is listened to, and with the longest thing it says afterwards.
+fn check_sync(screen: &Screen, closed: &Picture) {
+    let timing = screen.ui.global::<SubtitleTiming>();
+    let width = screen.window.size().width;
+    let refused =
+        "Nothing changed: this subtitle does not seem to belong to this video. Choose another one.";
+    let inside =
+        "This subtitle is part of the video, so it cannot be synced by itself. Use the steps below.";
+    let mut seen: Vec<Picture> = Vec::new();
+    for (name, text, syncing, is_refusal) in [
+        ("sync_ready", "", false, false),
+        (
+            "sync_listening",
+            "Listening to more of the film…",
+            true,
+            false,
+        ),
+        ("sync_moved", "Moved to where people speak.", false, false),
+        ("sync_refused", refused, false, true),
+        ("sync_inside", inside, false, false),
+    ] {
+        timing.set_can_sync(name != "sync_inside");
+        timing.set_can_match(name != "sync_inside");
+        timing.set_syncing(syncing);
+        timing.set_sync_text(text.into());
+        timing.set_sync_refused(is_refusal);
+        let picture = screen.with_panel(TIMING, name);
+        assert!(is_bottom_free(&picture, closed, width), "{name}");
+        assert!(!seen.contains(&picture), "{name} looks its own way");
+        seen.push(picture);
+    }
+    timing.set_sync_text("".into());
+}
+
 fn check_at(screen: &Screen, width: u32, height: u32) {
     screen.window.set_size(PhysicalSize::new(width, height));
     let ui = &screen.ui;
@@ -172,6 +206,7 @@ fn check_at(screen: &Screen, width: u32, height: u32) {
     let later = screen.with_panel(TIMING, "timing");
     assert!(later != longest, "the panel follows the delay");
     ui.global::<SubtitleTiming>().set_can_match(true);
+    check_sync(screen, &closed);
     check_lines(screen, &closed);
     ui.global::<SubtitleTiming>().set_can_match(false);
     ui.global::<SubtitleTiming>().set_available(false);

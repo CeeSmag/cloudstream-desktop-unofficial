@@ -88,6 +88,7 @@ mod storage_usage_view;
 mod stream_events;
 mod stream_opening;
 mod stream_refresh;
+mod subtitle_auto_sync;
 mod subtitle_delivery;
 mod subtitle_language_change;
 mod subtitle_languages;

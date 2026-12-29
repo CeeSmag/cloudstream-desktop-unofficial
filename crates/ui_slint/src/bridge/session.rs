@@ -65,6 +65,8 @@ pub(crate) struct Session {
     pub(crate) start_over: Option<super::start_over_confirm::PendingStartOver>,
     /// The subtitle's lines while the viewer chooses the one they hear.
     pub(crate) line_match: Option<super::subtitle_line_match::LineMatch>,
+    /// The automatic sync that runs, or how the last one ended.
+    pub(crate) auto_sync: super::subtitle_auto_sync::AutoSync,
     pub(crate) target: Option<PlaybackItem>,
     pub(crate) episode_data: String,
     pub(crate) details: DetailsTarget,
@@ -254,6 +256,7 @@ impl Session {
         self.selected = 0;
         self.start_over = None;
         self.forget_line_match();
+        self.forget_auto_sync(None);
         self.target = None;
         self.episode_data.clear();
         self.episode_data.shrink_to_fit();
@@ -267,11 +270,21 @@ impl Session {
         self.line_match.take()
     }
 
+    /// Ends the automatic sync here and leaves `note` in its place; its late answer is dropped.
+    pub(crate) fn forget_auto_sync(
+        &mut self,
+        note: super::subtitle_auto_sync::Note,
+    ) -> Option<super::subtitle_auto_sync::Running> {
+        self.tickets.cancel(RequestKind::SubtitleSync);
+        self.auto_sync.end(note)
+    }
+
     /// Clears per-stream UI state when a different video starts opening.
     pub(crate) fn reset_for_new_open(&mut self) {
         self.check_card.reset_for_video();
         self.start_over = None;
         self.forget_line_match();
+        self.forget_auto_sync(None);
         if let Some(delivery) = self.subtitle_delivery.take() {
             delivery.stop();
         }

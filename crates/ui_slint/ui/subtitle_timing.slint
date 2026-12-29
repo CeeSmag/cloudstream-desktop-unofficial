@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
-import { TvButton, TvTextInput } from "controls.slint";
+import { TvButton, TvProgressBar, TvTextInput } from "controls.slint";
 import { PanelIconButton } from "player_controls.slint";
 
 /// One line of the subtitle that shows.
@@ -43,10 +43,24 @@ export global SubtitleTiming {
     /// Puts the lines away; the video goes on if it ran before.
     callback cancel-match();
 
+    /// Whether the subtitle that shows can be synced by itself; `sync-text` says why not.
+    in property <bool> can-sync;
+    /// While the film is listened to.
+    in property <bool> syncing;
+    /// What the sync does, how the last one ended, or why there can be none; may be empty.
+    in property <string> sync-text;
+    /// Whether that is a refusal: nothing was changed.
+    in property <bool> sync-refused;
+    /// Stops the video, listens to the film and moves the subtitles to its voices.
+    callback sync();
+    /// Stops listening; the subtitles stay as they are.
+    callback cancel-sync();
+
     /// Takes the keys that move the subtitles: Z earlier, X later, with Shift the large step.
     public function key(text: string, shift: bool, control: bool) -> bool {
-        // While a line is chosen the listed times stand still, and so does the delay.
-        if control || self.lines.length > 0 { return false; }
+        // While a line is chosen the listed times stand still, and so does the delay; a sync
+        // brings its own.
+        if control || self.syncing || self.lines.length > 0 { return false; }
         if text == "z" || text == "Z" {
             root.move(shift ? -root.large-step : -root.small-step);
             return true;
@@ -169,6 +183,8 @@ export component SubtitleTimingPanel inherits Rectangle {
             if event.text == Key.Escape {
                 if root.choosing {
                     SubtitleTiming.cancel-match();
+                } else if SubtitleTiming.syncing {
+                    SubtitleTiming.cancel-sync();
                 } else {
                     root.close();
                 }
@@ -208,7 +224,7 @@ export component SubtitleTimingPanel inherits Rectangle {
 
             Rectangle { height: 1px; background: Theme.divider; }
 
-            if !root.choosing: VerticalLayout {
+            if !root.choosing && !SubtitleTiming.syncing: VerticalLayout {
                 spacing: 12px;
 
                 Text {
@@ -217,6 +233,28 @@ export component SubtitleTimingPanel inherits Rectangle {
                     font-size: 16px;
                     font-weight: 700;
                     horizontal-alignment: center;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+
+                TvButton {
+                    text: "Automatic sync";
+                    icon: Icons.sparkles;
+                    kind: "tonal";
+                    compact: true;
+                    enabled: SubtitleTiming.can-sync;
+                    clicked => {
+                        SubtitleTiming.sync();
+                        root.release-keyboard();
+                    }
+                }
+
+                if SubtitleTiming.sync-text != "": Text {
+                    text: SubtitleTiming.sync-text;
+                    color: SubtitleTiming.sync-refused ? Theme.warn : Theme.muted;
+                    font-size: 12px;
+                    font-weight: SubtitleTiming.sync-refused ? 600 : 400;
                     wrap: word-wrap;
                     accessible-role: text;
                     accessible-label: self.text;
@@ -272,7 +310,8 @@ export component SubtitleTimingPanel inherits Rectangle {
                     }
                 }
 
-                Text {
+                // Gives way to what the sync has to say, so that the panel ends above the seek bar.
+                if SubtitleTiming.sync-text == "": Text {
                     text: "For this video only. Shift+Z or Shift+X: \{SubtitleTiming.large-step / 1000} s";
                     color: Theme.muted;
                     font-size: 12px;
@@ -282,10 +321,34 @@ export component SubtitleTimingPanel inherits Rectangle {
                 if SubtitleTiming.can-match: TvButton {
                     text: "Match a line you hear…";
                     icon: Icons.subtitles;
-                    kind: "tonal";
                     compact: true;
                     clicked => {
                         SubtitleTiming.match-line();
+                        root.release-keyboard();
+                    }
+                }
+            }
+
+            if !root.choosing && SubtitleTiming.syncing: VerticalLayout {
+                spacing: 12px;
+                Text {
+                    text: SubtitleTiming.sync-text;
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                TvProgressBar {
+                    bar-height: 3px;
+                    indeterminate: true;
+                }
+                TvButton {
+                    text: "Cancel";
+                    compact: true;
+                    clicked => {
+                        SubtitleTiming.cancel-sync();
                         root.release-keyboard();
                     }
                 }

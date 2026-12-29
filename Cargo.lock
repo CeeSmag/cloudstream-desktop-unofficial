@@ -6893,6 +6893,7 @@ dependencies = [
  "slint-build",
  "storage",
  "subtitle_store",
+ "subtitle_sync",
  "title_cache",
  "tracing",
  "webview_runtime",

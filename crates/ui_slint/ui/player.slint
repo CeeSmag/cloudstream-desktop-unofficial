@@ -136,7 +136,10 @@ export component PlayerOverlay inherits Rectangle {
 
     changed open-panel => {
         // However the Timing panel was left, a video stopped for it goes on.
-        if root.open-panel != 4 { SubtitleTiming.cancel-match(); }
+        if root.open-panel != 4 {
+            SubtitleTiming.cancel-match();
+            SubtitleTiming.cancel-sync();
+        }
     }
 
     changed chrome-visible => {
@@ -185,6 +188,14 @@ export component PlayerOverlay inherits Rectangle {
         }
     }
 
+    /// Opens the Timing panel, which shows how the sync goes, or why there can be none.
+    function sync-subtitles() {
+        root.show-chrome();
+        root.show-sources = false;
+        root.open-panel = 4;
+        SubtitleTiming.sync();
+    }
+
     keys := FocusScope {
         key-pressed(event) => {
             if event.text == " " || event.text == "k" { root.show-chrome(); root.toggle-pause(); return accept; }
@@ -200,6 +211,7 @@ export component PlayerOverlay inherits Rectangle {
             if event.text == "v" && CloudflareBannerState.player-count > 0 { CloudflareBannerState.open-in-player(); return accept; }
             if event.text == "b" && SmootherSource.offered { SmootherSource.switch(); return accept; }
             if SubtitleTiming.key(event.text, event.modifiers.shift, event.modifiers.control) { return accept; }
+            if event.text == "y" && !event.modifiers.control && SubtitleTiming.available { root.sync-subtitles(); return accept; }
             if event.text == "s" && root.skip-label != "" { root.skip-segment(); return accept; }
             if event.text == "N" && root.has-next-episode { root.next-episode(); return accept; }
             if event.text == Key.Escape {
@@ -614,6 +626,7 @@ export component PlayerOverlay inherits Rectangle {
         y: 72px;
         title: "Subtitles";
         icon: Icons.subtitles;
+        room: min(460px, parent.height - 170px);
         choices: root.subtitle-tracks;
         loading: root.subtitles-loading;
         loading-text: root.subtitles-status;
@@ -628,6 +641,8 @@ export component PlayerOverlay inherits Rectangle {
         more-label: SubtitleTiming.available ? "Timing" : "";
         more-value: SubtitleTiming.value;
         more => { root.open-panel = 4; }
+        quick-label: SubtitleTiming.available ? "Automatic sync (Y)" : "";
+        quick => { root.sync-subtitles(); keys.focus(); }
         close => { root.open-panel = 0; }
     }
 

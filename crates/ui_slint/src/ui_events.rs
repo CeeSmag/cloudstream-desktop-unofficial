@@ -92,6 +92,10 @@ pub(crate) enum UiEvent {
     PagePreloaded(Ticket, Box<PreloadedMainTab>),
     /// The lines of the subtitle that shows (empty when it has none the app can read).
     SubtitleLinesRead(Ticket, Vec<subtitle_store::SubtitleLine>),
+    /// The automatic sync goes on to something else.
+    SubtitleSyncStage(Ticket, app_services::SyncStage),
+    /// It ended by itself.
+    SubtitleSyncEnded(Ticket, app_services::SyncOutcome),
 }
 
 impl UiEvent {
@@ -121,6 +125,8 @@ impl UiEvent {
             | Self::TrailersFound(ticket, _)
             | Self::PagePreloaded(ticket, _)
             | Self::SubtitleLinesRead(ticket, _)
+            | Self::SubtitleSyncStage(ticket, _)
+            | Self::SubtitleSyncEnded(ticket, _)
             | Self::Live(ticket, _) => Some(*ticket),
             _ => None,
         }

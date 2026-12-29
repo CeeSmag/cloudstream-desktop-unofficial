@@ -65,7 +65,7 @@ pub(crate) fn sync_line_match(ctx: &BridgeContext, ui: &CloudStream) {
 }
 
 /// The file of the subtitle that shows; only one the app itself saved is ever read.
-fn shown_file(ctx: &BridgeContext) -> Option<PathBuf> {
+pub(crate) fn shown_file(ctx: &BridgeContext) -> Option<PathBuf> {
     let file = ctx.services.playback.as_ref()?.shown_subtitle_file()?;
     let session = ctx.session.borrow();
     let mut saved = session.ready_subtitles.iter();

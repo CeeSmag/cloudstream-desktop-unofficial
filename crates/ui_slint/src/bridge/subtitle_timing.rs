@@ -12,6 +12,7 @@ use crate::{CloudStream, SubtitleTiming};
 use super::bridge_context::BridgeContext;
 use super::player_callbacks::report;
 use super::player_feedback::show_feedback;
+use super::subtitle_auto_sync::{show_auto_sync, wire_auto_sync};
 use super::subtitle_line_match::{sync_line_match, wire_line_match};
 
 /// `PlayerOverlay.open-panel` while the Timing panel is open.
@@ -32,6 +33,7 @@ pub(crate) fn wire_subtitle_timing(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     timing.on_reset(move || set_delay(&c, SubtitleDelay::NONE));
     wire_line_match(ctx, ui);
+    wire_auto_sync(ctx, ui);
 }
 
 /// Shows the delay the subtitles have now.
@@ -44,6 +46,7 @@ pub(crate) fn sync_subtitle_timing(ctx: &BridgeContext, ui: &CloudStream) {
     timing.set_sentence(delay_sentence(delay).into());
     timing.set_ms_text(delay.ms().to_string().into());
     sync_line_match(ctx, ui);
+    show_auto_sync(ctx, ui);
 }
 
 /// The delay the open video's subtitles are shown with.
@@ -68,6 +71,7 @@ fn move_subtitles(ctx: &BridgeContext, step_ms: i64) {
         return;
     }
     let moved = playback.move_subtitles(step_ms);
+    ctx.session.borrow_mut().auto_sync.forget_note();
     if let Ok(delay) = &moved {
         tell(ctx, delay_sentence(*delay));
     }
@@ -79,6 +83,7 @@ pub(crate) fn set_delay(ctx: &BridgeContext, delay: SubtitleDelay) {
         return;
     };
     report("subtitle delay", playback.set_subtitle_delay(delay));
+    ctx.session.borrow_mut().auto_sync.forget_note();
     if let Some(ui) = ctx.window() {
         sync_subtitle_timing(ctx, &ui);
     }

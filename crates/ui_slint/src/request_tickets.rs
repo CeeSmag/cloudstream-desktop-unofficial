@@ -30,6 +30,8 @@ pub(crate) enum RequestKind {
     PagePreload,
     /// The lines of the subtitle that shows, to choose one from.
     SubtitleLines,
+    /// Finding by itself how far the subtitle is off.
+    SubtitleSync,
 }
 
 /// Names one request; answers carry it back.
@@ -63,6 +65,7 @@ pub(crate) struct RequestTickets {
     trailers: u64,
     page_preload: u64,
     subtitle_lines: u64,
+    subtitle_sync: u64,
 }
 
 impl RequestTickets {
@@ -82,6 +85,7 @@ impl RequestTickets {
             RequestKind::Trailers => &mut self.trailers,
             RequestKind::PagePreload => &mut self.page_preload,
             RequestKind::SubtitleLines => &mut self.subtitle_lines,
+            RequestKind::SubtitleSync => &mut self.subtitle_sync,
         }
     }
 
@@ -101,6 +105,7 @@ impl RequestTickets {
             RequestKind::Trailers => self.trailers,
             RequestKind::PagePreload => self.page_preload,
             RequestKind::SubtitleLines => self.subtitle_lines,
+            RequestKind::SubtitleSync => self.subtitle_sync,
         }
     }
 
