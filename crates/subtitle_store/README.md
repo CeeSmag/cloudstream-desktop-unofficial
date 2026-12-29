@@ -7,7 +7,7 @@ anywhere but the provider.
 | Part | Responsibility |
 |---|---|
 | `SubtitleFetcher` / `UreqSubtitleFetcher` | one HTTP download: 5 s timeout (3 s connect), 8 MB cap, the provider's headers |
-| `normalize_subtitle` | unzip or gunzip, decode (BOM, UTF-16, Windows-1252), refuse web pages, detect the format |
+| `normalize_subtitle` | unzip or gunzip, decode (`text_encoding`: UTF-8, UTF-16 with or without its mark, Windows-1252; `arabic_code_pages`: Windows-1256 and ISO-8859-6, known by their whole words of Arabic letters, with the provider's language label as a hint), refuse web pages, detect the format |
 | `hls_subtitles` | flatten a segmented M3U8 subtitle playlist into one WebVTT file |
 | `host_circuit` | per-session host circuit breaker (`HostCircuit`): trips after 3 consecutive failures so remaining URLs on a blocked host skip immediately |
 | `SubtitleCache` | files under `files/` named by a hash of their address plus extension, a time to live, a JSONL list per title under `titles/`; `prune` |

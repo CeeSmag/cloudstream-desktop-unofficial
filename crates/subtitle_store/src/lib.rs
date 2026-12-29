@@ -3,6 +3,7 @@
 //! once, survive a change of source, and are still there when the provider's service is slow.
 #![forbid(unsafe_code)]
 
+mod arabic_code_pages;
 mod hls_subtitles;
 mod host_circuit;
 mod normalize_subtitle;
@@ -12,6 +13,7 @@ mod subtitle_fetcher;
 mod subtitle_lines;
 mod subtitle_loader;
 mod subtitle_prefetch;
+mod text_encoding;
 
 pub use host_circuit::{host_of, HostCircuit, HOST_FAIL_THRESHOLD};
 pub use normalize_subtitle::{normalize_subtitle, NormalizeError, NormalizedSubtitle};

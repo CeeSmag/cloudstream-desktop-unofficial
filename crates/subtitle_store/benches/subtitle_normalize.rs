@@ -44,16 +44,16 @@ fn bench_normalize(c: &mut Criterion) {
     let html_page = b"<!DOCTYPE html><html><body>403 Forbidden</body></html>";
 
     c.bench_function("normalize_srt_500_cues", |b| {
-        b.iter(|| normalize_subtitle(black_box(&srt_500)))
+        b.iter(|| normalize_subtitle(black_box(&srt_500), ""))
     });
     c.bench_function("normalize_gzip_srt_500_cues", |b| {
-        b.iter(|| normalize_subtitle(black_box(&srt_gz)))
+        b.iter(|| normalize_subtitle(black_box(&srt_gz), ""))
     });
     c.bench_function("normalize_utf16le_vtt_200_cues", |b| {
-        b.iter(|| normalize_subtitle(black_box(&vtt_utf16)))
+        b.iter(|| normalize_subtitle(black_box(&vtt_utf16), ""))
     });
     c.bench_function("normalize_reject_html", |b| {
-        b.iter(|| normalize_subtitle(black_box(html_page)))
+        b.iter(|| normalize_subtitle(black_box(html_page), ""))
     });
 }
 

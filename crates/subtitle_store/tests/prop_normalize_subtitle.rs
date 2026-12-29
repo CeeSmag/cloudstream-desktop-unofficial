@@ -10,7 +10,7 @@ use subtitle_store::{normalize_subtitle, NormalizeError};
 proptest! {
     #[test]
     fn normalize_subtitle_never_panics_on_arbitrary_bytes(raw in prop::collection::vec(any::<u8>(), 0..2048)) {
-        let res = normalize_subtitle(&raw);
+        let res = normalize_subtitle(&raw, "");
         if let Ok(norm) = res {
             prop_assert!(!norm.text.trim().is_empty());
             prop_assert!(matches!(norm.extension, "srt" | "vtt" | "ass" | "smi" | "m3u8"));
@@ -24,7 +24,7 @@ proptest! {
         prefix in prop_oneof![Just("<!DOCTYPE html>"), Just("<html>"), Just("  <HTML lang=\"en\">")],
     ) {
         let doc = format!("{prefix}<head><title>{title}</title></head><body>{body}</body></html>");
-        prop_assert_eq!(normalize_subtitle(doc.as_bytes()), Err(NormalizeError::WebPage));
+        prop_assert_eq!(normalize_subtitle(doc.as_bytes(), ""), Err(NormalizeError::WebPage));
     }
 
     #[test]
@@ -46,7 +46,7 @@ proptest! {
         } else {
             raw
         };
-        let norm = normalize_subtitle(&payload).expect("valid vtt normalizes");
+        let norm = normalize_subtitle(&payload, "").expect("valid vtt normalizes");
         prop_assert_eq!(norm.extension, "vtt");
         let starts_with_bom = norm.text.starts_with('\u{FEFF}');
         prop_assert!(!starts_with_bom);
@@ -84,7 +84,7 @@ fn normalize_subtitle_unpacks_zip_with_extra_field_and_multibyte_length() {
     zip.extend_from_slice(extra);
     zip.extend_from_slice(payload);
 
-    let norm = normalize_subtitle(&zip).expect("stored zip with extra field unpacks");
+    let norm = normalize_subtitle(&zip, "").expect("stored zip with extra field unpacks");
     assert_eq!(norm.extension, "srt");
     assert!(norm.text.contains("Line number 12 in zip payload."));
 }

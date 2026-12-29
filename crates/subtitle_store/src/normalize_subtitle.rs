@@ -1,11 +1,13 @@
 //! Turns whatever a host sent as a subtitle into clean text with the right file type: unpacks a
-//! zip or gzip answer, reads the text in its real encoding (UTF-8, UTF-16 with a byte order mark,
-//! or the old Windows-1252) and says whether it is VTT, ASS, SMI, a playlist or plain SRT.
+//! zip or gzip answer, reads the text in its real encoding (`text_encoding`) and says whether it is
+//! VTT, ASS, SMI, a playlist or plain SRT.
 
 use std::io::Read;
 
 use flate2::bufread::DeflateDecoder;
 use flate2::read::GzDecoder;
+
+use crate::text_encoding::decode_text;
 
 /// Subtitle text ready to be written to a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,18 +49,14 @@ const SNIFF_CHARACTERS: usize = 500;
 const MAX_UNPACKED_BYTES: u64 = 16 * 1024 * 1024;
 const SUBTITLE_EXTENSIONS: [&str; 5] = [".srt", ".vtt", ".ass", ".ssa", ".sub"];
 
-/// The Windows-1252 characters for the bytes 0x80 to 0x9F (the rest equals Latin-1).
-const WINDOWS_1252: [char; 32] = [
-    '\u{20AC}', '\u{81}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
-    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{8D}', '\u{017D}', '\u{8F}',
-    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
-    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{9D}', '\u{017E}', '\u{0178}',
-];
-
-/// Cleans up a downloaded subtitle.
-pub fn normalize_subtitle(bytes: &[u8]) -> Result<NormalizedSubtitle, NormalizeError> {
+/// Cleans up a downloaded subtitle. `language` is what its provider calls it (empty when unknown)
+/// and only helps to read a short file in an old encoding.
+pub fn normalize_subtitle(
+    bytes: &[u8],
+    language: &str,
+) -> Result<NormalizedSubtitle, NormalizeError> {
     let unpacked = unpack(bytes)?;
-    let text = decode_text(&unpacked);
+    let text = decode_text(&unpacked, language);
     if text.trim().is_empty() {
         return Err(NormalizeError::Empty);
     }
@@ -172,38 +170,6 @@ fn inflate(data: &[u8]) -> Result<(Vec<u8>, usize), NormalizeError> {
         .read_to_end(&mut content)
         .map_err(|error| NormalizeError::Archive(error.to_string()))?;
     Ok((content, data.len() - rest.len()))
-}
-
-fn decode_text(bytes: &[u8]) -> String {
-    match bytes {
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        [0xFF, 0xFE, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),
-        _ => match std::str::from_utf8(bytes) {
-            Ok(text) => text.to_owned(),
-            Err(_) => bytes.iter().map(|byte| windows_1252(*byte)).collect(),
-        },
-    }
-}
-
-fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| unit(*pair))
-        .collect();
-    String::from_utf16_lossy(&units)
-}
-
-fn windows_1252(byte: u8) -> char {
-    match byte {
-        0x80..=0x9F => WINDOWS_1252
-            .get(usize::from(byte - 0x80))
-            .copied()
-            .unwrap_or('\u{FFFD}'),
-        other => char::from(other),
-    }
 }
 
 fn looks_like_web_page(text: &str) -> bool {
