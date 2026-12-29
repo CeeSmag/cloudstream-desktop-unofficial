@@ -302,6 +302,8 @@ impl GlVideoTarget for GlOutput {
     }
 
     fn render(&self, width: u32, height: u32) -> Result<Option<GlPicture>, PlayerError> {
+        self.parts.size.set_window(width, height);
+        let (width, height) = self.parts.size.drawn();
         let mut guard = self.lock();
         let Some(attached) = guard.as_mut() else {
             return Ok(None);

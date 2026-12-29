@@ -15,6 +15,7 @@ use crate::frame_renderer::{
 use crate::load_gate::LoadGate;
 use crate::mpv_api::MpvHandle;
 use crate::mpv_gl_output::GlOutput;
+use crate::picture_size::PictureSize;
 use crate::player_configuration::{apply_optional_options, EMBEDDED_SW_OPTIONS};
 use crate::status_tracker::StatusTracker;
 
@@ -40,6 +41,8 @@ pub(crate) struct OutputParts {
     pub(crate) handle: Arc<MpvHandle>,
     pub(crate) tracker: Arc<StatusTracker>,
     pub(crate) gate: Arc<LoadGate>,
+    /// The size mpv draws at.
+    pub(crate) size: Arc<PictureSize>,
     /// See `PlayerOptions::direct_output`.
     pub(crate) direct_switch: Arc<AtomicBool>,
 }
@@ -67,6 +70,7 @@ impl VideoOutputs {
                 ..Self::default()
             };
         }
+        parts.size.set_can_enlarge(true);
         let frames = Arc::new(FrameShared::new(INITIAL_SURFACE.0, INITIAL_SURFACE.1));
         let renderer = SharedRenderer::default();
         let into_memory = into_memory(parts, &frames, &renderer);
@@ -117,15 +121,14 @@ impl VideoOutputs {
     }
 
     /// The picture area changed; `parts` are the player's own.
-    pub(crate) fn set_size(&self, handle: &MpvHandle, width: u32, height: u32) {
+    pub(crate) fn set_size(&self, parts: (&MpvHandle, &PictureSize), width: u32, height: u32) {
+        let (handle, size) = parts;
+        size.set_window(width, height);
         if let Some(frames) = &self.frames {
             frames.set_size(width, height);
         }
         if self.direct().is_some() {
-            let size = composition_size(width, height);
-            if let Err(error) = handle.set_property("d3d11-composition-size", &size) {
-                tracing::warn!(%error, size, "mpv did not take the size of the window");
-            }
+            hand_size_to_mpv(size, handle);
         }
     }
 
@@ -151,6 +154,16 @@ impl VideoOutputs {
     }
 }
 
+/// Tells mpv how large the pictures on its own surface are to be.
+pub(crate) fn hand_size_to_mpv(size: &PictureSize, handle: &MpvHandle) {
+    size.hand_over(|(width, height)| {
+        let size = composition_size(width, height);
+        if let Err(error) = handle.set_property("d3d11-composition-size", &size) {
+            tracing::warn!(%error, size, "mpv did not take the size of its pictures");
+        }
+    });
+}
+
 /// mpv's way of writing a size.
 pub(crate) fn composition_size(width: u32, height: u32) -> String {
     format!("{}x{}", width.max(2), height.max(2))
@@ -164,6 +177,7 @@ fn into_memory(
 ) -> Arc<dyn Fn() + Send + Sync> {
     let (parts, frames, renderer) = (parts.clone(), Arc::clone(frames), Arc::clone(renderer));
     Arc::new(move || {
+        parts.size.set_can_enlarge(false);
         apply_optional_options(&parts.handle, EMBEDDED_SW_OPTIONS);
         let started = start_embedding_into(&parts.handle, Arc::clone(&frames));
         *renderer.lock().unwrap_or_else(PoisonError::into_inner) = started;
@@ -178,12 +192,15 @@ fn start_direct(
     next: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Arc<DirectOutput> {
     let for_fallback = parts.clone();
-    let direct = Arc::new(DirectOutput::new(Box::new(move || {
-        for_fallback.leave_own_surface();
-        if let Some(next) = &next {
-            next();
-        }
-    })));
+    let direct = Arc::new(DirectOutput::new(
+        Arc::clone(&parts.size),
+        Box::new(move || {
+            for_fallback.leave_own_surface();
+            if let Some(next) = &next {
+                next();
+            }
+        }),
+    ));
     DirectOutput::wait_in_background(&direct, &parts.handle);
     direct
 }

@@ -7,7 +7,8 @@ use player_api::{DirectVideoHost, PlayerError, PlayerSurface};
 use windows::core::{IUnknown, Interface};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectComposition::{
-    DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionTarget, IDCompositionVisual,
+    DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionTarget,
+    IDCompositionVisual, DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR,
 };
 
 /// The visual that holds the player's surface; all of it lives on the window's thread.
@@ -20,6 +21,7 @@ struct Shown {
     device: IDCompositionDesktopDevice,
     // Dropping the target takes its visual off the window.
     target: IDCompositionTarget,
+    visual: IDCompositionVisual,
     /// Keeps the player's surface for as long as Windows shows it.
     _surface: PlayerSurface,
 }
@@ -37,6 +39,16 @@ impl DirectVideoHost for WindowsLayer {
         })?;
         *self.shown.borrow_mut() = Some(shown);
         Ok(())
+    }
+
+    fn enlarge(&self, times: f32) {
+        let shown = self.shown.borrow();
+        let Some(shown) = shown.as_ref() else {
+            return;
+        };
+        if let Err(error) = scale(shown, times) {
+            tracing::warn!(%error, times, "the video could not be shown larger than it is drawn");
+        }
     }
 
     fn hide(&self) {
@@ -69,13 +81,30 @@ fn compose(window: isize, surface: &PlayerSurface) -> windows::core::Result<Show
         let target = device.CreateTargetForHwnd(HWND(window as *mut _), false)?;
         let visual: IDCompositionVisual = device.CreateVisual()?.cast()?;
         visual.SetContent(content)?;
+        // For `scale`: Microsoft documents repeated pixels as what happens without this. At its own
+        // size the picture stays the same to the last bit.
+        visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
         target.SetRoot(&visual)?;
         device.Commit()?;
         Ok(Shown {
             device,
             target,
+            visual,
             _surface: surface.clone(),
         })
+    }
+}
+
+/// Windows enlarges the surface while it composes the window.
+fn scale(shown: &Shown, times: f32) -> windows::core::Result<()> {
+    // SAFETY: plain COM calls on live objects, on the thread that made them; the visual keeps its
+    // own reference to the transform.
+    unsafe {
+        let transform = shown.device.CreateScaleTransform()?;
+        transform.SetScaleX2(times)?;
+        transform.SetScaleY2(times)?;
+        shown.visual.SetTransform(&transform)?;
+        shown.device.Commit()
     }
 }
 
@@ -88,6 +117,7 @@ mod tests {
         let layer = WindowsLayer::default();
         assert!(layer.show(0, &PlayerSurface::new("not a surface")).is_err());
         assert!(layer.shown.borrow().is_none());
+        layer.enlarge(1.5);
         layer.hide();
     }
 

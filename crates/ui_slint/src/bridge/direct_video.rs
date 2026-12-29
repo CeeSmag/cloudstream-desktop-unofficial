@@ -21,6 +21,8 @@ use super::player_polling::follow_window_size;
 #[derive(Default)]
 pub(crate) struct DirectVideoState {
     is_shown: Cell<bool>,
+    /// How many times larger than it was drawn the surface is shown.
+    enlargement: Cell<f32>,
     /// Direct video was turned on once: it stays off when a player gave it up since then.
     was_offered: Cell<bool>,
 }
@@ -45,6 +47,7 @@ pub(crate) fn show_direct_video(
 ) {
     if ctx.direct.is_shown.get() {
         follow_window_size(ctx, ui);
+        follow_enlargement(ctx, target);
         return;
     }
     let Some(surface) = target.surface() else {
@@ -65,9 +68,21 @@ fn show_surface(
     match put_behind_window(ctx, window, surface) {
         Ok(()) => {
             ctx.direct.is_shown.set(true);
+            ctx.direct.enlargement.set(1.0);
             ui.global::<DirectVideo>().set_shown(true);
         }
         Err(reason) => target.give_up(&reason),
+    }
+}
+
+/// A graphics card that is too slow draws smaller pictures; Windows then enlarges them.
+fn follow_enlargement(ctx: &BridgeContext, target: &dyn DirectVideoTarget) {
+    let wanted = target.enlargement();
+    if ctx.direct.enlargement.replace(wanted) == wanted {
+        return;
+    }
+    if let Some(host) = ctx.extras.borrow().video_host.as_ref() {
+        host.enlarge(wanted);
     }
 }
 

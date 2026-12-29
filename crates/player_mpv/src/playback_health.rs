@@ -14,6 +14,11 @@ const SAMPLE_EVERY: Duration = Duration::from_secs(1);
 const JUDGED_OVER: Duration = Duration::from_secs(10);
 /// The share of frames lost over [`JUDGED_OVER`] that is plainly visible as stutter.
 const LOST_SHARE: f64 = 0.10;
+/// A stream that loses this share in every one of [`SEVERE_FOR`] seconds in a row is not a passing
+/// moment: a jump or a busy second loses many frames once, not again and again.
+const SEVERE_SHARE: f64 = 0.15;
+/// Seconds in a row for [`SEVERE_SHARE`]; the viewer has seen enough by then.
+const SEVERE_FOR: usize = 4;
 /// Assumed when the stream does not say its frame rate: the lowest common one, so an unknown
 /// rate is judged by the fewest frames.
 const ASSUMED_FPS: f64 = 24.0;
@@ -89,7 +94,7 @@ impl PlaybackHealth {
             .is_some_and(|stream| now >= stream.next_sample)
     }
 
-    /// Takes a reading. True exactly once per stream, when the PC turns out not to keep up.
+    /// Takes a reading. True when the PC turns out not to keep up; the judging then starts anew.
     pub(crate) fn add_sample(&mut self, now: Instant, reading: HealthReading) -> bool {
         self.current
             .as_mut()
@@ -132,27 +137,45 @@ impl Current {
             self.samples.pop_front();
         }
         self.samples.push_back((now, reading.dropped));
-        if self.fell_behind || !self.stutters(now, reading) {
+        if !self.stutters(now, reading) {
             return false;
         }
         self.fell_behind = true;
+        self.samples.clear();
         true
     }
 
     fn stutters(&self, now: Instant, reading: HealthReading) -> bool {
-        let Some((since, dropped_then)) = self.samples.front() else {
-            return false;
-        };
-        let watched = now.saturating_duration_since(*since);
-        if watched < JUDGED_OVER {
-            return false;
-        }
         let fps = reading
             .fps
             .filter(|fps| fps.is_finite() && *fps > 0.0)
             .unwrap_or(ASSUMED_FPS);
-        let lost = reading.dropped.saturating_sub(*dropped_then) as f64;
-        lost >= fps * watched.as_secs_f64() * LOST_SHARE
+        self.stutters_badly(fps)
+            || self.samples.front().is_some_and(|first| {
+                now.saturating_duration_since(first.0) >= JUDGED_OVER
+                    && lost_share(*first, (now, reading.dropped), fps) >= LOST_SHARE
+            })
+    }
+
+    /// Whether each of the last [`SEVERE_FOR`] seconds lost [`SEVERE_SHARE`] of its frames.
+    fn stutters_badly(&self, fps: f64) -> bool {
+        let newest_first = self.samples.iter().rev();
+        let steps = newest_first.clone().skip(1).zip(newest_first);
+        self.samples.len() > SEVERE_FOR
+            && steps
+                .take(SEVERE_FOR)
+                .all(|(before, after)| lost_share(*before, *after, fps) >= SEVERE_SHARE)
+    }
+}
+
+/// The share of a stream's frames that was lost between two samples.
+fn lost_share(before: (Instant, u64), after: (Instant, u64), fps: f64) -> f64 {
+    let seconds = after.0.saturating_duration_since(before.0).as_secs_f64();
+    let lost = after.1.saturating_sub(before.1) as f64;
+    if seconds > 0.0 {
+        lost / (fps * seconds)
+    } else {
+        0.0
     }
 }
 

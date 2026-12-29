@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use player_api::{DirectVideoTarget, MediaTrack, PlaybackState, PlayerNotice, TrackKind};
+use player_api::{DirectVideoTarget, MediaTrack, TrackKind};
 
 use crate::audio_attacher::{
     attach_external_audio_in_background, has_audio_track, ExternalAudioRequest,
@@ -14,13 +14,14 @@ use crate::direct_output::DirectOutput;
 use crate::external_tracks::{
     remove_external_tracks, virtual_index, ExternalTracks, StreamGeneration,
 };
+use crate::health_watch::HealthWatch;
 use crate::hwdec_problem::HwdecProblem;
 use crate::load_tracker::LoadTracker;
 use crate::mpv_api::MpvHandle;
 use crate::mpv_event::MpvEvent;
 use crate::mpv_option_format::subtitle_label;
+use crate::picture_size::PictureSize;
 use crate::playback_diagnostics::read_diagnostics;
-use crate::playback_health::{HealthReading, PlaybackHealth};
 use crate::preferred_audio::{preferred_audio_choice, AudioChoice, AudioPreference};
 use crate::preferred_subtitles::{preferred_subtitle_choice, SubtitleChoice, SubtitlePreference};
 use crate::status_tracker::{Reading, StatusTracker};
@@ -49,6 +50,7 @@ pub(crate) struct EventWorker {
     pub(crate) direct: Option<Arc<DirectOutput>>,
     /// What the viewer should be told about the stream.
     pub(crate) notice: Arc<StreamNotice>,
+    pub(crate) picture_size: Arc<PictureSize>,
 }
 
 impl EventWorker {
@@ -56,7 +58,7 @@ impl EventWorker {
         let mut ticks: u32 = 0;
         let mut loads = LoadTracker::default();
         let mut diagnostics = DiagnosticsTimer::new(DIAGNOSTICS_DELAY);
-        let mut health = PlaybackHealth::default();
+        let mut health = HealthWatch::default();
         while !self.stop_flag.load(Ordering::Relaxed) {
             let event = self.handle.wait_event(EVENT_WAIT);
             self.tracker.apply(event);
@@ -75,50 +77,7 @@ impl EventWorker {
             ticks += 1;
             self.refresh_periodic(ticks, loads.loaded());
         }
-        // The player is closing: the stream it still had open gets its line too.
-        if let Some(report) = health.follow(Instant::now(), None) {
-            report.log();
-        }
-    }
-
-    /// Follows how well the open stream plays, and logs its figures once it is over.
-    fn watch_health(&self, health: &mut PlaybackHealth, open: Option<u64>) {
-        let now = Instant::now();
-        if let Some(report) = health.follow(now, open) {
-            report.log();
-        }
-        let status = self.tracker.snapshot();
-        if status.position_ms > 0 {
-            health.note_position(now);
-        }
-        if !health.wants_sample(now) {
-            return;
-        }
-        let is_playing = status.state == PlaybackState::Playing && !status.is_buffering;
-        if health.add_sample(now, self.read_health(is_playing)) {
-            tracing::warn!(
-                generation = open,
-                decoder = self.handle.get_string("hwdec-current").as_deref(),
-                "this PC does not keep up with the stream"
-            );
-            self.notice
-                .raise(open.unwrap_or_default(), PlayerNotice::CannotKeepUp);
-        }
-    }
-
-    fn read_health(&self, is_playing: bool) -> HealthReading {
-        let counter = |name: &str| {
-            self.handle
-                .get_string(name)
-                .and_then(|value| value.trim().parse::<u64>().ok())
-                .unwrap_or(0)
-        };
-        HealthReading {
-            dropped: counter("frame-drop-count") + counter("decoder-frame-drop-count"),
-            late: counter("vo-delayed-frame-count"),
-            fps: self.handle.get_double("container-fps"),
-            is_playing,
-        }
+        Self::end_health_watch(health);
     }
 
     fn on_file_loaded(&self, loaded: Option<u64>, generation: u64) {
