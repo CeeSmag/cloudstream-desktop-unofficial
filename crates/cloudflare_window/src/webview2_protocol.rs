@@ -18,6 +18,8 @@ pub(super) struct Observer {
     document: Cell<Option<DocumentId>>,
     frame: RefCell<String>,
     loader: RefCell<Option<MainLoader>>,
+    /// The window has moved to the site's small page, whose contents are our own.
+    pub(super) is_small_page: Cell<bool>,
 }
 
 struct MainLoader {
@@ -35,6 +37,7 @@ impl Observer {
             document: Cell::new(None),
             frame: RefCell::default(),
             loader: RefCell::default(),
+            is_small_page: Cell::new(false),
         }
     }
 
@@ -254,6 +257,16 @@ impl Observer {
                 |_| {},
             );
         } else {
+            self.fulfil_or_continue(request);
+        }
+    }
+
+    /// The site is asked for its small page, but what it answers is not run: a site without one may
+    /// send a "not found" page as heavy as any other.
+    fn fulfil_or_continue(&self, request: &str) {
+        if self.is_small_page.get() {
+            self.call("Fetch.fulfillRequest", &small_page(request), |_| {});
+        } else {
             self.call(
                 "Fetch.continueRequest",
                 &json!({"requestId": request}).to_string(),
@@ -277,6 +290,20 @@ impl Observer {
             self.source.unavailable(method, error);
         }
     }
+}
+
+/// `<!doctype html><title>.</title>` in base64. Without a body the browser would use the site's.
+const EMPTY_PAGE: &str = "PCFkb2N0eXBlIGh0bWw+PHRpdGxlPi48L3RpdGxlPg==";
+
+/// An empty page in the place of the one the site sent.
+fn small_page(request: &str) -> String {
+    json!({
+        "requestId": request,
+        "responseCode": 200,
+        "responseHeaders": [{"name": "Content-Type", "value": "text/html"}],
+        "body": EMPTY_PAGE,
+    })
+    .to_string()
 }
 
 pub(super) fn subscribe(

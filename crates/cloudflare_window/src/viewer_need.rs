@@ -51,6 +51,11 @@ impl ViewerNeed {
         }
     }
 
+    /// True once the page only waits for a tick: nothing in it goes on without the viewer.
+    pub(crate) fn only_waits(&self) -> bool {
+        self.page.is_some_and(|page| page.has_box)
+    }
+
     /// True once an earlier page of this check needed the viewer. The next one runs before their eyes
     /// from its start: some sites ask for the box only because the page is out of sight.
     pub(crate) fn was_asked_before(&self) -> bool {
@@ -97,6 +102,23 @@ mod tests {
         assert!(need.take_due(now));
         assert!(!need.take_due(now), "told once");
         assert!(need.is_needed(now), "until the page goes");
+    }
+
+    #[test]
+    fn only_a_page_with_its_box_has_nothing_left_to_do() {
+        let (mut need, start) = (ViewerNeed::default(), Instant::now());
+        assert!(!need.only_waits(), "no page");
+        need.observe(FIRST, start);
+        assert!(need.is_needed(start + PATIENCE));
+        assert!(!need.only_waits(), "it may still pass by itself");
+        need.box_appeared(FIRST);
+        assert!(need.only_waits());
+        need.leave_page();
+        need.observe(SECOND, start);
+        assert!(
+            !need.only_waits(),
+            "the next page has to show its box first"
+        );
     }
 
     #[test]

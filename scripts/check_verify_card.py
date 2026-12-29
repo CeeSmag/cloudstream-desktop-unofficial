@@ -69,7 +69,7 @@ class MeasuredPage(Page):
                 if (told) {{
                     const {{top, bottom}} = document.getElementById('box').getBoundingClientRect();
                     fetch('/looks/{mode}', {{method: 'POST', body: JSON.stringify(
-                        {{inView: top >= 0 && bottom <= innerHeight, height: innerHeight,
+                        {{visibility: document.visibilityState, inView: top >= 0 && bottom <= innerHeight, height: innerHeight,
                         place: [screenX, screenY].map(side => side * devicePixelRatio),
                         dark: matchMedia('(prefers-color-scheme: dark)').matches}})}});
                 }}
@@ -201,6 +201,12 @@ def check_unseen(helper, app):
     return dict(server.speed)
 
 
+def check_rests(helper, app, name, expected):
+    """The page of `name` knows whether anybody sees it."""
+    wanted, looks = "hidden" if expected else "visible", helper.server.looks
+    app.until(f"{name} is {wanted}", lambda: looks.get(name, {}).get("visibility") == wanted, 4)
+
+
 def check_card(helper, app):
     """A box opens the card, which follows the app and closes when the page goes."""
     server = helper.server
@@ -219,6 +225,9 @@ def check_card(helper, app):
     server.box["second"].set()
     app.pump(0.6)
     assert on_screen(helper) == {card}, "Two checks at once"
+    # Its page has nothing to do until the viewer sees it, so the browser may pause it.
+    check_rests(helper, app, "second", True)
+    check_rests(helper, app, "same", False)
 
     app.tk.geometry("1000x700+160+130")
     app.until("the card follows the app", lambda: area_of(card) == app.card_area(), 2)
@@ -228,14 +237,17 @@ def check_card(helper, app):
 
     app.tk.iconify()
     app.until("minimised with the app", lambda: not on_screen(helper))
+    check_rests(helper, app, "same", True)
     app.tk.deiconify()
     app.until("back with the app", lambda: on_screen(helper) == {card})
     app.until("back in its place", lambda: area_of(card) == app.card_area(), 2)
 
     place(helper, app, visible=False)
     app.until("the card closed", lambda: not on_screen(helper))
+    check_rests(helper, app, "same", True)
     place(helper, app)
     app.until("the card opened again", lambda: on_screen(helper) == {card})
+    check_rests(helper, app, "same", False)
     return card, waited
 
 

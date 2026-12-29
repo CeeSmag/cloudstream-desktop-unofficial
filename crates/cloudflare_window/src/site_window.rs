@@ -11,7 +11,7 @@ use url::{Origin, Url};
 
 use crate::browser_view::{open_view, BrowserContext, BrowserSource, BrowserView, RecycleParts};
 use crate::check_stage::CheckStage;
-use crate::context_slimming::{should_slim, slim_address, SlimState};
+use crate::context_slimming::{should_slim, slim_address, SlimDelays, SlimState};
 use crate::helper_events::HelperEvent;
 use crate::outbox::Outbox;
 use crate::page_fetches::PageFetches;
@@ -64,6 +64,8 @@ pub(crate) struct SiteWindow {
     deferred: Vec<VerifyRequest>,
     /// Whether the check can go on without the viewer.
     need: ViewerNeed,
+    /// The browser pauses the page until the viewer sees it.
+    is_resting: bool,
 }
 
 pub(crate) struct WindowParts<'a> {
@@ -108,6 +110,7 @@ impl SiteWindow {
             needs_browser: false,
             deferred: Vec::new(),
             need: ViewerNeed::default(),
+            is_resting: false,
         })
     }
 
@@ -197,8 +200,31 @@ impl SiteWindow {
         }
     }
 
+    /// A page that shows its box does nothing more until the viewer ticks it, but goes on drawing.
+    /// While they do not see it, the browser is told so and pauses it.
+    fn may_rest(&self) -> bool {
+        self.need.only_waits() && self.stage.is_out_of_view()
+    }
+
+    /// Pauses the page or lets it go on, after the card, the app's window or the page changed.
+    pub(crate) fn rest_or_wake(&mut self) {
+        if !self.is_pending() || self.may_rest() == self.is_resting {
+            return;
+        }
+        if self.is_resting {
+            self.reveal();
+        } else {
+            self.is_resting = true;
+            self.view.conceal();
+        }
+    }
+
     /// Lets the challenge page run where the window may be open.
     fn reveal(&mut self) {
+        if self.may_rest() {
+            return;
+        }
+        self.is_resting = false;
         let page = self.challenge_page().filter(|_| self.stage.may_run());
         if page.is_some_and(|document| self.view.reveal(document)) {
             self.stage.open();
@@ -437,16 +463,17 @@ impl SiteWindow {
         self.last_used.elapsed()
     }
 
-    /// Moves a passed window that has been quiet for `after` to the site's small page, so the
+    /// Moves a passed window that has been quiet for long enough to the site's small page, so the
     /// heavy page's memory is freed while the window can still serve browser fetches.
-    pub(crate) fn slim_if_quiet(&mut self, after: Duration, context: &mut BrowserContext) {
+    pub(crate) fn slim_if_quiet(&mut self, delays: &SlimDelays, context: &mut BrowserContext) {
         let state = SlimState {
             passed: self.passed(),
             slimmed: self.slimmed,
+            needs_browser: self.needs_browser,
             fetching: self.fetching(),
             idle: self.idle(),
         };
-        if !should_slim(&state, after) {
+        if !should_slim(&state, delays) {
             return;
         }
         self.slimmed = true;

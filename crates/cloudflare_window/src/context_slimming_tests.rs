@@ -2,14 +2,18 @@ use std::time::Duration;
 
 use url::Url;
 
-use super::{should_slim, slim_address, SlimState};
+use super::{should_slim, slim_address, SlimDelays, SlimState};
 
-const AFTER: Duration = Duration::from_secs(20);
+const AFTER: SlimDelays = SlimDelays {
+    needs_browser: Duration::from_secs(20),
+    has_cookies: Duration::from_secs(5),
+};
 
 fn state(idle_secs: u64) -> SlimState {
     SlimState {
         passed: true,
         slimmed: false,
+        needs_browser: true,
         fetching: false,
         idle: Duration::from_secs(idle_secs),
     }
@@ -39,8 +43,18 @@ fn only_web_addresses_have_a_small_page() {
 
 #[test]
 fn a_quiet_passed_window_is_slimmed_once_the_delay_has_passed() {
-    assert!(should_slim(&state(20), AFTER));
-    assert!(!should_slim(&state(19), AFTER));
+    assert!(should_slim(&state(20), &AFTER));
+    assert!(!should_slim(&state(19), &AFTER));
+}
+
+#[test]
+fn a_window_that_only_gave_its_cookies_is_slimmed_sooner() {
+    let with_cookies = |idle| SlimState {
+        needs_browser: false,
+        ..state(idle)
+    };
+    assert!(should_slim(&with_cookies(5), &AFTER));
+    assert!(!should_slim(&with_cookies(4), &AFTER));
 }
 
 #[test]
@@ -49,7 +63,7 @@ fn a_window_is_slimmed_only_once() {
         slimmed: true,
         ..state(500)
     };
-    assert!(!should_slim(&done, AFTER));
+    assert!(!should_slim(&done, &AFTER));
 }
 
 #[test]
@@ -62,6 +76,6 @@ fn a_window_that_is_fetching_or_not_passed_is_left_alone() {
         passed: false,
         ..state(500)
     };
-    assert!(!should_slim(&fetching, AFTER));
-    assert!(!should_slim(&checking, AFTER));
+    assert!(!should_slim(&fetching, &AFTER));
+    assert!(!should_slim(&checking, &AFTER));
 }
