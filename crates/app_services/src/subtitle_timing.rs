@@ -11,6 +11,7 @@ use player_api::{PlayerError, SubtitleDelay, SubtitleSource, VideoPlayer};
 
 use crate::playback_service::PlaybackService;
 use crate::playback_types::PlaybackItem;
+use crate::subtitle_auto_sync::{FoundDelay, SyncOutcome, SyncTicket};
 use crate::ServiceError;
 
 /// Which video the delay belongs to: provider and media key.
@@ -20,6 +21,8 @@ type VideoKey = (String, String);
 struct Timing {
     video: Option<VideoKey>,
     delay: SubtitleDelay,
+    /// Counts syncs, and everything that makes the answer of a running one worthless.
+    sync: u64,
 }
 
 /// The delay of the open video; what it says is what the player was told.
@@ -40,6 +43,7 @@ impl SubtitleTiming {
     /// `item` is about to play: the delay of another video goes, that of the same one stays.
     pub(crate) fn begin_video(&self, player: &dyn VideoPlayer, item: &PlaybackItem) {
         let mut timing = self.lock();
+        timing.sync += 1;
         let is_same = timing.video.as_ref().is_some_and(|(provider, media_key)| {
             *provider == item.provider && *media_key == item.media_key
         });
@@ -52,6 +56,7 @@ impl SubtitleTiming {
     /// Playback stopped: the next one starts without a delay, the same video too.
     pub(crate) fn end_video(&self, player: &dyn VideoPlayer) {
         let mut timing = self.lock();
+        timing.sync += 1;
         timing.video = None;
         timing.clear(player);
     }
@@ -68,10 +73,47 @@ impl SubtitleTiming {
         next: impl FnOnce(SubtitleDelay) -> SubtitleDelay,
     ) -> Result<SubtitleDelay, PlayerError> {
         let mut timing = self.lock();
+        // The viewer's own move counts, not what a sync finds after it.
+        timing.sync += 1;
         let delay = next(timing.delay);
         player.set_subtitle_delay(delay)?;
         timing.delay = delay;
         Ok(delay)
+    }
+
+    /// Begins a sync; every earlier one is over.
+    pub(crate) fn begin_sync(&self) -> SyncTicket {
+        let mut timing = self.lock();
+        timing.sync += 1;
+        SyncTicket(timing.sync)
+    }
+
+    /// Ends the sync that runs.
+    pub(crate) fn end_sync(&self) {
+        self.lock().sync += 1;
+    }
+
+    pub(crate) fn is_newest_sync(&self, ticket: SyncTicket) -> bool {
+        self.lock().sync == ticket.0
+    }
+
+    /// Takes the delay a sync found, unless that sync is over or the present delay is as good.
+    pub(crate) fn finish_sync(
+        &self,
+        player: &dyn VideoPlayer,
+        found: FoundDelay,
+    ) -> Result<SyncOutcome, PlayerError> {
+        let mut timing = self.lock();
+        if timing.sync != found.ticket.0 {
+            return Ok(SyncOutcome::Stopped);
+        }
+        timing.sync += 1;
+        if (timing.delay.ms() - found.delay.ms()).abs() <= found.unseen_ms {
+            return Ok(SyncOutcome::InTime);
+        }
+        player.set_subtitle_delay(found.delay)?;
+        timing.delay = found.delay;
+        Ok(SyncOutcome::Moved(found.delay))
     }
 }
 

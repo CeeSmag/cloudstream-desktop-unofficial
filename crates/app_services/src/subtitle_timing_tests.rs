@@ -200,3 +200,55 @@ fn a_new_video_while_the_key_is_pressed_never_leaves_player_and_app_apart() {
         assert_eq!(told(&player).last().copied().unwrap_or(0), 0);
     }
 }
+
+/// A sync that ends in the same moment as a cancel or a move by the viewer: what came last counts,
+/// and the player was told what the app shows. Without the number that `finish_sync` compares
+/// under the lock, the found delay lands on top now and then.
+#[test]
+fn race_a_synced_delay_never_lands_after_what_ended_its_sync() {
+    for _ in 0..1_500 {
+        let (told_before, told_after) = race_with_a_result(SubtitleTiming::end_sync_and_count);
+        assert_eq!(told_before, told_after.len(), "told after the cancel");
+        let (_, told_after) = race_with_a_result(SubtitleTiming::move_and_count);
+        assert_eq!(told_after.last(), Some(&100), "the viewer's move counts");
+    }
+}
+
+impl SubtitleTiming {
+    fn end_sync_and_count(&self, player: &FakePlayer) -> usize {
+        self.end_sync();
+        told(player).len()
+    }
+
+    fn move_and_count(&self, player: &FakePlayer) -> usize {
+        let moved = self.change(player, |_| SubtitleDelay::from_ms(100));
+        assert!(moved.is_ok());
+        told(player).len()
+    }
+}
+
+/// Lets `act` run against the result of a sync. Returns what `act` counted and every delay the
+/// player was told in the end.
+fn race_with_a_result(act: fn(&SubtitleTiming, &FakePlayer) -> usize) -> (usize, Vec<i64>) {
+    let (timing, player) = (SubtitleTiming::default(), FakePlayer::default());
+    let found = FoundDelay {
+        ticket: timing.begin_sync(),
+        delay: SubtitleDelay::from_ms(7_000),
+        unseen_ms: 0,
+    };
+    let start = Barrier::new(2);
+    let counted = thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            assert!(timing.finish_sync(&player, found).is_ok());
+        });
+        start.wait();
+        act(&timing, &player)
+    });
+    assert_eq!(
+        told(&player).last().copied().unwrap_or(0),
+        timing.delay().ms(),
+        "the player and the app agree"
+    );
+    (counted, told(&player))
+}
