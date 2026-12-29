@@ -24,6 +24,9 @@ use super::subtitle_timing::{present_delay, set_delay};
 /// The pop-up when the file holds nothing to choose from.
 const NO_LINES_TEXT: &str = "This subtitle has no lines to choose from";
 
+/// The most lines listed; more than any film says.
+const MAX_LISTED_LINES: usize = 20_000;
+
 /// A line being chosen: from the press on the button until a pick or a cancel.
 pub(crate) struct LineMatch {
     /// The lines in time order; empty while the file is read.
@@ -103,10 +106,11 @@ fn begin(ctx: &BridgeContext) {
     let ticket = ctx.issue_ticket(RequestKind::SubtitleLines);
     let sender = ctx.sender();
     spawn_work("subtitle-lines", move || {
-        let lines = read_subtitle_lines(&path).unwrap_or_else(|error| {
+        let mut lines = read_subtitle_lines(&path).unwrap_or_else(|error| {
             tracing::warn!(%error, "the subtitle's lines could not be read");
             Vec::new()
         });
+        lines.truncate(MAX_LISTED_LINES);
         sender.send(UiEvent::SubtitleLinesRead(ticket, lines));
     });
 }

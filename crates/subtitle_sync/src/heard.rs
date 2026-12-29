@@ -1,0 +1,143 @@
+//! What was heard: how sure the voice detector is, moment by moment, that somebody speaks.
+
+use earshot::{Detector, FRAME_SIZE};
+
+/// Sound must come in at this rate, mono.
+pub const SAMPLE_RATE: u32 = 16_000;
+/// One step of [`Heard`]: a frame of the voice detector.
+pub const STEP_MS: i64 = 16;
+/// The longest sound listened to; more is left out. Half an hour is 110 KB of scores.
+const MAX_STEPS: usize = 30 * 60 * 1000 / STEP_MS as usize;
+
+/// How much a stretch of sound is like speech, in steps of [`STEP_MS`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Heard {
+    /// The film time of the first step.
+    pub start_ms: i64,
+    /// 0 (surely no voice) to 255 (surely a voice), one per step.
+    pub voice: Vec<u8>,
+}
+
+impl Heard {
+    /// The film time right after the last step.
+    pub fn end_ms(&self) -> i64 {
+        self.start_ms + self.voice.len() as i64 * STEP_MS
+    }
+
+    /// The sound cut into `parts` stretches of the same length, in order.
+    pub(crate) fn split(&self, parts: usize) -> Vec<Self> {
+        let size = (self.voice.len() / parts.max(1)).max(1);
+        let pieces = self.voice.chunks(size).take(parts).enumerate();
+        pieces
+            .map(|(place, voice)| Self {
+                start_ms: self.start_ms + (place * size) as i64 * STEP_MS,
+                voice: voice.to_vec(),
+            })
+            .collect()
+    }
+}
+
+/// Listens to sound piece by piece and keeps only the voice scores.
+pub struct Listener {
+    detector: Box<Detector>,
+    /// Samples that do not fill a frame yet.
+    rest: Vec<i16>,
+    heard: Heard,
+}
+
+impl Listener {
+    /// A listener for sound that starts at film time `start_ms`.
+    pub fn new(start_ms: i64) -> Self {
+        Self {
+            detector: Detector::default_boxed(),
+            rest: Vec::with_capacity(FRAME_SIZE),
+            heard: Heard {
+                start_ms,
+                voice: Vec::new(),
+            },
+        }
+    }
+
+    /// Takes the next samples (mono, [`SAMPLE_RATE`]).
+    pub fn hear(&mut self, samples: &[i16]) {
+        let missing = (FRAME_SIZE - self.rest.len()) % FRAME_SIZE;
+        let (head, tail) = samples.split_at(missing.min(samples.len()));
+        self.rest.extend_from_slice(head);
+        if self.rest.len() == FRAME_SIZE {
+            let frame = std::mem::take(&mut self.rest);
+            self.judge(&frame);
+        }
+        let (frames, rest) = tail.as_chunks::<FRAME_SIZE>();
+        for frame in frames {
+            self.judge(frame);
+        }
+        self.rest.extend_from_slice(rest);
+    }
+
+    fn judge(&mut self, frame: &[i16]) {
+        if self.heard.voice.len() < MAX_STEPS {
+            let score = self.detector.predict(frame).as_f32();
+            self.heard.voice.push((score * 255.0).round() as u8);
+        }
+    }
+
+    /// What was heard; the last piece shorter than a step is left out.
+    pub fn finish(self) -> Heard {
+        self.heard
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn noise(samples: usize) -> Vec<i16> {
+        let mut seed = 3_u32;
+        std::iter::repeat_with(|| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            i16::try_from(seed >> 20).unwrap_or(0)
+        })
+        .take(samples)
+        .collect()
+    }
+
+    fn listen(pieces: &[&[i16]]) -> Heard {
+        let mut listener = Listener::new(5_000);
+        for piece in pieces {
+            listener.hear(piece);
+        }
+        listener.finish()
+    }
+
+    #[test]
+    fn the_size_of_the_pieces_does_not_matter() {
+        let sound = noise(FRAME_SIZE * 40 + 11);
+        let whole = listen(&[&sound]);
+        assert_eq!(whole.voice.len(), 40);
+        assert_eq!(whole.end_ms(), 5_000 + 40 * STEP_MS);
+        for size in [1, 7, FRAME_SIZE - 1, FRAME_SIZE, FRAME_SIZE + 1, 3_000] {
+            let pieces: Vec<&[i16]> = sound.chunks(size).collect();
+            assert_eq!(listen(&pieces), whole, "{size}");
+        }
+    }
+
+    #[test]
+    fn silence_is_no_voice() {
+        let heard = listen(&[&[0; FRAME_SIZE * 200]]);
+        assert!(heard.voice.iter().all(|voice| *voice < 60), "{heard:?}");
+    }
+
+    #[test]
+    fn the_parts_follow_each_other_without_a_gap() {
+        let heard = Heard {
+            start_ms: 100,
+            voice: (0..100).collect(),
+        };
+        let parts = heard.split(3);
+        assert_eq!(parts.len(), 3);
+        for pair in parts.windows(2) {
+            assert_eq!(pair[0].end_ms(), pair[1].start_ms);
+        }
+        assert!(Heard::default().split(3).is_empty());
+    }
+}
