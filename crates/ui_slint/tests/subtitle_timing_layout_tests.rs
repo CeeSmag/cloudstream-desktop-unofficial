@@ -4,6 +4,7 @@
 //! Headless software renderer; one test per process because Slint's platform is set once. With
 //! `CS_SCREENSHOT_DIR` set, every picture is written there.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -171,6 +172,12 @@ fn check_sync(screen: &Screen, closed: &Picture) {
             true,
             false,
         ),
+        (
+            "sync_goes_on",
+            "No sure match yet. It goes on listening while you watch.",
+            false,
+            false,
+        ),
         ("sync_moved", "Moved to where people speak.", false, false),
         ("sync_refused", refused, false, true),
         ("sync_inside", inside, false, false),
@@ -180,12 +187,33 @@ fn check_sync(screen: &Screen, closed: &Picture) {
         timing.set_syncing(syncing);
         timing.set_sync_text(text.into());
         timing.set_sync_refused(is_refusal);
+        timing.set_sync_goes_on(name == "sync_goes_on");
         let picture = screen.with_panel(TIMING, name);
         assert!(is_bottom_free(&picture, closed, width), "{name}");
         assert!(!seen.contains(&picture), "{name} looks its own way");
         seen.push(picture);
     }
     timing.set_sync_text("".into());
+}
+
+/// Leaving the panel ends a sync that holds the video, and leaves alone one that goes on; that
+/// one shows at the top of the player.
+fn check_leaving_the_panel(screen: &Screen, closed: &Picture) {
+    let timing = screen.ui.global::<SubtitleTiming>();
+    let cancelled = Rc::new(Cell::new(0));
+    let count = Rc::clone(&cancelled);
+    timing.on_cancel_sync(move || count.set(count.get() + 1));
+    timing.set_syncing(true);
+    screen.with_panel(TIMING, "sync_listening");
+    screen.with_panel(0, "player");
+    assert_eq!(cancelled.get(), 1);
+    timing.set_syncing(false);
+    timing.set_sync_goes_on(true);
+    screen.with_panel(TIMING, "sync_goes_on");
+    let playing = screen.with_panel(0, "player_syncing");
+    assert_eq!(cancelled.get(), 1, "it goes on");
+    assert!(playing != *closed, "and can be seen");
+    timing.set_sync_goes_on(false);
 }
 
 fn check_at(screen: &Screen, width: u32, height: u32) {
@@ -206,7 +234,10 @@ fn check_at(screen: &Screen, width: u32, height: u32) {
     let later = screen.with_panel(TIMING, "timing");
     assert!(later != longest, "the panel follows the delay");
     ui.global::<SubtitleTiming>().set_can_match(true);
+    move_to(ui, "12.35 s earlier, at this film's speed", "-12350");
     check_sync(screen, &closed);
+    check_leaving_the_panel(screen, &closed);
+    move_to(ui, "300 ms later", "300");
     check_lines(screen, &closed);
     ui.global::<SubtitleTiming>().set_can_match(false);
     ui.global::<SubtitleTiming>().set_available(false);

@@ -24,16 +24,25 @@ impl Heard {
         self.start_ms + self.voice.len() as i64 * STEP_MS
     }
 
-    /// The sound cut into `parts` stretches of the same length, in order.
-    pub(crate) fn split(&self, parts: usize) -> Vec<Self> {
-        let size = (self.voice.len() / parts.max(1)).max(1);
-        let pieces = self.voice.chunks(size).take(parts).enumerate();
-        pieces
-            .map(|(place, voice)| Self {
-                start_ms: self.start_ms + (place * size) as i64 * STEP_MS,
-                voice: voice.to_vec(),
-            })
-            .collect()
+    /// Adds what was heard of another part of the film. What lies between the two counts as
+    /// silence; where they overlap the new one counts. Of two that are further apart than may be
+    /// kept, only the new one stays.
+    pub fn add(&mut self, new: Self) {
+        let start_ms = self.start_ms.min(new.start_ms);
+        let step_at = |ms: i64| usize::try_from((ms - start_ms) / STEP_MS).unwrap_or(usize::MAX);
+        let steps = step_at(self.end_ms().max(new.end_ms()));
+        if self.voice.is_empty() || steps > MAX_STEPS {
+            *self = new;
+            return;
+        }
+        let mut voice = vec![0; steps];
+        for part in [&*self, &new] {
+            let places = voice.iter_mut().skip(step_at(part.start_ms));
+            for (place, score) in places.zip(&part.voice) {
+                *place = *score;
+            }
+        }
+        *self = Self { start_ms, voice };
     }
 }
 
@@ -127,17 +136,36 @@ mod tests {
         assert!(heard.voice.iter().all(|voice| *voice < 60), "{heard:?}");
     }
 
-    #[test]
-    fn the_parts_follow_each_other_without_a_gap() {
-        let heard = Heard {
-            start_ms: 100,
-            voice: (0..100).collect(),
-        };
-        let parts = heard.split(3);
-        assert_eq!(parts.len(), 3);
-        for pair in parts.windows(2) {
-            assert_eq!(pair[0].end_ms(), pair[1].start_ms);
+    fn part(start_ms: i64, score: u8, steps: usize) -> Heard {
+        Heard {
+            start_ms,
+            voice: vec![score; steps],
         }
-        assert!(Heard::default().split(3).is_empty());
+    }
+
+    #[test]
+    fn parts_of_a_film_are_put_together_in_any_order() {
+        let mut all = Heard::default();
+        all.add(part(1_600, 9, 10));
+        assert_eq!(all, part(1_600, 9, 10), "the first stands alone");
+        // Goes on five steps before its end, as copies of the player's sound do.
+        all.add(part(1_600 + 5 * STEP_MS, 7, 10));
+        assert_eq!(all.voice, [vec![9; 5], vec![7; 10]].concat());
+        all.add(part(0, 3, 90));
+        assert_eq!((all.start_ms, all.voice.len()), (0, 115));
+        assert_eq!(
+            all.voice[88..102],
+            [3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 9]
+        );
+        assert_eq!(all.end_ms(), 1_600 + 15 * STEP_MS);
+    }
+
+    #[test]
+    fn of_parts_too_far_apart_only_the_new_one_is_kept() {
+        let mut all = part(0, 9, 10);
+        all.add(part(7_200_000, 7, 10));
+        assert_eq!(all, part(7_200_000, 7, 10));
+        all.add(part(0, 3, 10));
+        assert_eq!(all, part(0, 3, 10));
     }
 }

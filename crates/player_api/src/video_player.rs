@@ -72,16 +72,17 @@ pub trait VideoPlayer: Send + Sync {
         None
     }
 
-    /// Copies the sound the player already holds of the open stream, at most `longest_ms` of it
-    /// around the playing position. Nothing is downloaded and what plays is not disturbed. Takes
-    /// up to a few seconds, so it is for a background thread; it ends early with an error once
-    /// `keep_going` says no.
+    /// Copies the sound the player already holds of the open stream around the playing position:
+    /// none of what comes before `from_ms`, and at most `longest_ms`. Nothing is downloaded and
+    /// what plays is not disturbed. Takes up to a few seconds, so it is for a background thread;
+    /// it ends early with an error once `keep_going` says no.
     fn copy_sound(
         &self,
+        from_ms: i64,
         longest_ms: i64,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<SoundCopy, PlayerError> {
-        let _ = (longest_ms, keep_going);
+        let _ = (from_ms, longest_ms, keep_going);
         Err(PlayerError::Unavailable(
             "this player cannot hand out its sound".to_owned(),
         ))

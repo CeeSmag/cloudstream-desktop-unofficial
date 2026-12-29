@@ -69,7 +69,7 @@ fn a_player_without_a_subtitle_delay_accepts_one() {
 
 #[test]
 fn a_player_without_sound_to_hand_out_says_so() {
-    assert!(MinimalPlayer.copy_sound(60_000, &|| true).is_err());
+    assert!(MinimalPlayer.copy_sound(0, 60_000, &|| true).is_err());
     assert!(MinimalPlayer.read_ahead(Some(60_000)).is_ok());
 }
 

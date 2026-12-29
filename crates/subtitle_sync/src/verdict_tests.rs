@@ -59,16 +59,34 @@ fn moved(lines: &[Span], ms: i64) -> Vec<Span> {
 
 const HOUR: i64 = 3_600;
 
+/// The shift that was found, for a file at the film's own speed.
+fn found_ms(answer: &Answer) -> i64 {
+    match answer.verdict {
+        Verdict::Fits(fix) if fix.speed == 1.0 => fix.shift_ms,
+        _ => panic!("no shift: {answer:?}"),
+    }
+}
+
+fn is_moved(answer: &Answer) -> bool {
+    matches!(answer.verdict, Verdict::Fits(_))
+}
+
+/// How clear the best shift was, if there were lines enough to count it.
+fn clearness(answer: &Answer) -> f32 {
+    let measure = answer.measure.filter(|measure| measure.lines >= MIN_LINES);
+    measure.map_or(0.0, |measure| measure.clearness)
+}
+
 #[test]
 fn every_shift_up_to_a_minute_either_way_is_found() {
     let film = dialogue(1, HOUR);
     let sound = heard(&film, 600_000, 780_000, 20);
     for shift in (-60_000..=60_000).step_by(3_701) {
         let answer = judge(&moved(&film, -shift), &sound);
-        let Verdict::Shift(found) = answer.verdict else {
-            panic!("{shift}: {answer:?}");
-        };
-        assert!((found - shift).abs() <= 40, "{shift}: {answer:?}");
+        assert!(
+            (found_ms(&answer) - shift).abs() <= 40,
+            "{shift}: {answer:?}"
+        );
     }
 }
 
@@ -80,10 +98,7 @@ fn it_is_found_at_any_place_of_the_film_also_at_its_very_start() {
             &moved(&film, 2_500),
             &heard(&film, from, from + 180_000, 20),
         );
-        let Verdict::Shift(found) = answer.verdict else {
-            panic!("{from}: {answer:?}");
-        };
-        assert!((found + 2_500).abs() <= 40, "{answer:?}");
+        assert!((found_ms(&answer) + 2_500).abs() <= 40, "{answer:?}");
     }
 }
 
@@ -99,10 +114,10 @@ fn a_calm_scene_between_busy_ones_is_found() {
         });
         let sound = heard(&film, 1_000_000, 1_240_000, 10);
         let answer = judge(&moved(&film, -42_000), &sound);
-        let Verdict::Shift(found) = answer.verdict else {
-            panic!("{seed}: {answer:?}");
-        };
-        assert!((found - 42_000).abs() <= 40, "{seed}: {answer:?}");
+        assert!(
+            (found_ms(&answer) - 42_000).abs() <= 40,
+            "{seed}: {answer:?}"
+        );
     }
 }
 
@@ -129,13 +144,10 @@ fn another_films_file_with_lines_for_a_part_of_the_sound_does_not_stand_out() {
         let mut file = dialogue(seed + 100, HOUR);
         file.retain(|line| line.end_ms < ends);
         let answer = judge(&file, &sound);
-        assert!(
-            !matches!(answer.verdict, Verdict::Shift(_) | Verdict::OtherSpeed),
-            "{seed}: {answer:?}"
-        );
-        highest = highest.max(answer.measure.height);
+        assert!(!is_moved(&answer), "{seed}: {answer:?}");
+        highest = highest.max(clearness(&answer));
     }
-    assert!(highest < MIN_HEIGHT, "{highest}");
+    assert!(highest < MIN_CLEARNESS, "{highest}");
 }
 
 /// The same where the film is quiet for minutes just where the file has its lines.
@@ -155,14 +167,11 @@ fn another_films_file_does_not_stand_out_where_the_film_is_quiet() {
         for (starts, ends) in [(80_000, 200_000), (100_000, 300_000)] {
             let file = only(&dialogue(seed + 100, HOUR), from + starts, from + ends);
             let answer = judge(&file, &sound);
-            assert!(
-                !matches!(answer.verdict, Verdict::Shift(_) | Verdict::OtherSpeed),
-                "{seed}: {answer:?}"
-            );
-            highest = highest.max(answer.measure.height);
+            assert!(!is_moved(&answer), "{seed}: {answer:?}");
+            highest = highest.max(clearness(&answer));
         }
     }
-    assert!(highest < MIN_HEIGHT, "{highest}");
+    assert!(highest < MIN_CLEARNESS, "{highest}");
 }
 
 #[test]
@@ -171,22 +180,86 @@ fn a_file_that_is_off_by_more_than_is_tried_is_not_moved() {
     let sound = heard(&film, 900_000, 1_200_000, 10);
     for shift in [-600_000, -120_000, 100_000, 300_000] {
         let answer = judge(&moved(&film, shift), &sound);
-        assert!(
-            !matches!(answer.verdict, Verdict::Shift(_)),
-            "{shift}: {answer:?}"
-        );
+        assert!(!is_moved(&answer), "{shift}: {answer:?}");
     }
 }
 
 #[test]
-fn a_file_for_another_speed_is_named_and_not_moved() {
+fn a_file_for_another_speed_is_stretched_and_moved() {
     let film = dialogue(5, HOUR);
     for from in [120_000, 1_500_000, 3_000_000] {
-        let sound = heard(&film, from, from + 180_000, 15);
+        let sound = heard(&film, from, from + 480_000, 15);
         for speed in SPEEDS {
             let file: Vec<Span> = film.iter().map(|line| line.at_speed(1.0 / speed)).collect();
-            let answer = judge(&file, &sound);
-            assert_eq!(answer.verdict, Verdict::OtherSpeed, "{speed}: {answer:?}");
+            let answer = judge(&moved(&file, 6_000), &sound);
+            let Verdict::Fits(fix) = answer.verdict else {
+                panic!("{speed}: {answer:?}");
+            };
+            assert_eq!(fix.speed, speed, "{answer:?}");
+            assert!(
+                (fix.shift_ms as f64 + 6_000.0 * speed).abs() <= 40.0,
+                "{answer:?}"
+            );
+        }
+    }
+}
+
+/// What a sync measured with `lines` lines, all in agreement, at the file's own speed.
+fn measured(lines: usize, clearness: f32) -> Measure {
+    Measure {
+        lines,
+        clearness,
+        ahead: 8.0,
+        agreement: 1.0,
+        best: Fix {
+            shift_ms: -1_700,
+            speed: 1.0,
+        },
+    }
+}
+
+#[test]
+fn the_fewer_lines_there_are_the_better_they_must_fit() {
+    for (lines, clearness, is_proven) in [
+        (7, 30.0, false),
+        (8, 18.1, true),
+        // A wrong place in the film itself, seen on a real one.
+        (11, 13.0, false),
+        (11, 16.6, true),
+        (20, 12.1, true),
+        // Another film's file after seven minutes.
+        (53, 10.6, false),
+        (100, 12.1, true),
+    ] {
+        let verdict = verdict(&measured(lines, clearness));
+        let fits = matches!(verdict, Verdict::Fits(_));
+        assert_eq!(fits, is_proven, "{lines} lines, {clearness}: {verdict:?}");
+    }
+}
+
+/// 25/24 was once ahead by 4.24 where 25/23.976 was right.
+#[test]
+fn of_two_speeds_that_are_nearly_the_same_the_right_one_must_be_far_ahead() {
+    for (lines, ahead, is_proven) in [(92, 4.24, false), (39, 9.0, false), (92, 6.0, true)] {
+        let mut measure = measured(lines, 22.0);
+        measure.ahead = ahead;
+        measure.best.speed = SPEEDS[1];
+        let fits = matches!(verdict(&measure), Verdict::Fits(_));
+        assert_eq!(fits, is_proven, "{lines} lines, ahead by {ahead}");
+    }
+}
+
+/// For a minute or two a scene may fit nearly as well without stretching the file.
+#[test]
+fn a_file_for_another_speed_is_never_moved_without_being_stretched() {
+    let film = dialogue(5, HOUR);
+    for from in (60_000..3_000_000).step_by(98_000) {
+        for (seconds, speed) in [(60, SPEEDS[1]), (90, SPEEDS[3]), (150, SPEEDS[2])] {
+            let file: Vec<Span> = film.iter().map(|line| line.at_speed(1.0 / speed)).collect();
+            let answer = judge(&file, &heard(&film, from, from + seconds * 1_000, 5));
+            if let Verdict::Fits(fix) = answer.verdict {
+                assert_eq!(fix.speed, speed, "{from}: {answer:?}");
+            }
         }
     }
 }
@@ -200,12 +273,9 @@ fn a_file_for_another_cut_is_not_moved_where_the_cut_is() {
         line.end_ms += 6_000;
     }
     let answer = judge(&file, &heard(&film, 910_000, 1_090_000, 10));
-    assert!(!matches!(answer.verdict, Verdict::Shift(_)), "{answer:?}");
+    assert!(!is_moved(&answer), "{answer:?}");
     let before = judge(&file, &heard(&film, 700_000, 900_000, 10));
-    assert!(
-        matches!(before.verdict, Verdict::Shift(-40..=40)),
-        "{before:?}"
-    );
+    assert!(found_ms(&before).abs() <= 40, "{before:?}");
 }
 
 #[test]
@@ -236,8 +306,8 @@ fn noise_that_drowns_the_voices_gives_no_answer_instead_of_a_wrong_one() {
     for seed in 0..20 {
         let film = dialogue(seed + 50, HOUR);
         let answer = judge(&moved(&film, 7_000), &heard(&film, 900_000, 1_080_000, 48));
-        if let Verdict::Shift(found) = answer.verdict {
-            assert!((found + 7_000).abs() <= 200, "{answer:?}");
+        if is_moved(&answer) {
+            assert!((found_ms(&answer) + 7_000).abs() <= 200, "{answer:?}");
         }
     }
 }
@@ -251,10 +321,7 @@ fn times_far_outside_the_film_do_no_harm() {
         end_ms: i64::MAX - 5_000,
     });
     let answer = judge(&file, &heard(&film, 200_000, 400_000, 10));
-    assert!(
-        matches!(answer.verdict, Verdict::Shift(-40..=40)),
-        "{answer:?}"
-    );
+    assert!(found_ms(&answer).abs() <= 40, "{answer:?}");
 }
 
 /// From samples to the answer, through the voice detector.
@@ -264,8 +331,5 @@ fn a_shift_is_found_from_the_sound_itself() {
     let mut listener = crate::Listener::new(600_000);
     listener.hear(&crate::made_up_speech(&film, 600_000, 780_000));
     let answer = judge(&moved(&film, 4_000), &listener.finish());
-    let Verdict::Shift(found) = answer.verdict else {
-        panic!("{answer:?}");
-    };
-    assert!((found + 4_000).abs() <= 100, "{answer:?}");
+    assert!((found_ms(&answer) + 4_000).abs() <= 100, "{answer:?}");
 }

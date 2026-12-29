@@ -127,8 +127,8 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
   - `stop() -> Result<(), PlayerError>`
   - `set_volume(percent: u8) -> Result<(), PlayerError>`
   - `set_cache_limits(limits: CacheLimits) -> Result<(), PlayerError>` (bytes kept ahead of / behind the playing position)
-  - `set_subtitle_delay(delay: SubtitleDelay) -> Result<(), PlayerError>` (above zero later; at most an hour either way), `shown_subtitle_file() -> Option<SubtitleSource>`
-  - `copy_sound(longest_ms, keep_going) -> Result<SoundCopy, PlayerError>` (16 kHz mono samples of what is already held around the position, with their film time; no download), `read_ahead(Option<i64>)` (has the stream read further ahead than usual, also while paused; `None` puts it back)
+  - `set_subtitle_delay(delay: SubtitleDelay) -> Result<(), PlayerError>` (above zero later; at most an hour either way; with the speed of a file made for another one, mpv `sub-speed`), `shown_subtitle_file() -> Option<SubtitleSource>`
+  - `copy_sound(from_ms, longest_ms, keep_going) -> Result<SoundCopy, PlayerError>` (16 kHz mono samples of what is already held around the position, none before `from_ms`, with their film time; no download), `read_ahead(Option<i64>)` (has the stream read further ahead than usual, also while paused; `None` puts it back)
   - `status() -> PlaybackStatus`
   - `tracks() -> Vec<MediaTrack>`
   - `select_track(kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError>`
@@ -442,8 +442,8 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
 
 #### `crates/subtitle_sync`
 - **Location**: `crates/subtitle_sync/` (pure; `earshot` finds the voices; README lists every part; `docs/SUBTITLE_SYNC.md` has the decisions, limits and figures)
-- **Responsibility**: How far a subtitle is off, from sound samples and line times: `Listener` → `Heard`, `spoken_spans`, `judge(lines, heard) -> Answer { verdict, measure }`. `Verdict::Shift` only when it is proven; anything in doubt is refused. Feature `test-support`: `made_up_speech`.
-- **Wiring**: `app_services/src/subtitle_auto_sync.rs` (`PlaybackService::{begin_subtitle_sync, sync_subtitles, stop_subtitle_sync}`): sound from `VideoPlayer::copy_sound`, more of it through `read_ahead`, answer applied as the ordinary subtitle delay under a number per sync (`subtitle_timing.rs`). Slint: `ui_slint::bridge::subtitle_auto_sync`, `subtitle_sync_text.rs`, key Y.
+- **Responsibility**: How far a subtitle is off, from sound samples and line times: `Listener` → `Heard`, `spoken_spans`, `judge(lines, heard) -> Answer { verdict, measure }`. `Verdict::Fits(Fix { shift_ms, speed })` only when it is proven; anything in doubt is refused. Feature `test-support`: `made_up_speech`.
+- **Wiring**: `app_services/src/subtitle_auto_sync.rs` (`PlaybackService::{begin_subtitle_sync, sync_subtitles, stop_subtitle_sync}`): sound from `VideoPlayer::copy_sound`, more of it through `read_ahead` while the video is stopped (15 s at most), then a minute at a time while it is watched (`SyncStage::WhileWatching`), answer applied as the ordinary subtitle delay under a number per sync (`subtitle_timing.rs`). Slint: `ui_slint::bridge::subtitle_auto_sync`, `subtitle_sync_text.rs`, key Y.
 - **Tests**: with the real libmpv `app_shell/tests/t4_subtitle_sync.rs`; right / refused / wrong on real films `app_shell/tests/t4_sync_accuracy.rs` (`CS_SYNC_FILMS=<folder>`).
 
 #### `crates/memory_budget`

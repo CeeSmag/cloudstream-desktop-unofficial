@@ -82,10 +82,11 @@ impl VideoPlayer for RoutedPlayer {
 
     fn copy_sound(
         &self,
+        from_ms: i64,
         longest_ms: i64,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<SoundCopy, PlayerError> {
-        self.inner.copy_sound(longest_ms, keep_going)
+        self.inner.copy_sound(from_ms, longest_ms, keep_going)
     }
 
     fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {

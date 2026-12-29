@@ -1,7 +1,7 @@
 //! A sync against a player that holds made-up speech, and everything that may come in between.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::thread;
 
@@ -22,9 +22,9 @@ const HELD_FROM_MS: i64 = 600_000;
 
 /// Nothing is waited for longer than a test may take.
 const QUICK: SyncPace = SyncPace {
-    time_limit: Duration::from_millis(400),
-    look_every: Duration::from_millis(2),
+    stopped_for: Duration::from_millis(400),
     stalled_after: Duration::from_millis(60),
+    look_every: Duration::from_millis(2),
 };
 
 /// Numbers that look random and are the same in every run.
@@ -95,23 +95,36 @@ impl Drop for File {
 /// Called while the sound is copied, before the answer.
 type Meanwhile = Box<dyn FnMut() + Send>;
 
-/// A paused player that holds some of a film's sound.
+/// A player that holds some of a film's sound.
 #[derive(Default)]
 struct HoldingPlayer {
     film: Vec<Span>,
     shown: Mutex<Option<PathBuf>>,
+    first: PathBuf,
     held_ms: Mutex<i64>,
+    /// How far the viewer has jumped from where they were.
+    jumped_ms: AtomicI64,
     /// What it holds once it was asked to read on.
     more_ms: i64,
     reads_ahead: Mutex<Vec<Option<i64>>>,
     delays: Mutex<Vec<i64>>,
+    /// From where to where sound was asked for.
+    asked_from: Mutex<Vec<i64>>,
     copies: AtomicU64,
     meanwhile: Mutex<Option<Meanwhile>>,
 }
 
 impl HoldingPlayer {
-    fn held(&self) -> i64 {
-        *self.held_ms.lock().expect("held")
+    fn held(&self) -> TimeRange {
+        let start_ms = HELD_FROM_MS + self.jumped_ms.load(Ordering::SeqCst);
+        TimeRange {
+            start_ms,
+            end_ms: start_ms + *self.held_ms.lock().expect("held"),
+        }
+    }
+
+    fn holds(&self, ms: i64) {
+        *self.held_ms.lock().expect("held") = ms;
     }
 }
 
@@ -128,7 +141,15 @@ impl VideoPlayer for HoldingPlayer {
     fn stop(&self) -> Result<(), PlayerError> {
         Ok(())
     }
-    fn select_track(&self, _: TrackKind, _: Option<i64>) -> Result<(), PlayerError> {
+    /// Subtitle 1 is the file the test is about.
+    fn select_track(&self, kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError> {
+        if kind == TrackKind::Subtitle {
+            let mut shown = self.shown.lock().expect("shown");
+            *shown = id.map(|id| match id {
+                1 => self.first.clone(),
+                _ => PathBuf::from(format!("{id}.srt")),
+            });
+        }
         Ok(())
     }
     fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
@@ -143,13 +164,11 @@ impl VideoPlayer for HoldingPlayer {
         })
     }
     fn status(&self) -> PlaybackStatus {
+        let held = self.held();
         PlaybackStatus {
             state: PlaybackState::Paused,
-            position_ms: HELD_FROM_MS + 1_000,
-            downloaded: vec![TimeRange {
-                start_ms: HELD_FROM_MS,
-                end_ms: HELD_FROM_MS + self.held(),
-            }],
+            position_ms: held.start_ms,
+            downloaded: vec![held],
             ..PlaybackStatus::default()
         }
     }
@@ -163,20 +182,24 @@ impl VideoPlayer for HoldingPlayer {
     }
     fn copy_sound(
         &self,
+        from_ms: i64,
         longest_ms: i64,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<SoundCopy, PlayerError> {
         self.copies.fetch_add(1, Ordering::SeqCst);
+        self.asked_from.lock().expect("asked").push(from_ms);
         if let Some(meanwhile) = self.meanwhile.lock().expect("meanwhile").as_mut() {
             meanwhile();
         }
-        let length = self.held().min(longest_ms);
-        if !keep_going() || length == 0 {
+        let held = self.held();
+        let start_ms = held.start_ms.max(from_ms);
+        let end_ms = held.end_ms.min(start_ms + longest_ms);
+        if !keep_going() || start_ms >= end_ms {
             return Err(PlayerError::Unavailable("nothing".to_owned()));
         }
         Ok(SoundCopy {
-            start_ms: HELD_FROM_MS,
-            samples: made_up_speech(&self.film, HELD_FROM_MS, HELD_FROM_MS + length),
+            start_ms,
+            samples: made_up_speech(&self.film, start_ms, end_ms),
         })
     }
 }
@@ -187,7 +210,8 @@ struct Rig {
     file: File,
 }
 
-fn rig_with(player: HoldingPlayer, file: File) -> Rig {
+fn rig_with(mut player: HoldingPlayer, file: File) -> Rig {
+    player.first.clone_from(&file.0);
     *player.shown.lock().expect("shown") = Some(file.0.clone());
     let player = Arc::new(player);
     let database = Arc::new(Database::open_in_memory().expect("memory db"));
@@ -245,14 +269,39 @@ impl Rig {
     }
 
     fn sync_as(&self, ticket: SyncTicket) -> SyncOutcome {
+        self.sync_with(ticket, &|_| {})
+    }
+
+    fn sync_with(&self, ticket: SyncTicket, on_stage: &dyn Fn(SyncStage)) -> SyncOutcome {
         let run = SyncRun {
             service: &self.service,
             ticket,
             file: &self.file.0,
-            on_stage: &|_| {},
+            on_stage,
             pace: QUICK,
         };
         run.to_the_end()
+    }
+
+    /// Syncs, and has `act` happen `after` the video goes on, again and again until the end.
+    fn sync_and_watch(&self, act: impl Fn(&HoldingPlayer) + Sync) -> SyncOutcome {
+        let ticket = self.service.begin_subtitle_sync();
+        let (goes_on, is_over) = (AtomicBool::new(false), AtomicBool::new(false));
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::SeqCst) {
+                    if goes_on.load(Ordering::SeqCst) {
+                        act(&self.player);
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+            });
+            let outcome = self.sync_with(ticket, &|stage| {
+                goes_on.store(stage == SyncStage::WhileWatching, Ordering::SeqCst);
+            });
+            is_over.store(true, Ordering::SeqCst);
+            outcome
+        })
     }
 
     /// Has `act` happen while the sound is copied, every time.
@@ -312,26 +361,135 @@ fn more_of_the_film_is_listened_to_when_the_first_part_is_too_short() {
     assert_eq!(reads, [Some(LONGEST_MS), None], "and then as usual");
 }
 
+/// A film with a high bit rate fills the cache before a whole minute more is held.
 #[test]
-fn the_viewer_hears_of_every_stage() {
-    let rig = rig(0);
-    *rig.player.held_ms.lock().expect("held") = 20_000;
-    let stages = Mutex::new(Vec::new());
-    let run = SyncRun {
-        service: &rig.service,
-        ticket: rig.service.begin_subtitle_sync(),
-        file: &rig.file.0,
-        on_stage: &|stage| stages.lock().expect("stages").push(stage),
-        pace: QUICK,
+fn what_came_in_before_the_cache_was_full_is_listened_to_before_the_video_goes_on() {
+    let film = dialogue(1);
+    let file = File::of(&film, 2_000);
+    let player = HoldingPlayer {
+        film,
+        held_ms: Mutex::new(35_000),
+        more_ms: 75_000,
+        ..HoldingPlayer::default()
     };
-    assert_eq!(
-        run.to_the_end(),
-        SyncOutcome::Refused(SyncRefusal::TooFewLines)
-    );
+    let rig = rig_with(player, file);
+    let outcome = rig.sync_with(rig.service.begin_subtitle_sync(), &|stage| {
+        assert_ne!(stage, SyncStage::WhileWatching);
+    });
+    let moved = moved_ms(outcome);
+    assert!((moved + 2_000).abs() <= 100, "{moved}");
+    assert_eq!(rig.player.copies.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn the_video_goes_on_and_each_new_part_is_listened_to_until_the_answer_is_certain() {
+    let rig = rig(-8_000);
+    rig.player.holds(20_000);
+    let stages = Mutex::new(Vec::new());
+    let outcome = rig.sync_with(rig.service.begin_subtitle_sync(), &|stage| {
+        stages.lock().expect("stages").push(stage);
+        if stage == SyncStage::WhileWatching {
+            let reads = rig.player.reads_ahead.lock().expect("reads").clone();
+            assert_eq!(reads.last(), Some(&None), "reads as usual while watching");
+            rig.player.holds(200_000);
+        }
+    });
+    let moved = moved_ms(outcome);
+    assert!((moved - 8_000).abs() <= 100, "{moved}");
     assert_eq!(
         *stages.lock().expect("stages"),
-        [SyncStage::Listening, SyncStage::ListeningToMore]
+        [
+            SyncStage::Listening,
+            SyncStage::ListeningToMore,
+            SyncStage::WhileWatching
+        ]
     );
+    let asked = rig.player.asked_from.lock().expect("asked").clone();
+    assert_eq!(asked.len(), 2);
+    let gone_on_ms = asked[1] - HELD_FROM_MS;
+    assert!(
+        (19_900..=20_000).contains(&gone_on_ms),
+        "only what is new: {asked:?}"
+    );
+}
+
+/// Half a minute at one place and half a minute at another prove it together.
+#[test]
+fn a_jump_to_another_place_does_not_start_the_sync_over() {
+    let rig = rig(2_000);
+    rig.player.holds(35_000);
+    let moved = moved_ms(rig.sync_and_watch(|player| {
+        player.jumped_ms.store(400_000, Ordering::SeqCst);
+        player.holds(61_000);
+    }));
+    assert!((moved + 2_000).abs() <= 100, "{moved}");
+    let asked = rig.player.asked_from.lock().expect("asked").clone();
+    assert_eq!(asked, [HELD_FROM_MS, HELD_FROM_MS + 400_000]);
+}
+
+#[test]
+fn a_file_for_another_speed_is_stretched_and_goes_with_the_next_subtitle() {
+    let film = dialogue(6);
+    let speed = 25.0 / 23.976;
+    let slower = |ms: i64| (ms as f64 / speed) as i64;
+    let lines: Vec<Span> = film
+        .iter()
+        .map(|line| Span {
+            start_ms: slower(line.start_ms),
+            end_ms: slower(line.end_ms),
+        })
+        .collect();
+    let player = HoldingPlayer {
+        film,
+        held_ms: Mutex::new(500_000),
+        ..HoldingPlayer::default()
+    };
+    let rig = rig_with(player, File::of(&lines, 0));
+    let SyncOutcome::Moved(delay) = rig.sync() else {
+        panic!("not moved");
+    };
+    assert!(delay.ms().abs() <= 100, "{delay:?}");
+    assert!((delay.speed() - speed).abs() < 1e-6, "{delay:?}");
+    assert_eq!(rig.sync(), SyncOutcome::InTime);
+    let select = |kind, id| rig.service.select_track(kind, Some(id)).expect("selected");
+    select(TrackKind::Audio, 2);
+    assert_eq!(
+        rig.service.subtitle_delay(),
+        delay,
+        "another sound changes nothing"
+    );
+    let off = rig.service.select_track(TrackKind::Subtitle, None);
+    off.expect("subtitles off");
+    select(TrackKind::Subtitle, 1);
+    assert_eq!(rig.service.subtitle_delay(), delay, "off and on again");
+    select(TrackKind::Subtitle, 3);
+    assert_eq!(rig.service.subtitle_delay(), SubtitleDelay::NONE);
+    rig.service.move_subtitles(300).expect("moved");
+    select(TrackKind::Subtitle, 4);
+    assert_eq!(rig.delay_ms(), 300, "a plain delay stays");
+}
+
+/// An hour of nothing to compare: it gives up, and the subtitles stay.
+#[test]
+fn a_sync_that_proves_nothing_ends_by_itself() {
+    let rig = rig_with(
+        HoldingPlayer {
+            held_ms: Mutex::new(20_000),
+            ..HoldingPlayer::default()
+        },
+        File::of(&dialogue(1), 0),
+    );
+    let outcome = rig.sync_and_watch(|player| {
+        // Watched so far that nothing before it is held any more.
+        player.jumped_ms.fetch_add(60_000, Ordering::SeqCst);
+        player.holds(60_000);
+    });
+    assert_eq!(outcome, SyncOutcome::Refused(SyncRefusal::NoSpeech));
+    assert_eq!(
+        rig.player.copies.load(Ordering::SeqCst) as usize,
+        MOST_LOOKS
+    );
+    assert_eq!(rig.delay_ms(), 0);
 }
 
 #[test]
@@ -350,26 +508,45 @@ fn another_films_subtitles_are_left_as_they_are() {
 }
 
 #[test]
-fn what_cannot_be_compared_is_refused_with_its_reason() {
-    let silent = rig_with(
-        HoldingPlayer {
-            held_ms: Mutex::new(180_000),
-            ..HoldingPlayer::default()
-        },
-        File::of(&dialogue(1), 0),
-    );
-    assert_eq!(silent.sync(), SyncOutcome::Refused(SyncRefusal::NoSpeech));
+fn a_file_without_lines_is_refused_with_its_reason() {
     let empty = rig_with(HoldingPlayer::default(), File::with("nothing here"));
     assert_eq!(empty.sync(), SyncOutcome::Refused(SyncRefusal::NoLines));
     let missing = rig(0);
     std::fs::remove_file(&missing.file.0).expect("removed");
     assert_eq!(missing.sync(), SyncOutcome::Refused(SyncRefusal::NoLines));
-    let nothing_held = rig(0);
-    *nothing_held.player.held_ms.lock().expect("held") = 0;
-    assert_eq!(
-        nothing_held.sync(),
-        SyncOutcome::Refused(SyncRefusal::NoSound)
-    );
+}
+
+#[test]
+fn a_sync_pressed_before_anything_is_loaded_waits_for_the_sound() {
+    let rig = rig(1_500);
+    rig.player.holds(0);
+    let moved = moved_ms(rig.sync_and_watch(|player| player.holds(180_000)));
+    assert!((moved + 1_500).abs() <= 100, "{moved}");
+}
+
+/// Cancelled, or another subtitle chosen, long after the video goes on.
+#[test]
+fn a_sync_that_goes_on_while_watching_ends_with_what_makes_it_worthless() {
+    let acts: [fn(&PlaybackService); 3] = [
+        PlaybackService::stop_subtitle_sync,
+        |s| drop(s.move_subtitles(100)),
+        |s| drop(s.select_track(TrackKind::Subtitle, None)),
+    ];
+    for act in acts {
+        let rig = rig(1_500);
+        rig.player.holds(20_000);
+        let copies = || rig.player.copies.load(Ordering::SeqCst);
+        let before = AtomicU64::new(0);
+        let outcome = rig.sync_with(rig.service.begin_subtitle_sync(), &|stage| {
+            if stage == SyncStage::WhileWatching {
+                before.store(copies(), Ordering::SeqCst);
+                act(&rig.service);
+                rig.player.holds(180_000);
+            }
+        });
+        assert_eq!(outcome, SyncOutcome::Stopped);
+        assert_eq!(copies(), before.load(Ordering::SeqCst), "it listened on");
+    }
 }
 
 #[test]

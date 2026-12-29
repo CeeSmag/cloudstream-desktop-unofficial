@@ -8,6 +8,7 @@ use player_api::{
     MediaTrack, PlaybackRequest, PlaybackStatus, PlayerError, SoundCopy, SubtitleDelay,
     SubtitleSource, TimeRange, TrackKind, VideoPlayer,
 };
+use slint::Model;
 use subtitle_sync::{made_up_speech, Span};
 
 use super::*;
@@ -15,8 +16,9 @@ use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::player_polling::poll_player;
 use crate::bridge::test_bridge::TestBridge;
+use crate::seek_bar::format_time;
 
-/// The player holds the first four minutes of the film.
+/// The player holds the first four minutes of the film, unless a test says otherwise.
 const HELD_MS: i64 = 240_000;
 
 struct State {
@@ -29,6 +31,7 @@ struct SpeakingPlayer {
     state: Mutex<State>,
     file: String,
     film: Vec<Span>,
+    held_ms: AtomicI64,
     /// How long copying the sound takes: until this many looks at `keep_going` said yes.
     patience: AtomicI64,
 }
@@ -65,7 +68,7 @@ impl VideoPlayer for SpeakingPlayer {
             has_video: true,
             downloaded: vec![TimeRange {
                 start_ms: 0,
-                end_ms: HELD_MS,
+                end_ms: self.held_ms.load(Ordering::SeqCst),
             }],
             ..PlaybackStatus::default()
         }
@@ -90,7 +93,12 @@ impl VideoPlayer for SpeakingPlayer {
             language: "Arabic".to_owned(),
         })
     }
-    fn copy_sound(&self, _: i64, keep_going: &dyn Fn() -> bool) -> Result<SoundCopy, PlayerError> {
+    fn copy_sound(
+        &self,
+        _: i64,
+        _: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
         while self.patience.fetch_sub(1, Ordering::SeqCst) > 0 {
             if !keep_going() {
                 return Err(PlayerError::Unavailable("stopped".to_owned()));
@@ -99,7 +107,7 @@ impl VideoPlayer for SpeakingPlayer {
         }
         Ok(SoundCopy {
             start_ms: 0,
-            samples: made_up_speech(&self.film, 0, HELD_MS),
+            samples: made_up_speech(&self.film, 0, self.held_ms.load(Ordering::SeqCst)),
         })
     }
 }
@@ -157,6 +165,7 @@ impl Rig {
             }),
             file: url.clone(),
             film: dialogue(1),
+            held_ms: AtomicI64::new(HELD_MS),
             patience: AtomicI64::new(0),
         });
         let bridge = TestBridge::with_player(label, Arc::clone(&player) as Arc<dyn VideoPlayer>);
@@ -181,6 +190,25 @@ impl Rig {
         rig.player.patience.store(i64::MAX, Ordering::SeqCst);
         rig.timing().invoke_sync();
         rig
+    }
+
+    /// The same, once the first minutes were not enough.
+    fn listening_while_watching(label: &str) -> Self {
+        let rig = Self::listening(label);
+        show_stage(&rig.bridge.ctx, SyncStage::WhileWatching);
+        assert!(!rig.timing().get_syncing());
+        assert!(rig.timing().get_sync_goes_on());
+        rig
+    }
+
+    /// Lets the sync come to its answer.
+    fn answer(&self) {
+        self.player.patience.store(0, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.timing().get_sync_goes_on() || self.timing().get_syncing() {
+            assert!(Instant::now() < deadline, "the sync never ended");
+            self.settle();
+        }
     }
 
     fn timing(&self) -> SubtitleTiming<'_> {
@@ -234,6 +262,45 @@ fn the_video_stops_the_subtitles_are_moved_and_it_goes_on() {
     assert_eq!(rig.timing().get_ms_text(), moved.to_string().as_str());
 }
 
+/// The file belongs to a film that ran faster; typing a delay or matching a line keeps the speed the
+/// sync found, and Reset does not.
+#[test]
+fn a_delay_typed_or_matched_afterwards_keeps_the_speed_the_sync_found() {
+    let speed = 25.0 / 24.0;
+    let faster = |ms: i64| (ms as f64 / speed) as i64;
+    let said: Vec<Span> = dialogue(1)
+        .iter()
+        .map(|line| Span {
+            start_ms: faster(line.start_ms),
+            end_ms: faster(line.end_ms),
+        })
+        .collect();
+    let rig = Rig::new("sync_speed", &said, 0);
+    rig.player.held_ms.store(590_000, Ordering::SeqCst);
+    rig.sync_to_the_end();
+    let playback = rig.bridge.ctx.services.playback.as_ref().expect("a player");
+    let found = playback.subtitle_delay();
+    assert!((found.speed() - speed).abs() < 1e-6, "{found:?}");
+    assert!(rig.timing().get_sentence().ends_with("this film's speed"));
+
+    assert!(rig.timing().invoke_typed("-300".into()));
+    assert_eq!(playback.subtitle_delay(), found.with_ms(-300));
+    rig.timing().invoke_match_line();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rig.timing().get_lines().row_count() == 0 {
+        assert!(Instant::now() < deadline, "the lines never came");
+        rig.settle();
+    }
+    let last = rig.timing().get_lines().iter().last().expect("lines");
+    let start_ms = said.last().expect("lines").start_ms;
+    let shown_ms = found.with_ms(-300).shown_at(start_ms);
+    assert_eq!(last.time, format_time(shown_ms).as_str());
+    rig.timing().invoke_choose_line(0);
+    assert_eq!(playback.subtitle_delay().speed(), found.speed());
+    rig.timing().invoke_reset();
+    assert_eq!(playback.subtitle_delay(), SubtitleDelay::NONE);
+}
+
 #[test]
 fn a_file_of_another_film_is_left_alone_and_the_panel_says_why() {
     let rig = Rig::new("sync_other", &dialogue(77), 0);
@@ -259,6 +326,47 @@ fn cancel_leaves_everything_as_it_was_and_the_video_goes_on() {
     rig.timing().invoke_cancel_sync();
     assert!(!rig.timing().get_syncing(), "at once");
     assert!(!rig.player.state().is_paused);
+    rig.settle();
+    assert_eq!(rig.player.state().delay_ms, 0);
+    assert_eq!(rig.text(), "");
+}
+
+#[test]
+fn the_video_goes_on_while_it_still_listens_and_the_answer_comes_over_it() {
+    let rig = Rig::listening_while_watching("sync_goes_on");
+    assert!(!rig.player.state().is_paused, "it ran before");
+    assert_eq!(
+        rig.text(),
+        "No sure match yet. It goes on listening while you watch."
+    );
+    rig.timing().invoke_sync();
+    assert!(!rig.player.state().is_paused, "it is under way already");
+    rig.player.state().is_paused = true;
+    rig.answer();
+    let moved = rig.player.state().delay_ms;
+    assert!((moved + 2_000).abs() <= 150, "{moved}");
+    assert!(rig.player.state().is_paused, "the viewer stopped it");
+    let popup = rig.bridge.ui.get_player_feedback();
+    assert_eq!(popup.as_str(), "Subtitles synced");
+}
+
+#[test]
+fn moving_the_subtitles_by_hand_ends_a_sync_that_goes_on() {
+    let rig = Rig::listening_while_watching("sync_by_hand");
+    assert!(rig.timing().invoke_key("x".into(), false, false));
+    assert!(!rig.timing().get_sync_goes_on(), "at once");
+    assert!(!rig.player.state().is_paused);
+    rig.player.patience.store(0, Ordering::SeqCst);
+    rig.settle();
+    assert_eq!(rig.player.state().delay_ms, 100, "theirs stays");
+}
+
+#[test]
+fn a_sync_that_goes_on_can_be_stopped() {
+    let rig = Rig::listening_while_watching("sync_stopped");
+    rig.timing().invoke_cancel_sync();
+    assert!(!rig.timing().get_sync_goes_on(), "at once");
+    rig.player.patience.store(0, Ordering::SeqCst);
     rig.settle();
     assert_eq!(rig.player.state().delay_ms, 0);
     assert_eq!(rig.text(), "");

@@ -101,7 +101,7 @@ fn misplaced_ms(film: &[i16], copy: &SoundCopy) -> i64 {
 
 fn check(player: &MpvPlayer, film: &[i16], longest_ms: i64) {
     let started = Instant::now();
-    let copy = player.copy_sound(longest_ms, &|| true).expect("copied");
+    let copy = player.copy_sound(0, longest_ms, &|| true).expect("copied");
     let took = started.elapsed();
     let off = misplaced_ms(film, &copy);
     println!(
@@ -152,7 +152,7 @@ fn sound_copy_keeps_its_place_around_a_hole() {
     for (position_ms, longest_ms) in [(60_000, 90_000), (90_000, 60_000), (118_000, 42_000)] {
         play_paused_at(&player, &file.to_string_lossy(), position_ms);
         check(&player, &film, longest_ms);
-        let copy = player.copy_sound(longest_ms, &|| true).expect("copied");
+        let copy = player.copy_sound(0, longest_ms, &|| true).expect("copied");
         let half = copy.samples.len() / 2;
         for (part, from) in [(&copy.samples[..half], 0), (&copy.samples[half..], half)] {
             let part = SoundCopy {
@@ -176,7 +176,7 @@ fn sound_copy_ends_at_once_when_it_is_no_longer_wanted() {
     std::fs::write(&file, wav_of(&made_up_sound())).expect("written");
     let player = player(&folder);
     play_paused_at(&player, &file.to_string_lossy(), 90_000);
-    let outcome = player.copy_sound(120_000, &|| false);
+    let outcome = player.copy_sound(0, 120_000, &|| false);
     assert!(outcome.is_err(), "{outcome:?}");
     drop(player);
     let left = std::fs::read_dir(&folder).expect("folder").count();

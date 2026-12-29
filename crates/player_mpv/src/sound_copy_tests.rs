@@ -9,7 +9,15 @@ fn state(ranges: &[(f64, f64)], more: &str) -> String {
 }
 
 fn stretch(ranges: &[(f64, f64)], position: f64, longest: f64) -> Option<(f64, f64, bool)> {
-    choose_stretch(&state(ranges, ""), position, longest)
+    stretch_from(ranges, position, (0.0, longest))
+}
+
+fn stretch_from(
+    ranges: &[(f64, f64)],
+    position: f64,
+    first_and_longest: (f64, f64),
+) -> Option<(f64, f64, bool)> {
+    choose_stretch(&state(ranges, ""), position, first_and_longest)
         .map(|found| (found.from, found.to, found.is_from_the_start))
 }
 
@@ -40,6 +48,16 @@ fn of_a_long_cache_most_is_taken_ahead_of_the_position() {
 }
 
 #[test]
+fn what_was_copied_before_is_left_out() {
+    let held = [(100.0, 900.0)];
+    let copied = |first| stretch_from(&held, 400.0, (first, 180.0));
+    assert_eq!(copied(520.0), Some((520.0, 700.0, false)), "the next part");
+    assert_eq!(copied(850.0), Some((850.0, 900.0, false)), "what is left");
+    assert_eq!(copied(897.0), None, "too little");
+    assert_eq!(copied(50.0), Some((340.0, 520.0, false)), "nothing yet");
+}
+
+#[test]
 fn only_the_range_that_plays_counts() {
     let ranges = [(500.0, 600.0), (0.0, 30.0)];
     assert_eq!(stretch(&ranges, 550.0, 300.0), Some((500.0, 600.0, true)));
@@ -52,7 +70,7 @@ fn nothing_is_copied_when_there_is_too_little_or_no_answer() {
     assert_eq!(stretch(&[(0.0, 4.0)], 1.0, 300.0), None);
     assert_eq!(stretch(&[], 1.0, 300.0), None);
     for text in ["", "null", "{}", "{\"seekable-ranges\":3}"] {
-        assert_eq!(choose_stretch(text, 1.0, 300.0), None, "{text}");
+        assert_eq!(choose_stretch(text, 1.0, (0.0, 300.0)), None, "{text}");
     }
 }
 
@@ -61,14 +79,14 @@ fn the_copy_stays_under_its_size() {
     // 100 s are held and take twice what may be written.
     let total = MAX_COPY_BYTES * 2.0;
     let text = state(&[(0.0, 100.0)], &format!(",\"total-bytes\":{total}"));
-    let found = choose_stretch(&text, 0.0, 300.0).expect("a stretch");
+    let found = choose_stretch(&text, 0.0, (0.0, 300.0)).expect("a stretch");
     assert!((found.to - found.from - 50.0).abs() < 0.01, "{found:?}");
 }
 
 #[test]
 fn the_last_seconds_of_a_stream_are_left_alone() {
     let text = state(&[(0.0, 100.0)], ",\"eof-cached\":true");
-    let found = choose_stretch(&text, 50.0, 300.0).expect("a stretch");
+    let found = choose_stretch(&text, 50.0, (0.0, 300.0)).expect("a stretch");
     assert!((found.to - 95.0).abs() < 0.01, "{found:?}");
 }
 

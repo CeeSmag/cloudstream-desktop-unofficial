@@ -240,8 +240,12 @@ fn line_at_is_the_last_one_that_started() {
             text: "x".to_owned(),
         })
         .to_vec();
-    assert_eq!(line_at(&lines, 0), 0, "before the first line");
-    assert_eq!(line_at(&lines, 1_999), 0);
-    assert_eq!(line_at(&lines, 2_000), 2);
-    assert_eq!(line_at(&lines, 90_000), 3);
+    let plain = SubtitleDelay::NONE;
+    assert_eq!(line_at(&lines, plain, 0), 0, "before the first line");
+    assert_eq!(line_at(&lines, plain, 1_999), 0);
+    assert_eq!(line_at(&lines, plain, 2_000), 2);
+    assert_eq!(line_at(&lines, plain, 90_000), 3);
+    let stretched = SubtitleDelay::from_ms(1_000).at_speed(1.5);
+    assert_eq!(line_at(&lines, stretched, 8_499), 2);
+    assert_eq!(line_at(&lines, stretched, 8_500), 3);
 }

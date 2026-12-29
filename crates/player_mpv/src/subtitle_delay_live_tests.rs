@@ -115,21 +115,26 @@ fn delay(handle: &MpvHandle, ms: i64) {
 
 /// Where the line must show, and just outside where it must not, for a line moved by `delay_ms`.
 fn check_moved_line(handle: &MpvHandle, delay_ms: i64) {
-    let start = LINE_START_MS + delay_ms;
+    check_line(handle, SubtitleDelay::from_ms(delay_ms));
+}
+
+fn check_line(handle: &MpvHandle, delay: SubtitleDelay) {
+    let start = delay.shown_at(LINE_START_MS);
+    let end = delay.shown_at(LINE_START_MS + LINE_LENGTH_MS);
     for (position, shown) in [
         (start - 200, false),
         (start + 200, true),
-        (start + LINE_LENGTH_MS - 200, true),
-        (start + LINE_LENGTH_MS + 200, false),
+        (end - 200, true),
+        (end + 200, false),
     ] {
         seek(handle, position);
         assert!(
             becomes(handle, shown),
-            "delay {delay_ms} ms: at {position} ms the line must{} show",
+            "{delay:?}: at {position} ms the line must{} show",
             if shown { "" } else { " not" }
         );
     }
-    println!("delay {delay_ms} ms: the line runs from {start} ms");
+    println!("{delay:?}: the line runs from {start} to {end} ms");
 }
 
 #[test]
@@ -141,6 +146,21 @@ fn subtitle_delay_moves_a_subtitle_file_either_way() {
     for ms in [0, 500, -500, 7_300, -7_300, 0] {
         delay(&handle, ms);
         check_moved_line(&handle, ms);
+    }
+    finish(handle, &file);
+}
+
+/// A file for a film of another speed: first stretched, then moved.
+#[test]
+#[ignore = "needs libmpv (set CS_LIBMPV_PATH)"]
+fn subtitle_delay_stretches_a_subtitle_file_and_takes_it_back() {
+    let file = subtitle_file("stretched.srt");
+    let handle = headless();
+    load_with_file(&handle, &file);
+    for (ms, speed) in [(0, 1.2), (-3_000, 1.2), (900, 0.8), (0, 1.0)] {
+        let delay = SubtitleDelay::from_ms(ms).at_speed(speed);
+        apply_subtitle_delay(&handle, delay).expect("set");
+        check_line(&handle, delay);
     }
     finish(handle, &file);
 }

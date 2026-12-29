@@ -12,11 +12,11 @@ use crate::{CloudStream, SubtitleTiming};
 use super::bridge_context::BridgeContext;
 use super::player_callbacks::report;
 use super::player_feedback::show_feedback;
-use super::subtitle_auto_sync::{show_auto_sync, wire_auto_sync};
+use super::subtitle_auto_sync::{end_for_a_change_by_hand, show_auto_sync, wire_auto_sync};
 use super::subtitle_line_match::{sync_line_match, wire_line_match};
 
 /// `PlayerOverlay.open-panel` while the Timing panel is open.
-const TIMING_PANEL: i32 = 4;
+pub(crate) const TIMING_PANEL: i32 = 4;
 
 pub(crate) fn wire_subtitle_timing(ctx: &BridgeContext, ui: &CloudStream) {
     let timing = ui.global::<SubtitleTiming>();
@@ -26,7 +26,7 @@ pub(crate) fn wire_subtitle_timing(ctx: &BridgeContext, ui: &CloudStream) {
     timing.on_typed(move |text| {
         let delay = typed_delay(&text);
         if let Some(delay) = delay {
-            set_delay(&c, delay);
+            set_delay(&c, present_delay(&c).with_ms(delay.ms()));
         }
         delay.is_some()
     });
@@ -71,7 +71,7 @@ fn move_subtitles(ctx: &BridgeContext, step_ms: i64) {
         return;
     }
     let moved = playback.move_subtitles(step_ms);
-    ctx.session.borrow_mut().auto_sync.forget_note();
+    end_for_a_change_by_hand(ctx);
     if let Ok(delay) = &moved {
         tell(ctx, delay_sentence(*delay));
     }
@@ -83,10 +83,7 @@ pub(crate) fn set_delay(ctx: &BridgeContext, delay: SubtitleDelay) {
         return;
     };
     report("subtitle delay", playback.set_subtitle_delay(delay));
-    ctx.session.borrow_mut().auto_sync.forget_note();
-    if let Some(ui) = ctx.window() {
-        sync_subtitle_timing(ctx, &ui);
-    }
+    end_for_a_change_by_hand(ctx);
 }
 
 /// Confirms a change in the pop-up, unless the panel is open and says it already.
