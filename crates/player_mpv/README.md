@@ -12,6 +12,8 @@ if it is missing.
   player that loses one moves to the next during the video.
 - **Keeping up:** `playback_health` follows dropped frames; a PC that loses a tenth of them over 10 s raises
   `PlayerNotice::CannotKeepUp` once per stream.
+- **Late pictures:** while the processor decodes, `late_pictures` lets mpv show pictures that are a little
+  late instead of leaving nearly all of them out, until the sound is 0.15 s ahead.
 - **Locating libmpv:** `CS_LIBMPV_PATH`, then the executable's folder, then the working folder, and
   (on Linux/macOS) the bare library names via the system dynamic loader.
 - **Diagnostics:** 30 s after a stream loads, `playback_diagnostics` logs one `info` line (decoder,
