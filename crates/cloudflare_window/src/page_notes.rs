@@ -19,7 +19,8 @@ const WIDGET_HOST: &str = "challenges.cloudflare.com";
 const CHALLENGE_FILES: &str = "/cdn-cgi/";
 /// Most requests of one page kept in mind; a page that asks for more is not followed further.
 const MAX_REQUESTS: usize = 64;
-const DAY: u64 = 24 * 60 * 60;
+const HOUR: u64 = 60 * 60;
+const DAY: u64 = 24 * HOUR;
 
 /// The network reports listened to.
 pub(crate) const NETWORK_EVENTS: [&str; 5] = [
@@ -88,7 +89,7 @@ pub(crate) struct Reach {
     pub(crate) secure: bool,
     /// None when the browser did not say.
     pub(crate) partitioned: Option<bool>,
-    pub(crate) days_left: Option<u64>,
+    pub(crate) secs_left: Option<u64>,
 }
 
 impl fmt::Display for Reach {
@@ -105,20 +106,22 @@ impl fmt::Display for Reach {
         if self.partitioned == Some(true) {
             formatter.write_str(", partitioned")?;
         }
-        match self.days_left {
-            Some(days) => write!(formatter, ", {days} days left"),
+        match self.secs_left {
+            Some(secs) if secs >= 2 * DAY => write!(formatter, ", {} days left", secs / DAY),
+            Some(secs) if secs >= 2 * HOUR => write!(formatter, ", {} hours left", secs / HOUR),
+            Some(secs) => write!(formatter, ", {} minutes left", secs / 60),
             None => Ok(()),
         }
     }
 }
 
-/// Whole days from `now` until `end`, in seconds since 1970.
-pub(crate) fn days_until(end: f64, now: SystemTime) -> Option<u64> {
+/// Whole seconds from `now` until `end`, in seconds since 1970.
+pub(crate) fn secs_until(end: f64, now: SystemTime) -> Option<u64> {
     let now = now.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
     let left = end - now;
     // The largest day count kept is far beyond what a cookie may last.
     (end > 0.0 && left.is_finite()).then(|| {
-        std::time::Duration::try_from_secs_f64(left.max(0.0)).map_or(0, |left| left.as_secs() / DAY)
+        std::time::Duration::try_from_secs_f64(left.max(0.0)).map_or(0, |left| left.as_secs())
     })
 }
 
@@ -301,10 +304,10 @@ fn pass_sent(entry: &Value, now: SystemTime) -> Option<PassSeen> {
             path: text(cookie, "/path").to_owned(),
             secure: has("secure"),
             partitioned: Some(cookie.get("partitionKey").is_some_and(|key| !key.is_null())),
-            days_left: cookie
+            secs_left: cookie
                 .get("expires")
                 .and_then(Value::as_f64)
-                .and_then(|end| days_until(end, now)),
+                .and_then(|end| secs_until(end, now)),
         },
         held_back: (!reasons.is_empty()).then(|| reasons.join(", ")),
     })
@@ -341,7 +344,7 @@ fn pass_that_came(event: &Value) -> Option<PageNote> {
                 path: find("path").unwrap_or("/").to_owned(),
                 secure: find("secure").is_some(),
                 partitioned: Some(find("partitioned").is_some()),
-                days_left: find("max-age").and_then(|age| Some(age.parse::<u64>().ok()? / DAY)),
+                secs_left: find("max-age").and_then(|age| age.parse::<u64>().ok()),
             },
             held_back: refused.map(|reason| plain(reason, 40)),
         })

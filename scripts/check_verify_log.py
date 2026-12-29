@@ -144,7 +144,7 @@ def refused(helper, app):
         "the widget reports: init", "the widget reports: fail 600010",
         "a file of the site's check did not load (Script): status 500", "the viewer ticked the box",
         "data centre FRA (the page before came from AMS: the connection has changed); asked for with: pass 1 (new)",
-        "did not accept the answer, although a new pass had come; refusals so far: 1",
+        "did not accept the answer, although the browser holds a new pass; refusals so far: 1",
         "asked for with: pass 2 (new)", "refusals so far: 2", "ended: refused",
     ))
 

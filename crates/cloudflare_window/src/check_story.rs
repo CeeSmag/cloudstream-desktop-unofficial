@@ -13,7 +13,7 @@ use cloudflare_bridge::{
     CLEARANCE_COOKIE,
 };
 
-use crate::page_notes::{days_until, Gate, PageNote, PassSeen, Reach};
+use crate::page_notes::{secs_until, Gate, PageNote, PassSeen, Reach};
 use crate::verification::{Cookies, MainResponse, ObservedResponse};
 use crate::viewer_need::{Refusal, ViewerSign};
 
@@ -133,7 +133,7 @@ fn cookie_reach(cookie: &PassCookie) -> Reach {
         path: cookie.path().to_owned(),
         secure: cookie.is_secure(),
         partitioned: None,
-        days_left: end.and_then(|end| days_until(end.as_secs_f64(), SystemTime::now())),
+        secs_left: end.and_then(|end| secs_until(end.as_secs_f64(), SystemTime::now())),
     }
 }
 
@@ -367,8 +367,8 @@ impl CheckStory {
     pub(crate) fn asked_again(&mut self, refusal: &Refusal, new_pass: Option<bool>, now: Instant) {
         self.totals.refusals = refusal.count;
         let pass = match new_pass {
-            Some(true) => "although a new pass had come",
-            Some(false) => "and no new pass had come",
+            Some(true) => "although the browser holds a new pass",
+            Some(false) => "and the helper finds no new pass in the browser",
             None => "and nobody looked for a new pass",
         };
         let what = if refusal.is_of_an_answer() {

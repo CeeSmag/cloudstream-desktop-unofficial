@@ -213,3 +213,24 @@ fn text_of_a_page_or_server_is_cut_to_plain_words() {
     assert_eq!(plain("a\tb\r\nc\u{1b}\"d\u{202e}", 40), "abcd");
     assert_eq!(plain(&"x".repeat(500), 24).len(), 24);
 }
+
+#[test]
+fn the_time_a_pass_has_left_is_told_in_a_fitting_unit() {
+    for (secs, told) in [
+        (0, "0 minutes left"),
+        (30 * 60, "30 minutes left"),
+        (HOUR + 60, "61 minutes left"),
+        (5 * HOUR, "5 hours left"),
+        (DAY + HOUR, "25 hours left"),
+        (10 * DAY - 1, "9 days left"),
+    ] {
+        let reach = Reach {
+            whole_domain: false,
+            path: "/".into(),
+            secure: false,
+            partitioned: None,
+            secs_left: Some(secs),
+        };
+        assert_eq!(reach.to_string(), format!("this host only, path /, {told}"));
+    }
+}

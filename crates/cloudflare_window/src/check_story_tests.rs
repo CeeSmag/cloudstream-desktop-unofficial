@@ -138,7 +138,7 @@ fn a_check_can_be_followed_from_its_lines_alone() {
         "pass 2 (new) came: whole domain",
         "the page loads itself after the viewer's answer",
         "data centre FRA (the page before came from AMS: the connection has changed); asked for with: pass 1 (from before), whole domain, path /, secure; pass 2 (new)",
-        "the site did not accept the answer, although a new pass had come; refusals so far: 1",
+        "the site did not accept the answer, although the browser holds a new pass; refusals so far: 1",
         "the page starts visible on the card",
         "ended: refused, ",
     ];

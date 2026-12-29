@@ -39,8 +39,8 @@ and talks to it over stdin and stdout.
   with `CHECK_REFUSED`. Only a page the viewer answered counts (`ViewerSign`): its box reported a tick
   (`interactiveEnd`), or they pressed in the page after its box appeared, heard of on Windows by the keyboard
   going to the page (the card never takes it by itself), on Linux as the press itself. Each refusal leaves one
-  `info` line, "the site did not accept the answer to its check": `new_pass=Some(false)` means that the site gave
-  no pass, `Some(true)` that a pass came and was not taken, `after_tick` and `after_press` how long after each
+  `info` line, "the site did not accept the answer to its check": `new_pass=Some(false)` means that the helper
+  finds no new pass in the browser, `Some(true)` that there is one and it was not taken, `after_tick` and `after_press` how long after each
   sign (None: not heard of). A page nobody answered leaves "the check loaded itself anew" with the same facts.
 - **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2
   does not notice by itself, and its page then reports the place out of sight while the press is on the card.
