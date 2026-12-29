@@ -6,6 +6,7 @@ use std::time::Instant;
 use cloudflare_bridge::HelperStatus;
 
 use super::{Phase, SiteWindow};
+use crate::browser_view::BrowserView;
 use crate::outbox::Outbox;
 use crate::verification::DocumentId;
 
@@ -43,12 +44,22 @@ impl SiteWindow {
         self.opened_at
     }
 
-    /// The challenge page that is loaded, if there is one.
+    /// The challenge page that is loaded or about to start, if there is one.
     fn challenge_page(&self) -> Option<DocumentId> {
-        match &self.phase {
-            Phase::Checking(check) => check.visible_document(),
-            _ => None,
-        }
+        let Phase::Checking(check) = &self.phase else {
+            return None;
+        };
+        let next = check
+            .next_document()
+            .filter(|_| BrowserView::HOLDS_RESPONSES);
+        check.visible_document().or(next)
+    }
+
+    /// Lets the page start whose response was drained, now that the window is where it belongs. The
+    /// event that tells of the window's move is still to come, and the page takes in its place at once.
+    pub(crate) fn admit(&self) {
+        self.view.moved();
+        self.view.admit();
     }
 
     /// What the check wants of the card; None once it has its answer.

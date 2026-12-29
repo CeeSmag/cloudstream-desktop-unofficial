@@ -60,13 +60,13 @@ class MeasuredPage(Page):
     def html(self, body, status=200, headers=None):
         if status == 403:
             mode = self.path.rsplit("/", 1)[-1]
-            body += f"""<h1>Card fixture {mode}</h1>
+            body = f"""<script>const bornAs = document.visibilityState;</script>{body}<h1>Card fixture {mode}</h1>
             <div id="box" style="margin: 300vh 0; height: 65px; background: orange">
             <input type="hidden" name="cf-turnstile-response">
             <iframe src="http://{WIDGET}:{self.server.server_port}/frame/{mode}"
             style="width: 300px; height: 65px; border: 0"></iframe></div><script>
             fetch('/began/{mode}', {{method: 'POST', body: JSON.stringify(
-                [screenX, screenY].map(side => side * devicePixelRatio))}});
+                {{place: [screenX, screenY].map(side => side * devicePixelRatio), bornAs}})}});
             let frames = 0; const started = performance.now();
             (function count() {{ frames++; requestAnimationFrame(count); }})();
             setTimeout(() => fetch('/speed/{mode}', {{method: 'POST', body: JSON.stringify(
@@ -393,7 +393,7 @@ def check_strict_site(helper, app):
     card = shown_card(helper, app)
     app.until("the page starts again on the card", lambda: len(began) == 2, 3)
     app.pump(0.5)
-    first, second = began
+    first, second = (page["place"] for page in began)
     assert first[1] > USER32.GetSystemMetrics(79), f"The first page was not out of sight: {first}"
     place_of_card = area_of(card)[:2]
     assert all(abs(one - other) <= 2 for one, other in zip(second, place_of_card)), (second, place_of_card)
@@ -414,6 +414,14 @@ def check_strict_site(helper, app):
     assert len(refusals) == 2, refusals
     for fact in ("refused=1", "status=403", "new_pass=Some(false)", "after_tick=Some("):
         assert fact in refusals[0], (fact, refusals)
+
+
+def check_starts(server):
+    """No page finds itself hidden when its first script runs, wherever and however often it was started."""
+    pages = [(name, page["bornAs"]) for name, pages in server.began.items() for page in pages]
+    hidden = [name for name, born_as in pages if born_as != "visible"]
+    assert not hidden, f"{len(hidden)} of {len(pages)} pages started hidden: {hidden}"
+    return len(pages)
 
 
 def main():
@@ -449,6 +457,7 @@ def main():
                 check_after_tick(helper, app, card)
                 check_strict_site(helper, app)
                 check_viewer_signs(helper, app)
+                pages = check_starts(server)
             except Exception:
                 print("".join(helper.logs))
                 raise
@@ -461,6 +470,7 @@ def main():
                 server.shutdown()
     frames = ", ".join(str(one["frames"]) for one in speed.values())
     print(f"Checks nobody has to see: never on screen; {frames} frames in {MEASURE_SECS} s")
+    print(f"All {pages} pages were visible from their first script")
     print("A site that refuses answers: started in view, asked twice, then left alone")
     print("Only a tick or a press in the box counts as an answer; pages that load anew with nobody there do not")
     print(f"Check card: passed; on screen {waited * 1000:.0f} ms after the box")

@@ -38,10 +38,13 @@ fn passage_redirect_keeps_origin_cookie_before_the_destination_replaces_it() {
     let challenge = DocumentId(1);
     let redirect = DocumentId(2);
     check.start(challenge);
+    assert_eq!(check.next_document(), None);
     check.response(challenge, &response(TARGET, 403, true), clearance("old"));
     assert_eq!(check.visible_document(), None);
+    assert_eq!(check.next_document(), Some(challenge));
     check.commit(challenge);
     assert_eq!(check.visible_document(), Some(challenge));
+    assert_eq!(check.next_document(), None, "it is there");
     check.start(redirect);
     assert_eq!(check.visible_document(), None);
     let mut hop = response(TARGET, 302, false);
@@ -50,6 +53,33 @@ fn passage_redirect_keeps_origin_cookie_before_the_destination_replaces_it() {
         check.response(redirect, &hop, clearance("new")),
         Decision::Passed(clearance("new"))
     );
+}
+
+#[test]
+fn a_page_that_may_not_be_seen_does_not_shine_through_while_the_next_one_comes() {
+    let mut check = Verification::new(Url::parse(TARGET).unwrap(), Vec::new());
+    let (elsewhere, never_loaded, challenge) = (DocumentId(1), DocumentId(2), DocumentId(3));
+    // The gate of another page of the site is not the check that was asked for.
+    check.start(elsewhere);
+    let other = response("https://source.test/other", 403, true);
+    assert_eq!(
+        check.response(elsewhere, &other, Vec::new()),
+        Decision::Wait
+    );
+    check.commit(elsewhere);
+    assert_eq!(check.visible_document(), None);
+
+    check.start(never_loaded);
+    check.start(challenge);
+    check.response(challenge, &response(TARGET, 403, true), Vec::new());
+    assert_eq!(check.next_document(), None, "the other page is there");
+    check.commit(challenge);
+    assert_eq!(check.visible_document(), Some(challenge));
+
+    let next = DocumentId(4);
+    check.start(next);
+    check.response(next, &response(TARGET, 403, true), Vec::new());
+    assert_eq!(check.next_document(), Some(next), "after a check's page");
 }
 
 #[test]

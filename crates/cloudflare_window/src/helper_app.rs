@@ -150,6 +150,9 @@ impl HelperState {
                     self.open_or_join(request, target, false);
                 }
                 self.card.serve(&mut self.sites, &self.outbox);
+                if let Some(site) = self.sites.get(&id) {
+                    site.admit();
+                }
             }
             HelperEvent::ResolveBrowser { id } => {
                 let host = ResolveHost {

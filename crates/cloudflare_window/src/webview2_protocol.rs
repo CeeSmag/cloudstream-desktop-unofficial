@@ -1,4 +1,8 @@
 //! Correlates WebView2's top-level document and intercepts its response before it can paint.
+//!
+//! A page's first script runs 1 to 4 ms after the page arrived. Showing the page only then was a race
+//! that pages the app itself had asked for lost: they began as hidden ones. So the response waits
+//! here until the check has judged it and, if its page may be seen, shown it (`Observer::admit`).
 
 #[path = "webview2_response.rs"]
 mod response;
@@ -19,6 +23,10 @@ pub(super) struct Observer {
     document: Cell<Option<DocumentId>>,
     frame: RefCell<String>,
     loader: RefCell<Option<MainLoader>>,
+    /// The response the check has been told of and has not let in yet.
+    held: RefCell<Option<HeldResponse>>,
+    /// The page of that response, until it is in the window.
+    next: Cell<Option<DocumentId>>,
     /// The window has moved to the site's small page, whose contents are our own.
     pub(super) is_small_page: Cell<bool>,
     /// This check has shown a box. What follows an answer is looked at closer: did a pass come of it?
@@ -31,6 +39,11 @@ struct MainLoader {
     document: DocumentId,
 }
 
+struct HeldResponse {
+    request: String,
+    refuse: bool,
+}
+
 impl Observer {
     pub(super) fn new(source: BrowserSource, host: Weak<WebViewHost>) -> Self {
         Self {
@@ -40,6 +53,8 @@ impl Observer {
             document: Cell::new(None),
             frame: RefCell::default(),
             loader: RefCell::default(),
+            held: RefCell::default(),
+            next: Cell::new(None),
             is_small_page: Cell::new(false),
             had_box: Cell::new(false),
         }
@@ -132,6 +147,7 @@ impl Observer {
         }
         if self.document.replace(Some(document)) != Some(document) {
             self.loader.replace(None);
+            self.forget_next();
             self.source.send(BrowserEvent::Started(document));
         }
     }
@@ -262,10 +278,35 @@ impl Observer {
     fn release(&self, request: &str, observed: ObservedResponse) {
         let refuse =
             observed.response.attachment || observed.response.leaves_origin(&self.source.target);
-        if self.document.get() == Some(observed.document) {
-            self.source.send(BrowserEvent::Response(observed));
+        if self.document.get() != Some(observed.document) {
+            self.resume(request, refuse);
+            return;
         }
-        self.resume(request, refuse);
+        self.next.set((!refuse).then_some(observed.document));
+        self.held.replace(Some(HeldResponse {
+            request: request.to_owned(),
+            refuse,
+        }));
+        self.source.send(BrowserEvent::Response(observed));
+    }
+
+    /// Lets the page in whose response the check has judged.
+    pub(super) fn admit(&self) {
+        let held = self.held.take();
+        if let Some(held) = held {
+            self.resume(&held.request, held.refuse);
+        }
+    }
+
+    /// Another page is asked for: the browser drops the load of the one that was to come.
+    pub(super) fn forget_next(&self) {
+        self.held.replace(None);
+        self.next.set(None);
+    }
+
+    /// True for the page in the window and for the one that comes next.
+    pub(super) fn can_show(&self, document: DocumentId) -> bool {
+        [self.committed.get(), self.next.get()].contains(&Some(document))
     }
 
     fn resume(&self, request: &str, refuse: bool) {

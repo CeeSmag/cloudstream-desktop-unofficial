@@ -146,6 +146,8 @@ mod platform {
     }
 
     impl BrowserView {
+        pub(crate) const HOLDS_RESPONSES: bool = false;
+
         pub(crate) fn open(
             _context: &mut BrowserContext,
             _window: &Rc<Window>,
@@ -156,6 +158,7 @@ mod platform {
         pub(crate) fn identify(&self) {}
         pub(crate) fn navigate(&self, _url: &Url) {}
         pub(crate) fn recycle(&mut self, _parts: RecycleParts, _url: &Url) {}
+        pub(crate) fn admit(&self) {}
         pub(crate) fn reveal(&self, _document: DocumentId) -> bool {
             false
         }
