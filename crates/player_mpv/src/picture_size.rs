@@ -1,6 +1,6 @@
 //! At what size mpv draws the pictures. Normally that is the window's own size. A graphics card
-//! too slow for it draws them smaller, and the system enlarges them, which costs it next to nothing
-//! (`playback_relief` decides when).
+//! too slow for it draws them smaller, and the system enlarges them while it composes the window, which
+//! it has to do at any size (`playback_relief` decides when).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

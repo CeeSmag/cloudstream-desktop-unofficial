@@ -7,7 +7,8 @@ use player_api::{DirectVideoHost, PlayerError, PlayerSurface};
 use windows::core::{IUnknown, Interface};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectComposition::{
-    DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionTarget, IDCompositionVisual,
+    DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionTarget,
+    IDCompositionVisual, DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR,
 };
 
 /// The visual that holds the player's surface; all of it lives on the window's thread.
@@ -80,6 +81,9 @@ fn compose(window: isize, surface: &PlayerSurface) -> windows::core::Result<Show
         let target = device.CreateTargetForHwnd(HWND(window as *mut _), false)?;
         let visual: IDCompositionVisual = device.CreateVisual()?.cast()?;
         visual.SetContent(content)?;
+        // For `scale`: Microsoft documents repeated pixels as what happens without this. At its own
+        // size the picture stays the same to the last bit.
+        visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
         target.SetRoot(&visual)?;
         device.Commit()?;
         Ok(Shown {
