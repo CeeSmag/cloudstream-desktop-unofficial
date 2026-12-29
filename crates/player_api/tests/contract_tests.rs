@@ -64,6 +64,7 @@ fn default_video_player_methods_return_safe_noops() {
 fn a_player_without_a_subtitle_delay_accepts_one() {
     let delay = SubtitleDelay::from_ms(300);
     assert!(MinimalPlayer.set_subtitle_delay(delay).is_ok());
+    assert_eq!(MinimalPlayer.shown_subtitle_file(), None);
 }
 
 #[test]

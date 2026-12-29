@@ -232,6 +232,10 @@ impl VideoPlayer for DeferredPlayer {
         }
     }
 
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        self.ready().and_then(|player| player.shown_subtitle_file())
+    }
+
     fn pending_subtitles(&self) -> usize {
         self.ready().map_or(0, |player| player.pending_subtitles())
     }

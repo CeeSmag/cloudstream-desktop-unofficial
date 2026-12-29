@@ -134,6 +134,11 @@ export component PlayerOverlay inherits Rectangle {
     accessible-role: AccessibleRole.main;
     forward-focus: keys;
 
+    changed open-panel => {
+        // However the Timing panel was left, a video stopped for it goes on.
+        if root.open-panel != 4 { SubtitleTiming.cancel-match(); }
+    }
+
     changed chrome-visible => {
         if !root.chrome-visible {
             root.seek-dragging = false;

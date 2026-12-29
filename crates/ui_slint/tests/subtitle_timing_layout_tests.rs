@@ -1,5 +1,5 @@
-//! The player's Subtitles panel and its Timing panel at a small and a large window: both stay
-//! inside the window, and the Timing row shows only while subtitles are on.
+//! The player's Subtitles panel and its Timing panel at a small and a large window: both end
+//! above the seek bar, and the Timing row shows only while subtitles are on.
 //!
 //! Headless software renderer; one test per process because Slint's platform is set once. With
 //! `CS_SCREENSHOT_DIR` set, every picture is written there.
@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, VecModel};
-use ui_slint::{CloudStream, SubtitleTiming, TrackChoice};
+use ui_slint::{CloudStream, SubtitleLineItem, SubtitleTiming, TrackChoice};
 
 /// Longest wait for animations to settle.
 const SETTLE_LIMIT: Duration = Duration::from_secs(2);
-/// Rows at the window's bottom no panel may reach.
-const BOTTOM_ROWS: usize = 12;
+/// Rows at the window's bottom, from the seek bar down, that no panel may cover.
+const BOTTOM_ROWS: usize = 91;
+/// The most a panel's soft shadow changes a colour there; a panel over it changes more.
+const SHADOW: u8 = 6;
 const SUBTITLES: i32 = 2;
 const TIMING: i32 = 4;
 
@@ -101,6 +103,57 @@ fn move_to(ui: &CloudStream, value: &str, ms: &str) {
     timing.set_ms_text(ms.into());
 }
 
+/// Whether the player's seek bar and buttons look in `picture` as they do with no panel open.
+fn is_bottom_free(picture: &Picture, closed: &Picture, width: u32) -> bool {
+    let above = closed.len() - BOTTOM_ROWS * width as usize;
+    let mut pairs = picture.iter().zip(closed).skip(above);
+    pairs.all(|(now, before)| {
+        let changes = [
+            now.r.abs_diff(before.r),
+            now.g.abs_diff(before.g),
+            now.b.abs_diff(before.b),
+        ];
+        changes.iter().all(|change| *change <= SHADOW)
+    })
+}
+
+/// A film's worth of lines, one every four seconds.
+fn lines() -> ModelRc<SubtitleLineItem> {
+    let said = [
+        "Where were you?",
+        "I waited at the station until the last train had left, and nobody came",
+        "No.",
+    ];
+    let rows = (0..1_500).zip(said.iter().cycle()).map(|(index, text)| {
+        let seconds = index * 4;
+        SubtitleLineItem {
+            time: format!("{}:{:02}", seconds / 60, seconds % 60).into(),
+            text: format!("{text} ({index})").into(),
+        }
+    });
+    ModelRc::new(VecModel::from(rows.collect::<Vec<_>>()))
+}
+
+/// The list opens at the line the video is at, first, in the middle and at the end.
+fn check_lines(screen: &Screen, closed: &Picture) {
+    let timing = screen.ui.global::<SubtitleTiming>();
+    let width = screen.window.size().width;
+    let mut seen: Vec<Picture> = Vec::new();
+    for (now, name) in [(0, "lines_first"), (700, "lines"), (1_499, "lines_last")] {
+        screen.with_panel(TIMING, "timing_match");
+        timing.set_line_now(now);
+        timing.set_lines(lines());
+        let picture = screen.with_panel(TIMING, name);
+        assert!(
+            is_bottom_free(&picture, closed, width),
+            "{name} ends above the seek bar"
+        );
+        assert!(!seen.contains(&picture), "{name} shows its own lines");
+        seen.push(picture);
+        timing.set_lines(ModelRc::default());
+    }
+}
+
 fn check_at(screen: &Screen, width: u32, height: u32) {
     screen.window.set_size(PhysicalSize::new(width, height));
     let ui = &screen.ui;
@@ -108,17 +161,19 @@ fn check_at(screen: &Screen, width: u32, height: u32) {
     let closed = screen.with_panel(0, "player");
     let subtitles = screen.with_panel(SUBTITLES, "subtitles");
     let longest = screen.with_panel(TIMING, "timing_longest");
-    let bottom = closed.len() - BOTTOM_ROWS * width as usize;
     for (name, picture) in [("Subtitles", &subtitles), ("Timing", &longest)] {
         assert!(*picture != closed, "{name} opened");
         assert!(
-            picture.get(bottom..) == closed.get(bottom..),
-            "{name} ends inside a {width}x{height} window"
+            is_bottom_free(picture, &closed, width),
+            "{name} ends above the seek bar in a {width}x{height} window"
         );
     }
     move_to(ui, "300 ms later", "300");
     let later = screen.with_panel(TIMING, "timing");
     assert!(later != longest, "the panel follows the delay");
+    ui.global::<SubtitleTiming>().set_can_match(true);
+    check_lines(screen, &closed);
+    ui.global::<SubtitleTiming>().set_can_match(false);
     ui.global::<SubtitleTiming>().set_available(false);
     let without = screen.with_panel(SUBTITLES, "subtitles_off");
     assert!(without != subtitles, "no Timing row without subtitles");

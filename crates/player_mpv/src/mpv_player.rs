@@ -259,6 +259,16 @@ impl VideoPlayer for MpvPlayer {
         self.external_tracks.add_subtitles(subtitles);
     }
 
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        let tracks = self.tracker.tracks();
+        let shown = tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Subtitle && track.selected)?;
+        let generation = self.stream_generation.load(Ordering::SeqCst);
+        self.external_tracks
+            .subtitle_at(generation, virtual_index(shown.id)?)
+    }
+
     fn pending_subtitles(&self) -> usize {
         0
     }

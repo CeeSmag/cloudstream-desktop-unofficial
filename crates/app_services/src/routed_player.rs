@@ -76,6 +76,10 @@ impl VideoPlayer for RoutedPlayer {
         self.inner.add_subtitles(subtitles);
     }
 
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        self.inner.shown_subtitle_file()
+    }
+
     fn pending_subtitles(&self) -> usize {
         self.inner.pending_subtitles()
     }

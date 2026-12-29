@@ -7,7 +7,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use player_api::{PlayerError, SubtitleDelay, VideoPlayer};
+use player_api::{PlayerError, SubtitleDelay, SubtitleSource, VideoPlayer};
 
 use crate::playback_service::PlaybackService;
 use crate::playback_types::PlaybackItem;
@@ -92,6 +92,11 @@ impl PlaybackService {
     /// How much later (or, below zero, earlier) the open video's subtitles are shown.
     pub fn subtitle_delay(&self) -> SubtitleDelay {
         self.subtitle_timing.delay()
+    }
+
+    /// The separate subtitle file that shows now, if it is one.
+    pub fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        self.player.shown_subtitle_file()
     }
 
     /// Moves the subtitles by `step_ms` (above zero later) and returns the delay they have now.

@@ -29,6 +29,7 @@ use super::storage_usage_view::show_storage_usage;
 use super::stream_events::{
     on_open_finished, on_subtitle_ready, show_open_progress, show_open_update, start_ready_stream,
 };
+use super::subtitle_line_match::show_lines;
 use super::trailer_playback::show_found_trailers;
 use super::webview_dialog::show_webview_event;
 
@@ -81,6 +82,7 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::OpenUpdate(_, open) => show_open_update(ctx, ui, open),
         UiEvent::OpenFinished(_) => on_open_finished(ctx, ui),
         UiEvent::SubtitleReady(_, ready) => on_subtitle_ready(ctx, ui, ready),
+        UiEvent::SubtitleLinesRead(_, lines) => show_lines(ctx, ui, lines),
         UiEvent::SkipTimesFound(_, parts) => show_online_parts(ctx, ui, parts),
         UiEvent::OpenFailed(_, error) => {
             on_open_finished(ctx, ui);

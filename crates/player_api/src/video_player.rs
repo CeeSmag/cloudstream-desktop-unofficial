@@ -67,6 +67,11 @@ pub trait VideoPlayer: Send + Sync {
         let _ = subtitles;
     }
 
+    /// The separate subtitle file that shows now; `None` for one inside the stream, or for none.
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        None
+    }
+
     /// Number of external subtitle files queued or currently attaching to the active stream.
     fn pending_subtitles(&self) -> usize {
         0

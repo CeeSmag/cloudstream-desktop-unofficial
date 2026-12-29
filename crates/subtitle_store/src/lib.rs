@@ -9,6 +9,7 @@ mod normalize_subtitle;
 mod subtitle_cache;
 mod subtitle_cache_keep;
 mod subtitle_fetcher;
+mod subtitle_lines;
 mod subtitle_loader;
 mod subtitle_prefetch;
 
@@ -16,6 +17,7 @@ pub use host_circuit::{host_of, HostCircuit, HOST_FAIL_THRESHOLD};
 pub use normalize_subtitle::{normalize_subtitle, NormalizeError, NormalizedSubtitle};
 pub use subtitle_cache::{CacheError, ReadySubtitle, SubtitleCache};
 pub use subtitle_fetcher::{FetchError, SubtitleFetcher, UreqSubtitleFetcher};
+pub use subtitle_lines::{read_subtitle_lines, SubtitleLine};
 pub use subtitle_loader::{LoadError, LoadOptions, LoadedSubtitle, SubtitleLoader};
 pub use subtitle_prefetch::{
     FailureCallback, KeepGoing, LanguageRank, PrefetchCallbacks, PrefetchConfig, PrefetchSummary,

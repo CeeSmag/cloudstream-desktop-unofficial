@@ -91,6 +91,7 @@ mod stream_refresh;
 mod subtitle_delivery;
 mod subtitle_language_change;
 mod subtitle_languages;
+mod subtitle_line_match;
 mod subtitle_timing;
 mod surface_reconcile;
 mod surface_registry;

@@ -105,6 +105,12 @@ impl VideoPlayer for ScriptedPlayer {
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, &format!("add_subtitles {}", subtitles.len()));
     }
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        Some(SubtitleSource {
+            url: "/saved/en.srt".to_owned(),
+            language: "English".to_owned(),
+        })
+    }
     fn pending_subtitles(&self) -> usize {
         3
     }
@@ -310,6 +316,13 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
     assert_eq!(player.pending_subtitles(), 3);
     assert!(player.is_embedded());
     assert_eq!(player.latest_frame(9).map(|frame| frame.serial), Some(10));
+}
+
+#[test]
+fn the_shown_subtitle_file_is_the_players() {
+    let (player, _log) = routed(false);
+    let shown = player.shown_subtitle_file();
+    assert!(shown.is_some_and(|file| file.url == "/saved/en.srt"));
 }
 
 #[test]

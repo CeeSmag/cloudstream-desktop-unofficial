@@ -107,6 +107,12 @@ impl VideoPlayer for RecordingPlayer {
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, format!("subtitles {}", subtitles.len()));
     }
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        Some(SubtitleSource {
+            url: "/saved/en.srt".to_owned(),
+            language: "English".to_owned(),
+        })
+    }
     fn pending_subtitles(&self) -> usize {
         3
     }
@@ -316,6 +322,14 @@ fn a_subtitle_delay_reaches_the_running_player_and_the_one_built_after_a_release
         .filter(|entry| entry == "subtitle delay 200")
         .count();
     assert_eq!(told, 2);
+}
+
+#[test]
+fn the_shown_subtitle_file_is_known_once_there_is_a_player() {
+    let rig = rig(0);
+    assert_eq!(rig.player.shown_subtitle_file(), None);
+    rig.player.play(&request("u")).expect("play");
+    assert!(rig.player.shown_subtitle_file().is_some());
 }
 
 #[test]

@@ -1,7 +1,14 @@
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvButton, TvTextInput } from "controls.slint";
 import { PanelIconButton } from "player_controls.slint";
+
+/// One line of the subtitle that shows.
+export struct SubtitleLineItem {
+    time: string,
+    text: string,
+}
 
 /// How far the open video's subtitles are moved, set from Rust (`bridge/subtitle_timing.rs`), and
 /// the ways to move them. Rust writes and reads the values; only the two steps are set here.
@@ -24,9 +31,22 @@ export global SubtitleTiming {
     callback typed(string) -> bool;
     callback reset();
 
+    /// Whether the subtitle that shows is a file whose lines can be listed.
+    in property <bool> can-match;
+    /// The lines while one is chosen; empty otherwise.
+    in property <[SubtitleLineItem]> lines;
+    /// The line the video is at.
+    in property <int> line-now;
+    /// Stops the video and brings the lines.
+    callback match-line();
+    callback choose-line(int);
+    /// Puts the lines away; the video goes on if it ran before.
+    callback cancel-match();
+
     /// Takes the keys that move the subtitles: Z earlier, X later, with Shift the large step.
     public function key(text: string, shift: bool, control: bool) -> bool {
-        if control { return false; }
+        // While a line is chosen the listed times stand still, and so does the delay.
+        if control || self.lines.length > 0 { return false; }
         if text == "z" || text == "Z" {
             root.move(shift ? -root.large-step : -root.small-step);
             return true;
@@ -72,6 +92,54 @@ component Direction inherits VerticalLayout {
     }
 }
 
+/// The subtitle's lines around the moment the video stopped at.
+component LineList inherits ListView {
+    callback chosen(int);
+    property <length> row-height: 38px;
+
+    /// Brings the line the video is at near the top, with a few before it.
+    init => {
+        self.content-y = -max(0, min(SubtitleTiming.line-now - 2,
+            SubtitleTiming.lines.length - self.height / self.row-height)) * self.row-height;
+    }
+    for line[index] in SubtitleTiming.lines: Rectangle {
+        property <bool> is-now: index == SubtitleTiming.line-now;
+        height: root.row-height;
+        Rectangle {
+            height: parent.height - 4px;
+            border-radius: 8px;
+            background: is-now ? Theme.accent-soft : line-touch.has-hover ? #ffffff14 : transparent;
+            accessible-role: button;
+            accessible-label: line.time + " " + line.text;
+            accessible-action-default => { root.chosen(index); }
+            line-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.chosen(index); }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 12px;
+                spacing: 10px;
+                cross-axis-alignment: center;
+                Text {
+                    text: line.time;
+                    color: Theme.muted;
+                    font-size: 11.5px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: line.text;
+                    color: is-now ? Theme.accent-hi : Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+}
+
 /// Moves the subtitles earlier or later while the video plays, opened from the Subtitles panel.
 export component SubtitleTimingPanel inherits Rectangle {
     callback back();
@@ -99,7 +167,11 @@ export component SubtitleTimingPanel inherits Rectangle {
         focus-on-tab-navigation: false;
         key-pressed(event) => {
             if event.text == Key.Escape {
-                root.close();
+                if root.choosing {
+                    SubtitleTiming.cancel-match();
+                } else {
+                    root.close();
+                }
                 return accept;
             }
             return SubtitleTiming.key(event.text, event.modifiers.shift, event.modifiers.control) ? accept : reject;
@@ -136,74 +208,115 @@ export component SubtitleTimingPanel inherits Rectangle {
 
             Rectangle { height: 1px; background: Theme.divider; }
 
-            Text {
-                text: SubtitleTiming.sentence;
-                color: SubtitleTiming.moved ? Theme.accent-hi : Theme.text;
-                font-size: 16px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-                accessible-role: text;
-                accessible-label: self.text;
-            }
+            if !root.choosing: VerticalLayout {
+                spacing: 12px;
 
-            HorizontalLayout {
-                spacing: 14px;
-                Direction {
-                    caption: "Earlier (Z)";
-                    sign: -1;
-                    pressed => { root.release-keyboard(); }
+                Text {
+                    text: SubtitleTiming.sentence;
+                    color: SubtitleTiming.moved ? Theme.accent-hi : Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
                 }
-                Direction {
-                    caption: "Later (X)";
-                    sign: 1;
-                    pressed => { root.release-keyboard(); }
-                }
-            }
 
-            HorizontalLayout {
-                spacing: 8px;
-                cross-axis-alignment: center;
-                exact := TvTextInput {
-                    min-width: 100px;
-                    height: 36px;
-                    horizontal-stretch: 1;
-                    text: SubtitleTiming.ms-text;
-                    placeholder-text: "0";
-                    accepted(text) => {
-                        if SubtitleTiming.typed(text) {
-                            root.release-keyboard();
-                        }
-                        self.text = SubtitleTiming.ms-text;
+                HorizontalLayout {
+                    spacing: 14px;
+                    Direction {
+                        caption: "Earlier (Z)";
+                        sign: -1;
+                        pressed => { root.release-keyboard(); }
+                    }
+                    Direction {
+                        caption: "Later (X)";
+                        sign: 1;
+                        pressed => { root.release-keyboard(); }
                     }
                 }
-                Text {
-                    text: "ms";
-                    color: Theme.muted;
-                    font-size: 13px;
-                    vertical-alignment: center;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    TvTextInput {
+                        min-width: 100px;
+                        height: 36px;
+                        horizontal-stretch: 1;
+                        text: SubtitleTiming.ms-text;
+                        placeholder-text: "0";
+                        // The present delay again whenever something else changed it.
+                        property <string> present: SubtitleTiming.ms-text;
+                        changed present => { self.text = self.present; }
+                        accepted(text) => {
+                            if SubtitleTiming.typed(text) {
+                                root.release-keyboard();
+                            }
+                            self.text = SubtitleTiming.ms-text;
+                        }
+                    }
+                    Text {
+                        text: "ms";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    TvButton {
+                        text: "Reset";
+                        compact: true;
+                        enabled: SubtitleTiming.moved;
+                        clicked => {
+                            SubtitleTiming.reset();
+                            root.release-keyboard();
+                        }
+                    }
                 }
-                TvButton {
-                    text: "Reset";
+
+                Text {
+                    text: "For this video only. Shift+Z or Shift+X: \{SubtitleTiming.large-step / 1000} s";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                if SubtitleTiming.can-match: TvButton {
+                    text: "Match a line you hear…";
+                    icon: Icons.subtitles;
+                    kind: "tonal";
                     compact: true;
-                    enabled: SubtitleTiming.moved;
                     clicked => {
-                        SubtitleTiming.reset();
+                        SubtitleTiming.match-line();
                         root.release-keyboard();
                     }
                 }
             }
 
-            Text {
-                text: "For this video only. Shift+Z or Shift+X: \{SubtitleTiming.large-step / 1000} s";
-                color: Theme.muted;
-                font-size: 12px;
-                wrap: word-wrap;
+            if root.choosing: VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Choose the line you just heard";
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                }
+                LineList {
+                    height: 228px;
+                    chosen(index) => {
+                        SubtitleTiming.choose-line(index);
+                        root.release-keyboard();
+                    }
+                }
+                TvButton {
+                    text: "Cancel";
+                    compact: true;
+                    clicked => {
+                        SubtitleTiming.cancel-match();
+                        root.release-keyboard();
+                    }
+                }
             }
         }
     }
 
-    // The field shows the present delay again whenever something else changed it.
-    property <string> present: SubtitleTiming.ms-text;
-    changed present => { exact.text = root.present; }
+    property <bool> choosing: SubtitleTiming.lines.length > 0;
 }
