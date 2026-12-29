@@ -1,35 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvBadge, TvSelect } from "controls.slint";
-
-/// A small round icon button of the player's panels (back, close, remove).
-component PanelIconButton inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <length> icon-size: 14px;
-    callback clicked();
-
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    background: touch.has-hover ? #ffffff1c : transparent;
-    animate background { duration: 110ms; }
-    accessible-role: AccessibleRole.button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-
-    TvIcon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        commands: root.icon;
-        size: root.icon-size;
-        color: touch.has-hover ? Theme.text : Theme.muted;
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
+import { PanelIconButton } from "player_controls.slint";
 
 /// The player's subtitle language chooser, opened from the Subtitles panel: the preferred
 /// languages (the only ones downloaded) with a remove button each, a list to add one while there

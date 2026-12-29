@@ -3,12 +3,14 @@
 use player_api::TrackKind;
 
 use crate::feedback_text::{audio_text, subtitle_text};
+use crate::subtitle_timing_text::label_with_delay;
 use crate::track_menu::OFF_ID;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::player_callbacks::report;
 use super::player_feedback::show_feedback;
+use super::subtitle_timing::present_delay;
 
 pub(crate) fn wire_player_tracks(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
@@ -38,7 +40,11 @@ fn select_track(ctx: &BridgeContext, kind: TrackKind, id: i32) {
     };
     report("select track", playback.select_track(kind, Some(id)));
     let (icon, text) = match kind {
-        TrackKind::Subtitle => ("subtitles", subtitle_text(Some(&track.label()))),
+        TrackKind::Subtitle => {
+            // The delay stays for the other subtitle, as in the official app; so it is named.
+            let label = label_with_delay(&track.label(), present_delay(ctx));
+            ("subtitles", subtitle_text(Some(&label)))
+        }
         TrackKind::Audio => ("audio", audio_text(&track.label())),
     };
     tell(ctx, icon, text);

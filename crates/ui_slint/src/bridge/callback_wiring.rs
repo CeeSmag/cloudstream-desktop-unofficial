@@ -35,6 +35,7 @@ use super::smoother_switch::wire_smoother_switch;
 use super::source_picker::wire_source_picker;
 use super::start_over_confirm::wire_start_over_confirm;
 use super::storage_settings_callbacks::wire_storage_settings;
+use super::subtitle_timing::wire_subtitle_timing;
 use super::update_callbacks::wire_updates;
 use super::viewport_hydration::wire_viewport_events;
 use super::webview_dialog::wire_webview_dialog;
@@ -53,6 +54,7 @@ pub(crate) fn wire_callbacks(ctx: &BridgeContext, ui: &CloudStream) {
     wire_player(ctx, ui);
     wire_zapping(ctx, ui);
     wire_player_tracks(ctx, ui);
+    wire_subtitle_timing(ctx, ui);
     wire_timeline(ctx, ui);
     wire_smoother_switch(ctx, ui);
     wire_source_picker(ctx, ui);

@@ -295,6 +295,35 @@ export component VolumeCapsule inherits Rectangle {
     }
 }
 
+/// A small round icon button of the player's panels (back, close, remove).
+export component PanelIconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <length> icon-size: 14px;
+    callback clicked();
+
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: touch.has-hover ? #ffffff1c : transparent;
+    animate background { duration: 110ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    TvIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        commands: root.icon;
+        size: root.icon-size;
+        color: touch.has-hover ? Theme.text : Theme.muted;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 /// Compact `Focus` toggle chip used on the Sources and Subtitles loading rows.
 export component FocusChip inherits Rectangle {
     in property <bool> active: false;
@@ -348,6 +377,10 @@ export component ChoicePanel inherits Rectangle {
     in property <string> settings-label: "";
     /// A notice above the list (Subtitles: downloads are off); none when empty.
     in property <string> notice: "";
+    /// A row above the list that opens more settings ("Timing", "300 ms later"); none when empty.
+    in property <string> more-label: "";
+    in property <string> more-value: "";
+    callback more();
     callback picked(int);
     callback toggle-focus();
     callback settings();
@@ -362,7 +395,8 @@ export component ChoicePanel inherits Rectangle {
 
     width: 320px;
     height: min(
-        max(132px, root.choices.length * 46px + 88px + (root.loading ? 36px : 0px) + (root.notice != "" ? 56px : 0px)),
+        max(132px, root.choices.length * 46px + 88px + (root.loading ? 36px : 0px) + (root.notice != "" ? 56px : 0px)
+            + (root.more-label != "" ? 52px : 0px)),
         460px);
     background: #0b101cd0;
     border-radius: Theme.radius-lg;
@@ -512,6 +546,51 @@ export component ChoicePanel inherits Rectangle {
                 font-weight: 600;
                 wrap: word-wrap;
                 vertical-alignment: center;
+            }
+        }
+
+        if root.more-label != "": Rectangle {
+            height: 42px;
+            vertical-stretch: 0;
+            border-radius: 10px;
+            background: more-touch.has-hover ? #ffffff1c : #ffffff0f;
+            animate background { duration: 110ms; }
+            accessible-role: AccessibleRole.button;
+            accessible-label: root.more-label + ": " + root.more-value;
+            accessible-action-default => { root.more(); }
+            more-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.more(); }
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                TvIcon {
+                    commands: Icons.clock;
+                    size: 15px;
+                    color: Theme.accent-hi;
+                }
+                Text {
+                    text: root.more-label;
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.more-value;
+                    color: Theme.muted;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                }
+                TvIcon {
+                    commands: Icons.chevron-right;
+                    size: 14px;
+                    color: Theme.muted;
+                }
             }
         }
 

@@ -21,6 +21,7 @@ use super::player_callbacks::flush_single_click;
 use super::player_feedback::show_notices;
 use super::player_seeking::{send_due_seek, shown_position};
 use super::player_timeline::show_timeline;
+use super::subtitle_timing::sync_subtitle_timing;
 
 /// Updates position, times, pause, buffering, tracks and the video surface size.
 pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
@@ -49,6 +50,7 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_fullscreen(ui.window().is_fullscreen());
     show_tracks_if_changed(ctx, ui, &playback.tracks());
     sync_subtitles_indicator(ctx, ui);
+    sync_subtitle_timing(ctx, ui);
     show_notices(ctx, ui, &playback.take_notices());
     show_timeline(ctx, ui, &status);
     follow_window_size(ctx, ui);

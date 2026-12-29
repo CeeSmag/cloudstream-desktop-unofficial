@@ -10,6 +10,7 @@ import {
 } from "player_controls.slint";
 import { SourcePanel } from "source_panel.slint";
 import { SubtitleLanguagePanel } from "subtitle_language_panel.slint";
+import { SubtitleTiming, SubtitleTimingPanel } from "subtitle_timing.slint";
 import { LivePill } from "live_controls.slint";
 import { ChannelOverlay } from "channel_overlay.slint";
 
@@ -47,7 +48,8 @@ export component PlayerOverlay inherits Rectangle {
     in property <float> volume: 100;
     in property <bool> fullscreen: false;
     in-out property <bool> show-sources: false;
-    /// Open track chooser dropdown: 0 none, 1 audio, 2 subtitles, 3 subtitle languages.
+    /// Open track chooser dropdown: 0 none, 1 audio, 2 subtitles, 3 subtitle languages, 4 subtitle
+    /// timing.
     in-out property <int> open-panel: 0;
     in-out property <bool> chrome-visible: true;
     in property <[SourceItem]> sources: [];
@@ -192,6 +194,7 @@ export component PlayerOverlay inherits Rectangle {
             if event.text == "f" { root.toggle-fullscreen(); return accept; }
             if event.text == "v" && CloudflareBannerState.player-count > 0 { CloudflareBannerState.open-in-player(); return accept; }
             if event.text == "b" && SmootherSource.offered { SmootherSource.switch(); return accept; }
+            if SubtitleTiming.key(event.text, event.modifiers.shift, event.modifiers.control) { return accept; }
             if event.text == "s" && root.skip-label != "" { root.skip-segment(); return accept; }
             if event.text == "N" && root.has-next-episode { root.next-episode(); return accept; }
             if event.text == Key.Escape {
@@ -456,10 +459,10 @@ export component PlayerOverlay inherits Rectangle {
                     icon: Icons.subtitles;
                     accessible-name: "Subtitles";
                     size: 40px;
-                    kind: root.open-panel == 2 || root.open-panel == 3 ? "active" : "frosted";
+                    kind: root.open-panel >= 2 ? "active" : "frosted";
                     loading: root.subtitles-loading;
                     clicked => {
-                        if root.open-panel == 3 {
+                        if root.open-panel > 2 {
                             root.open-panel = 0;
                         } else {
                             root.toggle-track-panel(2);
@@ -617,6 +620,9 @@ export component PlayerOverlay inherits Rectangle {
         picked(v) => { root.select-subtitle(v); root.open-panel = 0; }
         toggle-focus => { root.toggle-focus-subtitles(); }
         settings => { root.open-panel = 3; }
+        more-label: SubtitleTiming.available ? "Timing" : "";
+        more-value: SubtitleTiming.value;
+        more => { root.open-panel = 4; }
         close => { root.open-panel = 0; }
     }
 
@@ -635,6 +641,15 @@ export component PlayerOverlay inherits Rectangle {
         remove(i) => { root.remove-subtitle-language(i); }
         back => { root.open-panel = 2; keys.focus(); }
         close => { root.open-panel = 0; keys.focus(); }
+    }
+
+    // Subtitles earlier or later (from the Subtitles panel's Timing row)
+    if root.open-panel == 4: SubtitleTimingPanel {
+        x: parent.width - self.width - 32px;
+        y: 72px;
+        back => { root.open-panel = 2; keys.focus(); }
+        close => { root.open-panel = 0; keys.focus(); }
+        release-keyboard => { keys.focus(); }
     }
 
     // Sources Dropdown (drops down cleanly from top-right menu bar)

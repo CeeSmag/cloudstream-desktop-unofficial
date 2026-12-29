@@ -127,6 +127,7 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
   - `stop() -> Result<(), PlayerError>`
   - `set_volume(percent: u8) -> Result<(), PlayerError>`
   - `set_cache_limits(limits: CacheLimits) -> Result<(), PlayerError>` (bytes kept ahead of / behind the playing position)
+  - `set_subtitle_delay(delay: SubtitleDelay) -> Result<(), PlayerError>` (above zero later; at most an hour either way)
   - `status() -> PlaybackStatus`
   - `tracks() -> Vec<MediaTrack>`
   - `select_track(kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError>`
@@ -648,6 +649,7 @@ flowchart LR
 | **WebView2 runtime check / install** | `crates/webview_runtime/`; Slint `ui/webview_dialog.slint`, `src/webview_prompt.rs`, `bridge/webview_dialog.rs`; wiring `app_shell/src/webview_wiring.rs` |
 | **Direct video, ANGLE, what the PC decodes** | `crates/video_layer/`, `vendor/glutin/`; player side `player_mpv/src/{direct_output,video_outputs,load_gate}.rs`; UI `ui_slint/src/bridge/{app_window,direct_video}.rs`; wiring `app_shell/src/video_wiring.rs` |
 | **"Switch to a smoother source"** | `player_mpv/src/{playback_health,stream_notice}.rs`, `ui_slint/src/smoother_source.rs`, `bridge/smoother_switch.rs` |
+| **Subtitles earlier / later** | `player_api/src/subtitle_delay.rs`, `app_services/src/subtitle_timing.rs` (how long a delay lasts), `player_mpv/src/subtitle_delay.rs`; `ui_slint/src/subtitle_timing_text.rs`, `bridge/subtitle_timing.rs`, `ui/subtitle_timing.slint` |
 | **OS display/sleep keep-awake** | `crates/display_awake/`; policy `ui_slint/src/keep_awake_policy.rs`, bridge `ui_slint/src/bridge/keep_awake_sync.rs`; wiring `app_shell/src/main.rs` |
 | **egui shell (reference only)** | `crates/ui_app/` (workspace `exclude`) |
 | **Service Construction Root** | `crates/app_shell/src/service_wiring.rs` |

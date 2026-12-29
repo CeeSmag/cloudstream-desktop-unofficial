@@ -21,6 +21,7 @@ worker thread (`background_work.rs`) and comes back as a `UiEvent` (`src/ui_even
 | `bridge/app_window.rs`, `bridge/direct_video.rs`, `ui/direct_video.slint`, `bridge/gl_video.rs` | where the video is shown: on the player's own surface behind the window (Windows; the background is see-through only then), as a texture, or as a picture |
 | `smoother_source.rs`, `bridge/smoother_switch.rs`, `ui/smoother_source.slint` | "Switch to a smoother source", offered when this PC cannot keep up (key B; gone after 20 s; never by itself) |
 | `source_menu.rs`, `track_menu.rs` | player Sources (always sorted by file size, single-select resolution filter, subtitle tags) and track menus |
+| `subtitle_timing_text.rs`, `bridge/subtitle_timing.rs`, `ui/subtitle_timing.slint` | subtitles earlier or later: the Subtitles panel's Timing row and its panel, keys Z / X (100 ms) and Shift+Z / Shift+X (1 s), typed milliseconds, reset. The delay lives in `PlaybackService`; the screen is told on every tick |
 | `skip_segments.rs`, `seek_bar.rs`, `seek_scheduler.rs` | skip parts and prompt, seek bar extras, key seeks |
 | `feedback_text.rs`, `check_text.rs` | player pop-ups, buffering text, the opening panel |
 | `browse_filters.rs`, `pagination.rs`, `plugin_filter.rs`, `repository_filter.rs` | Browse filters/pagination, plugin & repository search/sort |
