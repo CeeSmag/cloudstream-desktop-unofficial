@@ -53,8 +53,10 @@ impl SubtitleDelay {
     }
 
     /// The same delay for a file whose times are stretched by `speed`, which is kept between a half and two.
+    /// What is no number is the file's own speed.
     #[must_use]
     pub fn at_speed(self, speed: f64) -> Self {
+        let speed = if speed.is_nan() { 1.0 } else { speed };
         let millionths = speed.clamp(0.5, 2.0) * f64::from(Self::OWN_SPEED);
         Self {
             speed_millionths: millionths.round() as u32,
@@ -163,10 +165,13 @@ mod tests {
             f64::NAN,
         ] {
             let kept = SubtitleDelay::NONE.at_speed(speed).speed();
-            assert!(
-                kept == 0.0 || (0.5..=2.0).contains(&kept),
-                "{speed}: {kept}"
-            );
+            assert!((0.5..=2.0).contains(&kept), "{speed}: {kept}");
         }
+        let stretched = SubtitleDelay::from_ms(500).at_speed(1.04);
+        assert_eq!(
+            stretched.at_speed(f64::NAN),
+            SubtitleDelay::from_ms(500),
+            "the file's own speed"
+        );
     }
 }
