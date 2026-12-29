@@ -9,9 +9,11 @@ use crate::lines::Span;
 
 /// Talk that comes and goes slower than this says nothing about single lines and is taken out.
 const SLOW_STEPS: usize = 20_000 / STEP_MS as usize;
-/// With less voice around it than this share of the most talkative place, a line lies where nobody
-/// talks for a while: there it neither fits nor fails, and says nothing.
-const TALKATIVE: f32 = 0.33;
+/// With less voice than this in the `SLOW_STEPS` around it (0.8 of 20 seconds), a line lies where
+/// nobody talks for a while: there it neither fits nor fails, and says nothing.
+const TALKATIVE: f32 = 0.04;
+/// From this score on a step counts as voice.
+const VOICE: u8 = 128;
 /// A start of speech: quiet for this long, then voice for this long.
 const START_STEPS: usize = 320 / STEP_MS as usize;
 /// How far a line's start may be from the voice's and still count, less the farther.
@@ -50,7 +52,8 @@ impl Evidence {
             .map(|at| mean_around(&raw, at, SLOW_STEPS))
             .collect();
         let lively: Vec<f32> = voice.iter().zip(&around).map(|(v, a)| v - a).collect();
-        let enough = around.iter().copied().fold(0.0, f32::max) * TALKATIVE;
+        let voiced = running_total(&heard.voice.iter().map(is_voice).collect::<Vec<_>>());
+        let is_talkative = (0..steps).map(|at| mean_around(&voiced, at, SLOW_STEPS) >= TALKATIVE);
         let rises: Vec<f32> = (0..steps).map(|at| rise_at(&raw, at)).collect();
         let starts: Vec<f32> = (0..steps).map(|at| near(&rises, at)).collect();
         Self {
@@ -60,7 +63,7 @@ impl Evidence {
             starts_spread: spread(&starts),
             talk: running_total(&lively),
             starts,
-            is_talkative: around.iter().map(|around| *around >= enough).collect(),
+            is_talkative: is_talkative.collect(),
         }
     }
 
@@ -111,6 +114,10 @@ impl Evidence {
     fn inside(&self, step: i64) -> usize {
         usize::try_from(step).unwrap_or(0).min(self.steps)
     }
+}
+
+fn is_voice(score: &u8) -> f32 {
+    f32::from(u8::from(*score >= VOICE))
 }
 
 fn running_total(values: &[f32]) -> Vec<f32> {

@@ -87,6 +87,25 @@ fn it_is_found_at_any_place_of_the_film_also_at_its_very_start() {
     }
 }
 
+/// Other shifts bring two or three times as many lines into the sound; the right one still counts.
+#[test]
+fn a_calm_scene_between_busy_ones_is_found() {
+    for seed in 60..70 {
+        let mut place = 0;
+        let mut film = dialogue(seed, HOUR);
+        film.retain(|line| {
+            place += 1;
+            !(1_000_000..1_240_000).contains(&line.start_ms) || place % 5 < 2
+        });
+        let sound = heard(&film, 1_000_000, 1_240_000, 10);
+        let answer = judge(&moved(&film, -42_000), &sound);
+        let Verdict::Shift(found) = answer.verdict else {
+            panic!("{seed}: {answer:?}");
+        };
+        assert!((found - 42_000).abs() <= 40, "{seed}: {answer:?}");
+    }
+}
+
 #[test]
 fn another_films_file_is_never_moved() {
     for seed in 0..40 {

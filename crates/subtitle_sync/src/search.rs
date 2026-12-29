@@ -13,7 +13,7 @@ const MEDIAN_TO_DEVIATION: f32 = 1.4826;
 
 /// A shift that brings fewer lines to where people talk than this share of the most is left out: with
 /// hardly a line the fit is near nothing, and among many such shifts every chance hit stands out.
-const ENOUGH_LINES: f32 = 0.5;
+const ENOUGH_LINES: f32 = 0.25;
 /// With fewer shifts left than this share, there is too little to stand out from.
 const ENOUGH_SHIFTS: f32 = 0.4;
 
