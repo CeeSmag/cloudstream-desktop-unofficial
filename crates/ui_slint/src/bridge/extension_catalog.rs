@@ -132,7 +132,7 @@ pub(crate) fn show_catalog(ctx: &BridgeContext, ui: &CloudStream, catalog: Exten
     if let Some(error) = &catalog.error {
         tracing::warn!(%error, reason = ?catalog.reason, "the plugin catalog is incomplete");
         if catalog.reason == CatalogLoad::Page {
-            ui.set_notice(format!("Some repositories could not be read: {error}").into());
+            ui.set_app_notice(format!("Some repositories could not be read: {error}").into());
         }
     }
     let (reason, elapsed_ms) = (catalog.reason, catalog.elapsed_ms);

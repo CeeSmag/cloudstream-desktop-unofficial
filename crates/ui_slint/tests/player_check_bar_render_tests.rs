@@ -128,6 +128,24 @@ fn the_bar_about_a_check_is_on_the_pages_and_never_in_the_player() {
     assert_eq!(screen.bars_seen(), BAR_STATES, "on a page after the player");
 }
 
+/// News about the app waits for the end of the video; what the video has to say does not.
+#[test]
+fn news_about_the_app_is_drawn_after_the_video() {
+    let screen = Screen::new().expect("headless window");
+    let ui = &screen.ui;
+    screen.set_player(true);
+    let player = screen.frame();
+    ui.set_app_notice("Added 2 repositories from plugins".into());
+    assert!(screen.frame() == player);
+    ui.set_notice("Refresh failed: offline".into());
+    assert!(screen.frame() != player);
+    ui.set_notice("".into());
+    screen.set_player(false);
+    let news = screen.frame();
+    ui.set_app_notice("".into());
+    assert!(screen.frame() != news);
+}
+
 /// The very first picture of the player has no bar, and the first one after it has it again.
 #[test]
 fn the_bar_goes_and_comes_with_the_player_at_once() {

@@ -242,7 +242,7 @@ fn a_later_launch_shows_the_saved_home_even_offline() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(ui.get_home_shelves().row_count(), 1);
-    assert!(ui.get_notice().contains("Could not refresh Home"));
+    assert!(ui.get_app_notice().contains("Could not refresh Home"));
 }
 
 #[test]

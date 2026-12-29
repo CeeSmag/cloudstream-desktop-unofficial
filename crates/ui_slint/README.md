@@ -47,8 +47,9 @@ An open modal (`SecurityDialog`, `WebViewDialog`, `PluginSettingsDialog`) takes 
 Grid column counts and the top bar's narrow/wide layout come from Rust (`follow_window_width`):
 reading a size in Slint to choose a layout makes a binding loop.
 
-With direct video everything drawn under the player is seen through it, so `!player-open` belongs on
-whatever is not the player's.
+What the app has to say about itself (plugins, repositories, Home) goes to `app-notice`, which waits while
+the player is open; `notice` is for what the viewer just did and for the video. With direct video everything
+drawn under the player is seen through it, so `!player-open` belongs on whatever is not the player's.
 
 Notes: no `transform-scale` on tiles (FemtoVG drew nothing for it); no std `Slider` in the player
 (dragging drops its binding; `DragBar` instead).

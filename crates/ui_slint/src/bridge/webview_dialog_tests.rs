@@ -9,6 +9,8 @@ use webview_runtime::{
 
 use super::*;
 use crate::background_work::EventPump;
+use crate::bridge::player_exit::exit_player;
+use crate::bridge::test_bridge::TestBridge;
 
 struct FailingDownload;
 
@@ -160,4 +162,34 @@ fn a_successful_install_records_the_installers_own_registry_read() {
     assert_eq!(final_phase(&pump), InstallPhase::Done(expected.clone()));
     assert_eq!(board.current(), Some(expected));
     let _ = std::fs::remove_dir_all(&data);
+}
+
+fn bridge_without_runtime(label: &str) -> TestBridge {
+    let bridge = TestBridge::new(label);
+    let board = Arc::clone(&bridge.ctx.session.borrow().webview.board);
+    record_status(&board, RuntimeStatus::Missing, &bridge.ctx.sender());
+    bridge
+}
+
+#[test]
+fn a_failed_check_does_not_open_the_dialog_over_a_video() {
+    let bridge = bridge_without_runtime("webview_check");
+    let (ctx, ui) = (&bridge.ctx, &bridge.ui);
+    ui.set_player_open(true);
+    on_cloudflare_failed(ctx, ui);
+    assert!(!ui.global::<WebViewDialog>().get_open());
+    ui.set_player_open(false);
+    on_cloudflare_failed(ctx, ui);
+    assert!(ui.global::<WebViewDialog>().get_open(), "told on a page");
+}
+
+#[test]
+fn the_launch_prompt_waits_until_the_player_closes() {
+    let bridge = bridge_without_runtime("webview_launch");
+    let (ctx, ui) = (&bridge.ctx, &bridge.ui);
+    ui.set_player_open(true);
+    on_home_arrived(ctx, ui);
+    assert!(!ui.global::<WebViewDialog>().get_open());
+    exit_player(ctx, ui, None);
+    assert!(ui.global::<WebViewDialog>().get_open());
 }

@@ -457,7 +457,7 @@ pub(crate) fn show_change_done(
     super::layer_lifecycle::invalidate_page(ctx, page_cache::PageId::Home);
     ui.set_extensions_busy("".into());
     ui.set_repo_url("".into());
-    ui.set_notice(message.into());
+    ui.set_app_notice(message.into());
     refresh_plugins(ctx, ui);
     refresh_providers(ctx, ui);
     load_extensions_catalog(ctx);
