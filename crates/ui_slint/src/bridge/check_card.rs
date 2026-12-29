@@ -128,8 +128,14 @@ fn with_window(ctx: &BridgeContext, act: fn(&BridgeContext, &CloudStream)) {
 
 /// Tells the check program about the card whenever its place, size or visibility changed.
 pub(crate) fn sync_check_card(ctx: &BridgeContext, ui: &CloudStream) {
-    let needing = ctx.prompts.borrow().needing_viewer();
-    if needing == 0 {
+    let (needing, is_starting) = {
+        let prompts = ctx.prompts.borrow();
+        (
+            prompts.needing_viewer(),
+            prompts.is_viewers_check_starting(),
+        )
+    };
+    if needing == 0 && !is_starting {
         ctx.session.borrow_mut().check_card.in_player = false;
     }
     let banner = ui.global::<CloudflareBannerState>();

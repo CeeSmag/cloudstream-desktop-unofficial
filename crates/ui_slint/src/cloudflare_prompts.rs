@@ -207,6 +207,12 @@ impl PromptQueue {
             .collect()
     }
 
+    /// True while a check the viewer asked for has not come to its page yet.
+    pub(crate) fn is_viewers_check_starting(&self) -> bool {
+        self.all_phases()
+            .any(|phase| *phase == PromptPhase::Verifying)
+    }
+
     /// Drops every failed check, as if the viewer had dismissed it, and returns their requests.
     /// This is for a video: failures say nothing about it, and are old news once it is over.
     pub(crate) fn forget_failures(&mut self) -> Vec<String> {
