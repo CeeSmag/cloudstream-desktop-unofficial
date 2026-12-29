@@ -98,6 +98,10 @@ impl VideoPlayer for ScriptedPlayer {
         note(&self.log, &format!("select_track {kind:?} {id:?}"));
         Ok(())
     }
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        note(&self.log, &format!("set_subtitle_delay {}", delay.ms()));
+        Ok(())
+    }
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, &format!("add_subtitles {}", subtitles.len()));
     }
@@ -270,6 +274,9 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
     player
         .select_track(TrackKind::Subtitle, Some(3))
         .expect("selects");
+    player
+        .set_subtitle_delay(SubtitleDelay::from_ms(-300))
+        .expect("delay");
     player.add_subtitles(&[SubtitleSource::default()]);
     player.set_preferred_audio(Some(ENGLISH));
     player.set_verbose_log(true);
@@ -288,6 +295,7 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
             "seek_to 5000",
             "set_volume 80",
             "select_track Subtitle Some(3)",
+            "set_subtitle_delay -300",
             "add_subtitles 1",
             "set_preferred_audio true",
             "set_verbose_log true",

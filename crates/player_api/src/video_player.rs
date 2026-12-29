@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use crate::{
     CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
-    PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame,
+    PlaybackStatus, PlayerError, PlayerNotice, SubtitleDelay, SubtitleSource, TrackKind,
+    VideoFrame,
 };
 
 /// A video player the app can drive.
@@ -49,6 +50,14 @@ pub trait VideoPlayer: Send + Sync {
     /// sense off; turning audio off mutes the stream).
     fn select_track(&self, kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError> {
         let _ = (kind, id);
+        Ok(())
+    }
+
+    /// Shows the subtitles later or earlier than their own times, at once and without loading
+    /// anything again. It counts for every kind of subtitle and stays for the streams played
+    /// afterwards, until it is set again.
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        let _ = delay;
         Ok(())
     }
 

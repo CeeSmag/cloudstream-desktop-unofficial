@@ -63,6 +63,7 @@ mod stream_label;
 mod stream_proxy_setting;
 mod stream_resolver;
 mod subtitle_scan;
+mod subtitle_timing;
 #[cfg(test)]
 mod test_support;
 mod trailer_service;

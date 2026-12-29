@@ -5,8 +5,8 @@ use std::thread::JoinHandle;
 
 use player_api::{
     describe_languages, CacheLimits, DirectVideoTarget, GlVideoTarget, Language, MediaTrack,
-    PlaybackRequest, PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind,
-    VideoFrame, VideoPlayer,
+    PlaybackRequest, PlaybackStatus, PlayerError, PlayerNotice, SubtitleDelay, SubtitleSource,
+    TrackKind, VideoFrame, VideoPlayer,
 };
 
 use crate::audio_attacher::{attach_external_audio_in_background, ExternalAudioRequest};
@@ -224,6 +224,10 @@ impl VideoPlayer for MpvPlayer {
 
     fn set_cache_limits(&self, limits: CacheLimits) -> Result<(), PlayerError> {
         crate::cache_limits::apply_cache_limits(&self.handle, limits)
+    }
+
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        crate::subtitle_delay::apply_subtitle_delay(&self.handle, delay)
     }
 
     #[tracing::instrument(level = "debug", skip_all, err)]

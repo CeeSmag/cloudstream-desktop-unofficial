@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use player_api::{
     CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
-    PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
+    PlaybackStatus, PlayerError, PlayerNotice, SubtitleDelay, SubtitleSource, TrackKind,
+    VideoFrame, VideoPlayer,
 };
 
 use crate::request_router::RequestRouter;
@@ -65,6 +66,10 @@ impl VideoPlayer for RoutedPlayer {
 
     fn select_track(&self, kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError> {
         self.inner.select_track(kind, id)
+    }
+
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        self.inner.set_subtitle_delay(delay)
     }
 
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {

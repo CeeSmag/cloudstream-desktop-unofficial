@@ -8,6 +8,7 @@ use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
 use crate::playback_resume::{is_over_watch_threshold, resume_change};
 use crate::playback_types::{build_request, subtitle_sources, PlaybackItem, StreamSelection};
 use crate::progress_writer::{ProgressUpdate, ProgressWriter, StoreSink};
+use crate::subtitle_timing::SubtitleTiming;
 use crate::video_interception::{NoOpPlaybackLinkHooks, PlaybackLinkHooks};
 use crate::{Clock, ServiceError};
 
@@ -27,6 +28,7 @@ pub struct PlaybackService {
     clock: Arc<dyn Clock>,
     hooks: Arc<dyn PlaybackLinkHooks>,
     hook_state: ActiveHooksState,
+    pub(crate) subtitle_timing: SubtitleTiming,
     pub(crate) active: Mutex<Option<ActivePlayback>>,
 }
 
@@ -49,6 +51,7 @@ impl PlaybackService {
             clock,
             hooks: Arc::new(NoOpPlaybackLinkHooks),
             hook_state: ActiveHooksState::default(),
+            subtitle_timing: SubtitleTiming::default(),
             active: Mutex::new(None),
         }
     }
@@ -121,6 +124,7 @@ impl PlaybackService {
         );
         request.interceptor_id = interceptor_id;
         request.seeking = stream.seeking;
+        self.subtitle_timing.begin_video(&*self.player, &item);
         if let Err(error) = self.player.play(&request) {
             self.hook_state
                 .release_if_generation(&*self.hooks, generation);
@@ -198,6 +202,7 @@ impl PlaybackService {
         }
         self.writer.flush();
         let stopped = self.player.stop();
+        self.subtitle_timing.end_video(&*self.player);
         self.hook_state.release_all(&*self.hooks);
         Ok(stopped?)
     }

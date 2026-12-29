@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use player_api::{
     CacheLimits, Chapter, GlVideoTarget, Language, MediaTrack, PlaybackRequest, PlaybackStatus,
-    PlayerError, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
+    PlayerError, SubtitleDelay, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
 };
 
 /// What the fake player answers when asked about the stream.
@@ -102,6 +102,10 @@ impl VideoPlayer for FakePlayer {
 
     fn select_track(&self, kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError> {
         self.command(format!("track {kind:?} {id:?}"))
+    }
+
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        self.command(format!("subtitle delay {}", delay.ms()))
     }
 
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {

@@ -100,6 +100,10 @@ impl VideoPlayer for RecordingPlayer {
         note(&self.log, format!("select {kind:?} {id:?}"));
         Ok(())
     }
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        note(&self.log, format!("subtitle delay {}", delay.ms()));
+        Ok(())
+    }
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, format!("subtitles {}", subtitles.len()));
     }
@@ -235,6 +239,9 @@ fn settings_made_before_the_first_play_are_applied_in_full_before_it_plays() {
         .expect("cache");
     rig.player.set_preferred_audio(Some(ENGLISH));
     rig.player.set_preferred_subtitles(&[ENGLISH]);
+    rig.player
+        .set_subtitle_delay(SubtitleDelay::from_ms(-300))
+        .expect("delay");
     rig.player.set_verbose_log(true);
     assert!(entries(&rig.log).is_empty(), "nothing reached a player yet");
     rig.player.play(&request("https://x/1")).expect("play");
@@ -246,6 +253,7 @@ fn settings_made_before_the_first_play_are_applied_in_full_before_it_plays() {
         "cache 6/2",
         "audio true",
         "preferred subtitles 1",
+        "subtitle delay -300",
         "verbose true",
     ] {
         assert!(
@@ -292,6 +300,22 @@ fn once_started_every_call_goes_straight_through() {
     assert!(log.contains(&"volume 80".to_owned()));
     assert!(log.contains(&"paused true".to_owned()));
     assert!(log.contains(&"seek 1000".to_owned()));
+}
+
+#[test]
+fn a_subtitle_delay_reaches_the_running_player_and_the_one_built_after_a_release() {
+    let rig = rig(0);
+    rig.player.play(&request("u")).expect("play");
+    rig.player
+        .set_subtitle_delay(SubtitleDelay::from_ms(200))
+        .expect("delay");
+    rig.player.release();
+    rig.player.play(&request("u")).expect("play again");
+    let told = entries(&rig.log)
+        .into_iter()
+        .filter(|entry| entry == "subtitle delay 200")
+        .count();
+    assert_eq!(told, 2);
 }
 
 #[test]
