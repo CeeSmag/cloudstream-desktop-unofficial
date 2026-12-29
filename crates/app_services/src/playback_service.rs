@@ -240,10 +240,15 @@ impl PlaybackService {
         kind: player_api::TrackKind,
         id: Option<i64>,
     ) -> Result<(), ServiceError> {
-        if kind == player_api::TrackKind::Subtitle {
-            self.subtitle_timing.change_subtitle(&*self.player);
+        let is_subtitle = kind == player_api::TrackKind::Subtitle;
+        if is_subtitle {
+            self.subtitle_timing.end_sync();
         }
-        Ok(self.player.select_track(kind, id)?)
+        let selected = self.player.select_track(kind, id);
+        if is_subtitle {
+            self.subtitle_timing.keep_to_its_file(&*self.player);
+        }
+        Ok(selected?)
     }
 
     /// Whether pictures arrive through [`PlaybackService::latest_frame`].
@@ -296,8 +301,10 @@ impl PlaybackService {
     }
 
     /// Polls the player; call about once a second. Hands the position to the writing thread when
-    /// due and returns the snapshot: the disk is never waited for.
+    /// due and returns the snapshot: the disk is never waited for. Also notices when the player
+    /// shows another subtitle by itself (`subtitle_timing`).
     pub fn tick(&self) -> PlaybackStatus {
+        self.subtitle_timing.keep_to_its_file(&*self.player);
         let status = self.player.status();
         let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(current) = active.as_mut() {

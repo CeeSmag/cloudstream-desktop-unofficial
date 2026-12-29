@@ -8,6 +8,7 @@ use player_api::{
     MediaTrack, PlaybackRequest, PlaybackStatus, PlayerError, SoundCopy, SubtitleDelay,
     SubtitleSource, TimeRange, TrackKind, VideoPlayer,
 };
+use slint::Model;
 use subtitle_sync::{made_up_speech, Span};
 
 use super::*;
@@ -15,8 +16,9 @@ use crate::bridge::event_dispatch::drain_events;
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::player_polling::poll_player;
 use crate::bridge::test_bridge::TestBridge;
+use crate::seek_bar::format_time;
 
-/// The player holds the first four minutes of the film.
+/// The player holds the first four minutes of the film, unless a test says otherwise.
 const HELD_MS: i64 = 240_000;
 
 struct State {
@@ -29,6 +31,7 @@ struct SpeakingPlayer {
     state: Mutex<State>,
     file: String,
     film: Vec<Span>,
+    held_ms: AtomicI64,
     /// How long copying the sound takes: until this many looks at `keep_going` said yes.
     patience: AtomicI64,
 }
@@ -65,7 +68,7 @@ impl VideoPlayer for SpeakingPlayer {
             has_video: true,
             downloaded: vec![TimeRange {
                 start_ms: 0,
-                end_ms: HELD_MS,
+                end_ms: self.held_ms.load(Ordering::SeqCst),
             }],
             ..PlaybackStatus::default()
         }
@@ -104,7 +107,7 @@ impl VideoPlayer for SpeakingPlayer {
         }
         Ok(SoundCopy {
             start_ms: 0,
-            samples: made_up_speech(&self.film, 0, HELD_MS),
+            samples: made_up_speech(&self.film, 0, self.held_ms.load(Ordering::SeqCst)),
         })
     }
 }
@@ -162,6 +165,7 @@ impl Rig {
             }),
             file: url.clone(),
             film: dialogue(1),
+            held_ms: AtomicI64::new(HELD_MS),
             patience: AtomicI64::new(0),
         });
         let bridge = TestBridge::with_player(label, Arc::clone(&player) as Arc<dyn VideoPlayer>);
@@ -256,6 +260,45 @@ fn the_video_stops_the_subtitles_are_moved_and_it_goes_on() {
     assert_eq!(rig.text(), "Moved to where people speak.");
     assert!(rig.timing().get_sentence().ends_with("earlier"));
     assert_eq!(rig.timing().get_ms_text(), moved.to_string().as_str());
+}
+
+/// The file belongs to a film that ran faster; typing a delay or matching a line keeps the speed the
+/// sync found, and Reset does not.
+#[test]
+fn a_delay_typed_or_matched_afterwards_keeps_the_speed_the_sync_found() {
+    let speed = 25.0 / 24.0;
+    let faster = |ms: i64| (ms as f64 / speed) as i64;
+    let said: Vec<Span> = dialogue(1)
+        .iter()
+        .map(|line| Span {
+            start_ms: faster(line.start_ms),
+            end_ms: faster(line.end_ms),
+        })
+        .collect();
+    let rig = Rig::new("sync_speed", &said, 0);
+    rig.player.held_ms.store(590_000, Ordering::SeqCst);
+    rig.sync_to_the_end();
+    let playback = rig.bridge.ctx.services.playback.as_ref().expect("a player");
+    let found = playback.subtitle_delay();
+    assert!((found.speed() - speed).abs() < 1e-6, "{found:?}");
+    assert!(rig.timing().get_sentence().ends_with("this film's speed"));
+
+    assert!(rig.timing().invoke_typed("-300".into()));
+    assert_eq!(playback.subtitle_delay(), found.with_ms(-300));
+    rig.timing().invoke_match_line();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rig.timing().get_lines().row_count() == 0 {
+        assert!(Instant::now() < deadline, "the lines never came");
+        rig.settle();
+    }
+    let last = rig.timing().get_lines().iter().last().expect("lines");
+    let start_ms = said.last().expect("lines").start_ms;
+    let shown_ms = found.with_ms(-300).shown_at(start_ms);
+    assert_eq!(last.time, format_time(shown_ms).as_str());
+    rig.timing().invoke_choose_line(0);
+    assert_eq!(playback.subtitle_delay().speed(), found.speed());
+    rig.timing().invoke_reset();
+    assert_eq!(playback.subtitle_delay(), SubtitleDelay::NONE);
 }
 
 #[test]

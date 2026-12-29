@@ -10,7 +10,7 @@
 //! or the end of playback. The proof is `SubtitleTiming`, which gives out one number per sync and
 //! takes a delay only from the newest, under the same lock as every other change.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
@@ -72,6 +72,8 @@ pub enum SyncRefusal {
 /// The delay a sync found.
 pub(crate) struct FoundDelay {
     pub(crate) ticket: SyncTicket,
+    /// The subtitle file it is for.
+    pub(crate) file: PathBuf,
     pub(crate) delay: SubtitleDelay,
     /// The present delay stays when it is off by no more than this.
     pub(crate) unseen_ms: i64,
@@ -318,6 +320,7 @@ impl SyncRun<'_> {
         let rounded = (fix.shift_ms as f64 / ROUND_TO_MS as f64).round() as i64 * ROUND_TO_MS;
         let found = FoundDelay {
             ticket: self.ticket,
+            file: self.file.to_owned(),
             delay: SubtitleDelay::from_ms(rounded).at_speed(fix.speed),
             unseen_ms: UNSEEN_MS,
         };

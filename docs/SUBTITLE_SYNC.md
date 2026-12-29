@@ -49,9 +49,12 @@ Subtitles panel → "Automatic sync" (key Y), or the button in the Timing panel.
    tells the end. That is an answer, "does not belong to this video", or no sure match after 25 looks.
 
 Its answer is the ordinary subtitle delay: the steps, Reset and "stays for another source, gone with the next video" work
-on it as before. A stretched file goes back to normal when another subtitle is chosen, because the speed belongs to the
-file. A step by hand, another subtitle, source or video ends a sync, and its late answer is dropped (one number
-per sync, `app_services/src/subtitle_timing.rs`).
+on it as before. A speed belongs to the file it was found for. When another source shows the same file it stays; as soon as
+another subtitle shows, by the viewer's choice or the player's (another source, a preferred language that comes late), it
+goes and the shift with it. A plain shift stays, as before.
+
+A step by hand, another subtitle, source or video ends a sync, and its late answer is dropped (one number per sync,
+`app_services/src/subtitle_timing.rs`).
 
 Not offered, with the reason in the panel: subtitles inside the video (the app has no file with their times). Refused: live
 channels.

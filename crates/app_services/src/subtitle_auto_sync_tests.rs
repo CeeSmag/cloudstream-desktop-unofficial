@@ -100,6 +100,7 @@ type Meanwhile = Box<dyn FnMut() + Send>;
 struct HoldingPlayer {
     film: Vec<Span>,
     shown: Mutex<Option<PathBuf>>,
+    first: PathBuf,
     held_ms: Mutex<i64>,
     /// How far the viewer has jumped from where they were.
     jumped_ms: AtomicI64,
@@ -140,7 +141,15 @@ impl VideoPlayer for HoldingPlayer {
     fn stop(&self) -> Result<(), PlayerError> {
         Ok(())
     }
-    fn select_track(&self, _: TrackKind, _: Option<i64>) -> Result<(), PlayerError> {
+    /// Subtitle 1 is the file the test is about.
+    fn select_track(&self, kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError> {
+        if kind == TrackKind::Subtitle {
+            let mut shown = self.shown.lock().expect("shown");
+            *shown = id.map(|id| match id {
+                1 => self.first.clone(),
+                _ => PathBuf::from(format!("{id}.srt")),
+            });
+        }
         Ok(())
     }
     fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
@@ -201,7 +210,8 @@ struct Rig {
     file: File,
 }
 
-fn rig_with(player: HoldingPlayer, file: File) -> Rig {
+fn rig_with(mut player: HoldingPlayer, file: File) -> Rig {
+    player.first.clone_from(&file.0);
     *player.shown.lock().expect("shown") = Some(file.0.clone());
     let player = Arc::new(player);
     let database = Arc::new(Database::open_in_memory().expect("memory db"));
@@ -448,6 +458,10 @@ fn a_file_for_another_speed_is_stretched_and_goes_with_the_next_subtitle() {
         delay,
         "another sound changes nothing"
     );
+    let off = rig.service.select_track(TrackKind::Subtitle, None);
+    off.expect("subtitles off");
+    select(TrackKind::Subtitle, 1);
+    assert_eq!(rig.service.subtitle_delay(), delay, "off and on again");
     select(TrackKind::Subtitle, 3);
     assert_eq!(rig.service.subtitle_delay(), SubtitleDelay::NONE);
     rig.service.move_subtitles(300).expect("moved");

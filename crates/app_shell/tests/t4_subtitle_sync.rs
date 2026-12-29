@@ -189,19 +189,15 @@ impl App {
         self.services.playback.as_ref().expect("libmpv")
     }
 
-    /// Plays `url` with the subtitle `file` and stops at `at_ms`.
-    fn play_paused(&self, url: &str, file: &Path, at_ms: i64) {
+    /// Plays `url` with the subtitle `file` in the language `lang` from `at_ms`.
+    fn play(&self, url: &str, (lang, file): (&str, &Path), at_ms: i64) {
         let link = PlayableLink {
             url: url.to_owned(),
             ..PlayableLink::default()
         };
         let stream = StreamSelection {
             link: &link,
-            subtitles: &[SubtitleTrack {
-                lang: "Arabic".to_owned(),
-                url: file.to_string_lossy().into_owned(),
-                ..SubtitleTrack::default()
-            }],
+            subtitles: &[subtitle(lang, file)],
             start_position_ms: at_ms,
             seeking: Seeking::Anywhere,
         };
@@ -211,6 +207,12 @@ impl App {
             let status = playback.status();
             status.state == PlaybackState::Playing && status.position_ms > at_ms
         });
+    }
+
+    /// Plays `url` with the subtitle `file` and stops at `at_ms`.
+    fn play_paused(&self, url: &str, file: &Path, at_ms: i64) {
+        self.play(url, ("Arabic", file), at_ms);
+        let playback = self.playback();
         playback.set_paused(true).expect("paused");
         let track = |selected: bool| {
             let mut tracks = playback.tracks().into_iter();
@@ -251,6 +253,14 @@ impl Drop for App {
     fn drop(&mut self) {
         let _ = self.playback().stop();
         let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn subtitle(lang: &str, file: &Path) -> SubtitleTrack {
+    SubtitleTrack {
+        lang: lang.to_owned(),
+        url: file.to_string_lossy().into_owned(),
+        ..SubtitleTrack::default()
     }
 }
 
@@ -306,6 +316,48 @@ fn subtitles_of_a_made_up_film_are_moved_to_its_voices() {
     let other = app.sync(&url, &dialogue(2), (0, 300_000));
     assert_eq!(other, SyncOutcome::Refused(SyncRefusal::DoesNotFit));
     assert_eq!(app.playback().subtitle_delay(), SubtitleDelay::NONE);
+}
+
+/// The speed found for a file goes with it: not when another source shows it again, but as soon as
+/// the player goes on to a language the viewer likes better, which came late.
+#[test]
+#[ignore = "needs libmpv (set CS_LIBMPV_PATH)"]
+fn the_speed_found_for_a_file_never_reaches_another_one() {
+    let app = App::new("speed");
+    let (lines, speed) = (dialogue(1), 25.0 / 24.0);
+    let film_file = app.folder.join("film.wav");
+    std::fs::write(&film_file, film(&lines)).expect("film written");
+    let url = serve(&film_file);
+    let faster = |line: &SubtitleLine| SubtitleLine {
+        start_ms: (line.start_ms as f64 / speed) as i64,
+        end_ms: (line.end_ms as f64 / speed) as i64,
+        text: line.text.clone(),
+    };
+    let made_faster: Vec<SubtitleLine> = lines.iter().map(faster).collect();
+    let SyncOutcome::Moved(found) = app.sync(&url, &made_faster, (0, 300_000)) else {
+        panic!("not moved");
+    };
+    assert!((found.speed() - speed).abs() < 1e-6, "{found:?}");
+
+    let playback = app.playback();
+    let language = |code| player_api::find_language(code).expect("known");
+    playback.set_preferred_subtitles(&[language("ara"), language("eng")]);
+    let shows = |file: &Path| {
+        wait_for("the subtitle shows", || {
+            playback.tick();
+            let shown = playback.shown_subtitle_file();
+            shown.is_some_and(|shown| Path::new(&shown.url) == file)
+        });
+        playback.tick();
+        playback.subtitle_delay()
+    };
+    let file = app.folder.join("film.srt");
+    app.play(&url, ("English", &file), 310_000);
+    assert_eq!(shows(&file), found, "the same file from another source");
+    let better = app.folder.join("better.srt");
+    write_subtitle(&better, &lines, 0);
+    playback.add_subtitles(&[subtitle("Arabic", &better)]);
+    assert_eq!(shows(&better), SubtitleDelay::NONE);
 }
 
 #[test]
