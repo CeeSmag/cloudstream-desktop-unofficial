@@ -10,8 +10,8 @@ if it is missing.
 - **Outputs** (`video_outputs`): direct (Windows: mpv presents on a surface the app shows behind its window,
   `direct_output`), a texture of the window (`mpv_gl_output`), or pictures in memory (`frame_renderer`). A
   player that loses one moves to the next during the video.
-- **Keeping up:** `playback_health` follows dropped frames; a PC that loses a tenth of them over 10 s raises
-  `PlayerNotice::CannotKeepUp` once per stream.
+- **Keeping up:** `playback_health` follows dropped frames; a PC that loses a tenth of them over 10 s, or
+  15 % in each of four seconds in a row, raises `PlayerNotice::CannotKeepUp` once per stream.
 - **Late pictures:** while the processor decodes, `late_pictures` lets mpv show pictures that are a little
   late instead of leaving nearly all of them out, until the sound is 0.15 s ahead.
 - **Locating libmpv:** `CS_LIBMPV_PATH`, then the executable's folder, then the working folder, and

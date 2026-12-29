@@ -57,6 +57,27 @@ fn losing_a_tenth_of_the_frames_for_ten_seconds_is_reported_once() {
 }
 
 #[test]
+fn losing_a_good_part_in_each_of_four_seconds_is_reported_at_once() {
+    let cases = [(3, 9, 0), (4, 9, 1), (9, 9, 1), (9, 8, 0)];
+    for (seconds, lost_each, reported) in cases {
+        let (mut health, start) = following(1);
+        let found = play(&mut health, start, seconds, lost_each);
+        assert_eq!(found, reported, "{lost_each} of 60 for {seconds} s");
+    }
+}
+
+#[test]
+fn a_jump_that_loses_many_frames_in_some_seconds_is_not_reported_early() {
+    let (mut health, start) = following(1);
+    for (second, dropped) in [0, 0, 60, 120, 180, 180, 180, 240, 240]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(!health.add_sample(after(start, second as u64), playing(dropped)));
+    }
+}
+
+#[test]
 fn losing_fewer_frames_than_that_is_not_reported() {
     let (mut health, start) = following(1);
     assert_eq!(play(&mut health, start, 60, 5), 0);
@@ -107,7 +128,7 @@ fn an_unknown_or_impossible_frame_rate_is_judged_as_24_frames_a_second() {
 #[test]
 fn a_new_stream_starts_from_nothing() {
     let (mut health, start) = following(1);
-    assert_eq!(play(&mut health, start, 9, 60), 0);
+    assert_eq!(play(&mut health, start, 9, 6), 0);
     assert!(health.follow(after(start, 10), Some(2)).is_some());
     assert!(health.wants_sample(after(start, 10)));
     assert!(
