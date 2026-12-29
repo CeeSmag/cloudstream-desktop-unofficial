@@ -48,6 +48,7 @@ mod plugin_rows;
 mod poster_badges;
 mod poster_limits;
 mod posters;
+mod prompt_phase;
 mod repository_discovery;
 mod repository_filter;
 mod request_tickets;

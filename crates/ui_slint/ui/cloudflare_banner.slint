@@ -48,6 +48,8 @@ export global CheckPreference {
 export component CloudflareBanner inherits Rectangle {
     property <CloudflareBannerPhase> phase: CloudflareBannerState.phase;
     property <bool> is-in-window: root.phase == CloudflareBannerPhase.on-card;
+    // A check that waits for the viewer stands still: a turning ring redraws the whole window.
+    property <bool> is-busy: root.is-verifying || (root.is-in-window && !CloudflareBannerState.needs-input);
     property <bool> is-permission: root.phase == CloudflareBannerPhase.needs-permission;
     property <bool> is-needs-input: root.phase == CloudflareBannerPhase.needs-input;
     property <bool> is-verifying: root.phase == CloudflareBannerPhase.verifying;
@@ -70,12 +72,12 @@ export component CloudflareBanner inherits Rectangle {
         spacing: 12px;
         cross-axis-alignment: center;
 
-        if root.is-verifying || root.is-in-window: Spinner {
+        if root.is-busy: Spinner {
             width: 18px;
             height: 18px;
             indeterminate: true;
         }
-        if !root.is-verifying && !root.is-in-window: TvIcon {
+        if !root.is-busy: TvIcon {
             commands: root.is-verified ? Icons.check : (root.is-failed ? Icons.alert : Icons.shield);
             size: 18px;
             color: root.is-verified ? Theme.ok : (root.is-failed ? Theme.danger : Theme.accent-hi);

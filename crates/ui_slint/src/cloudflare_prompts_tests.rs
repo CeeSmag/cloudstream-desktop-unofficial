@@ -645,18 +645,78 @@ fn the_card_closes_when_the_check_goes_on_without_the_viewer() {
     assert_eq!(queue.needing_viewer(), 0);
 
     queue.apply_event(needs_input("a.test", "a"), now);
-    queue.apply_event(shown_on_card("a.test", "a"), now);
-    assert_eq!(queue.snapshot().phase, BannerPhase::OnCard);
-    queue.apply_event(checking("a.test", "a"), now);
-    assert_eq!(queue.snapshot().phase, BannerPhase::Hidden, "ticked");
-    assert!(queue.is_checking());
-
-    queue.apply_event(needs_input("a.test", "a"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::NeedsInput, "once more");
     queue.apply_event(checking("a.test", "a"), now);
     let passed = queue.apply_event(passed("a.test", "a"), now);
     assert!(passed.passed && !passed.changed, "nothing is announced");
     assert!(!queue.is_checking());
+}
+
+#[test]
+fn the_card_stays_a_moment_longer_after_a_tick() {
+    let now = t0();
+    let mut queue = ticked(now);
+    let after = queue.snapshot();
+    assert_eq!(after.phase, BannerPhase::OnCard);
+    assert!(!after.needs_input, "nothing is left to do");
+    assert!(!queue.expire(now + CARD_LINGERS - Duration::from_millis(1)));
+    assert!(queue.expire(now + CARD_LINGERS));
+    assert_eq!(queue.snapshot().phase, BannerPhase::Hidden);
+    assert!(queue.is_checking());
+}
+
+/// A queue whose check `a` was just ticked on the card.
+fn ticked(now: Instant) -> PromptQueue {
+    let mut queue = PromptQueue::default();
+    queue.apply_event(needs_input("a.test", "a"), now);
+    queue.apply_event(shown_on_card("a.test", "a"), now);
+    queue.apply_event(checking("a.test", "a"), now);
+    queue
+}
+
+#[test]
+fn the_card_stays_open_when_the_site_asks_once_more() {
+    let now = t0();
+    let mut queue = ticked(now);
+    assert_eq!(queue.needing_viewer(), 1, "the card over a video stays too");
+    queue.apply_event(checking("a.test", "a"), now + CARD_LINGERS / 2);
+    for event in [needs_input("a.test", "a"), shown_on_card("a.test", "a")] {
+        queue.apply_event(event, now);
+        let snapshot = queue.snapshot();
+        assert_eq!(snapshot.phase, BannerPhase::OnCard);
+        assert!(snapshot.needs_input);
+    }
+    assert!(!queue.expire(now + CARD_LINGERS), "the page is back");
+}
+
+#[test]
+fn the_card_closes_without_a_word_when_the_tick_was_accepted() {
+    let now = t0();
+    let mut queue = ticked(now);
+    let outcome = queue.apply_event(passed("a.test", "a"), now);
+    assert!(outcome.passed && outcome.changed);
+    assert_eq!(queue.snapshot().phase, BannerPhase::Hidden);
+}
+
+#[test]
+fn a_card_between_two_pages_goes_to_the_next_site_at_once() {
+    let now = t0();
+    let mut queue = ticked(now);
+    queue.apply_event(needs_input("b.test", "b"), now);
+    assert_eq!(shown_id(&queue), Some("a"), "b is not on the card yet");
+    queue.apply_event(shown_on_card("b.test", "b"), now);
+    assert_eq!(shown_id(&queue), Some("b"));
+    assert!(queue.snapshot().needs_input);
+    assert_eq!(queue.snapshot().waiting_count, 0, "a runs out of sight");
+}
+
+#[test]
+fn an_empty_card_that_is_closed_does_not_come_back_by_itself() {
+    let mut queue = ticked(t0());
+    assert!(queue.primary_action().is_none());
+    assert!(queue.card_closed());
+    assert_eq!(queue.snapshot().phase, BannerPhase::Hidden);
+    assert_eq!(queue.needing_viewer(), 0);
 }
 
 #[test]
