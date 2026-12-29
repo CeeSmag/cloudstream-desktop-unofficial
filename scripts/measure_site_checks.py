@@ -333,11 +333,13 @@ def measure_waiting(session):
         session.ask(name)
         session.when("checking", name)
     session.app.pump(1)
-    for name in names:
+    # The card goes to the first box there is, so the others follow once it is taken.
+    session.server.word[names[0]] = "box"
+    session.when("shown", names[0])
+    for name in names[1:]:
         session.server.word[name] = "box"
     for name in names:
         session.when("needs-input", name)
-    session.when("shown", names[0])
     session.app.pump(1)
     figures = {
         "waiting 1+3: processor %": session.use(),
