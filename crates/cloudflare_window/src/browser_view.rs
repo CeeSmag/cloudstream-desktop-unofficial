@@ -11,6 +11,7 @@ use tao::window::{Window, WindowBuilder};
 use url::Url;
 
 use crate::helper_events::HelperEvent;
+use crate::log_switch::is_detailed;
 use crate::verification::{BrowserEvent, BrowserIdentity, Cookies};
 
 #[cfg(target_os = "linux")]
@@ -30,6 +31,9 @@ pub(crate) struct BrowserSource {
     id: String,
     proxy: EventLoopProxy<HelperEvent>,
     events: Rc<RefCell<VecDeque<BrowserEvent>>>,
+    /// The check is told in full: the browser's further reports are listened to.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(super) is_detailed: bool,
 }
 
 impl BrowserSource {
@@ -39,6 +43,7 @@ impl BrowserSource {
             id,
             proxy,
             events: Rc::default(),
+            is_detailed: is_detailed(),
         }
     }
 
@@ -146,6 +151,8 @@ mod platform {
     }
 
     impl BrowserView {
+        pub(crate) const HOLDS_RESPONSES: bool = false;
+
         pub(crate) fn open(
             _context: &mut BrowserContext,
             _window: &Rc<Window>,
@@ -156,6 +163,7 @@ mod platform {
         pub(crate) fn identify(&self) {}
         pub(crate) fn navigate(&self, _url: &Url) {}
         pub(crate) fn recycle(&mut self, _parts: RecycleParts, _url: &Url) {}
+        pub(crate) fn admit(&self) {}
         pub(crate) fn reveal(&self, _document: DocumentId) -> bool {
             false
         }

@@ -64,8 +64,11 @@ impl Watcher<'_> {
 
     /// Keeps the pass, and lets the site be checked again whenever it needs to be.
     fn note_passed(&mut self, request: &VerifyRequest, issued: Option<IssuedPass>) {
-        if let Some(pass) = issued {
-            self.remember_pass(request, pass);
+        match issued {
+            Some(pass) => self.remember_pass(request, pass),
+            None => {
+                tracing::debug!(id = %request.id, "the site did not check the browser, so there is no pass to keep");
+            }
         }
         if let Some(origin) = request.origin_key() {
             self.skipped.forget(&origin);
@@ -110,7 +113,13 @@ impl Watcher<'_> {
             _ => "failed",
         };
         let request = &entry.request;
-        entry.times.log(&request.host, outcome, Instant::now());
+        let reason = match status {
+            HelperStatus::Failed { reason, .. } if outcome != "withdrawn" => Some(reason.as_str()),
+            _ => None,
+        };
+        entry
+            .times
+            .log(&request.host, outcome, reason, Instant::now());
         if entry.too_late {
             let answer = self.dir.join(format!("result-{}.txt", request.id));
             if let Err(error) = std::fs::remove_file(answer) {
@@ -210,7 +219,12 @@ impl Watcher<'_> {
         for (id, mut entry) in std::mem::take(&mut self.requests) {
             match entry.stage {
                 RequestStage::Helper(owner) if pid == Some(owner) => {
-                    if !entry.live(&self.dir) && !entry.outlive_provider() {
+                    let had_reader = !entry.too_late;
+                    let is_over = !entry.live(&self.dir) && !entry.outlive_provider();
+                    if is_over || (had_reader && entry.too_late) {
+                        tracing::debug!(%id, goes_on = !is_over, "the plugin no longer waits for this check");
+                    }
+                    if is_over {
                         self.cancel(id.clone(), owner);
                         entry.stage = RequestStage::Withdrawing(owner);
                     }

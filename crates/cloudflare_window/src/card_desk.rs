@@ -31,31 +31,36 @@ pub(crate) struct Wish {
     pub(crate) activate: bool,
 }
 
-/// The check that belongs on the card: the one already there while its page is, then the one the
-/// viewer asked for, then the oldest that needs them. A check that needs nobody runs out of sight.
+/// The check that belongs on the card: the one the viewer asks to see, then the one already there
+/// until its page is answered, then one they approved, then the oldest that needs them. A check that
+/// needs nobody runs out of sight.
 fn pick<'a>(
     candidates: &[Candidate<'a>],
     current: Option<&str>,
     preferred: Option<(&str, Wish)>,
 ) -> Option<&'a str> {
-    let on_card = candidates
-        .iter()
-        .find(|check| Some(check.key) == current && check.standing.has_page);
-    let asked_for = || {
-        let (key, wish) = preferred?;
+    let on_card = || {
+        candidates
+            .iter()
+            .find(|check| Some(check.key) == current && check.standing.keeps_card)
+    };
+    let looks = preferred.is_some_and(|(_, wish)| wish.look);
+    let asked_for = preferred.and_then(|(key, _)| {
         candidates.iter().find(|check| {
-            let is_wanted = check.standing.needs_viewer || (wish.look && check.standing.has_page);
+            let is_wanted = check.standing.needs_viewer || (looks && check.standing.has_page);
             check.key == key && is_wanted
         })
-    };
+    });
     let waiting = || {
         candidates
             .iter()
             .filter(|check| check.standing.needs_viewer)
             .min_by_key(|check| (check.opened, check.key))
     };
-    on_card
-        .or_else(asked_for)
+    asked_for
+        .filter(|_| looks)
+        .or_else(on_card)
+        .or(asked_for)
         .or_else(waiting)
         .map(|check| check.key)
 }
@@ -171,14 +176,20 @@ mod tests {
     const LOADING: Standing = Standing {
         has_page: false,
         needs_viewer: false,
+        keeps_card: false,
+    };
+    const ANSWERED: Standing = Standing {
+        keeps_card: true,
+        ..LOADING
     };
     const RUNNING: Standing = Standing {
         has_page: true,
         needs_viewer: false,
+        keeps_card: true,
     };
     const WAITING: Standing = Standing {
-        has_page: true,
         needs_viewer: true,
+        ..RUNNING
     };
     const LOOK: Wish = Wish {
         look: true,
@@ -221,14 +232,30 @@ mod tests {
     }
 
     #[test]
-    fn the_check_on_the_card_stays_as_long_as_its_page() {
+    fn the_check_on_the_card_stays_until_its_page_is_answered() {
         let both = [check("a", WAITING, 1), check("b", WAITING, 5)];
-        assert_eq!(pick(&both, Some("a"), Some(("b", LOOK))), Some("a"));
-        let ticked = [check("a", LOADING, 1), check("b", WAITING, 5)];
-        assert_eq!(pick(&ticked, Some("a"), None), Some("b"));
+        let approved = Some(("b", Wish::default()));
+        assert_eq!(pick(&both, Some("a"), None), Some("a"));
+        assert_eq!(pick(&both, Some("a"), approved), Some("a"));
+        let ticked = [check("a", ANSWERED, 1), check("b", WAITING, 5)];
+        assert_eq!(pick(&ticked, Some("a"), None), Some("a"));
+        assert_eq!(pick(&ticked, None, None), Some("b"), "it was not there");
+        let unanswered = [check("a", LOADING, 1), check("b", WAITING, 5)];
+        assert_eq!(pick(&unanswered, Some("a"), None), Some("b"));
         let alone = [check("a", LOADING, 1), check("b", RUNNING, 5)];
         assert_eq!(pick(&alone, Some("a"), None), None);
         assert_eq!(pick(&both, Some("gone"), None), Some("b"));
+    }
+
+    #[test]
+    fn the_viewer_can_ask_for_another_check_at_any_time() {
+        for on_card in [WAITING, ANSWERED] {
+            let both = [check("a", on_card, 5), check("b", WAITING, 1)];
+            assert_eq!(pick(&both, Some("a"), Some(("b", LOOK))), Some("b"));
+            let not_there_yet = [check("a", on_card, 5), check("b", LOADING, 1)];
+            let asked = Some(("b", LOOK));
+            assert_eq!(pick(&not_there_yet, Some("a"), asked), Some("a"));
+        }
     }
 
     #[test]

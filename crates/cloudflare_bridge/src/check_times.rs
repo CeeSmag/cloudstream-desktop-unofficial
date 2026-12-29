@@ -30,12 +30,14 @@ impl CheckTimes {
         self.shown_after.get_or_insert(after);
     }
 
-    /// Writes the check's line. The host is the only thing it says about the site.
-    pub(crate) fn log(&self, host: &str, outcome: &str, now: Instant) {
+    /// Writes the check's line. The host is the only thing it says about the site. `reason` is why a
+    /// check failed.
+    pub(crate) fn log(&self, host: &str, outcome: &str, reason: Option<&str>, now: Instant) {
         let total = now.saturating_duration_since(self.asked);
         tracing::info!(
             host,
             outcome,
+            reason,
             total_ms = total.as_millis(),
             shown_ms = ?self.shown_after.map(|after| after.as_millis()),
             calls = self.calls,
@@ -66,8 +68,14 @@ mod tests {
         times.shown(start + Duration::from_millis(250));
         times.calls = 2;
         let ((), log) = log_capture::captured(|| {
-            times.log("site.test", "passed", start + Duration::from_millis(2_600));
+            times.log(
+                "site.test",
+                "passed",
+                None,
+                start + Duration::from_millis(2_600),
+            );
         });
+        assert!(!log.text.contains("reason"), "{}", log.text);
         for part in [
             "site.test",
             "passed",
@@ -78,5 +86,14 @@ mod tests {
         ] {
             assert!(log.text.contains(part), "{part} in {}", log.text);
         }
+    }
+
+    #[test]
+    fn a_failed_check_says_why() {
+        let start = Instant::now();
+        let ((), log) = log_capture::captured(|| {
+            CheckTimes::starting(start).log("site.test", "failed", Some("no box came"), start);
+        });
+        assert!(log.text.contains(r#"reason="no box came""#), "{}", log.text);
     }
 }

@@ -9,6 +9,7 @@
 
 mod allowed_hosts;
 mod ask_reason;
+mod build_mark;
 mod card_placement;
 mod check_times;
 mod cookie_value;
@@ -46,7 +47,8 @@ mod watch_resolves;
 
 pub use allowed_hosts::AllowedHosts;
 pub use ask_reason::{AskReason, RejectedPass, RequestNeed};
-pub use card_placement::CardPlacement;
+pub use build_mark::build_mark;
+pub use card_placement::{CardPlacement, ANSWER_TIME};
 pub use cookie_value::CookieValue;
 pub use disk_pass_book::{DiskPassBook, MAX_PASS_FILE_BYTES};
 pub use exchange::{
@@ -79,7 +81,7 @@ pub use resolve_exchange::{
 pub use saved_pass::{
     PassParts, PassRefusal, SavedPass, ServedPass, MAX_PASS_LIFETIME, SERVE_MARGIN,
 };
-pub use skipped_sites::CHECK_REFUSED;
+pub use skipped_sites::{CHECK_REFUSED, CHECK_STOOD_STILL};
 pub use verify_helper::{HelperLaunch, VerifyHelper};
 pub use wall_clock::{SystemClock, WallClock};
 pub use watch::{spawn_watcher, WatchConfig, WatchHandle};

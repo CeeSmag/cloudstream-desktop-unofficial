@@ -12,6 +12,9 @@ pub(crate) const REFUSED_TIME: Duration = Duration::from_secs(30 * 60);
 /// Why the helper gave up on such a site. The viewer reads it after the site's name.
 pub const CHECK_REFUSED: &str =
     "it does not accept the check in this app. It is left out for 30 minutes";
+/// Why the helper gave up on a check whose page showed neither its box nor an answer.
+pub const CHECK_STOOD_STILL: &str =
+    "its check did not get any further, also after it was loaded again";
 /// Most sites remembered; the ones closest to their end are forgotten first.
 const MAX_SITES: usize = 128;
 
@@ -49,6 +52,12 @@ impl SkippedSites {
         }
         let rest = Rest { until, refuses };
         self.resting.insert(origin.to_owned(), rest);
+    }
+
+    /// How long `origin` is still left alone.
+    pub(crate) fn time_left(&self, origin: &str, now: Instant) -> Option<Duration> {
+        let rest = self.resting.get(origin)?;
+        rest.until.checked_duration_since(now)
     }
 
     /// True while `origin` is left alone.

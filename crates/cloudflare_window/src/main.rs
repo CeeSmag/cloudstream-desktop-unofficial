@@ -14,13 +14,16 @@ mod browser_view;
 mod card_desk;
 mod check_log;
 mod check_stage;
+mod check_story;
 mod context_reaper;
 mod context_slimming;
 mod helper_app;
 mod helper_events;
 mod input_threads;
+mod log_switch;
 mod outbox;
 mod page_fetches;
+mod page_notes;
 mod page_resolve;
 #[cfg(windows)]
 mod pages;
@@ -41,21 +44,12 @@ mod windows_presentation;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use tracing::Level;
-
 fn main() -> ExitCode {
     let args = || std::env::args().skip(1);
     let is_debug = args().any(|arg| arg == "--debug");
-    let max_level = if is_debug { Level::DEBUG } else { Level::INFO };
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(std::io::stdout)
-        .with_max_level(max_level)
-        .with_ansi(false)
-        .with_target(false)
-        .finish();
-    if tracing::subscriber::set_global_default(subscriber).is_err() {
+    let Some(log) = log_switch::LogSwitch::install(is_debug) else {
         return ExitCode::FAILURE;
-    }
+    };
     #[cfg(windows)]
     if let Some(config) = parse_pages_args(args()) {
         pages::run(config);
@@ -64,7 +58,7 @@ fn main() -> ExitCode {
         Some((config, _)) => {
             #[cfg(target_os = "linux")]
             webkit_environment::apply_gpu_env();
-            helper_app::run(config)
+            helper_app::run(config, log)
         }
         None => {
             tracing::error!("usage: cloudstream-verify --exchange <dir> --profile <dir> [--max-windows <n>] [--debug]");

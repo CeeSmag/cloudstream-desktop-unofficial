@@ -187,6 +187,7 @@ fn run_watch(dir: &Path) -> ExitCode {
             "quit" => break,
             "activate" | "show" => {}
             "card" => handle_watch_card(dir, &line, &mut seen),
+            "log" => note_command(dir, &line),
             "cancel" => {
                 let _ = fs::write(dir.join(format!("cancel-{id}.received")), "\n");
                 let held = seen.iter().position(|(_, held)| held == id);

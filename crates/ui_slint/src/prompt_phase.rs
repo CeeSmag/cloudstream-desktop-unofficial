@@ -6,8 +6,10 @@ use std::time::{Duration, Instant};
 pub(crate) const VERIFIED_SHOWN: Duration = Duration::from_millis(2_500);
 
 /// How long the card stays open after a tick: until the site has answered it, or has asked once
-/// more. A card that closes and comes back a moment later looks like a fault.
-pub(crate) const CARD_LINGERS: Duration = Duration::from_secs(2);
+/// more. A card that closes and comes back a moment later looks like a fault. The check program gives
+/// it to the next site a little before.
+pub(crate) const CARD_LINGERS: Duration =
+    cloudflare_bridge::ANSWER_TIME.saturating_add(Duration::from_millis(500));
 
 /// The phase of one site's Cloudflare verification prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]

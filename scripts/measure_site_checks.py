@@ -6,7 +6,7 @@ whether it may go on. Nothing leaves the PC. Processor time and memory are those
 of every browser process under it; 100 % is one busy core.
 
     python scripts/measure_site_checks.py <cloudstream-verify> [--runs 3] [--json out.json]
-        [--only first,unseen] [--page ring|frames] [--gpu]
+        [--only first,unseen] [--page ring|frames] [--gpu] [--detailed]
 
 * first: one check in a helper that has to start, then a second one in the running helper;
 * unseen: checks that need nobody, 1 and 4 at once;
@@ -209,7 +209,7 @@ class Session:
         environment = {**os.environ, **({"CS_VERIFY_GPU": "on"} if options.gpu else {})}
         command = [
             options.helper.resolve(), "--exchange", folder, "--profile", folder / "profile",
-            "--resolve-profiles", folder / "resolve_profiles",
+            "--resolve-profiles", folder / "resolve_profiles", *(["--debug"] if options.detailed else []),
         ]
         self.began = time.perf_counter()
         self.proc = subprocess.Popen(
@@ -333,11 +333,13 @@ def measure_waiting(session):
         session.ask(name)
         session.when("checking", name)
     session.app.pump(1)
-    for name in names:
+    # The card goes to the first box there is, so the others follow once it is taken.
+    session.server.word[names[0]] = "box"
+    session.when("shown", names[0])
+    for name in names[1:]:
         session.server.word[name] = "box"
     for name in names:
         session.when("needs-input", name)
-    session.when("shown", names[0])
     session.app.pump(1)
     figures = {
         "waiting 1+3: processor %": session.use(),
@@ -498,6 +500,7 @@ def main():
     parser.add_argument("--only", default=",".join(PARTS), help="which parts to measure")
     parser.add_argument("--page", choices=("ring", "frames"), default="ring")
     parser.add_argument("--gpu", action="store_true", help="let the browser use the graphics card")
+    parser.add_argument("--detailed", action="store_true", help="with the detailed log on")
     parser.add_argument("--app", type=Path, help="cloudstream.exe, to measure the whole app as well")
     parser.add_argument("--picture", help="save what the app's window shows with the card")
     parser.add_argument("--json", type=Path)

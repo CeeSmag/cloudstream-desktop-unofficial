@@ -50,6 +50,9 @@ struct Host {
 }
 
 impl BrowserView {
+    /// A page starts once [`BrowserView::admit`] lets it in, and can be shown before.
+    pub(crate) const HOLDS_RESPONSES: bool = true;
+
     pub(crate) fn open(
         context: &mut BrowserContext,
         window: &Rc<Window>,
@@ -119,6 +122,9 @@ impl BrowserView {
 
     /// A page being checked again gets the usual memory level back (a quiet window had it lowered).
     pub(crate) fn navigate(&self, url: &Url) {
+        if let Some(host) = self.slot.borrow().as_ref() {
+            host.observer.forget_next();
+        }
         if let Some(host) = self.host() {
             set_memory_use(host.webview(), WindowUse::Working);
             if let Err(error) = host.webview().navigate(url.as_str()) {
@@ -128,10 +134,19 @@ impl BrowserView {
         }
     }
 
+    /// The page of the response that was reported last may start. Whoever is to see it from its
+    /// first script on has to be shown it before.
+    pub(crate) fn admit(&self) {
+        let slot = self.slot.borrow();
+        if let Some(host) = slot.as_ref() {
+            host.observer.admit();
+        }
+    }
+
     pub(crate) fn reveal(&self, document: DocumentId) -> bool {
         let slot = self.slot.borrow();
         slot.as_ref().is_some_and(|host| {
-            let shown = host.observer.committed.get() == Some(document)
+            let shown = host.observer.can_show(document)
                 && host.native.controller().set_visible(true).is_ok();
             if shown {
                 set_memory_use(host.native.webview(), WindowUse::Working);

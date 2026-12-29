@@ -46,6 +46,8 @@ pub enum HelperCommand {
     },
     /// Where checks are shown from now on; before the first one every check has its own window.
     Card(CardPlacement),
+    /// Whether the log tells the checks that begin from now on in full.
+    DetailedLog(bool),
     /// Close every window and exit.
     Quit,
 }
@@ -150,6 +152,7 @@ pub fn format_command(command: &HelperCommand) -> String {
         },
         HelperCommand::CancelResolve { id } => format!("cancel-resolve\t{}\n", field(id)),
         HelperCommand::Card(card) => format!("card\t{}\n", card.to_fields()),
+        HelperCommand::DetailedLog(is_on) => format!("log\t{}\n", u8::from(*is_on)),
         HelperCommand::Quit => "quit\n".to_owned(),
     }
 }
@@ -163,6 +166,7 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
             id: parts.next()?.into(),
         }),
         "quit" => Some(HelperCommand::Quit),
+        "log" => Some(HelperCommand::DetailedLog(parts.next()? == "1")),
         "card" => CardPlacement::from_fields(parts).map(HelperCommand::Card),
         "cancel" => Some(HelperCommand::Cancel {
             id: parts.next()?.to_owned(),

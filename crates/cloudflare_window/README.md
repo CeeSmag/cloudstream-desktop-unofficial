@@ -19,8 +19,17 @@ and talks to it over stdin and stdout.
 - **When the viewer is needed** (`viewer_need.rs`, `check_box.rs`): Cloudflare's widget tells the page around it
   `interactiveBegin` when it wants a click; a script passes that on and scrolls the page to the box, which would
   else often lie below the small card. Should that word ever
-  change, a page that has run for 12 s without an answer is shown as well. After a tick the page goes, and the
-  window with it; should the site ask again, that page is on the card from its start, box or not.
+  change, a page that has run for 12 s without an answer is shown as well.
+- **A page starts visible** (`webview2_protocol.rs`, `Observer::admit`): every navigation hides the browser, so its
+  response is held until the check has judged it and, if the viewer may see its page, shown the browser again. Shown
+  only after the page had arrived, it lost a race of 1 to 4 ms with the page's first script now and then.
+- **After a tick the card stays with its site** (`ViewerNeed::awaits_answer`) until that passed, failed or asks once
+  more, whose page then starts on the card; at most 10 s (`cloudflare_bridge::ANSWER_TIME`), then the next site has
+  its turn. The window is closed meanwhile (`CheckStage::await_page`): without a page it is a black hole.
+- **A page that stands still is loaded again** (`ViewerNeed::take_standstill`, Windows): 12 s before the viewer's eyes
+  with neither its box nor an answer, twice, then the check ends with `CHECK_STOOD_STILL`. Never while a box waits or
+  within 12 s of a press; time on a closed card, in a minimised app or behind another site does not count. On Linux
+  boxes are not heard of, so nothing is loaded again there.
 - **A box that appeared out of sight is not the one the viewer gets** (`ViewerNeed::take_fresh_start`): when they
   come to it, the page is loaded once more on the card. A page takes in where its window is as it starts, and
   outside every screen is a place no browser of a visitor has. In the logs one site of fourteen showed a box
@@ -30,14 +39,14 @@ and talks to it over stdin and stdout.
   with `CHECK_REFUSED`. Only a page the viewer answered counts (`ViewerSign`): its box reported a tick
   (`interactiveEnd`), or they pressed in the page after its box appeared, heard of on Windows by the keyboard
   going to the page (the card never takes it by itself), on Linux as the press itself. Each refusal leaves one
-  `info` line, "the site did not accept the answer to its check": `new_pass=Some(false)` means that the site gave
-  no pass, `Some(true)` that a pass came and was not taken, `after_tick` and `after_press` how long after each
+  `info` line, "the site did not accept the answer to its check": `new_pass=Some(false)` means that the helper
+  finds no new pass in the browser, `Some(true)` that there is one and it was not taken, `after_tick` and `after_press` how long after each
   sign (None: not heard of). A page nobody answered leaves "the check loaded itself anew" with the same facts.
 - **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2
   does not notice by itself, and its page then reports the place out of sight while the press is on the card.
   Telling it was not enough for the site above: it refused ticks on pages that knew their place too.
-- **The card** (`card_desk.rs`): one check at a time, the one on the card while its page is, then the one the
-  viewer chose, then the oldest that needs them. The window has no border, belongs to the app's window (above it,
+- **The card** (`card_desk.rs`): one check at a time: the one the viewer just asked to see, else the one on the card
+  while it has a page or an answer to come, then the one they chose, then the oldest that needs them. The window has no border, belongs to the app's window (above it,
   never above other programs, hidden with it when minimised), follows it, and never takes the keyboard by itself.
 - **Linux** has no place out of sight: Wayland does not let a program place its windows. A check is a small
   ordinary window there, shown as soon as its challenge has loaded.
@@ -54,7 +63,13 @@ and talks to it over stdin and stdout.
   body are Cloudflare's own block; with a data body (JSON, XML) they are the site's answer. Once passage is
   confirmed the window hides, results go out and requests retire; a later close or click changes nothing.
 - A verified same-origin document can stay hidden for sidecar browser fetches; an off-origin redirect cannot
-  become it (see `CloudflareSolver`). Debug log: body kind, who answered, redirect target, cookie names only.
+  become it (see `CloudflareSolver`).
+- **The detailed log** (Settings > Updates & logs) tells each check in lines that begin with `check:` and carry its
+  id, summed up in the last, `check: ended:` (`check_story.rs`): why each page was loaded, where it was and whether
+  it was visible, the widget's reports by name and its error number, files that did not load, passes that came and
+  went out ("pass 1", "pass 2"), Cloudflare's reference and data centre. `page_notes.rs` (pure) reduces the
+  browser's reports to that; addresses, cookies and answers never get further. Nothing of it is listened to while
+  the log is off (`BrowserSource::is_detailed`). The helper follows the switch with its next check (`log_switch.rs`).
 - Both platforms share **one** browser context across checks and resolves (`webview2_environment.rs` on
   Windows; direct `webkit2gtk::WebContext` in `webkit_environment.rs` on Linux with `DocumentViewer` cache
   and BFCache off). Active Linux checks stay in separate `WebKitWebProcess`es so slimming frees heavy heaps.
@@ -91,5 +106,6 @@ lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the
 
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
 <helper>` (Linux: X11 + `xdotool` + WM);
-`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/measure_site_checks.py`
+`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/check_verify_log.py
+<helper>` (Windows: the detailed log, with marked secrets); `scripts/measure_site_checks.py`
 (Windows: processor time, memory and waiting time of checks) and `scripts/measure_verify_window.py` for memory.

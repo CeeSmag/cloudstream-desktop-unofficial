@@ -92,6 +92,9 @@ impl Drop for BrowserView {
 }
 
 impl BrowserView {
+    /// Pages go on as soon as their response is reported.
+    pub(crate) const HOLDS_RESPONSES: bool = false;
+
     pub(crate) fn open(
         context: &mut BrowserContext,
         window: &Rc<Window>,
@@ -181,6 +184,8 @@ impl BrowserView {
         fresh.view.load_html(TINY_PAGE, Some(&base));
         *self = fresh;
     }
+
+    pub(crate) fn admit(&self) {}
 
     pub(crate) fn reveal(&self, document: DocumentId) -> bool {
         if !self.is_current(document) {

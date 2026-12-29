@@ -3,6 +3,7 @@
 use cloudflare_bridge::{IdentityHeaders, PassCookie, CLEARANCE_COOKIE};
 use url::Url;
 
+use crate::page_notes::PageNote;
 use crate::viewer_need::ViewerSign;
 
 /// The browser's cookies for the challenged address, with their attributes.
@@ -135,6 +136,9 @@ pub(crate) enum BrowserEvent {
     BoxAppeared(DocumentId),
     /// The viewer did something in this page.
     ViewerSeen(DocumentId, ViewerSign),
+    /// Something for the detailed log alone.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Note(PageNote),
     Unavailable(String),
 }
 
@@ -163,6 +167,9 @@ pub(crate) struct Verification {
     current: Option<DocumentId>,
     challenge: Option<DocumentId>,
     committed: Option<DocumentId>,
+    /// The document in the window may be seen while the next one is on its way: it is a challenge
+    /// page as well, or there is none yet.
+    may_see_last: bool,
     encountered_challenge: bool,
 }
 
@@ -175,11 +182,15 @@ impl Verification {
             current: None,
             challenge: None,
             committed: None,
+            may_see_last: true,
             encountered_challenge: false,
         }
     }
 
     pub(crate) fn start(&mut self, document: DocumentId) {
+        if let Some(last) = self.committed {
+            self.may_see_last = self.challenge == Some(last);
+        }
         self.current = Some(document);
         self.challenge = None;
         self.committed = None;
@@ -193,6 +204,13 @@ impl Verification {
 
     pub(crate) fn visible_document(&self) -> Option<DocumentId> {
         self.challenge.filter(|id| self.committed == Some(*id))
+    }
+
+    /// The challenge page that comes next, once its response is there. The viewer may see it from
+    /// its first script on, unless something they may not see would shine through until then.
+    pub(crate) fn next_document(&self) -> Option<DocumentId> {
+        self.challenge
+            .filter(|_| self.committed.is_none() && self.may_see_last)
     }
 
     pub(crate) fn response(

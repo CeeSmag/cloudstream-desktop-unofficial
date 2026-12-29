@@ -25,6 +25,8 @@ SECOND = "second.localhost"
 STRICT, PRESSED, ALONE = "strict.localhost", "pressed.localhost", "alone.localhost"
 WIDGET = "widget.localhost"
 MEASURE_SECS = 3
+ANSWER_SECS = 10  # `ANSWER_TIME` in crates/cloudflare_bridge
+STANDSTILL_SECS = 12  # `STANDSTILL` in crates/cloudflare_window
 
 
 class MeasuredPage(Page):
@@ -39,6 +41,8 @@ class MeasuredPage(Page):
         if kind == "frame":
             return self.html(f"""<body style="background: teal"><script>addEventListener('pointerdown',
                 (press) => fetch('/pressed/{name}', {{method: 'POST', body: press.isTrusted}}))</script>""")
+        if kind == "challenge" and (answer := self.server.slow.get(name)):
+            answer.wait(30)
         if kind != "told":
             return super().do_GET()
         for word in ("reload", "anew"):
@@ -60,13 +64,13 @@ class MeasuredPage(Page):
     def html(self, body, status=200, headers=None):
         if status == 403:
             mode = self.path.rsplit("/", 1)[-1]
-            body += f"""<h1>Card fixture {mode}</h1>
+            body = f"""<script>const bornAs = document.visibilityState;</script>{body}<h1>Card fixture {mode}</h1>
             <div id="box" style="margin: 300vh 0; height: 65px; background: orange">
             <input type="hidden" name="cf-turnstile-response">
             <iframe src="http://{WIDGET}:{self.server.server_port}/frame/{mode}"
             style="width: 300px; height: 65px; border: 0"></iframe></div><script>
             fetch('/began/{mode}', {{method: 'POST', body: JSON.stringify(
-                [screenX, screenY].map(side => side * devicePixelRatio))}});
+                {{place: [screenX, screenY].map(side => side * devicePixelRatio), bornAs}})}});
             let frames = 0; const started = performance.now();
             (function count() {{ frames++; requestAnimationFrame(count); }})();
             setTimeout(() => fetch('/speed/{mode}', {{method: 'POST', body: JSON.stringify(
@@ -297,24 +301,116 @@ def check_looks(helper, app):
     assert seen[1] > seen[0] == seen[2], f"The page did not follow the card's size: {seen}"
 
 
+def on_card(app, place):
+    return all(abs(one - other) <= 2 for one, other in zip(place, app.card_area()))
+
+
 def check_after_tick(helper, app, card):
-    """What follows a tick: the next site's box, then the first site's next try, in full view."""
+    """The card stays with the site that was just ticked until its answer is known: first it asks once more,
+    then it never answers, and only then the next site has its turn."""
     server = helper.server
+    pages, others = server.began["same"], server.began["second"]
+    before, waiting = len(pages), len(others)
+    for name in ("same", "second"):
+        server.slow[name] = Event()
     server.box["same"].clear()
     server.reload["same"].set()
-    app.until("the next site's turn", lambda: len(on_screen(helper) - {card}) == 1)
-    next_card, = on_screen(helper) - {card}
-    app.until("the first site is gone", lambda: on_screen(helper) == {next_card}, 1)
-    app.until("the next card's place", lambda: area_of(next_card) == app.card_area(), 1)
+    app.until("the page is gone", lambda: not on_screen(helper), 1)
+    app.pump(1.5)
+    assert not told(helper, "shown", "second"), "The card went to the next site"
+    assert not on_screen(helper), "A window without a page covers the app's card"
+    server.slow.pop("same").set()
+    app.until("the site asks once more", lambda: len(pages) == before + 1)
+    app.until("its card", lambda: on_screen(helper) == {card}, 1)
+    assert on_card(app, pages[-1]["place"]), ("The page did not start on the card", pages[-1], app.card_area())
+    app.pump(0.3)
+    assert len(pages) == before + 1, "The page started twice"
+
+    # A site that never answers does not keep the others waiting for ever.
+    server.slow["same"] = Event()
+    ticked = time.monotonic()
+    server.box["same"].set()
+    server.reload["same"].set()
+    app.until("the next site's turn", lambda: told(helper, "shown", "second"), ANSWER_SECS + 3)
+    waited = time.monotonic() - ticked
+    assert waited > ANSWER_SECS - 1, f"The card waited only {waited:.1f} s for the answer"
+    server.slow.pop("second").set()
+    app.until("the next site's page", lambda: len(others) == waiting + 1)
+    app.until("the next site's card", lambda: len(on_screen(helper)) == 1 and card not in on_screen(helper), 1)
+    assert on_card(app, others[-1]["place"]), others[-1]
     server.ready["second"].set()
     answered(helper, app, "second")
 
-    # Its viewer was asked already, so the next try does not wait for a box out of sight.
+    # The answer comes after all, out of sight. The viewer was asked already, so they see its page start.
+    app.until("no card", lambda: not on_screen(helper), 2)
+    before = len(pages)
+    server.box["same"].clear()
+    server.slow.pop("same").set()
     app.until("the second try", lambda: on_screen(helper) == {card})
-    assert not server.box["same"].is_set()
+    app.until("its page", lambda: len(pages) > before)
+    app.pump(0.3)
+    assert on_card(app, pages[-1]["place"]), pages[-1]
     server.ready["same"].set()
     app.until("no card at the end", lambda: not on_screen(helper))
     answered(helper, app, "same")
+
+
+def check_closed_card(helper, app):
+    """A video opens and the card closes while a page is on its way to it and two more sites wait. When it opens
+    again every page starts once where the viewer sees it, when its turn comes."""
+    server, names = helper.server, ("early", "later", "last")
+    for name in names:
+        ask(helper, name, f"{name}.localhost")
+        app.until(f"the page of {name}", lambda: len(server.began[name]) == 1)
+    server.slow["early"] = Event()
+    server.box["early"].set()
+    app.until("the card", lambda: told(helper, "shown", "early"))
+    for name in names[1:]:
+        server.box[name].set()
+        check_rests(helper, app, name, True)
+    place(helper, app, visible=False)
+    app.pump(0.2)
+    server.slow.pop("early").set()
+    check_rests(helper, app, "early", True)
+    assert not on_screen(helper), "The card is closed"
+    starts = {name: len(server.began[name]) for name in names}
+    assert starts == {"early": 2, "later": 1, "last": 1}, starts
+
+    place(helper, app)
+    for name in names:
+        app.until(f"{name} on the card", lambda: len(server.began[name]) > starts[name])
+        app.pump(0.6)
+        assert len(server.began[name]) == starts[name] + 1, f"{name} started several times"
+        assert on_card(app, server.began[name][-1]["place"]), server.began[name][-1]
+        assert len(on_screen(helper)) == 1, "Not one check on the card"
+        server.ready[name].set()
+        answered(helper, app, name)
+    app.until("no card at the end", lambda: not on_screen(helper))
+
+
+def check_empty_page(helper, app):
+    """A page on the card that never shows its box is loaded again by itself, twice, and then the check ends."""
+    server, name = helper.server, "empty"
+    ask(helper, name, f"{name}.localhost")
+    app.until("the page out of sight", lambda: len(server.began[name]) == 1)
+    server.slow[name] = Event()
+    server.box[name].set()
+    app.until("the card", lambda: told(helper, "shown", name))
+    server.box[name].clear()
+    server.slow.pop(name).set()
+    times = []
+    for page in (2, 3, 4):
+        app.until(f"page {page}", lambda: len(server.began[name]) == page, STANDSTILL_SECS + 3)
+        times.append(time.monotonic())
+        assert on_card(app, server.began[name][-1]["place"]), server.began[name][-1]
+    app.until("the end of the check", (helper.folder / f"result-{name}.txt").is_file, STANDSTILL_SECS + 3)
+    times.append(time.monotonic())
+    waits = [later - sooner for sooner, later in zip(times, times[1:])]
+    assert all(abs(wait - STANDSTILL_SECS) < 1.5 for wait in waits), waits
+    assert "did not get any further" in helper.result(name) and "retry=true" in helper.result(name), helper.result(name)
+    app.until("no card at the end", lambda: not on_screen(helper), 1)
+    app.pump(0.3)
+    assert len(server.began[name]) == 4, "The page was loaded after the end"
 
 
 def press_box(helper, app, card, name):
@@ -393,7 +489,7 @@ def check_strict_site(helper, app):
     card = shown_card(helper, app)
     app.until("the page starts again on the card", lambda: len(began) == 2, 3)
     app.pump(0.5)
-    first, second = began
+    first, second = (page["place"] for page in began)
     assert first[1] > USER32.GetSystemMetrics(79), f"The first page was not out of sight: {first}"
     place_of_card = area_of(card)[:2]
     assert all(abs(one - other) <= 2 for one, other in zip(second, place_of_card)), (second, place_of_card)
@@ -416,6 +512,14 @@ def check_strict_site(helper, app):
         assert fact in refusals[0], (fact, refusals)
 
 
+def check_starts(server):
+    """No page finds itself hidden when its first script runs, wherever and however often it was started."""
+    pages = [(name, page["bornAs"]) for name, pages in server.began.items() for page in pages]
+    hidden = [name for name, born_as in pages if born_as != "visible"]
+    assert not hidden, f"{len(hidden)} of {len(pages)} pages started hidden: {hidden}"
+    return len(pages)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("helper", type=Path)
@@ -428,7 +532,7 @@ def main():
     ):
         server.ready, server.exposed, server.speed = defaultdict(Event), Event(), {}
         server.box, server.reload, server.anew = defaultdict(Event), defaultdict(Event), defaultdict(Event)
-        server.looks, server.pressed = {}, {}
+        server.looks, server.pressed, server.slow = {}, {}, {}
         server.began = defaultdict(list)
         Thread(target=server.serve_forever, daemon=True).start()
         folder = Path(temporary)
@@ -447,8 +551,11 @@ def main():
                 check_place(helper, app, card)
                 check_looks(helper, app)
                 check_after_tick(helper, app, card)
+                check_closed_card(helper, app)
                 check_strict_site(helper, app)
                 check_viewer_signs(helper, app)
+                check_empty_page(helper, app)
+                pages = check_starts(server)
             except Exception:
                 print("".join(helper.logs))
                 raise
@@ -461,6 +568,9 @@ def main():
                 server.shutdown()
     frames = ", ".join(str(one["frames"]) for one in speed.values())
     print(f"Checks nobody has to see: never on screen; {frames} frames in {MEASURE_SECS} s")
+    print(f"All {pages} pages were visible from their first script")
+    print("The card stays with a ticked site until it answers; a card that opens again starts its page once")
+    print("A page on the card without its box is loaded again twice, then the check ends")
     print("A site that refuses answers: started in view, asked twice, then left alone")
     print("Only a tick or a press in the box counts as an answer; pages that load anew with nobody there do not")
     print(f"Check card: passed; on screen {waited * 1000:.0f} ms after the box")

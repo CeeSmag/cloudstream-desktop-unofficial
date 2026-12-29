@@ -272,6 +272,7 @@ impl PromptQueue {
                     self.phase_of(&id),
                     Some(PromptPhase::NeedsInput | PromptPhase::OnCard { needs_input: true })
                 );
+                self.take_card_from_others(&id);
                 self.raise_fresh(id, host, PromptPhase::OnCard { needs_input });
             }
             CloudflareEvent::NeedsInput { host, id } => {
@@ -442,6 +443,21 @@ impl PromptQueue {
                 until: now + CARD_LINGERS,
             },
             _ => PromptPhase::Starting,
+        }
+    }
+
+    /// The card is with the check `id` now: the viewer asked for it while another was there.
+    fn take_card_from_others(&mut self, id: &str) {
+        for entry in self.shown.iter_mut().chain(&mut self.waiting) {
+            if let PromptPhase::OnCard { needs_input } = entry.prompt.phase {
+                if entry.prompt.request_id != id {
+                    entry.prompt.phase = if needs_input {
+                        PromptPhase::NeedsInput
+                    } else {
+                        PromptPhase::Starting
+                    };
+                }
+            }
         }
     }
 
