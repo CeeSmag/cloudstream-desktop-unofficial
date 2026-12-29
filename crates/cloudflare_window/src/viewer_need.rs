@@ -13,31 +13,51 @@ const PATIENCE: Duration = Duration::from_secs(12);
 /// Here the box is not heard of, so time is all there is to go by.
 #[cfg(not(windows))]
 const PATIENCE: Duration = Duration::from_secs(4);
+const HEARS_OF_BOXES: bool = cfg!(windows);
 
 /// How many answers of the viewer a site may refuse before the check ends. One can go wrong by
 /// itself (a slow line, a page that lay too long). No check in the logs passed after a refusal.
 const MAX_REFUSED: u8 = 2;
+
+/// What tells that the viewer is there. A page may load itself anew without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum ViewerSign {
+    /// The page says that its box was ticked.
+    Tick,
+    /// They pressed somewhere in the page. Windows tells it by the keyboard, which goes to the page
+    /// then: the card never takes it by itself.
+    Press,
+}
 
 #[derive(Debug, Clone, Copy)]
 struct Page {
     document: DocumentId,
     since: Instant,
     box_since: Option<Instant>,
-    answered: Option<Instant>,
+    ticked: Option<Instant>,
+    pressed: Option<Instant>,
 }
 
-/// The site answered the viewer with one more challenge page.
+/// The site sent one more challenge page after one the viewer saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Refusal {
-    /// How many answers it has refused in this check.
+    /// How many answers it has refused in this check. A page nobody answered adds none.
     pub(crate) count: u8,
     /// How long ago the box was there to be ticked; None when none was heard of.
     pub(crate) after_box: Option<Duration>,
     /// How long ago the viewer ticked it; None when that was not heard of.
     pub(crate) after_tick: Option<Duration>,
+    /// How long ago the viewer first pressed in the page; None when that was not heard of.
+    pub(crate) after_press: Option<Duration>,
 }
 
 impl Refusal {
+    /// True when the viewer had answered the page.
+    pub(crate) fn is_of_an_answer(&self) -> bool {
+        self.after_tick.or(self.after_press).is_some()
+    }
+
     /// True when asking the viewer once more leads nowhere.
     pub(crate) fn is_final(&self) -> bool {
         self.count >= MAX_REFUSED
@@ -78,7 +98,8 @@ impl ViewerNeed {
             document,
             since: now,
             box_since: None,
-            answered: None,
+            ticked: None,
+            pressed: None,
         });
         // The app still shows the card for the page that started afresh.
         self.told = std::mem::take(&mut self.fresh_start) == FreshStart::Loading;
@@ -95,10 +116,17 @@ impl ViewerNeed {
         }
     }
 
-    /// The viewer answered the box of `document`.
-    pub(crate) fn box_answered(&mut self, document: DocumentId, now: Instant) {
-        if let Some(page) = self.page.as_mut().filter(|page| page.document == document) {
-            page.answered = Some(now);
+    /// The viewer did something in `document`. Before its box is there, it is no answer.
+    pub(crate) fn viewer_seen(&mut self, document: DocumentId, sign: ViewerSign, now: Instant) {
+        let Some(page) = self.page.as_mut().filter(|page| page.document == document) else {
+            return;
+        };
+        if page.box_since.is_none() && HEARS_OF_BOXES {
+            return;
+        }
+        match sign {
+            ViewerSign::Tick => page.ticked = Some(now),
+            ViewerSign::Press => _ = page.pressed.get_or_insert(now),
         }
     }
 
@@ -147,7 +175,7 @@ impl ViewerNeed {
     }
 
     /// The page is gone; true when the app had heard that it needs the viewer. One they saw
-    /// (`is_seen`) went because of their answer.
+    /// (`is_seen`) may have gone because of their answer.
     pub(crate) fn leave_page(&mut self, is_seen: bool) -> bool {
         let page = self.page.take();
         let was_told = std::mem::take(&mut self.told);
@@ -158,17 +186,21 @@ impl ViewerNeed {
         was_told
     }
 
-    /// The site sent another challenge page: what that says about the viewer's answer to the one
-    /// before, if they gave one.
+    /// The site sent another challenge page: what that says about the one before, if the viewer saw it.
     pub(crate) fn challenged_again(&mut self, now: Instant) -> Option<Refusal> {
         let page = self.left.take()?;
-        self.refused = self.refused.saturating_add(1);
         let since = |then: Instant| now.saturating_duration_since(then);
-        Some(Refusal {
+        let mut refusal = Refusal {
             count: self.refused,
             after_box: page.box_since.map(since),
-            after_tick: page.answered.map(since),
-        })
+            after_tick: page.ticked.map(since),
+            after_press: page.pressed.map(since),
+        };
+        if refusal.is_of_an_answer() {
+            self.refused = self.refused.saturating_add(1);
+            refusal.count = self.refused;
+        }
+        Some(refusal)
     }
 }
 
@@ -250,32 +282,74 @@ mod tests {
         assert!(!need.take_due(now), "told once");
     }
 
-    /// A page that called the viewer, was answered 3 s later and led to `next`.
-    fn answer(need: &mut ViewerNeed, page: DocumentId, now: Instant) -> Option<Refusal> {
+    /// A page that called the viewer and led to one more 4 s later. `sign` is what was heard of them.
+    fn meet(
+        need: &mut ViewerNeed,
+        page: DocumentId,
+        sign: Option<ViewerSign>,
+        now: Instant,
+    ) -> Refusal {
         need.observe(page, now);
         need.box_appeared(page, true, now);
         need.take_due(now);
-        need.box_answered(page, now + Duration::from_secs(3));
+        if let Some(sign) = sign {
+            need.viewer_seen(page, sign, now + Duration::from_secs(3));
+        }
         need.leave_page(true);
         need.challenged_again(now + Duration::from_secs(4))
+            .expect("the viewer saw it")
     }
 
     #[test]
     fn a_site_that_refuses_answers_is_not_asked_for_ever() {
         let (mut need, now) = (ViewerNeed::default(), Instant::now());
-        let first = answer(&mut need, FIRST, now).expect("a refusal");
+        let first = meet(&mut need, FIRST, Some(ViewerSign::Tick), now);
         assert_eq!(
             first,
             Refusal {
                 count: 1,
                 after_box: Some(Duration::from_secs(4)),
                 after_tick: Some(Duration::from_secs(1)),
+                after_press: None,
             }
         );
         assert!(!first.is_final(), "one may go wrong");
         assert_eq!(need.challenged_again(now), None, "counted once");
-        let second = answer(&mut need, SECOND, now).expect("a refusal");
-        assert!(second.is_final());
+        assert!(meet(&mut need, SECOND, Some(ViewerSign::Tick), now).is_final());
+    }
+
+    #[test]
+    fn a_press_in_the_page_is_an_answer_too() {
+        let (mut need, now) = (ViewerNeed::default(), Instant::now());
+        let first = meet(&mut need, FIRST, Some(ViewerSign::Press), now);
+        assert_eq!((first.count, first.after_tick), (1, None));
+        assert_eq!(first.after_press, Some(Duration::from_secs(1)));
+        assert!(meet(&mut need, SECOND, Some(ViewerSign::Press), now).is_final());
+    }
+
+    #[test]
+    fn a_page_that_loads_itself_anew_with_nobody_there_is_no_refusal() {
+        let (mut need, now) = (ViewerNeed::default(), Instant::now());
+        for page in 1..=5 {
+            let again = meet(&mut need, DocumentId(page), None, now);
+            assert!(!again.is_of_an_answer() && !again.is_final(), "{again:?}");
+            assert_eq!(again.count, 0);
+        }
+        let answered = meet(&mut need, DocumentId(6), Some(ViewerSign::Tick), now);
+        assert_eq!(answered.count, 1, "the viewer came after all");
+    }
+
+    #[test]
+    fn a_sign_that_comes_too_late_or_too_early_is_no_answer() {
+        let (mut need, now) = (ViewerNeed::default(), Instant::now());
+        need.observe(FIRST, now);
+        need.viewer_seen(FIRST, ViewerSign::Press, now);
+        need.box_appeared(FIRST, true, now);
+        need.viewer_seen(SECOND, ViewerSign::Press, now);
+        need.take_due(now);
+        need.leave_page(true);
+        let again = need.challenged_again(now).expect("the viewer saw it");
+        assert_eq!(again.is_of_an_answer(), !HEARS_OF_BOXES);
     }
 
     #[test]
@@ -323,7 +397,7 @@ mod tests {
         need.box_appeared(SECOND, true, now);
         assert!(!need.take_fresh_start(), "this box is seen");
         need.leave_page(true);
-        let refusal = need.challenged_again(now).expect("a refusal");
-        assert_eq!((refusal.count, refusal.after_tick), (1, None));
+        let again = need.challenged_again(now).expect("the viewer saw it");
+        assert!(!again.is_of_an_answer());
     }
 }

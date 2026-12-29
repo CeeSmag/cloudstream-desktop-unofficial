@@ -302,9 +302,8 @@ impl SiteWindow {
                 self.need.box_appeared(document, is_seen, Instant::now());
                 self.tell_need(out);
             }
-            BrowserEvent::BoxAnswered(document) => {
-                tracing::debug!(id = %self.waiters.owner().id, "the box was answered");
-                self.need.box_answered(document, Instant::now());
+            BrowserEvent::ViewerSeen(document, sign) => {
+                self.need.viewer_seen(document, sign, Instant::now());
             }
             BrowserEvent::Response(response) => self.response(response, out),
             BrowserEvent::Unavailable(reason) => self.fail_pending(&reason, out),
@@ -353,8 +352,8 @@ impl SiteWindow {
         self.apply_decision(decision, leaves_origin || response.attachment, out);
     }
 
-    /// Notes a challenge page that came for the viewer's answer to the one before. True when the site
-    /// has refused enough of them.
+    /// Notes a challenge page that came after one the viewer saw. True when the site has refused
+    /// enough of their answers.
     fn refuses_answers(&mut self, response: &MainResponse, cookies: &Cookies) -> bool {
         let Some(refusal) = self.need.challenged_again(Instant::now()) else {
             return false;

@@ -3,6 +3,8 @@
 use cloudflare_bridge::{IdentityHeaders, PassCookie, CLEARANCE_COOKIE};
 use url::Url;
 
+use crate::viewer_need::ViewerSign;
+
 /// The browser's cookies for the challenged address, with their attributes.
 pub(crate) type Cookies = Vec<PassCookie>;
 
@@ -131,9 +133,8 @@ pub(crate) enum BrowserEvent {
     /// The box of this challenge page is there to be ticked.
     #[cfg_attr(not(windows), allow(dead_code))]
     BoxAppeared(DocumentId),
-    /// The viewer answered the box of this challenge page.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    BoxAnswered(DocumentId),
+    /// The viewer did something in this page.
+    ViewerSeen(DocumentId, ViewerSign),
     Unavailable(String),
 }
 

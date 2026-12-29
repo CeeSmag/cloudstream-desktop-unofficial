@@ -9,6 +9,7 @@ use windows_webview::ScriptId;
 
 use super::*;
 use crate::verification::{should_read_cookies, MainResponse, ObservedResponse};
+use crate::viewer_need::ViewerSign;
 use response::PausedResponse;
 
 pub(super) struct Observer {
@@ -73,8 +74,16 @@ impl Observer {
         self.had_box.set(true);
         self.source.send(match word {
             BoxWord::Appeared => BrowserEvent::BoxAppeared(document),
-            BoxWord::Answered => BrowserEvent::BoxAnswered(document),
+            BoxWord::Answered => BrowserEvent::ViewerSeen(document, ViewerSign::Tick),
         });
+    }
+
+    /// The page got the keyboard: the viewer pressed in it.
+    fn focused(&self) {
+        if let Some(document) = self.committed.get() {
+            self.source
+                .send(BrowserEvent::ViewerSeen(document, ViewerSign::Press));
+        }
     }
 
     fn identify_frame(self: &Rc<Self>) {
@@ -324,7 +333,9 @@ pub(super) fn subscribe(
     let commit = Rc::clone(observer);
     let paused = Rc::clone(observer);
     let page = Rc::clone(observer);
+    let focus = Rc::clone(observer);
     native.retain_all([
+        native.controller().on_got_focus(move || focus.focused())?,
         native
             .webview()
             .on_web_message_received(move |args| page.heard(&args.web_message_as_json()))?,

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gtk::prelude::WidgetExt;
 use url::Url;
-use webkit2gtk::glib::{prelude::*, WeakRef};
+use webkit2gtk::glib::{prelude::*, Propagation, WeakRef};
 use webkit2gtk::{
     CookieManager, LoadEvent, PolicyDecision, PolicyDecisionExt, PolicyDecisionType,
     ResponsePolicyDecision, ResponsePolicyDecisionExt, URIResponse, URIResponseExt, WebResource,
@@ -18,6 +18,7 @@ use super::BrowserSource;
 use crate::verification::{
     should_read_cookies, BrowserEvent, Cookies, DocumentId, MainResponse, ObservedResponse,
 };
+use crate::viewer_need::ViewerSign;
 
 pub(super) struct Observer {
     pub(super) source: BrowserSource,
@@ -62,6 +63,7 @@ impl Observer {
         observe_load(view, &observer);
         observe_redirects(view, &observer);
         control_response(view, &observer);
+        observe_presses(view, &observer);
         observer
     }
 
@@ -172,6 +174,18 @@ fn observe_load(view: &WebView, observer: &Rc<Observer>) {
             }
         }
         _ => {}
+    });
+}
+
+/// A press anywhere in the page, also in the frame of another site: all of it is one widget.
+fn observe_presses(view: &WebView, observer: &Rc<Observer>) {
+    let observer = Rc::clone(observer);
+    view.connect_button_press_event(move |_, _| {
+        if let Some(document) = observer.committed.get() {
+            let seen = BrowserEvent::ViewerSeen(document, ViewerSign::Press);
+            observer.source.send(seen);
+        }
+        Propagation::Proceed
     });
 }
 

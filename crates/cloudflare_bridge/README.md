@@ -18,7 +18,8 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
 - **When a check starts.** A public site's check starts at once (`AllowedHosts::set_ask_first(true)`, Settings >
   Site checks, brings the question back). IP addresses and local names always ask. A site the viewer skipped, or
   whose check failed, is left alone for 5 minutes (`skipped_sites.rs`; Refresh and Try again lift it). One that
-  refused the viewer's answers (`CHECK_REFUSED`) is left alone for 30 minutes, whatever they press. At
+  refused the viewer's answers (`CHECK_REFUSED`) is left alone for 30 minutes, whatever they press; pages that
+  loaded themselves anew with nobody there do not count, and their check ends as any other unanswered one. At
   most `MAX_SITES_WAITING` sites wait at a time; the others are answered "ask again next time".
 - **The card** (`card_placement.rs`, `WatchHandle::place_card`): where the app wants the check shown. It goes to
   the helper as the `card` command, first thing after every start. `checking` says that a check runs out of

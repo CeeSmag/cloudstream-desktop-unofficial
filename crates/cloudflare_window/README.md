@@ -27,9 +27,12 @@ and talks to it over stdin and stdout.
   there, every time, and refused every answer to it; with its page on the card from the start the same site had
   passed by itself.
 - **A site that refuses answers is not asked for ever** (`Refusal`): after the second refused answer the check ends
-  with `CHECK_REFUSED`. Each refusal leaves one `info` line, "the site did not accept the answer to its check":
-  `new_pass=Some(false)` means that the site gave no pass, `Some(true)` that a pass came and was not taken,
-  `after_tick` how long after the tick (None: no tick was heard of, `interactiveEnd`).
+  with `CHECK_REFUSED`. Only a page the viewer answered counts (`ViewerSign`): its box reported a tick
+  (`interactiveEnd`), or they pressed in the page after its box appeared, heard of on Windows by the keyboard
+  going to the page (the card never takes it by itself), on Linux as the press itself. Each refusal leaves one
+  `info` line, "the site did not accept the answer to its check": `new_pass=Some(false)` means that the site gave
+  no pass, `Some(true)` that a pass came and was not taken, `after_tick` and `after_press` how long after each
+  sign (None: not heard of). A page nobody answered leaves "the check loaded itself anew" with the same facts.
 - **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2
   does not notice by itself, and its page then reports the place out of sight while the press is on the card.
   Telling it was not enough for the site above: it refused ticks on pages that knew their place too.
