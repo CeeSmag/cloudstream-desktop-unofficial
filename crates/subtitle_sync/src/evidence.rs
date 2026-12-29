@@ -9,6 +9,9 @@ use crate::lines::Span;
 
 /// Talk that comes and goes slower than this says nothing about single lines and is taken out.
 const SLOW_STEPS: usize = 20_000 / STEP_MS as usize;
+/// With less voice around it than this share of the most talkative place, a line lies where nobody
+/// talks for a while: there it neither fits nor fails, and says nothing.
+const TALKATIVE: f32 = 0.33;
 /// A start of speech: quiet for this long, then voice for this long.
 const START_STEPS: usize = 320 / STEP_MS as usize;
 /// How far a line's start may be from the voice's and still count, less the farther.
@@ -22,6 +25,8 @@ pub(crate) struct Evidence {
     talk: Vec<f32>,
     /// How strongly speech starts at each step, spread over the reach.
     starts: Vec<f32>,
+    /// Whether people talk around each step.
+    is_talkative: Vec<bool>,
     /// Spread of the two signals, to judge a sum by.
     talk_spread: f32,
     starts_spread: f32,
@@ -32,6 +37,8 @@ pub(crate) struct Evidence {
 pub(crate) struct Fit {
     pub(crate) talk: f32,
     pub(crate) starts: f32,
+    /// How many lines show where people talk.
+    pub(crate) lines: usize,
 }
 
 impl Evidence {
@@ -39,11 +46,11 @@ impl Evidence {
         let voice: Vec<f32> = heard.voice.iter().map(|v| f32::from(*v) / 255.0).collect();
         let raw = running_total(&voice);
         let steps = voice.len();
-        let lively: Vec<f32> = voice
-            .iter()
-            .enumerate()
-            .map(|(at, voice)| voice - mean_around(&raw, at, SLOW_STEPS))
+        let around: Vec<f32> = (0..steps)
+            .map(|at| mean_around(&raw, at, SLOW_STEPS))
             .collect();
+        let lively: Vec<f32> = voice.iter().zip(&around).map(|(v, a)| v - a).collect();
+        let enough = around.iter().copied().fold(0.0, f32::max) * TALKATIVE;
         let rises: Vec<f32> = (0..steps).map(|at| rise_at(&raw, at)).collect();
         let starts: Vec<f32> = (0..steps).map(|at| near(&rises, at)).collect();
         Self {
@@ -53,6 +60,7 @@ impl Evidence {
             starts_spread: spread(&starts),
             talk: running_total(&lively),
             starts,
+            is_talkative: around.iter().map(|around| *around >= enough).collect(),
         }
     }
 
@@ -64,6 +72,7 @@ impl Evidence {
     /// The fit of `lines` (film times) moved by `shift_ms`.
     pub(crate) fn fit(&self, lines: &[Span], shift_ms: i64) -> Fit {
         let (mut talk, mut shown, mut starts, mut started) = (0.0, 0usize, 0.0, 0usize);
+        let mut count = 0;
         for line in lines {
             let start = self.step_at(line.start_ms + shift_ms);
             let end = self.step_at(line.end_ms + shift_ms);
@@ -71,6 +80,7 @@ impl Evidence {
             if to > from {
                 talk += total_at(&self.talk, to) - total_at(&self.talk, from);
                 shown += to - from;
+                count += usize::from(self.is_talkative_at((from + to) / 2));
             }
             if let Some(rise) = usize::try_from(start)
                 .ok()
@@ -86,7 +96,12 @@ impl Evidence {
         Fit {
             talk: talk / talk_chance.max(f32::MIN_POSITIVE),
             starts: starts / starts_chance.max(f32::MIN_POSITIVE),
+            lines: count,
         }
+    }
+
+    fn is_talkative_at(&self, step: usize) -> bool {
+        self.is_talkative.get(step).copied().unwrap_or(false)
     }
 
     fn step_at(&self, film_ms: i64) -> i64 {

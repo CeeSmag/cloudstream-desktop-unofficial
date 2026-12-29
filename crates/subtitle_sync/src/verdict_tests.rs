@@ -97,6 +97,55 @@ fn another_films_file_is_never_moved() {
     }
 }
 
+/// Where the lines begin, end or rest for minutes, most shifts bring none into the sound. The few
+/// that do must not stand out only because the rest is empty.
+#[test]
+fn another_films_file_with_lines_for_a_part_of_the_sound_does_not_stand_out() {
+    let film = dialogue(3, HOUR);
+    let mut highest = 0.0_f32;
+    for seed in 0..60 {
+        let from = 900_000 + seed as i64 * 4_000;
+        let sound = heard(&film, from, from + 100_000, 10);
+        let ends = from - 80_000 + seed as i64 * 2_500;
+        let mut file = dialogue(seed + 100, HOUR);
+        file.retain(|line| line.end_ms < ends);
+        let answer = judge(&file, &sound);
+        assert!(
+            !matches!(answer.verdict, Verdict::Shift(_) | Verdict::OtherSpeed),
+            "{seed}: {answer:?}"
+        );
+        highest = highest.max(answer.measure.height);
+    }
+    assert!(highest < MIN_HEIGHT, "{highest}");
+}
+
+/// The same where the film is quiet for minutes just where the file has its lines.
+#[test]
+fn another_films_file_does_not_stand_out_where_the_film_is_quiet() {
+    let film = dialogue(3, HOUR);
+    let only = |lines: &[Span], from_ms: i64, to_ms: i64| {
+        let mut lines = lines.to_vec();
+        lines.retain(|line| (from_ms..to_ms).contains(&line.start_ms));
+        lines
+    };
+    let mut highest = 0.0_f32;
+    for seed in 0..60 {
+        let from = 900_000 + seed as i64 * 4_000;
+        let said = only(&film, from, from + 60_000);
+        let sound = heard(&said, from, from + 300_000, 0);
+        for (starts, ends) in [(80_000, 200_000), (100_000, 300_000)] {
+            let file = only(&dialogue(seed + 100, HOUR), from + starts, from + ends);
+            let answer = judge(&file, &sound);
+            assert!(
+                !matches!(answer.verdict, Verdict::Shift(_) | Verdict::OtherSpeed),
+                "{seed}: {answer:?}"
+            );
+            highest = highest.max(answer.measure.height);
+        }
+    }
+    assert!(highest < MIN_HEIGHT, "{highest}");
+}
+
 #[test]
 fn a_file_that_is_off_by_more_than_is_tried_is_not_moved() {
     let film = dialogue(4, HOUR);

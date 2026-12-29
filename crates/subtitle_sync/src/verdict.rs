@@ -5,7 +5,7 @@ use crate::evidence::Evidence;
 use crate::groups::{agreement, groups};
 use crate::heard::Heard;
 use crate::lines::Span;
-use crate::search::{curve, peak, Peak, MAX_SHIFT_MS};
+use crate::search::{best_shift, curve, peak, Peak, MAX_SHIFT_MS};
 
 /// What came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub enum Verdict {
     OtherSpeed,
     /// They do not fit these voices anywhere, although there was enough to compare.
     DoesNotFit,
-    /// Too few lines fall into the sound that was heard.
+    /// Too few lines fall where people talk in the sound that was heard.
     TooFewLines,
     /// Hardly any voices were heard, or one that never stops.
     NoSpeech,
@@ -27,7 +27,7 @@ pub enum Verdict {
 /// The numbers behind a verdict, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Measure {
-    /// How many lines were compared.
+    /// How many lines show where people talk.
     pub lines: usize,
     /// How far the best shift stands above the middle of all shifts, in standard deviations.
     pub height: f32,
@@ -128,15 +128,15 @@ fn measure(evidence: &Evidence, lines: &[Span], heard: &Heard) -> Measure {
             && line.start_ms + peak.shift_ms < heard.end_ms()
     };
     let shown: Vec<Span> = near.iter().copied().filter(is_heard).collect();
-    let is_same = |part: &Peak| (part.shift_ms - peak.shift_ms).abs() <= SAME_SHIFT_MS;
+    let is_same = |shift_ms: &i64| (shift_ms - peak.shift_ms).abs() <= SAME_SHIFT_MS;
     let parts = heard
         .split(PARTS)
         .iter()
-        .filter_map(|part| best(&Evidence::new(part), &within_reach(&near, part)))
+        .filter_map(|part| best_shift(&Evidence::new(part), &within_reach(&near, part)))
         .filter(is_same)
         .count();
     Measure {
-        lines: shown.len(),
+        lines: evidence.fit(&shown, peak.shift_ms).lines,
         height: peak.height,
         lead: peak.lead,
         agreement: agreement(&groups(evidence, &shown, peak.shift_ms)),
