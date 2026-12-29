@@ -23,6 +23,11 @@ use crate::verification::{
 use crate::viewer_need::ViewerNeed;
 use crate::waiters::{Retired, Waiters};
 
+#[path = "site_window_view.rs"]
+mod view;
+
+pub(crate) use view::Standing;
+
 const VIEWER_TIME: Duration = Duration::from_secs(4 * 60);
 const UNCONFIRMED: &str = "the browser could not confirm clearance for this request";
 
@@ -31,15 +36,6 @@ enum Phase {
     Checking(Box<Verification>),
     Passed,
     Finished,
-}
-
-/// What a check wants of the card right now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Standing {
-    /// There is a page to show.
-    pub(crate) has_page: bool,
-    /// The viewer has something to do on it.
-    pub(crate) needs_viewer: bool,
 }
 
 pub(crate) struct SiteWindow {
@@ -129,150 +125,6 @@ impl SiteWindow {
     /// The window is in another place on the screen.
     pub(crate) fn moved(&self) {
         self.view.moved();
-    }
-
-    pub(crate) fn show(&mut self, activate: bool) {
-        if self.is_pending() {
-            self.stage.want(activate);
-            if !self.stage.is_out_of_view() && self.need.take_fresh_start() {
-                self.start_afresh();
-            } else {
-                self.reveal();
-            }
-        }
-    }
-
-    /// Loads the page once more, now that the viewer sees where it starts. The window waits for it
-    /// on the card.
-    fn start_afresh(&mut self) {
-        tracing::info!(host = %self.waiters.owner().host, "the check starts again where the viewer sees it");
-        self.stage.open();
-        self.view.navigate(&self.target);
-    }
-
-    /// When the check began.
-    pub(crate) fn opened_at(&self) -> Instant {
-        self.opened_at
-    }
-
-    /// The challenge page that is loaded, if there is one.
-    fn challenge_page(&self) -> Option<DocumentId> {
-        match &self.phase {
-            Phase::Checking(check) => check.visible_document(),
-            _ => None,
-        }
-    }
-
-    /// What the check wants of the card; None once it has its answer.
-    pub(crate) fn standing(&self, now: Instant) -> Option<Standing> {
-        if !self.is_pending() {
-            return None;
-        }
-        let has_page = self.challenge_page().is_some() || self.need.is_starting_afresh();
-        Some(if self.stage.is_attached() {
-            Standing {
-                has_page,
-                needs_viewer: has_page
-                    && (self.need.is_starting_afresh() || self.need.is_needed(now)),
-            }
-        } else {
-            // Its page only runs while it is shown, so it stays open until it has its answer.
-            Standing {
-                has_page: has_page || self.stage.is_shown(),
-                needs_viewer: has_page,
-            }
-        })
-    }
-
-    /// Shows the check on the card; true when it was not there before.
-    pub(crate) fn put_on_card(&mut self, activate: bool) -> bool {
-        let was_shown = self.stage.is_shown();
-        if !was_shown || activate {
-            self.show(activate);
-        }
-        self.stage.is_shown() && !was_shown
-    }
-
-    /// The card is for another check, or closed, while this one goes on.
-    pub(crate) fn take_off_card(&mut self) {
-        if self.is_pending() && !self.stage.leave_card() {
-            self.view.conceal();
-        }
-    }
-
-    pub(crate) fn shown_status(&self) -> HelperStatus {
-        HelperStatus::Shown {
-            host: self.waiters.owner().host.clone(),
-            id: self.waiters.owner().id.clone(),
-        }
-    }
-
-    fn checking_status(&self) -> HelperStatus {
-        HelperStatus::Checking {
-            host: self.waiters.owner().host.clone(),
-            id: self.waiters.owner().id.clone(),
-        }
-    }
-
-    /// A page that shows its box does nothing more until the viewer ticks it, but goes on drawing.
-    /// While they do not see it, the browser is told so and pauses it.
-    fn may_rest(&self) -> bool {
-        self.need.only_waits() && self.stage.is_out_of_view()
-    }
-
-    /// Pauses the page or lets it go on, after the card, the app's window or the page changed.
-    pub(crate) fn rest_or_wake(&mut self) {
-        if !self.is_pending() || self.may_rest() == self.is_resting {
-            return;
-        }
-        if self.is_resting {
-            self.reveal();
-        } else {
-            self.is_resting = true;
-            self.view.conceal();
-        }
-    }
-
-    /// Lets the challenge page run where the window may be open.
-    fn reveal(&mut self) {
-        if self.may_rest() || self.need.is_starting_afresh() {
-            return;
-        }
-        self.is_resting = false;
-        let page = self.challenge_page().filter(|_| self.stage.may_run());
-        if page.is_some_and(|document| self.view.reveal(document)) {
-            self.stage.open();
-        }
-    }
-
-    /// A challenge page may be on show now: it starts to run.
-    fn challenge_loaded(&mut self, out: &Outbox) {
-        if let Some(document) = self.challenge_page() {
-            if self.need.observe(document, Instant::now()) {
-                self.new_challenge(out);
-            }
-        }
-        self.reveal();
-    }
-
-    fn new_challenge(&mut self, out: &Outbox) {
-        if self.need.was_asked_before() {
-            self.tell_need(out);
-        } else if self.stage.is_attached() {
-            out.status(&self.checking_status());
-        }
-    }
-
-    /// The page goes, after a tick for instance: nothing is asked of the viewer until the next one.
-    fn challenge_left(&mut self, out: &Outbox) {
-        let is_seen = self.stage.is_shown();
-        let was_asked = self.need.leave_page(is_seen) || is_seen;
-        if self.need.is_starting_afresh() {
-            return; // the app keeps the card open for the page to come
-        }
-        if was_asked && self.stage.is_attached() && self.is_pending() {
-            out.status(&self.checking_status());
-        }
     }
 
     pub(crate) fn drain_browser(&mut self, out: &Outbox) {
@@ -441,16 +293,6 @@ impl SiteWindow {
         self.tell_need(out);
         if self.is_pending() && Instant::now() >= self.deadline {
             self.close("the check was not passed in time", out);
-        }
-    }
-
-    /// Tells the app once that the check waits for the viewer.
-    fn tell_need(&mut self, out: &Outbox) {
-        if self.challenge_page().is_some() && self.need.take_due(Instant::now()) {
-            out.status(&HelperStatus::NeedsInput {
-                host: self.waiters.owner().host.clone(),
-                id: self.waiters.owner().id.clone(),
-            });
         }
     }
 
