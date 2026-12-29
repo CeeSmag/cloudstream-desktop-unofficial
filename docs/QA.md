@@ -25,7 +25,7 @@ See also:
 | **Unsafe Transitive Audit & Metrics** | `cargo geiger` & `python3 scripts/quality_metrics.py` | Dependency unsafe footprint + per-crate LOC/tests/coverage/mutants JSON & Markdown | Nightly / Pre-release |
 | **Fuzz Corpus & Benchmarks** | `scripts/run_fuzz_sanity.sh` & `just bench-quick` | Parser stress/corpus replay + Criterion hot-path regression check | Nightly / Pre-release |
 | **Player memory** | `t4_memory_playback` (nightly job `player-memory`) | Peak proportional memory of the real libmpv playing a generated 1080p clip, against a budget | Nightly |
-| **T3 / T4 Live** | `just live`, `python scripts/check_verify_window.py <helper>`, `python scripts/check_verify_card.py <helper>` and `python scripts/check_plugin_pages.py <helper>` (Windows), `cargo test -p cloudflare_bridge --test t4_windows_saved_passes -- --ignored` (Windows) | Real sidecar + libmpv playback, native WebView2/WebKitGTK cookie/window checks, and Windows WebView2 saved-pass lifecycle | Pre-release |
+| **T3 / T4 Live** | `just live`, `python scripts/check_verify_window.py <helper>`, `python scripts/check_verify_card.py <helper>`, `python scripts/check_resolve_pages.py <helper>` and `python scripts/check_plugin_pages.py <helper>` (Windows), `cargo test -p cloudflare_bridge --test t4_windows_saved_passes -- --ignored` (Windows) | Real sidecar + libmpv playback, native WebView2/WebKitGTK cookie/window checks, and Windows WebView2 saved-pass lifecycle | Pre-release |
 
 ---
 

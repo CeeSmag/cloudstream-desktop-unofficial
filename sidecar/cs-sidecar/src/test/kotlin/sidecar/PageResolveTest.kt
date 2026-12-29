@@ -203,6 +203,7 @@ class PageResolveTest {
                         )
                     } else {
                         // Emit one extra event, then never write resolveresult to trigger timeout.
+                        writeAtomic(File(dir, "resolveopen-$id.txt"), "")
                         writeAtomic(
                             File(dir, "resolveevent-$id-0.txt"),
                             "kind=request\nmatched=additional\nmethod=GET\nurl=https://cdn.example/partial.vtt\n",
@@ -240,6 +241,42 @@ class PageResolveTest {
                 assertEquals(1, timedOut.extraRequests.size)
                 assertEquals("https://cdn.example/partial.vtt", timedOut.extraRequests[0].url.toString())
             }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** The helper opens a page at a time: the second one waits longer than its plugin gave it. */
+    @Test
+    fun `waiting for a free window does not eat the page's own time`() {
+        val dir = tempDir("page-resolve-waits")
+        try {
+            withFakeApp(
+                dir,
+                onRequest = { id, _ ->
+                    Thread.sleep(4_500) // past the plugin's 1 s and the grace
+                    writeAtomic(File(dir, "resolveopen-$id.txt"), "")
+                    Thread.sleep(500)
+                    writeAtomic(
+                        File(dir, "resolveresult-$id.txt"),
+                        "ok=true\ngone=false\nurl=https://cdn.example/late.m3u8\nmethod=GET\n",
+                    )
+                },
+            ) {
+                val spec = PageResolveSpec(
+                    request = Request.Builder().url("https://embed.example/waits").build(),
+                    interceptUrl = Regex("""\.m3u8"""),
+                    additionalUrls = emptyList(),
+                    userAgent = null,
+                    useOkhttp = false,
+                    script = null,
+                    scriptCallback = null,
+                    timeoutMs = 1_000L,
+                )
+                val outcome = runBlocking { PageResolve.resolve(spec, dir) { false } }
+                assertEquals("https://cdn.example/late.m3u8", outcome.fixedRequest?.url?.toString())
+            }
+            assertTrue(dir.listFiles().orEmpty().isEmpty(), "exchange files must be cleaned up")
         } finally {
             dir.deleteRecursively()
         }

@@ -72,8 +72,9 @@ pub use pass_scope::SaveOutcome;
 pub use playback_gate::PLAYBACK_QUIET_REASON;
 pub use resolve_exchange::{
     format_resolve_event, format_resolve_result, parse_resolve_request, pending_resolves,
-    read_resolve_reply, read_resolve_request, write_resolve_event, write_resolve_result,
-    MatchedUrl, ResolveEvent, ResolveOutcome, ResolveReply, ResolveRequest, MAX_RESOLVE_TIMEOUT_MS,
+    read_resolve_reply, read_resolve_request, write_resolve_event, write_resolve_open,
+    write_resolve_result, MatchedUrl, ResolveEvent, ResolveOutcome, ResolveReply, ResolveRequest,
+    MAX_RESOLVE_TIMEOUT_MS,
 };
 pub use saved_pass::{
     PassParts, PassRefusal, SavedPass, ServedPass, MAX_PASS_LIFETIME, SERVE_MARGIN,

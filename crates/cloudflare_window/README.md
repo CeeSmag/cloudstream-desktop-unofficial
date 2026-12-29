@@ -63,7 +63,11 @@ and talks to it over stdin and stdout.
 - Hidden `WebViewResolver` windows (`resolve_manager.rs`, `page_resolve.rs`, `webview2_resolve.rs`,
   `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) cap concurrency to 1 (low-end) / 2 (default)
   and never share cookies or write disk folders: Linux uses ephemeral `WebView`s; Windows private named profiles
-  at low memory. *Approved deviation:* `useOkhttp` uses the browser's network stack directly.
+  at low memory. One thing is handed to them, as a new tab would have it: the page's own site's kept
+  `cf_clearance`, with the reach the site gave it, and then the browser keeps its own user agent.
+  Those pages open first. While a page waits, one that found nothing gives way after half its time (at most 8 s);
+  one that stays the site's check ends after 8 s and says so. `resolveopen-<id>.txt` tells the sidecar when the
+  plugin's own time starts (`scripts/check_resolve_pages.py`). *Approved deviation:* `useOkhttp` uses the browser's network stack directly.
 - Both platforms draw without the GPU by default (`CS_VERIFY_GPU=on` or `CS_WEBVIEW2_GPU=on` turns it back
   on: Windows `GPU_OFF_SWITCHES`, Linux `HardwareAccelerationPolicy::Never` + `WEBKIT_DISABLE_DMABUF_RENDERER=1`
   + `GDK_GL=disable`). `CS_WEBVIEW2_EXTRA_ARGS` adds Windows switches (`scripts/measure_verify_window.py`).

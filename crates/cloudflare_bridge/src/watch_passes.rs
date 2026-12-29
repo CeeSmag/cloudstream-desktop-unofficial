@@ -14,11 +14,11 @@ use crate::exchange::write_saved_result;
 use crate::issued_pass::IssuedPass;
 use crate::pass_book::{PassBook, PassStoreError};
 use crate::pass_ids::{PassIds, RunId};
-use crate::pass_policy::{decide, PassDecision, PassQuery};
+use crate::pass_policy::{decide, pass_for_page, PassDecision, PassQuery};
 use crate::reask_guard::ReaskGuard;
 use crate::saved_pass::{PassParts, SavedPass};
 use crate::wall_clock::{SystemClock, WallClock};
-use crate::{RejectedPass, VerifyRequest};
+use crate::{PassCookie, RejectedPass, VerifyRequest};
 
 use super::watch::Watcher;
 
@@ -134,6 +134,17 @@ impl Watcher<'_> {
         let left = served.valid_until.duration_since(now).unwrap_or_default();
         tracing::info!(host = %request.host, request = %request.id, pass = %served.id, cookies = served.cookies.len(), valid_for_secs = left.as_secs(), "answered from a saved Cloudflare pass");
         true
+    }
+
+    /// What a hidden page at `url` opens with: the site's clearance alone, with the reach the site gave
+    /// it. The plugin gets the same pass for its own requests.
+    pub(super) fn hidden_page_clearance(&self, url: &str) -> Option<PassCookie> {
+        let desk = self.passes.as_ref()?;
+        let now = desk.now();
+        let live = desk.passes.book.live_passes(now);
+        let pass = pass_for_page(&Url::parse(url).ok()?, &live, &self.allowed, now)?;
+        tracing::debug!(pass = %pass.id(), "a hidden page opens with its site's pass");
+        Some(pass.clearance().clone())
     }
 
     /// Keeps the pass a check produced for `request`.

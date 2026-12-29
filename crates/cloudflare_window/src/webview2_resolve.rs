@@ -2,15 +2,16 @@
 //!
 //! Opens in the helper's one WebView2 browser (`webview2_environment`) with a private named profile
 //! per resolve (own cookies and storage, nothing on disk), at the low memory level since nobody
-//! sees the page. Blocks blacklisted sub-resources via
-//! `Fetch.fulfillRequest`, injects initial request headers on the first document navigation, and
-//! reports `interceptUrl` / `additionalUrls` matches plus optional `script` results.
+//! sees the page. The site's clearance is put there before the page loads. Blocks blacklisted
+//! sub-resources via `Fetch.fulfillRequest`, injects initial request headers on the first document
+//! navigation, and reports `interceptUrl` / `additionalUrls` matches plus optional `script` results.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
-use cloudflare_bridge::MatchedUrl;
+use cloudflare_bridge::{CookieDomain, CookieExpiry, MatchedUrl, PassCookie};
 use cloudflare_window::resolve_blacklist::{is_blacklisted, ResolveMatcher, UrlDisposition};
 use cloudflare_window::runtime_errors::missing_runtime_reason;
 use cloudflare_window::webview_memory::{resolve_profile_name, WindowUse};
@@ -21,6 +22,7 @@ use url::Url;
 use windows_webview::{ControllerOptions, WebViewHost};
 
 use crate::browser_view::BrowserContext;
+use crate::verification::is_challenge_header;
 use crate::webview2_environment::{set_memory_use, shared_options};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
@@ -82,9 +84,12 @@ struct ResolveObserver {
     initial_url: Url,
     initial_headers: Vec<(String, String)>,
     user_agent_override: Option<String>,
+    clearance: Option<PassCookie>,
     script: Option<String>,
     matcher: Arc<ResolveMatcher>,
     injected_initial: Cell<bool>,
+    /// The page itself, not a frame in it: the frame of the first document asked for.
+    main_frame: RefCell<Option<String>>,
 }
 
 impl ResolveObserver {
@@ -104,9 +109,11 @@ impl ResolveObserver {
             initial_url: spec.url,
             initial_headers,
             user_agent_override: spec.user_agent,
+            clearance: spec.clearance,
             script: spec.script,
             matcher: spec.matcher,
             injected_initial: Cell::new(false),
+            main_frame: RefCell::default(),
         }
     }
 
@@ -117,7 +124,16 @@ impl ResolveObserver {
 
     fn enable_network(self: &Rc<Self>) {
         let obs = Rc::clone(self);
-        self.call("Network.enable", "{}", move || obs.enable_fetch());
+        self.call("Network.enable", "{}", move || obs.hand_over_clearance());
+    }
+
+    fn hand_over_clearance(self: &Rc<Self>) {
+        let Some(cookie) = self.clearance.as_ref() else {
+            return self.enable_fetch();
+        };
+        let obs = Rc::clone(self);
+        let params = cookie_params(cookie, &self.initial_url).to_string();
+        self.call("Network.setCookie", &params, move || obs.enable_fetch());
     }
 
     fn enable_fetch(self: &Rc<Self>) {
@@ -178,6 +194,9 @@ impl ResolveObserver {
             self.source.send(ResolveBrowserEvent::RunScript);
         }
         let is_doc = parsed.resource_type == "Document";
+        if is_doc && self.main_frame.borrow().is_none() {
+            self.main_frame.replace(frame_of(event));
+        }
         match self.matcher.classify(&parsed.matched.url) {
             UrlDisposition::Intercept => {
                 self.source
@@ -198,6 +217,20 @@ impl ResolveObserver {
             UrlDisposition::Block | UrlDisposition::Allow => {
                 self.continue_request(&parsed.request_id, &parsed.raw_headers, is_doc);
             }
+        }
+    }
+
+    /// The page's own answer says whether the site or its check is on show.
+    fn on_response(&self, event: &Value) {
+        let is_page = event.get("type").and_then(Value::as_str) == Some("Document")
+            && frame_of(event) == *self.main_frame.borrow();
+        if is_page {
+            let headers = parse_cdp_headers(event.pointer("/response/headers"));
+            let is_challenge = headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("cf-mitigated") && is_challenge_header(value)
+            });
+            self.source
+                .send(ResolveBrowserEvent::Answered(is_challenge));
         }
     }
 
@@ -255,6 +288,33 @@ impl ResolveObserver {
                 .call_dev_tools_protocol_method(method, params, |_| {});
         }
     }
+}
+
+fn frame_of(event: &Value) -> Option<String> {
+    event.get("frameId")?.as_str().map(str::to_owned)
+}
+
+/// `Network.setCookie` for `cookie`, with the reach the site gave it: named by the page's address it
+/// stays with that host, named by its domain it reaches the hosts under it too.
+fn cookie_params(cookie: &PassCookie, page: &Url) -> Value {
+    let (scope, reach) = match cookie.domain() {
+        CookieDomain::HostOnly(_) => ("url", page.to_string()),
+        CookieDomain::Domain(_) => ("domain", cookie.domain().to_browser()),
+    };
+    let end = match cookie.expires() {
+        CookieExpiry::At(end) => end.duration_since(UNIX_EPOCH).unwrap_or_default(),
+        // Past any page's life; its cookies end with it.
+        CookieExpiry::Session => Duration::from_secs(u32::MAX.into()),
+    };
+    json!({
+        "name": cookie.name(),
+        "value": cookie.value().expose(),
+        scope: reach,
+        "path": cookie.path(),
+        "secure": cookie.is_secure(),
+        "httpOnly": cookie.is_http_only(),
+        "expires": end.as_secs_f64(),
+    })
 }
 
 struct PausedRequest {
@@ -343,6 +403,7 @@ fn subscribe_handlers(
     observer: &Rc<ResolveObserver>,
 ) -> windows_webview::Result<()> {
     let paused = Rc::clone(observer);
+    let answered = Rc::clone(observer);
     native.retain_all([
         native.webview().on_navigation_starting(|args| {
             let allowed = matches!(
@@ -366,6 +427,13 @@ fn subscribe_handlers(
                     paused.on_request_paused(&value);
                 }
             })?,
+        native
+            .webview()
+            .on_dev_tools_protocol_event("Network.responseReceived", move |args| {
+                if let Ok(value) = serde_json::from_str::<Value>(&args.parameter_object_as_json()) {
+                    answered.on_response(&value);
+                }
+            })?,
     ]);
     Ok(())
 }
@@ -374,5 +442,44 @@ fn map_open_error(code: i32, error: impl std::fmt::Display) -> (bool, String) {
     match missing_runtime_reason(code) {
         Some(reason) => (true, reason.to_owned()),
         None => (false, format!("cannot create resolve WebView2: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cloudflare_bridge::{CookieParts, CookieValue};
+
+    use super::*;
+
+    fn params(domain: &str, expires: CookieExpiry) -> Value {
+        let cookie = PassCookie::new(CookieParts {
+            name: "cf_clearance".into(),
+            value: CookieValue::new("token"),
+            domain: domain.into(),
+            path: "/".into(),
+            secure: true,
+            http_only: true,
+            expires,
+        })
+        .expect("cookie");
+        let page = Url::parse("https://www.site.test/embed/1").expect("url");
+        cookie_params(&cookie, &page)
+    }
+
+    #[test]
+    fn a_clearance_keeps_the_reach_and_the_end_the_site_gave_it() {
+        let end = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let whole_site = params(".site.test", CookieExpiry::At(end));
+        assert_eq!(whole_site["domain"], ".site.test");
+        assert_eq!(whole_site["expires"], 1_800_000_000.0);
+        assert!(whole_site.get("url").is_none());
+        let one_host = params("www.site.test", CookieExpiry::Session);
+        assert_eq!(one_host["url"], "https://www.site.test/embed/1");
+        assert!(
+            one_host.get("domain").is_none(),
+            "a named domain would reach the hosts under it"
+        );
+        assert_eq!(one_host["secure"], true);
+        assert_eq!(one_host["httpOnly"], true);
     }
 }

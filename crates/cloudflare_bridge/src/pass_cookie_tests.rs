@@ -242,3 +242,31 @@ fn clearance_expiry_is_the_earliest_non_empty_clearance_with_a_time() {
         Some(UNIX_EPOCH + Duration::from_secs(20))
     );
 }
+
+#[test]
+fn a_cookie_survives_the_trip_to_the_helper() {
+    let read = |cookie: &PassCookie| PassCookie::from_fields(cookie.to_fields().split('\t'));
+    let mut lasting = parts(".site.test", "/watch", true);
+    lasting.expires = CookieExpiry::At(UNIX_EPOCH + Duration::from_millis(1_800_000_000_500));
+    for made in [parts("www.site.test", "/", false), lasting] {
+        let sent = PassCookie::new(made).expect("cookie");
+        assert_eq!(read(&sent), Some(sent));
+    }
+    let hostile = cookie("www.site.test", "/a\tb\nquit", true);
+    assert!(!hostile.to_fields().contains('\n'), "no second command");
+    assert_eq!(read(&hostile).expect("cookie").path(), "/a b quit");
+}
+
+#[test]
+fn a_cookie_with_a_missing_or_unreadable_field_is_refused() {
+    let read = |text: &str| PassCookie::from_fields(text.split('\t'));
+    assert!(read("a\tb\tsite.test\t/\t1\t1\t").is_some());
+    for text in [
+        "",
+        "a\tb\tsite.test\t/\t1\t1",
+        "a\tb\tsite.test\t/\t1\t1\tsoon",
+        "a b\tb\tsite.test\t/\t1\t1\t5",
+    ] {
+        assert_eq!(read(text), None, "{text:?}");
+    }
+}

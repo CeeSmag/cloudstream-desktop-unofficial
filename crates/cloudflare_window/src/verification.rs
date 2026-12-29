@@ -319,7 +319,7 @@ pub(crate) fn matches_target(target: &Url, candidate: &Url) -> bool {
             .all(|pair| candidate.query_pairs().any(|found| found == pair))
 }
 
-fn is_challenge_header(value: &str) -> bool {
+pub(crate) fn is_challenge_header(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("challenge")
 }
 

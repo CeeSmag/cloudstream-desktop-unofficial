@@ -1,0 +1,224 @@
+"""Exercises the hidden pages of plugins after a site check, with local pages.
+
+    python scripts/check_resolve_pages.py path/to/cloudstream-verify
+
+One browser window at a time, as on a small PC: another site's page that brings nothing is open when
+a check is passed, and the site's three pages are asked for at once. They must bring their video in
+time, with the site's pass and nothing else, and a page that is asked for a check nobody sees must
+end early. Plays the sidecar's part of the exchange files, with its patience.
+
+With `--measure 3` (Windows) it checks nothing but measures, three times, what the site's pages cost
+after its check: processor time and memory of the helper and its browser. `--wait 18` is the patience
+the sidecar had before it knew when a page opens, for a helper from before.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from collections import defaultdict
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Thread
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_verify_window import HOST, Helper, Page  # noqa: E402
+
+SITE = "guarded.localhost"
+TICKET = "ticket-5309"
+PLUGIN_TIMEOUT = 15
+SIDECAR_GRACE = 3
+SIDECAR_WAIT = 30
+VIDEO_AFTER_MS = 1500
+
+
+class GuardedPage(Page):
+    """A site that wants its pass, from the browser it gave it to."""
+
+    def do_GET(self):
+        kind, _, name = self.path.strip("/").partition("/")
+        if kind == "watch":
+            self.watch(name)
+        elif kind == "idle":
+            self.html("<title>Nothing here</title>")
+        elif kind == "sibling":
+            self.server.sibling_cookies.append(self.headers.get("Cookie", ""))
+            self.html("")
+        elif kind == "video":
+            self.reply("#EXTM3U\n", "application/vnd.apple.mpegurl")
+        elif self.path == "/challenge/guarded?solved=1":
+            self.server.agent = self.headers["User-Agent"]
+            self.html("<title>Passed</title>", headers=[
+                ("Set-Cookie", f"cf_clearance={TICKET}; Path=/; Max-Age=3600; HttpOnly"),
+                ("Set-Cookie", "account=private; Path=/; Max-Age=3600"),
+            ])
+        else:
+            super().do_GET()
+
+    def watch(self, name):
+        cookie = self.headers.get("Cookie", "")
+        self.server.watched[name] = cookie
+        if TICKET not in cookie or self.headers["User-Agent"] != self.server.agent:
+            self.html("<title>Just a moment</title>", 403, {"cf-mitigated": "challenge"})
+            return
+        sibling = f"http://api.{SITE}:{self.server.server_port}/sibling/{name}"
+        self.html(f"""<title>Player</title><script>
+        fetch('{sibling}', {{mode: 'no-cors', credentials: 'include'}}).catch(() => {{}});
+        setTimeout(() => fetch('/video/{name}.m3u8'), {VIDEO_AFTER_MS});
+        </script>""")
+
+
+class Sidecar:
+    """Asks for pages and waits for them as `PageResolve.kt` does."""
+
+    def __init__(self, helper, wait=SIDECAR_WAIT):
+        self.helper, self.patience = helper, wait
+        self.asked, self.opened, self.sequence, self.ended = {}, {}, {}, {}
+
+    def ask(self, name, path, extra="", clearance=()):
+        folder, port = self.helper.folder, self.helper.server.server_port
+        pending = folder / f"resolve-{name}.tmp"
+        pending.write_text(
+            f"id={name}\nurl=http://{SITE}:{port}{path}\nmethod=GET\ninterceptUrl=\\.m3u8\n"
+            f"timeoutMs={PLUGIN_TIMEOUT * 1000}\n{extra}", encoding="utf-8")
+        pending.rename(folder / f"resolve-{name}.txt")
+        self.helper.send("resolve", name, *clearance)
+        self.asked[name], self.sequence[name] = time.monotonic(), 0
+
+    def look(self, name):
+        folder, now = self.helper.folder, time.monotonic()
+        if name not in self.opened and (folder / f"resolveopen-{name}.txt").is_file():
+            self.opened[name] = now
+        event = folder / f"resolveevent-{name}-{self.sequence[name]}.txt"
+        if event.is_file():
+            action = "stop" if "matched=intercept\n" in event.read_text(encoding="utf-8") else "continue"
+            reply = folder / f"resolvereply-{name}-{self.sequence[name]}.tmp"
+            reply.write_text(f"action={action}\n", encoding="utf-8")
+            reply.rename(reply.with_suffix(".txt"))
+            self.sequence[name] += 1
+        answer = folder / f"resolveresult-{name}.txt"
+        begun = self.opened.get(name)
+        # The plugin's own time runs once the page is open.
+        patience = PLUGIN_TIMEOUT + SIDECAR_GRACE if begun else self.patience
+        if answer.is_file():
+            self.ended[name] = (now - self.asked[name], answer.read_text(encoding="utf-8"))
+        elif now - (begun or self.asked[name]) > patience:
+            self.ended[name] = (now - self.asked[name], "given up")
+            (folder / f"resolve-{name}.txt").unlink(missing_ok=True)
+            self.helper.send("cancel-resolve", name)
+
+    def wait(self, *names):
+        """What came of the pages: how long each took from its request, and its answer."""
+        while missing := [name for name in names if name not in self.ended]:
+            for name in missing:
+                self.look(name)
+            time.sleep(0.02)
+        return [self.ended[name] for name in names]
+
+
+def pass_site(helper):
+    """The site's check is passed; its clearance alone, as the app hands it to a page."""
+    helper.start("guarded", mode="verify", host=SITE)
+    helper.server.ready["guarded"].set()
+    issued = json.loads(helper.expect("passed", "guarded", host=SITE)[0])
+    cookie = next(cookie for cookie in issued["cookies"] if cookie["name"] == "cf_clearance")
+    flags = [str(int(cookie[flag])) for flag in ("secure", "http_only")]
+    return [*(cookie[field] for field in ("name", "value", "domain", "path")), *flags, str(cookie["expires_ms"])]
+
+
+def check_group(helper):
+    """Three pages after a pass, while another one that brings nothing holds the only place."""
+    sidecar, names = Sidecar(helper), ("one", "two", "three")
+    sidecar.ask("idle", "/idle/page")
+    clearance = pass_site(helper)
+    for name in names:
+        # A plugin's own idea of a browser would not fit the pass.
+        extra = "userAgent=Plugin/1\nheader=User-Agent: Plugin/1\n" if name == "two" else ""
+        sidecar.ask(name, f"/watch/{name}", extra, clearance)
+    answers = sidecar.wait(*names)
+    print("seconds from the request:", {name: round(took, 1) for name, (took, _) in zip(names, answers)})
+    for name, (took, answer) in zip(names, answers):
+        assert f"/video/{name}.m3u8\n" in answer, f"{name} brought no video in {took:.1f} s: {answer}"
+        assert helper.server.watched[name] == f"cf_clearance={TICKET}", helper.server.watched
+    sidecar.wait("idle")
+    assert helper.server.sibling_cookies == ["", "", ""], "The pass left its host"
+
+
+def measure_group(helper, wait):
+    """What the pages of a site cost once its check is passed."""
+    from measure_site_checks import Tree, cycles_per_second
+
+    per_second, tree = cycles_per_second(), Tree(helper.proc.pid)
+    clearance, sidecar = pass_site(helper), Sidecar(helper, wait)
+    begun, names = tree.cycles(), ("one", "two", "three")
+    for name in names:
+        sidecar.ask(name, f"/watch/{name}", clearance=clearance)
+    answers = sidecar.wait(*names)
+    videos = sum("/video/" in answer for _, answer in answers)
+    print(f"videos {videos} of 3, last page after {max(took for took, _ in answers):.1f} s, "
+          f"processor {(tree.cycles() - begun) / per_second:.2f} s, "
+          f"peak memory {tree.peak[0]} MiB, peak commit {tree.peak[1]} MiB, {tree.peak[2]} processes")
+    tree.close()
+
+
+def check_refused(helper):
+    """A page without a pass meets the check, which nobody can answer there."""
+    sidecar = Sidecar(helper)
+    sidecar.ask("bare", "/watch/bare")
+    (took, answer), = sidecar.wait("bare")
+    assert helper.server.watched["bare"] == "", "A page got a pass nobody gave it"
+    assert took < 10, f"The challenged page stayed open for {took:.1f} s"
+    assert "gone=false\n" in answer and "check" in answer, answer
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("helper", type=Path)
+    parser.add_argument("--measure", type=int, default=0, metavar="RUNS")
+    parser.add_argument("--wait", type=int, default=SIDECAR_WAIT, metavar="SECONDS")
+    parser.add_argument("--windows", default="2", help="windows the helper may have open")
+    options = parser.parse_args()
+    with ThreadingHTTPServer((HOST, 0), GuardedPage) as server:
+        server.ready, server.exposed = defaultdict(Event), Event()
+        server.watched, server.sibling_cookies, server.agent = {}, [], None
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for _ in range(options.measure):
+                run_helper(options, server, lambda helper: measure_group(helper, options.wait))
+            if not options.measure:
+                run_helper(options, server, check)
+                print("Hidden page checks passed")
+        finally:
+            server.shutdown()
+
+
+def check(helper):
+    check_group(helper)
+    check_refused(helper)
+    assert not any(TICKET in line for line in helper.logs), "A pass is in the log"
+
+
+def run_helper(options, server, work):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+        folder = Path(temporary)
+        command = [options.helper.resolve(), "--exchange", folder, "--profile", folder / "profile",
+                   "--resolve-profiles", folder / "resolve_profiles", "--max-windows", options.windows, "--debug"]
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        with subprocess.Popen(command, cwd=folder, creationflags=flags, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True, encoding="utf-8") as proc:
+            helper = Helper(proc, folder, server)
+            try:
+                work(helper)
+            except Exception:
+                print("".join(helper.logs))
+                raise
+            finally:
+                proc.stdin.close()
+                proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

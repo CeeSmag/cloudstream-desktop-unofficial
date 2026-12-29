@@ -80,6 +80,17 @@ impl Rig {
                 .exists()
     }
 
+    /// Asks for a hidden page at `url` and returns the pass the helper was given for it.
+    fn page_pass(&self, id: &str, url: &str) -> String {
+        let dir = self.exchange();
+        let pending = dir.join(format!("resolve-{id}.tmp"));
+        let text = format!("id={id}\nurl={url}\nmethod=GET\ninterceptUrl=\\.m3u8\n");
+        std::fs::write(&pending, text).expect("write");
+        std::fs::rename(&pending, pending.with_extension("txt")).expect("publish");
+        wait_for(|| std::fs::read_to_string(dir.join(format!("resolve-{id}.received"))).ok())
+            .unwrap_or_else(|| panic!("page {id} never reached the helper"))
+    }
+
     /// Waits until the watcher has kept a pass for `scope_file`.
     fn wait_kept(&self, scope_file: &str) {
         let path = self.passes().join(scope_file);
@@ -314,4 +325,65 @@ fn many_plugins_asking_at_once_each_get_one_answer_and_the_guard_holds() {
         );
     }
     drop(watch);
+}
+
+#[test]
+fn a_hidden_page_opens_with_its_site_s_clearance_and_nothing_else() {
+    let rig = Rig::new("page");
+    let watch = rig.start(&["www.site.test"]);
+    assert_eq!(
+        rig.page_pass("early", "https://www.site.test/e"),
+        "",
+        "nobody passed the check yet"
+    );
+    rig.ask("r1", "www.site.test", "");
+    rig.answer("r1");
+    rig.wait_kept("domain-site.test.json");
+    let given = rig.page_pass("p1", "https://embed.site.test/e/1");
+    let expected = "cf_clearance clear-value .site.test / 1 1 ";
+    assert!(
+        given.starts_with(expected) && !given.contains("session-value"),
+        "the site's other cookies stay with the check: {given}"
+    );
+    assert_eq!(rig.page_pass("p2", "https://other.test/e/1"), "");
+    drop(watch);
+}
+
+/// Checks are passed while hidden pages are asked for from several threads: a page may miss a pass that
+/// is not kept yet, but never opens with another site's.
+#[test]
+fn race_pages_never_open_with_the_pass_of_another_site() {
+    let rig = Arc::new(Rig::new("page_race"));
+    let watch = rig.start(&["www.site.test", "www.solo.test"]);
+    rig.ask("r1", "www.site.test", "");
+    let workers: Vec<_> = (0..6)
+        .map(|worker| {
+            let rig = Arc::clone(&rig);
+            std::thread::spawn(move || ask_for_pages(&rig, worker))
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("worker");
+    }
+    rig.wait_kept("host-www.solo.test.json");
+    let last = rig.page_pass("last", "https://www.solo.test/e");
+    assert!(last.contains(" www.solo.test "), "{last}");
+    drop(watch);
+}
+
+fn ask_for_pages(rig: &Rig, worker: usize) {
+    let sites = [
+        ("www.solo.test", " www.solo.test "),
+        ("embed.site.test", " .site.test "),
+        ("other.test", "never"),
+    ];
+    for round in 0..8 {
+        if worker == 0 && round == 3 {
+            rig.ask("r2", "www.solo.test", "");
+        }
+        let (host, scope) = sites[(worker + round) % sites.len()];
+        let id = format!("p{worker}-{round}");
+        let given = rig.page_pass(&id, &format!("https://{host}/{id}"));
+        assert!(given.is_empty() || given.contains(scope), "{host}: {given}");
+    }
 }
