@@ -28,7 +28,10 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   is kept, and `Passed { too_late: true }` tells the app to fetch again. But when it turns out to need the viewer
   and nobody waits for the site any more, it is dropped instead of asking them.
 - One `info` line, "site check finished", says how each check went (`check_times.rs`: host, outcome, time until
-  shown, total time, `calls` = how many of its pages called for the viewer, `app_buttons` = presses in the app; ticks are not counted).
+  shown, total time, `calls` = how many of its pages called for the viewer, `app_buttons` = presses in the app; ticks are
+  not counted; `reason` when it failed). The detailed log adds lines with the request's id: what the plugin asks for, how
+  old a saved pass is, what is kept of a new one, how long the site is left alone. What the site then says to the
+  plugin's own connection is in the sidecar's lines (`cloudflare_sidecar`), which name the site instead of the id.
 - Verify, Open, Dismiss, and terminal statuses refer to an individual request ID. A pending prompt
   retires when the provider withdraws it.
 - Try again starts a fresh check of the failed request's exact destination. If the
