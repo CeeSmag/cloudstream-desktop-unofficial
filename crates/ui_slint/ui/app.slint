@@ -90,6 +90,8 @@ export component CloudStream inherits Window {
     in-out property <bool> startup-indeterminate: true;
     in-out property <bool> home-loading: false;
     in-out property <string> notice: "";
+    /// News about the app itself (plugins, repositories, Home). It waits while a video is open.
+    in-out property <string> app-notice: "";
     in-out property <string> status-line: "";
     in-out property <bool> open-busy: false;
     in-out property <string> open-status: "";
@@ -657,7 +659,9 @@ export component CloudStream inherits Window {
             }
         }
 
-        if !starting && CloudflareBannerState.phase != CloudflareBannerPhase.hidden
+        // Never in the player, which has a button of its own for checks that wait. The player would
+        // not hide it: a video shown behind the window is seen through everything in between.
+        if !starting && !player-open && CloudflareBannerState.phase != CloudflareBannerPhase.hidden
             && (CloudflareBannerState.phase != CloudflareBannerPhase.on-card || CloudflareBannerState.in-window): CloudflareBanner {
             x: Theme.page-left-pad;
             y: 62px;
@@ -890,6 +894,12 @@ export component CloudStream inherits Window {
             area-width: root.width;
             area-height: root.height;
             dismissed => { dismiss-notice(); }
+        }
+        if app-notice != "" && notice == "" && !player-open: Toast {
+            text: root.app-notice;
+            area-width: root.width;
+            area-height: root.height;
+            dismissed => { root.app-notice = ""; }
         }
     }
 

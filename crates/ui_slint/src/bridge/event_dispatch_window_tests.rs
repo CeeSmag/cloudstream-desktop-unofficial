@@ -865,3 +865,33 @@ fn playback_and_stream_start_debug_breadcrumbs_include_episode_source_and_redact
         "secret token leaked into start_selected log: {start_logs:?}"
     );
 }
+
+/// What background work has to say about the app itself says nothing about the video.
+#[test]
+fn news_about_the_app_is_not_said_over_a_video() {
+    let bridge = TestBridge::new("app_news");
+    let (ctx, ui) = (&bridge.ctx, &bridge.ui);
+    ui.set_player_open(true);
+    for event in [
+        UiEvent::PendingPluginsLoaded {
+            error: Some("1 plugin could not be loaded".into()),
+        },
+        UiEvent::ExtensionChanged {
+            message: "Updated ExampleTube".into(),
+            watch_repositories: false,
+            update_notes: Vec::new(),
+        },
+        UiEvent::RepositoriesDiscovered {
+            added: 2,
+            repositories: Vec::new(),
+        },
+    ] {
+        apply_event(ctx, ui, event);
+        assert_eq!(ui.get_notice(), "");
+        assert_ne!(ui.get_app_notice(), "", "it waits for the end of the video");
+        ui.set_app_notice("".into());
+    }
+    apply_event(ctx, ui, UiEvent::Notice("Refresh failed: offline".into()));
+    assert_eq!(ui.get_notice(), "Refresh failed: offline", "the video's");
+    ctx.session.borrow().repository_discovery.stop();
+}

@@ -42,7 +42,7 @@ pub(crate) fn show_discovered_repositories(
     } else {
         format!("Added {added} repositories from plugins")
     };
-    ui.set_notice(notice.into());
+    ui.set_app_notice(notice.into());
 }
 
 fn poll_and_import(

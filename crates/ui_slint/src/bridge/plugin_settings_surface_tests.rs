@@ -436,7 +436,7 @@ fn a_plugin_that_wants_a_restart_is_loaded_anew_and_the_viewer_is_told() {
     };
     let (test, gateway) = opening("surface_restart", [window(1), restart]);
     wait_until(&test, "the message", |ui| {
-        ui.get_notice() == "Saved the settings of ExampleHub"
+        ui.get_app_notice() == "Saved the settings of ExampleHub"
     });
     assert!(gateway.inputs().contains(&"load".to_owned()));
     assert!(!surface(&test.ui).get_open());

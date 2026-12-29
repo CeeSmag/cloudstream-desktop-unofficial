@@ -14,7 +14,8 @@ use super::home_loading::load_home;
 use super::player_feedback::show_feedback;
 use super::preference_callbacks::saved;
 
-/// Said over the video; the banner names the site and for how long it is left out.
+/// Said over the video, where the banner never shows. Any other failure says nothing there: the card
+/// that closes is enough.
 const REFUSED_IN_PLAYER: &str = "A site does not accept the check here; it is left out";
 
 /// Projects `queue`'s current snapshot into the `CloudflareBannerState` Slint global.
@@ -90,8 +91,34 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
     if any_passed {
         reload_empty_home(ctx, ui);
     }
+    forget_failures_in_player(ctx, ui);
     sync_check_card(ctx, ui);
     refetch_after_late_pass(ctx, ui);
+}
+
+/// The banner must not jump out after a video with what failed before or during it.
+fn forget_failures_in_player(ctx: &BridgeContext, ui: &CloudStream) {
+    if !ui.get_player_open() {
+        return;
+    }
+    let forgotten = {
+        let mut queue = ctx.prompts.borrow_mut();
+        let forgotten = queue.forget_failures();
+        if forgotten.is_empty() {
+            return;
+        }
+        render_banner(ui, &queue);
+        forgotten
+    };
+    tracing::debug!(
+        checks = forgotten.len(),
+        "failed site checks are dropped in the player"
+    );
+    if let Some(watch) = ctx.extras.borrow().cloudflare.as_ref() {
+        for id in &forgotten {
+            watch.dismiss_check(id);
+        }
+    }
 }
 
 /// A passed check may unblock a Home that came back empty, or that still is the last session's (the
@@ -127,8 +154,8 @@ fn take_pending_events(ctx: &BridgeContext) -> Vec<CloudflareEvent> {
     events
 }
 
-/// The banner lies behind the video, so a viewer who just ticked a box over it would only see the card
-/// close.
+/// There is no banner in the player, so a viewer who just ticked a box over the video would only see
+/// the card close.
 pub(super) fn tell_refusal_in_player(ui: &CloudStream, events: &[CloudflareEvent]) {
     let refused = events.iter().any(
         |event| matches!(event, CloudflareEvent::Failed { reason, .. } if reason == CHECK_REFUSED),
@@ -137,3 +164,7 @@ pub(super) fn tell_refusal_in_player(ui: &CloudStream, events: &[CloudflareEvent
         show_feedback(ui, "source", REFUSED_IN_PLAYER.to_owned(), None);
     }
 }
+
+#[cfg(test)]
+#[path = "cloudflare_drain_tests.rs"]
+mod tests;

@@ -24,6 +24,7 @@ use super::player_callbacks::report;
 use super::player_polling::{clear_video_frame, reset_tracks_ui};
 use super::smoother_switch::withdraw_offer;
 use super::subtitle_timing::sync_subtitle_timing;
+use super::webview_dialog::maybe_prompt_at_home;
 
 /// Stops playback, drops all per-video UI and session state, detaches GL and releases `libmpv`
 /// immediately on a background thread, and purges Layer 4 disk caches (`sources/`, `subtitles/`).
@@ -51,6 +52,7 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
     purge_player_caches(ctx, source_clear, subtitle_clear);
     ui.window().request_redraw();
     on_layer4_exit(ctx, ui);
+    maybe_prompt_at_home(ctx, ui);
     if let Some(reason) = reason {
         tracing::warn!(%reason, "playback gave up");
         ui.set_notice(reason.into());

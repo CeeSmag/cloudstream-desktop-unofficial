@@ -103,7 +103,7 @@ pub(crate) fn show_known_home(
 /// Every plugin has loaded: loads Home and looks for repositories they added.
 pub(crate) fn show_startup_done(ctx: &BridgeContext, ui: &CloudStream, error: Option<String>) {
     if let Some(error) = error {
-        ui.set_notice(error.into());
+        ui.set_app_notice(error.into());
     }
     begin_home(ctx, ui, None);
     watch_discovered_repositories(ctx);
@@ -167,7 +167,7 @@ pub(crate) fn load_pending_plugins(ctx: &BridgeContext) {
 /// The remaining plugins loaded: offers their providers and looks for repositories they added.
 pub(crate) fn show_pending_plugins(ctx: &BridgeContext, ui: &CloudStream, error: Option<String>) {
     if let Some(error) = error {
-        ui.set_notice(error.into());
+        ui.set_app_notice(error.into());
     }
     refresh_providers(ctx, ui);
     watch_discovered_repositories(ctx);
