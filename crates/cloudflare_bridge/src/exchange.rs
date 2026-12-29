@@ -193,8 +193,12 @@ pub(crate) fn epoch_millis(time: SystemTime) -> Option<u128> {
         .map(|since| since.as_millis())
 }
 
-/// Recent files of the exchange folder named `<prefix>*.txt`, oldest first: their text and file name.
-pub fn fresh_files(dir: &Path, prefix: &str) -> Vec<(String, String)> {
+/// Recent files of the exchange folder named `<prefix><id>.txt` whose id is not in `seen`, oldest first:
+/// their text and file name.
+///
+/// The folder is looked at many times a second and also holds whole pages on their way to the sidecar,
+/// so a file is opened only when its name says that it is wanted.
+pub fn fresh_files(dir: &Path, prefix: &str, seen: &HashSet<String>) -> Vec<(String, String)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -202,11 +206,16 @@ pub fn fresh_files(dir: &Path, prefix: &str) -> Vec<(String, String)> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let wanted = name.starts_with(prefix) && name.ends_with(".txt");
+            let id = name.strip_prefix(prefix)?.strip_suffix(".txt")?;
+            if seen.contains(id) {
+                return None;
+            }
             let modified = entry.metadata().and_then(|meta| meta.modified()).ok()?;
-            let fresh = modified.elapsed().is_ok_and(|age| age < REQUEST_MAX_AGE);
+            if !modified.elapsed().is_ok_and(|age| age < REQUEST_MAX_AGE) {
+                return None;
+            }
             let text = std::fs::read_to_string(entry.path()).ok()?;
-            (wanted && fresh).then_some((modified, text, name))
+            Some((modified, text, name))
         })
         .collect();
     found.sort_by_key(|(modified, _, _)| *modified);
@@ -218,7 +227,7 @@ pub fn fresh_files(dir: &Path, prefix: &str) -> Vec<(String, String)> {
 
 /// Verification requests that are new since `seen` (which is updated), oldest first.
 pub fn pending_requests(dir: &Path, seen: &mut HashSet<String>) -> Vec<VerifyRequest> {
-    fresh_files(dir, "request-")
+    fresh_files(dir, "request-", seen)
         .into_iter()
         .filter_map(|(text, file)| {
             parse_request(&text).filter(|request| file == format!("request-{}.txt", request.id))
@@ -332,6 +341,19 @@ mod tests {
             Some(1_234)
         );
         assert_eq!(epoch_millis(UNIX_EPOCH - Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn only_new_files_of_the_wanted_kind_are_read() {
+        let dir = folder("fresh");
+        for name in ["fetch-a", "fetch-b", "fetchresult-c", "request-d"] {
+            std::fs::write(dir.join(format!("{name}.txt")), name).expect("write");
+        }
+        std::fs::write(dir.join("fetch-e.tmp"), "half written").expect("write");
+        let seen = HashSet::from(["a".to_owned()]);
+        let found = fresh_files(&dir, "fetch-", &seen);
+        assert_eq!(found, [("fetch-b".to_owned(), "fetch-b.txt".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
