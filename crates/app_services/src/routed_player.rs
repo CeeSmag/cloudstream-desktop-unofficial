@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use player_api::{
     CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
-    PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
+    PlaybackStatus, PlayerError, PlayerNotice, SoundCopy, SubtitleDelay, SubtitleSource, TrackKind,
+    VideoFrame, VideoPlayer,
 };
 
 use crate::request_router::RequestRouter;
@@ -67,8 +68,28 @@ impl VideoPlayer for RoutedPlayer {
         self.inner.select_track(kind, id)
     }
 
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        self.inner.set_subtitle_delay(delay)
+    }
+
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         self.inner.add_subtitles(subtitles);
+    }
+
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        self.inner.shown_subtitle_file()
+    }
+
+    fn copy_sound(
+        &self,
+        longest_ms: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        self.inner.copy_sound(longest_ms, keep_going)
+    }
+
+    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
+        self.inner.read_ahead(ahead_ms)
     }
 
     fn pending_subtitles(&self) -> usize {

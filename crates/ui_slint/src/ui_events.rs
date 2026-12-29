@@ -90,6 +90,12 @@ pub(crate) enum UiEvent {
     TrailersFound(Ticket, Vec<core_model::PlayableLink>),
     /// Background data-only warm-up of Layer 2 (`N-1`) after returning from Layer 4 to Layer 3.
     PagePreloaded(Ticket, Box<PreloadedMainTab>),
+    /// The lines of the subtitle that shows (empty when it has none the app can read).
+    SubtitleLinesRead(Ticket, Vec<subtitle_store::SubtitleLine>),
+    /// The automatic sync goes on to something else.
+    SubtitleSyncStage(Ticket, app_services::SyncStage),
+    /// It ended by itself.
+    SubtitleSyncEnded(Ticket, app_services::SyncOutcome),
 }
 
 impl UiEvent {
@@ -118,6 +124,9 @@ impl UiEvent {
             | Self::PluginPagesMoved(ticket, _)
             | Self::TrailersFound(ticket, _)
             | Self::PagePreloaded(ticket, _)
+            | Self::SubtitleLinesRead(ticket, _)
+            | Self::SubtitleSyncStage(ticket, _)
+            | Self::SubtitleSyncEnded(ticket, _)
             | Self::Live(ticket, _) => Some(*ticket),
             _ => None,
         }

@@ -62,6 +62,8 @@ mod skip_segments;
 mod smoother_source;
 mod source_menu;
 mod startup_progress;
+mod subtitle_sync_text;
+mod subtitle_timing_text;
 mod text_sanitize;
 mod title_facts;
 mod track_menu;

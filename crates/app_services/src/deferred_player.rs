@@ -3,14 +3,15 @@
 //! libmpv and the codec libraries it pulls in cost about 40 MiB as soon as they are loaded and
 //! initialized, and most sessions spend a while on Home before anything plays. The app builds the
 //! real player on the first `play` instead of at start-up. Until then questions get idle answers,
-//! and what the app tells the player (volume, cache limits, preferred languages, picture size, the
-//! verbose log) is remembered and applied, once, just before the first video starts.
+//! and what the app tells the player (volume, cache limits, preferred languages, subtitle delay, picture
+//! size, the verbose log) is remembered and applied, once, just before the first video starts.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use player_api::{
     CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
-    PlaybackStatus, PlayerError, PlayerNotice, SubtitleSource, TrackKind, VideoFrame, VideoPlayer,
+    PlaybackStatus, PlayerError, PlayerNotice, SoundCopy, SubtitleDelay, SubtitleSource, TrackKind,
+    VideoFrame, VideoPlayer,
 };
 
 /// Builds the real player. Called on the first play, again after a failure.
@@ -24,6 +25,7 @@ struct Remembered {
     cache_limits: Option<CacheLimits>,
     preferred_audio: Option<Option<Language>>,
     preferred_subtitles: Option<Vec<Language>>,
+    subtitle_delay: Option<SubtitleDelay>,
     verbose_log: Option<bool>,
 }
 
@@ -153,6 +155,9 @@ fn apply(player: &dyn VideoPlayer, remembered: &Remembered) {
     if let Some(languages) = &remembered.preferred_subtitles {
         player.set_preferred_subtitles(languages);
     }
+    if let Some(delay) = remembered.subtitle_delay {
+        warn_if_failed(player.set_subtitle_delay(delay), "the subtitle delay");
+    }
     if let Some(enabled) = remembered.verbose_log {
         player.set_verbose_log(enabled);
     }
@@ -214,10 +219,37 @@ impl VideoPlayer for DeferredPlayer {
             .map_or(Ok(()), |player| player.select_track(kind, id))
     }
 
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        match self.remember_and_player(|remembered| remembered.subtitle_delay = Some(delay)) {
+            Some(player) => player.set_subtitle_delay(delay),
+            None => Ok(()),
+        }
+    }
+
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         if let Some(player) = self.ready() {
             player.add_subtitles(subtitles);
         }
+    }
+
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        self.ready().and_then(|player| player.shown_subtitle_file())
+    }
+
+    fn copy_sound(
+        &self,
+        longest_ms: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        let player = self
+            .ready()
+            .ok_or_else(|| PlayerError::Unavailable("nothing plays".to_owned()))?;
+        player.copy_sound(longest_ms, keep_going)
+    }
+
+    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
+        self.ready()
+            .map_or(Ok(()), |player| player.read_ahead(ahead_ms))
     }
 
     fn pending_subtitles(&self) -> usize {

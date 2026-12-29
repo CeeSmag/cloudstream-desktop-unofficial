@@ -80,6 +80,10 @@ fn the_first_preferred_language_that_the_stream_has_is_turned_on_by_itself() {
         !showing(&player, "English"),
         "only the preferred language shows"
     );
+    assert_eq!(
+        player.shown_subtitle_file().map(|file| file.url),
+        Some(arabic.to_string_lossy().into_owned())
+    );
     let _ = (std::fs::remove_file(english), std::fs::remove_file(arabic));
 }
 
@@ -103,6 +107,7 @@ fn a_subtitle_the_viewer_turned_off_stays_off() {
         subtitles(&player).iter().all(|t| !t.selected),
         "the automatic choice overrode the viewer"
     );
+    assert_eq!(player.shown_subtitle_file(), None);
     let _ = std::fs::remove_file(english);
 }
 

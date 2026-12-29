@@ -8,7 +8,7 @@ use super::*;
 const SRT: &str = "1\n00:00:01,000 --> 00:00:02,000\nمرحبا\n\n";
 
 fn normalized(bytes: &[u8]) -> NormalizedSubtitle {
-    normalize_subtitle(bytes).expect("a usable subtitle")
+    normalize_subtitle(bytes, "").expect("a usable subtitle")
 }
 
 fn gzip(data: &[u8]) -> Vec<u8> {
@@ -106,7 +106,7 @@ fn the_first_subtitle_of_a_zip_is_taken_and_other_files_are_skipped() {
 fn a_zip_without_a_subtitle_is_refused() {
     let zip = zip_entry("readme.txt", b"hello", true);
     assert_eq!(
-        normalize_subtitle(&zip),
+        normalize_subtitle(&zip, ""),
         Err(NormalizeError::NoSubtitleInArchive)
     );
 }
@@ -116,25 +116,28 @@ fn a_broken_archive_is_reported_not_trusted() {
     let mut zip = zip_entry("movie.srt", SRT.as_bytes(), true);
     zip.truncate(40);
     assert!(matches!(
-        normalize_subtitle(&zip),
+        normalize_subtitle(&zip, ""),
         Err(NormalizeError::Archive(_))
     ));
     assert!(matches!(
-        normalize_subtitle(&[0x1F, 0x8B, 0x08, 0x00, 0xFF, 0xFF]),
+        normalize_subtitle(&[0x1F, 0x8B, 0x08, 0x00, 0xFF, 0xFF], ""),
         Err(NormalizeError::Archive(_))
     ));
 }
 
 #[test]
 fn nothing_and_web_pages_are_refused() {
-    assert_eq!(normalize_subtitle(b""), Err(NormalizeError::Empty));
-    assert_eq!(normalize_subtitle(b"  \n\t "), Err(NormalizeError::Empty));
+    assert_eq!(normalize_subtitle(b"", ""), Err(NormalizeError::Empty));
     assert_eq!(
-        normalize_subtitle(b"<!DOCTYPE html><html></html>"),
+        normalize_subtitle(b"  \n\t ", ""),
+        Err(NormalizeError::Empty)
+    );
+    assert_eq!(
+        normalize_subtitle(b"<!DOCTYPE html><html></html>", ""),
         Err(NormalizeError::WebPage)
     );
     assert_eq!(
-        normalize_subtitle(b"  <html><body>Not found</body></html>"),
+        normalize_subtitle(b"  <html><body>Not found</body></html>", ""),
         Err(NormalizeError::WebPage)
     );
 }

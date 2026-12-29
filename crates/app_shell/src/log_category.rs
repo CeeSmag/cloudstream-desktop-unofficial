@@ -294,12 +294,13 @@ mod tests {
     }
 
     /// Workspace crates that write no logs: the portable launcher only unpacks and starts the app,
-    /// and `memory_budget` and `content_policy` are pure (no I/O, no logging).
+    /// and `memory_budget`, `content_policy` and `subtitle_sync` are pure (no I/O, no logging).
     const CRATES_WITHOUT_LOGS: &[&str] = &[
         "portable_launcher",
         "memory_budget",
         "asset_residency",
         "content_policy",
+        "subtitle_sync",
         // A test-only helper: it captures other crates' logs and writes none of its own.
         "log_capture",
     ];

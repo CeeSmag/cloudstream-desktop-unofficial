@@ -4,6 +4,7 @@ Player-neutral contract: what the app asks of a video player and what it reports
 `player_mpv` implements `VideoPlayer`; app services and UI depend only on this crate.
 
 - **`VideoPlayer`:** play / pause / seek / stop / volume, cache limits, status, tracks,
+  subtitle delay (`SubtitleDelay`, at most an hour either way),
   external subtitles (`add_subtitles`, `pending_subtitles`), preferred audio/subtitles, verbose
   logging, chapters, and (when embedded) surface size + `latest_frame`. A wrapper that forwards to
   another player (`RoutedPlayer` in `app_services`) must implement every method, including those

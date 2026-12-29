@@ -98,8 +98,36 @@ impl VideoPlayer for ScriptedPlayer {
         note(&self.log, &format!("select_track {kind:?} {id:?}"));
         Ok(())
     }
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        note(&self.log, &format!("set_subtitle_delay {}", delay.ms()));
+        Ok(())
+    }
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, &format!("add_subtitles {}", subtitles.len()));
+    }
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        Some(SubtitleSource {
+            url: "/saved/en.srt".to_owned(),
+            language: "English".to_owned(),
+        })
+    }
+    fn copy_sound(
+        &self,
+        longest_ms: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        note(
+            &self.log,
+            &format!("copy_sound {longest_ms} {}", keep_going()),
+        );
+        Ok(SoundCopy {
+            start_ms: 7,
+            samples: vec![1],
+        })
+    }
+    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
+        note(&self.log, &format!("read_ahead {ahead_ms:?}"));
+        Ok(())
     }
     fn pending_subtitles(&self) -> usize {
         3
@@ -270,6 +298,9 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
     player
         .select_track(TrackKind::Subtitle, Some(3))
         .expect("selects");
+    player
+        .set_subtitle_delay(SubtitleDelay::from_ms(-300))
+        .expect("delay");
     player.add_subtitles(&[SubtitleSource::default()]);
     player.set_preferred_audio(Some(ENGLISH));
     player.set_verbose_log(true);
@@ -288,6 +319,7 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
             "seek_to 5000",
             "set_volume 80",
             "select_track Subtitle Some(3)",
+            "set_subtitle_delay -300",
             "add_subtitles 1",
             "set_preferred_audio true",
             "set_verbose_log true",
@@ -302,6 +334,30 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
     assert_eq!(player.pending_subtitles(), 3);
     assert!(player.is_embedded());
     assert_eq!(player.latest_frame(9).map(|frame| frame.serial), Some(10));
+}
+
+#[test]
+fn the_shown_subtitle_file_is_the_players() {
+    let (player, _log) = routed(false);
+    let shown = player.shown_subtitle_file();
+    assert!(shown.is_some_and(|file| file.url == "/saved/en.srt"));
+}
+
+#[test]
+fn the_sound_is_the_players() {
+    let (player, log) = routed(false);
+    let copy = player.copy_sound(60_000, &|| false).expect("a copy");
+    assert_eq!(copy.start_ms, 7);
+    player.read_ahead(Some(9_000)).expect("reads on");
+    player.read_ahead(None).expect("the usual");
+    assert_eq!(
+        entries(&log),
+        [
+            "copy_sound 60000 false",
+            "read_ahead Some(9000)",
+            "read_ahead None"
+        ]
+    );
 }
 
 #[test]

@@ -115,7 +115,7 @@ impl SubtitleLoader {
             });
         }
         let body = self.download(track, keep_going)?;
-        let normalized = normalize_subtitle(&body)?;
+        let normalized = normalize_subtitle(&body, &track.lang)?;
         let (text, extension) = if normalized.extension == "m3u8" {
             let flat = flatten_playlist(&normalized.text, &track.url, &*self.fetcher);
             (flat.ok_or(LoadError::EmptyPlaylist)?, "vtt")

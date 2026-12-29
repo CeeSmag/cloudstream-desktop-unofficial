@@ -11,6 +11,8 @@
 //! is hundreds of requests and some hosts then refuse them ("HTTP 429"); a plain file is one
 //! request, so it may fill the whole byte limit.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use player_api::{CacheLimits, PlaybackRequest, PlayerError, StreamKind};
 
 use crate::mpv_api::MpvHandle;
@@ -50,16 +52,69 @@ pub(crate) fn is_in_pieces(request: &PlaybackRequest) -> bool {
     path.ends_with(".m3u8") || path.ends_with(".mpd")
 }
 
-/// Sets how far ahead mpv reads the stream that is about to load.
-pub(crate) fn apply_read_ahead(
-    handle: &MpvHandle,
-    request: &PlaybackRequest,
-) -> Result<(), PlayerError> {
-    let (cache_secs, readahead_secs) = if is_in_pieces(request) {
+/// How far ahead mpv reads. One lock around choosing and telling mpv: a stream that starts while
+/// someone goes back to the usual must not end up with the usual of the stream before it.
+#[derive(Default)]
+pub(crate) struct ReadAhead {
+    /// Whether the open stream comes in pieces.
+    in_pieces: Mutex<bool>,
+}
+
+impl ReadAhead {
+    /// Sets the usual for the stream that is about to load.
+    pub(crate) fn begin_stream(
+        &self,
+        handle: &MpvHandle,
+        request: &PlaybackRequest,
+    ) -> Result<(), PlayerError> {
+        let mut in_pieces = self.lock();
+        *in_pieces = is_in_pieces(request);
+        set_read_ahead(handle, usual(*in_pieces))
+    }
+
+    /// Reads `ahead_ms` ahead, or the usual again. Paused with its cache full, mpv sleeps and does
+    /// not see the new limit until something moves; a jump to where it is wakes it (seen with the
+    /// real libmpv: `sound_copy_live_tests.rs`).
+    pub(crate) fn change(
+        &self,
+        handle: &MpvHandle,
+        ahead_ms: Option<i64>,
+    ) -> Result<(), PlayerError> {
+        let in_pieces = self.lock();
+        let Some(ahead_ms) = ahead_ms else {
+            return set_read_ahead(handle, usual(*in_pieces));
+        };
+        // A plain file already reads as far as the byte limit lets it.
+        if !*in_pieces {
+            return Ok(());
+        }
+        let seconds = (ahead_ms / 1000).to_string();
+        set_read_ahead(handle, (&seconds, &seconds))?;
+        if handle.get_flag("pause") == Some(true) {
+            handle.command(&["seek", "0", "relative+exact"])?;
+        }
+        Ok(())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, bool> {
+        self.in_pieces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn usual(in_pieces: bool) -> (&'static str, &'static str) {
+    if in_pieces {
         PIECES_READ_AHEAD
     } else {
         FILE_READ_AHEAD
-    };
+    }
+}
+
+fn set_read_ahead(
+    handle: &MpvHandle,
+    (cache_secs, readahead_secs): (&str, &str),
+) -> Result<(), PlayerError> {
     handle.set_property("cache-secs", cache_secs)?;
     handle.set_property("demuxer-readahead-secs", readahead_secs)
 }

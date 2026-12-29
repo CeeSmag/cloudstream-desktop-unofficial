@@ -29,11 +29,16 @@ if it is missing.
   Seen with the real libmpv: a lowered behind limit trims at once, a lowered ahead limit keeps what was
   read, a raised one is read up to once playback goes on (`cache_limit_live_tests.rs`, needs
   `CS_CACHE_VIDEO`).
+- **Sound for the subtitle sync:** `sound_copy` writes a stretch of mpv's cache to a file, `sound_reader` has a
+  second, silent mpv turn it into samples; both files are gone when it returns (`docs/SUBTITLE_SYNC.md`).
 - **Seeking per stream:** `PlaybackRequest.seeking` sets `force-seekable` before each `loadfile`:
   `Anywhere` (`yes`, the default) or `WithinDownloaded` (`no`) for a host that sends the stream only
   from its start, so mpv plays it at once from 0 instead of reading up to a start point.
   `PlaybackStatus.downloaded` comes from `demuxer-cache-state` (`cached_ranges`). Real libmpv with a
   local host that ignores ranges: `t4_from_start_stream.rs` (needs `CS_FROM_START_VIDEO`, a WebM/MKV).
+- **Subtitle delay:** `subtitle_delay` sets `sub-delay` (seconds, above zero later). Seen with the real
+  libmpv (`subtitle_delay_live_tests.rs`): it moves files and tracks inside the stream alike, at once and
+  while paused, stays over a `loadfile`, and an hour either way does not stop the picture.
 - **Lazy external tracks:** `external_tracks` holds metadata for external subtitles and separate
   audio files, exposing them in `tracks()` with virtual IDs while attaching **at most one**
   external subtitle (`sub-add` / `sub-remove`) and **at most one** external audio track

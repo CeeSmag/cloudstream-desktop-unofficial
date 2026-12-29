@@ -8,6 +8,7 @@ use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
 use crate::playback_resume::{is_over_watch_threshold, resume_change};
 use crate::playback_types::{build_request, subtitle_sources, PlaybackItem, StreamSelection};
 use crate::progress_writer::{ProgressUpdate, ProgressWriter, StoreSink};
+use crate::subtitle_timing::SubtitleTiming;
 use crate::video_interception::{NoOpPlaybackLinkHooks, PlaybackLinkHooks};
 use crate::{Clock, ServiceError};
 
@@ -15,7 +16,7 @@ use crate::{Clock, ServiceError};
 const SAVE_EVERY_MS: i64 = 5_000;
 
 pub(crate) struct ActivePlayback {
-    item: PlaybackItem,
+    pub(crate) item: PlaybackItem,
     last_saved_ms: i64,
 }
 
@@ -27,6 +28,9 @@ pub struct PlaybackService {
     clock: Arc<dyn Clock>,
     hooks: Arc<dyn PlaybackLinkHooks>,
     hook_state: ActiveHooksState,
+    pub(crate) subtitle_timing: SubtitleTiming,
+    /// Held by the subtitle sync that runs.
+    pub(crate) subtitle_sync_alone: Mutex<()>,
     pub(crate) active: Mutex<Option<ActivePlayback>>,
 }
 
@@ -49,6 +53,8 @@ impl PlaybackService {
             clock,
             hooks: Arc::new(NoOpPlaybackLinkHooks),
             hook_state: ActiveHooksState::default(),
+            subtitle_timing: SubtitleTiming::default(),
+            subtitle_sync_alone: Mutex::new(()),
             active: Mutex::new(None),
         }
     }
@@ -121,7 +127,11 @@ impl PlaybackService {
         );
         request.interceptor_id = interceptor_id;
         request.seeking = stream.seeking;
-        if let Err(error) = self.player.play(&request) {
+        self.subtitle_timing.begin_video(&*self.player, &item);
+        let played = self.player.play(&request);
+        // One that began in between may have heard the stream before this one.
+        self.subtitle_timing.end_sync();
+        if let Err(error) = played {
             self.hook_state
                 .release_if_generation(&*self.hooks, generation);
             return Err(error.into());
@@ -198,6 +208,7 @@ impl PlaybackService {
         }
         self.writer.flush();
         let stopped = self.player.stop();
+        self.subtitle_timing.end_video(&*self.player);
         self.hook_state.release_all(&*self.hooks);
         Ok(stopped?)
     }
@@ -229,6 +240,7 @@ impl PlaybackService {
         kind: player_api::TrackKind,
         id: Option<i64>,
     ) -> Result<(), ServiceError> {
+        self.subtitle_timing.end_sync();
         Ok(self.player.select_track(kind, id)?)
     }
 

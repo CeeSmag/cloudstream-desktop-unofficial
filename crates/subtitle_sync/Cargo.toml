@@ -1,0 +1,17 @@
+[package]
+name = "subtitle_sync"
+description = "Finds how far a subtitle is off by comparing when its lines show with when people speak. Pure, no I/O."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+# Speech made up from numbers, for the tests of the crates that use this one.
+test-support = []
+
+[dependencies]
+# Voice detection: a 19 KB neural network in plain Rust, no dependencies of its own.
+earshot = "=2.0.0"
+
+[lints]
+workspace = true

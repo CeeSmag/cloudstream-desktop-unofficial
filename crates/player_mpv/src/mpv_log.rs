@@ -65,12 +65,16 @@ fn text_of(pointer: *const c_char) -> String {
         .to_owned()
 }
 
-/// Lines mpv calls errors although nothing is wrong. Both come once per player: a surface without a
-/// window of its own has no screen to ask about, and ANGLE has no Direct3D 9 surfaces to share (mpv
-/// then takes the Direct3D 11 way, which is the one wanted).
+/// Lines mpv calls errors although nothing is wrong. The first two come once per player: a surface
+/// without a window of its own has no screen to ask about, and ANGLE has no Direct3D 9 surfaces to
+/// share (mpv then takes the Direct3D 11 way, which is the one wanted). The others come for most
+/// pictures of a Matroska film while `sound_copy` copies the cache, of which only the sound is
+/// used; missing sound is noticed there by its length.
 const HARMLESS: &[&str] = &[
     "Failed to query swap chain's output information",
     "Failed to create EGL surface",
+    "Failed writing packet",
+    "matroska: Application provided invalid, non monotonically increasing dts",
 ];
 
 /// Writes one mpv log event into the app's log at the matching level, and says whether the line

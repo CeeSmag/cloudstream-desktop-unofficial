@@ -2,7 +2,8 @@
 
 use player_api::{
     all_languages, describe_languages, find_language, CacheLimits, PlaybackRequest, PlaybackState,
-    PlaybackStatus, PlayerError, StreamKind, SubtitleSource, TrackKind, VideoPlayer, ENGLISH,
+    PlaybackStatus, PlayerError, StreamKind, SubtitleDelay, SubtitleSource, TrackKind, VideoPlayer,
+    ENGLISH,
 };
 
 struct MinimalPlayer;
@@ -57,6 +58,19 @@ fn default_video_player_methods_return_safe_noops() {
     assert!(!player.is_embedded());
     player.set_surface_size(1280, 720);
     assert!(player.latest_frame(0).is_none());
+}
+
+#[test]
+fn a_player_without_a_subtitle_delay_accepts_one() {
+    let delay = SubtitleDelay::from_ms(300);
+    assert!(MinimalPlayer.set_subtitle_delay(delay).is_ok());
+    assert_eq!(MinimalPlayer.shown_subtitle_file(), None);
+}
+
+#[test]
+fn a_player_without_sound_to_hand_out_says_so() {
+    assert!(MinimalPlayer.copy_sound(60_000, &|| true).is_err());
+    assert!(MinimalPlayer.read_ahead(Some(60_000)).is_ok());
 }
 
 #[test]

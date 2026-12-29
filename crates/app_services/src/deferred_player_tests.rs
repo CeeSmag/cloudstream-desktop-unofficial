@@ -100,8 +100,36 @@ impl VideoPlayer for RecordingPlayer {
         note(&self.log, format!("select {kind:?} {id:?}"));
         Ok(())
     }
+    fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
+        note(&self.log, format!("subtitle delay {}", delay.ms()));
+        Ok(())
+    }
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, format!("subtitles {}", subtitles.len()));
+    }
+    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
+        Some(SubtitleSource {
+            url: "/saved/en.srt".to_owned(),
+            language: "English".to_owned(),
+        })
+    }
+    fn copy_sound(
+        &self,
+        longest_ms: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        note(
+            &self.log,
+            format!("copy_sound {longest_ms} {}", keep_going()),
+        );
+        Ok(SoundCopy {
+            start_ms: 7,
+            samples: vec![1],
+        })
+    }
+    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
+        note(&self.log, format!("read_ahead {ahead_ms:?}"));
+        Ok(())
     }
     fn pending_subtitles(&self) -> usize {
         3
@@ -235,6 +263,9 @@ fn settings_made_before_the_first_play_are_applied_in_full_before_it_plays() {
         .expect("cache");
     rig.player.set_preferred_audio(Some(ENGLISH));
     rig.player.set_preferred_subtitles(&[ENGLISH]);
+    rig.player
+        .set_subtitle_delay(SubtitleDelay::from_ms(-300))
+        .expect("delay");
     rig.player.set_verbose_log(true);
     assert!(entries(&rig.log).is_empty(), "nothing reached a player yet");
     rig.player.play(&request("https://x/1")).expect("play");
@@ -246,6 +277,7 @@ fn settings_made_before_the_first_play_are_applied_in_full_before_it_plays() {
         "cache 6/2",
         "audio true",
         "preferred subtitles 1",
+        "subtitle delay -300",
         "verbose true",
     ] {
         assert!(
@@ -292,6 +324,44 @@ fn once_started_every_call_goes_straight_through() {
     assert!(log.contains(&"volume 80".to_owned()));
     assert!(log.contains(&"paused true".to_owned()));
     assert!(log.contains(&"seek 1000".to_owned()));
+}
+
+#[test]
+fn a_subtitle_delay_reaches_the_running_player_and_the_one_built_after_a_release() {
+    let rig = rig(0);
+    rig.player.play(&request("u")).expect("play");
+    rig.player
+        .set_subtitle_delay(SubtitleDelay::from_ms(200))
+        .expect("delay");
+    rig.player.release();
+    rig.player.play(&request("u")).expect("play again");
+    let told = entries(&rig.log)
+        .into_iter()
+        .filter(|entry| entry == "subtitle delay 200")
+        .count();
+    assert_eq!(told, 2);
+}
+
+#[test]
+fn the_shown_subtitle_file_is_known_once_there_is_a_player() {
+    let rig = rig(0);
+    assert_eq!(rig.player.shown_subtitle_file(), None);
+    rig.player.play(&request("u")).expect("play");
+    assert!(rig.player.shown_subtitle_file().is_some());
+}
+
+#[test]
+fn sound_can_be_copied_once_there_is_a_player_and_asking_starts_none() {
+    let rig = rig(0);
+    assert!(rig.player.copy_sound(60_000, &|| true).is_err());
+    rig.player.read_ahead(Some(1)).expect("nothing to tell");
+    assert!(entries(&rig.log).is_empty());
+    rig.player.play(&request("u")).expect("play");
+    assert!(rig.player.copy_sound(60_000, &|| true).is_ok());
+    rig.player.read_ahead(Some(9_000)).expect("reads on");
+    let log = entries(&rig.log);
+    assert!(log.contains(&"copy_sound 60000 true".to_owned()));
+    assert!(log.contains(&"read_ahead Some(9000)".to_owned()));
 }
 
 #[test]
