@@ -6,16 +6,20 @@ use std::time::{Duration, Instant};
 
 use cloudflare_bridge::ANSWER_TIME;
 
+use crate::additions::{self, Addition};
 use crate::verification::DocumentId;
 
+/// Whether the page tells of its box.
+fn hears_of_boxes() -> bool {
+    cfg!(windows) && additions::has(Addition::Script)
+}
+
 /// How long a check may run before the viewer is asked to look, even though no box was heard of.
-/// Checks that pass by themselves were seen to take up to 8 s.
-#[cfg(windows)]
-const PATIENCE: Duration = Duration::from_secs(12);
-/// Here the box is not heard of, so time is all there is to go by.
-#[cfg(not(windows))]
-const PATIENCE: Duration = Duration::from_secs(4);
-const HEARS_OF_BOXES: bool = cfg!(windows);
+/// Checks that pass by themselves were seen to take up to 8 s. Where boxes are never heard of, time is
+/// all there is to go by.
+fn patience() -> Duration {
+    Duration::from_secs(if hears_of_boxes() { 12 } else { 4 })
+}
 
 /// How many answers of the viewer a site may refuse before the check ends. One can go wrong by
 /// itself (a slow line, a page that lay too long). No check in the logs passed after a refusal.
@@ -146,7 +150,14 @@ impl ViewerNeed {
             std::mem::take(&mut self.fresh_start),
             FreshStart::Loading { was_told: true, .. }
         );
-        if self.asked_before && !starts_seen && HEARS_OF_BOXES {
+        // On Windows only a build for the check lab does not hear of boxes. The page may have one by the
+        // time the viewer comes to it.
+        let starts_again = if hears_of_boxes() {
+            self.asked_before
+        } else {
+            cfg!(windows)
+        };
+        if starts_again && !starts_seen {
             self.fresh_start = FreshStart::Due;
         }
         true
@@ -169,7 +180,7 @@ impl ViewerNeed {
             return;
         };
         page.touched = Some(now);
-        if page.box_since.is_none() && HEARS_OF_BOXES {
+        if page.box_since.is_none() && hears_of_boxes() {
             return;
         }
         match sign {
@@ -223,7 +234,7 @@ impl ViewerNeed {
     /// are not heard of: the viewer may be looking at one.
     pub(crate) fn take_standstill(&mut self, now: Instant) -> Option<Standstill> {
         let still = now.saturating_duration_since(self.still_since()?);
-        if !HEARS_OF_BOXES || still < STANDSTILL {
+        if !hears_of_boxes() || still < STANDSTILL {
             return None;
         }
         if self.reloads >= MAX_RELOADS {
@@ -255,7 +266,8 @@ impl ViewerNeed {
         self.page.is_some_and(|page| {
             self.asked_before
                 || page.box_since.is_some()
-                || now.saturating_duration_since(page.since) >= PATIENCE
+                || !additions::has(Addition::OutOfSight)
+                || now.saturating_duration_since(page.since) >= patience()
         })
     }
 

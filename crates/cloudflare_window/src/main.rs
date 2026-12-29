@@ -9,6 +9,7 @@
 #![deny(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod additions;
 mod browser_cookies;
 mod browser_view;
 mod card_desk;
@@ -50,6 +51,10 @@ fn main() -> ExitCode {
     let Some(log) = log_switch::LogSwitch::install(is_debug) else {
         return ExitCode::FAILURE;
     };
+    #[cfg(feature = "check-lab")]
+    if !additions::announce() {
+        return ExitCode::FAILURE;
+    }
     #[cfg(windows)]
     if let Some(config) = parse_pages_args(args()) {
         pages::run(config);

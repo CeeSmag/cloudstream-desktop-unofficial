@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use windows_webview::ScriptId;
 
 use super::*;
+use crate::additions::{self, Addition};
 use crate::page_notes::PageNote;
 use crate::verification::{should_read_cookies, MainResponse, ObservedResponse};
 use crate::viewer_need::ViewerSign;
@@ -64,6 +65,10 @@ impl Observer {
     }
 
     pub(super) fn initialize(self: &Rc<Self>) {
+        if !additions::has(Addition::Script) {
+            self.enable_page();
+            return;
+        }
         let Some(host) = self.host.upgrade() else {
             return;
         };
@@ -72,8 +77,7 @@ impl Observer {
             if let Err(error) = result {
                 tracing::warn!(%error, "the check's box will not be heard of");
             }
-            let next = Rc::clone(&observer);
-            observer.call("Page.enable", "{}", move |_| next.identify_frame());
+            observer.enable_page();
         };
         let webview = host.webview();
         if self.source.is_detailed {
@@ -91,6 +95,11 @@ impl Observer {
             self.source
                 .unavailable("interactive verification is unavailable", error);
         }
+    }
+
+    fn enable_page(self: &Rc<Self>) {
+        let observer = Rc::clone(self);
+        self.call("Page.enable", "{}", move |_| observer.identify_frame());
     }
 
     /// The page on show says something; all that is listened for is its box.
@@ -302,6 +311,11 @@ impl Observer {
             self.resume(request, refuse);
             return;
         }
+        if !additions::has(Addition::ShownFirst) {
+            self.source.send(BrowserEvent::Response(observed));
+            self.resume(request, refuse);
+            return;
+        }
         self.next.set((!refuse).then_some(observed.document));
         self.held.replace(Some(HeldResponse {
             request: request.to_owned(),
@@ -393,16 +407,19 @@ pub(super) fn subscribe(
     if observer.source.is_detailed {
         reports::listen(native, observer);
     }
+    if additions::has(Addition::Script) {
+        let page = Rc::clone(observer);
+        let heard = native
+            .webview()
+            .on_web_message_received(move |args| page.heard(&args.web_message_as_json()))?;
+        native.retain_all([heard]);
+    }
     let request = Rc::clone(observer);
     let commit = Rc::clone(observer);
     let paused = Rc::clone(observer);
-    let page = Rc::clone(observer);
     let focus = Rc::clone(observer);
     native.retain_all([
         native.controller().on_got_focus(move || focus.focused())?,
-        native
-            .webview()
-            .on_web_message_received(move |args| page.heard(&args.web_message_as_json()))?,
         native
             .webview()
             .on_dev_tools_protocol_event("Network.requestWillBeSent", move |args| {

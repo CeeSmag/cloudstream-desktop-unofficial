@@ -6,6 +6,7 @@ use std::time::Instant;
 use cloudflare_bridge::{HelperStatus, CHECK_STOOD_STILL};
 
 use super::{Phase, SiteWindow};
+use crate::additions::{self, Addition};
 use crate::browser_view::BrowserView;
 use crate::check_story::Why;
 use crate::outbox::Outbox;
@@ -67,7 +68,7 @@ impl SiteWindow {
         };
         let next = check
             .next_document()
-            .filter(|_| BrowserView::HOLDS_RESPONSES);
+            .filter(|_| BrowserView::HOLDS_RESPONSES && additions::has(Addition::ShownFirst));
         check.visible_document().or(next)
     }
 
@@ -172,7 +173,9 @@ impl SiteWindow {
     /// A challenge page may be on show now: it starts to run.
     pub(super) fn challenge_loaded(&mut self, out: &Outbox) {
         if let Some(document) = self.challenge_page() {
-            let starts_seen = !self.stage.is_attached() || self.stage.is_shown();
+            let starts_seen = !self.stage.is_attached()
+                || self.stage.is_shown()
+                || !additions::has(Addition::OutOfSight);
             if self.need.observe(document, starts_seen, Instant::now()) {
                 self.new_challenge(out);
             }

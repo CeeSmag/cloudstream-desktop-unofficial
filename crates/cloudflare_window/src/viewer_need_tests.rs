@@ -21,7 +21,7 @@ fn only_a_page_with_its_box_has_nothing_left_to_do() {
     let (mut need, now) = (ViewerNeed::default(), Instant::now());
     assert!(!need.only_waits(), "no page");
     need.observe(FIRST, true, now);
-    assert!(need.is_needed(now + PATIENCE));
+    assert!(need.is_needed(now + patience()));
     assert!(!need.only_waits(), "it may still pass by itself");
     need.box_appeared(FIRST, true, now);
     assert!(need.only_waits());
@@ -37,12 +37,12 @@ fn only_a_page_with_its_box_has_nothing_left_to_do() {
 fn a_check_that_takes_too_long_needs_the_viewer_without_a_box() {
     let (mut need, start) = (ViewerNeed::default(), Instant::now());
     need.observe(FIRST, true, start);
-    assert!(!need.take_due(start + PATIENCE - Duration::from_millis(1)));
+    assert!(!need.take_due(start + patience() - Duration::from_millis(1)));
     assert!(
-        !need.observe(FIRST, true, start + PATIENCE),
+        !need.observe(FIRST, true, start + patience()),
         "the same page"
     );
-    assert!(need.take_due(start + PATIENCE), "the time was not reset");
+    assert!(need.take_due(start + patience()), "the time was not reset");
 }
 
 #[test]
@@ -66,8 +66,8 @@ fn a_page_after_a_tick_is_the_viewers_from_its_start() {
     need.take_due(now);
     assert!(!need.was_asked_before(), "this page is the first");
     assert!(need.leave_page(true, now));
-    assert!(!need.is_needed(now + PATIENCE), "no page");
-    assert!(!need.take_due(now + PATIENCE), "no page");
+    assert!(!need.is_needed(now + patience()), "no page");
+    assert!(!need.take_due(now + patience()), "no page");
     need.observe(SECOND, true, now);
     assert!(need.was_asked_before());
     assert!(
@@ -144,7 +144,7 @@ fn a_sign_that_comes_too_late_or_too_early_is_no_answer() {
     need.take_due(now);
     need.leave_page(true, now);
     let again = need.challenged_again(now).expect("the viewer saw it");
-    assert_eq!(again.is_of_an_answer(), !HEARS_OF_BOXES);
+    assert_eq!(again.is_of_an_answer(), !hears_of_boxes());
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn a_page_that_comes_while_the_card_is_gone_starts_again_when_the_viewer_comes()
     need.leave_page(true, now);
     need.observe(SECOND, false, now);
     assert!(need.take_due(now), "the viewer is called");
-    assert_eq!(need.take_fresh_start(now), HEARS_OF_BOXES);
+    assert_eq!(need.take_fresh_start(now), hears_of_boxes());
     assert!(!need.take_fresh_start(now), "once");
 }
 

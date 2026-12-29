@@ -534,6 +534,8 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
   - Windows check of site checks on a stand-in app window: two that need nobody run at full speed and are never on screen; a box opens the card in its corner (the box in view, the page in dark, no keyboard taken, owned by the app window, follows moves and resizes, hides when minimised); a tick closes it, and the next site that needs one follows.
 - `scripts/check_verify_log.py`:
   - Windows check of the detailed log with local pages full of marked secrets: a check that passes by itself, one after a tick, a refused one, one without a box, a skipped one, and nothing of it while the log is off. `--out folder` writes each one's lines to read.
+- `scripts/check_lab.py` (Windows; plan and judgement `check_lab_plan.py`, tests: `check_lab_plan_test.py`):
+  - A test window apart from the app in which a person ticks the same real sites in several versions of `cloudstream-verify` (from before checks ran out of sight, as shipped, and `--features check-lab` builds that leave out parts of `cloudflare_window/src/additions.rs`), with a table and an answer at the end. `check_lab_try.py` tries it out with the made-up sites of `check_lab_pages.py`.
 - `scripts/check_resolve_pages.py`:
   - Checks plugins' hidden pages after a site check with local pages, one window at a time: a group of three gets its videos in time with the site's clearance and nothing else, and a page that meets a check ends early. `--measure 3` (Windows) prints what they cost.
 - `scripts/measure_site_checks.py` (tests: `measure_site_checks_test.py`):

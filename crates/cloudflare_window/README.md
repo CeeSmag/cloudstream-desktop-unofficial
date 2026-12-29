@@ -53,6 +53,10 @@ and talks to it over stdin and stdout.
 - **Dark** (`webview2_environment.rs::prefer_dark`, on Linux GTK's dark setting): pages are asked for their dark
   version, as the app around them is dark; the pages in plugins' settings too. A page that has none stays light.
 - Nothing in the page is clicked, typed or answered for the viewer: the tick is theirs.
+- **What a check adds to a page** is listed in `additions.rs`: our script, dark, the start out of sight, and that a page
+  starts only once it is shown. The program always has all of it. A build with `--features check-lab` leaves out what
+  `CS_CHECK_LAB_WITHOUT` names, for `scripts/check_lab.py`: a window in which a person ticks the same real sites in several
+  versions, the one from before checks ran out of sight among them, to find out which part a site minds.
 - Navigation hides the previous document first; downloads and popups are refused. TLS uses the browser's
   default validation.
 - The helper reads the challenge origin's own response and takes a scoped cookie snapshot (domain, path,
@@ -107,5 +111,6 @@ lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
 <helper>` (Linux: X11 + `xdotool` + WM);
 `scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/check_verify_log.py
-<helper>` (Windows: the detailed log, with marked secrets); `scripts/measure_site_checks.py`
+<helper>` (Windows: the detailed log, with marked secrets); `scripts/check_lab_try.py <helpers>`
+(Windows: the test window with made-up sites); `scripts/measure_site_checks.py`
 (Windows: processor time, memory and waiting time of checks) and `scripts/measure_verify_window.py` for memory.

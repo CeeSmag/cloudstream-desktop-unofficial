@@ -9,6 +9,10 @@ license.workspace = true
 name = "cloudstream-verify"
 path = "src/main.rs"
 
+[features]
+# For scripts/check_lab.py alone: the environment can leave out parts of what a check adds to a page.
+check-lab = []
+
 [dependencies]
 cloudflare_bridge = { path = "../cloudflare_bridge" }
 core_model = { path = "../core_model" }
