@@ -18,6 +18,7 @@ use crate::loadfile_log::log_loadfile;
 use crate::mpv_api::{MpvApi, MpvHandle};
 use crate::mpv_log::log_level;
 use crate::mpv_option_format::{apply_request_options, subtitle_label};
+use crate::picture_size::PictureSize;
 pub use crate::player_configuration::PlayerOptions;
 use crate::player_configuration::{configure, configure_direct};
 use crate::preferred_audio::{alang_value, AudioPreference};
@@ -41,6 +42,7 @@ pub struct MpvPlayer {
     event_thread: Option<JoinHandle<()>>,
     outputs: VideoOutputs,
     notice: Arc<StreamNotice>,
+    size: Arc<PictureSize>,
     /// The one way a video is opened.
     gate: Arc<LoadGate>,
     handle: Arc<MpvHandle>,
@@ -82,6 +84,7 @@ impl MpvPlayer {
             handle,
             tracker: Arc::new(StatusTracker::default()),
             gate: Arc::new(LoadGate::new(ways.is_ready_at_once(), load)),
+            size: Arc::default(),
             direct_switch: Arc::clone(&options.direct_output),
         };
         let outputs = if embedded {
@@ -97,6 +100,7 @@ impl MpvPlayer {
             handle,
             tracker,
             gate,
+            size,
             direct_switch: _,
         } = parts;
         let notice = Arc::new(StreamNotice::default());
@@ -116,6 +120,7 @@ impl MpvPlayer {
             reported_subtitle_tracks: std::sync::atomic::AtomicUsize::new(0),
             direct: outputs.direct().map(Arc::clone),
             notice: Arc::clone(&notice),
+            picture_size: Arc::clone(&size),
         })?;
         Ok(Self {
             tracker,
@@ -127,6 +132,7 @@ impl MpvPlayer {
             event_thread: Some(event_thread),
             outputs,
             notice,
+            size,
             gate,
             handle,
         })
@@ -336,7 +342,8 @@ impl VideoPlayer for MpvPlayer {
     }
 
     fn set_surface_size(&self, width: u32, height: u32) {
-        self.outputs.set_size(&self.handle, width, height);
+        self.outputs
+            .set_size((&self.handle, &self.size), width, height);
     }
 
     fn latest_frame(&self, last_seen_serial: u64) -> Option<Arc<VideoFrame>> {

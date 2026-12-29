@@ -47,18 +47,20 @@ fn a_smooth_stream_keeps_up_and_reports_its_figures_when_it_ends() {
 }
 
 #[test]
-fn losing_a_tenth_of_the_frames_for_ten_seconds_is_reported_once() {
+fn losing_a_tenth_of_the_frames_is_reported_every_ten_seconds() {
     let (mut health, start) = following(1);
     assert_eq!(play(&mut health, start, 9, 6), 0, "not judged before 10 s");
     let (mut health, start) = following(1);
-    assert_eq!(play(&mut health, start, 60, 6), 1);
+    assert_eq!(play(&mut health, start, 10, 6), 1);
+    let (mut health, start) = following(1);
+    assert_eq!(play(&mut health, start, 60, 6), 5, "judged anew each time");
     let report = health.follow(after(start, 61), Some(2));
     assert!(report.is_some_and(|report| !report.kept_up && report.dropped == 360));
 }
 
 #[test]
 fn losing_a_good_part_in_each_of_four_seconds_is_reported_at_once() {
-    let cases = [(3, 9, 0), (4, 9, 1), (9, 9, 1), (9, 8, 0)];
+    let cases = [(3, 9, 0), (4, 9, 1), (8, 9, 1), (9, 9, 2), (9, 8, 0)];
     for (seconds, lost_each, reported) in cases {
         let (mut health, start) = following(1);
         let found = play(&mut health, start, seconds, lost_each);

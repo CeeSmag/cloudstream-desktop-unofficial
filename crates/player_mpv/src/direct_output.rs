@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use player_api::{DirectVideoTarget, PlayerSurface};
 
 use crate::mpv_api::MpvHandle;
+use crate::picture_size::PictureSize;
 
 /// How long the surface may take. A slow PC compiles shaders first; a PC that cannot do it says
 /// so in mpv's log long before.
@@ -31,14 +32,16 @@ enum Surface {
 /// The state of mpv's own surface.
 pub(crate) struct DirectOutput {
     surface: Mutex<Surface>,
+    size: Arc<PictureSize>,
     /// Moves the player to its other output.
     on_given_up: Box<dyn Fn() + Send + Sync>,
 }
 
 impl DirectOutput {
-    pub(crate) fn new(on_given_up: Box<dyn Fn() + Send + Sync>) -> Self {
+    pub(crate) fn new(size: Arc<PictureSize>, on_given_up: Box<dyn Fn() + Send + Sync>) -> Self {
         Self {
             surface: Mutex::new(Surface::Starting),
+            size,
             on_given_up,
         }
     }
@@ -107,6 +110,10 @@ impl DirectVideoTarget for DirectOutput {
             Surface::Ready(address) => com_surface(address),
             Surface::Starting | Surface::GivenUp => None,
         }
+    }
+
+    fn enlargement(&self) -> f32 {
+        self.size.enlargement()
     }
 
     fn give_up(&self, reason: &str) {

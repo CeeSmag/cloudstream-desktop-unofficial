@@ -20,6 +20,7 @@ struct SurfacePlayer {
 #[derive(Default)]
 struct Target {
     has_surface: AtomicBool,
+    is_smaller: AtomicBool,
     given_up: Mutex<Option<String>>,
 }
 
@@ -33,6 +34,13 @@ impl DirectVideoTarget for Target {
     fn surface(&self) -> Option<PlayerSurface> {
         let is_there = self.has_surface.load(Ordering::SeqCst);
         is_there.then(|| PlayerSurface::new("the surface"))
+    }
+    fn enlargement(&self) -> f32 {
+        if self.is_smaller.load(Ordering::SeqCst) {
+            1.5
+        } else {
+            1.0
+        }
     }
     fn give_up(&self, reason: &str) {
         *self.given_up.lock().expect("reason") = Some(reason.to_owned());
@@ -70,6 +78,7 @@ struct Screen {
     shown: AtomicUsize,
     hidden: AtomicUsize,
     refuses: AtomicBool,
+    enlarged: Mutex<Vec<f32>>,
 }
 
 struct ScreenHost(Rc<Screen>);
@@ -86,6 +95,9 @@ impl DirectVideoHost for ScreenHost {
         }
         self.0.shown.fetch_add(1, Ordering::SeqCst);
         Ok(())
+    }
+    fn enlarge(&self, times: f32) {
+        self.0.enlarged.lock().expect("enlarged").push(times);
     }
     fn hide(&self) {
         self.0.hidden.fetch_add(1, Ordering::SeqCst);
@@ -144,6 +156,27 @@ fn leaving_the_player_takes_the_surface_away_once() {
     assert!(!rig.is_see_through(), "the page below is not see-through");
     hide_direct_video(&rig.bridge.ctx, &rig.bridge.ui);
     assert_eq!(rig.screen.hidden.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn smaller_pictures_are_enlarged_once_and_full_ones_shown_as_they_are() {
+    let rig = rig("direct_enlarged");
+    let tick = || show_latest_frame(&rig.bridge.ctx, &rig.bridge.ui);
+    let told = || rig.screen.enlarged.lock().expect("enlarged").clone();
+    rig.show(WINDOW);
+    tick();
+    assert!(told().is_empty(), "full pictures need nothing");
+    rig.target.is_smaller.store(true, Ordering::SeqCst);
+    tick();
+    tick();
+    assert_eq!(told(), [1.5]);
+    // The surface of the next video starts as it is drawn, whatever the last one was.
+    rig.show(WINDOW);
+    tick();
+    assert_eq!(told(), [1.5, 1.5]);
+    rig.target.is_smaller.store(false, Ordering::SeqCst);
+    tick();
+    assert_eq!(told(), [1.5, 1.5, 1.0]);
 }
 
 #[test]

@@ -89,6 +89,10 @@ const DIRECT_OPTIONS: &[(&str, &str)] = &[
     ("force-window", "yes"),
 ];
 
+/// Names the graphics card mpv uses (the start of its name) instead of the system's first, to try
+/// what a laptop's built-in one does.
+const ADAPTER_VARIABLE: &str = "CS_VIDEO_ADAPTER";
+
 /// Sets mpv up to present on its own surface, after [`configure`]. False, with nothing changed,
 /// when this system or this libmpv cannot.
 pub(crate) fn configure_direct(handle: &MpvHandle) -> bool {
@@ -103,6 +107,9 @@ pub(crate) fn configure_direct(handle: &MpvHandle) -> bool {
         }
     }
     apply_optional_options(handle, EMBEDDED_GL_OPTIONS);
+    if let Ok(card) = std::env::var(ADAPTER_VARIABLE) {
+        apply_optional_options(handle, &[("d3d11-adapter", card.as_str())]);
+    }
     true
 }
 

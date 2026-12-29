@@ -20,6 +20,7 @@ use crate::load_tracker::LoadTracker;
 use crate::mpv_api::MpvHandle;
 use crate::mpv_event::MpvEvent;
 use crate::mpv_option_format::subtitle_label;
+use crate::picture_size::PictureSize;
 use crate::playback_diagnostics::read_diagnostics;
 use crate::preferred_audio::{preferred_audio_choice, AudioChoice, AudioPreference};
 use crate::preferred_subtitles::{preferred_subtitle_choice, SubtitleChoice, SubtitlePreference};
@@ -49,6 +50,7 @@ pub(crate) struct EventWorker {
     pub(crate) direct: Option<Arc<DirectOutput>>,
     /// What the viewer should be told about the stream.
     pub(crate) notice: Arc<StreamNotice>,
+    pub(crate) picture_size: Arc<PictureSize>,
 }
 
 impl EventWorker {

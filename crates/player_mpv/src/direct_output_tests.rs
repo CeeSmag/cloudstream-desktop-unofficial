@@ -5,9 +5,12 @@ use super::*;
 fn output() -> (Arc<DirectOutput>, Arc<AtomicUsize>) {
     let given_up = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&given_up);
-    let output = DirectOutput::new(Box::new(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-    }));
+    let output = DirectOutput::new(
+        Arc::default(),
+        Box::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
     (Arc::new(output), given_up)
 }
 

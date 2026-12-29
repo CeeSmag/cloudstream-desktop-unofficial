@@ -94,7 +94,7 @@ impl PlaybackHealth {
             .is_some_and(|stream| now >= stream.next_sample)
     }
 
-    /// Takes a reading. True exactly once per stream, when the PC turns out not to keep up.
+    /// Takes a reading. True when the PC turns out not to keep up; the judging then starts anew.
     pub(crate) fn add_sample(&mut self, now: Instant, reading: HealthReading) -> bool {
         self.current
             .as_mut()
@@ -137,10 +137,11 @@ impl Current {
             self.samples.pop_front();
         }
         self.samples.push_back((now, reading.dropped));
-        if self.fell_behind || !self.stutters(now, reading) {
+        if !self.stutters(now, reading) {
             return false;
         }
         self.fell_behind = true;
+        self.samples.clear();
         true
     }
 

@@ -29,6 +29,12 @@ pub trait DirectVideoTarget: Send + Sync {
     /// The surface, once the player made it. Never waits for the player.
     fn surface(&self) -> Option<PlayerSurface>;
 
+    /// How many times larger than the player drew it the surface is to be shown: more than 1 while
+    /// the graphics card is too slow to draw pictures as large as the window.
+    fn enlargement(&self) -> f32 {
+        1.0
+    }
+
     /// Tells the player its surface cannot be shown: it goes on with its other output, at the same
     /// place in the video. The target is of no use afterwards.
     fn give_up(&self, reason: &str);
@@ -42,6 +48,9 @@ pub trait DirectVideoHost {
     /// Shows `surface` behind everything the app draws in the window with this system handle, in
     /// place of any surface shown before.
     fn show(&self, window: isize, surface: &PlayerSurface) -> Result<(), PlayerError>;
+
+    /// Shows the surface `times` larger than it is, from the window's top left corner.
+    fn enlarge(&self, times: f32);
 
     /// Takes the surface away again.
     fn hide(&self);
