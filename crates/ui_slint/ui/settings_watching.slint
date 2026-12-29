@@ -2,10 +2,11 @@
 
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
-import { TvSelect, TvSwitch } from "controls.slint";
+import { TvButton, TvSelect, TvSwitch } from "controls.slint";
 import { PreferredDub } from "dub_choice.slint";
 import { TrailerPreference } from "title_page_extras.slint";
 import { SkipAheadSources } from "skip_ahead.slint";
+import { OnlineSubtitleSetting } from "online_subtitles.slint";
 import { SettingBlock, SettingGroup, SettingRow } from "settings_rows.slint";
 
 /// An on / off choice among several ("Sub", "Dub", "Other").
@@ -242,7 +243,7 @@ export component LanguageSettings inherits FlexboxLayout {
         width: root.group-width;
         section: "Audio & subtitles";
         title: "Subtitles";
-        shown: languages.shown || auto.shown;
+        shown: languages.shown || auto.shown || online.shown || credit.shown;
         languages := SettingBlock {
             label: "Subtitle languages";
             description: root.subtitle-chosen.length == 0 ? root.subtitle-language-note
@@ -276,6 +277,28 @@ export component LanguageSettings inherits FlexboxLayout {
             TvSwitch {
                 checked <=> root.auto-subtitles;
                 toggled => { root.set-auto-subtitles(self.checked); }
+            }
+        }
+        online := SettingRow {
+            key: "online-subtitles";
+            label: "Find missing subtitles online";
+            description: "For a video that has none in your languages. The title's number, or its name when it has none, is sent to thesubtitledb.org";
+            words: "internet download thesubtitledb tsdb caption search";
+            TvSwitch {
+                checked <=> OnlineSubtitleSetting.enabled;
+                toggled => { OnlineSubtitleSetting.changed(self.checked); }
+            }
+        }
+        // The site's terms ask for these words and the link.
+        credit := SettingRow {
+            label: "Where online subtitles come from";
+            description: "This product uses the TSDB API but is not endorsed by or affiliated with TSDB.";
+            words: "credit thesubtitledb.org tsdb source attribution";
+            TvButton {
+                text: "thesubtitledb.org";
+                kind: "ghost";
+                compact: true;
+                clicked => { OnlineSubtitleSetting.open-site(); }
             }
         }
     }

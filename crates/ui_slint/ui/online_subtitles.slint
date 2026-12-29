@@ -1,0 +1,10 @@
+// Subtitles from the internet: the switch and the credit in Settings.
+
+/// Settings > Audio & subtitles > "Find missing subtitles online" (wired in
+/// `bridge/subtitle_online_setting.rs`).
+export global OnlineSubtitleSetting {
+    in-out property <bool> enabled: true;
+    callback changed(bool);
+    /// Opens the site's page in the browser.
+    callback open-site();
+}

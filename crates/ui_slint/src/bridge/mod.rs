@@ -93,6 +93,7 @@ mod subtitle_delivery;
 mod subtitle_language_change;
 mod subtitle_languages;
 mod subtitle_line_match;
+mod subtitle_online_setting;
 mod subtitle_timing;
 mod surface_reconcile;
 mod surface_registry;

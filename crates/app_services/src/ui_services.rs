@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use online_subtitles::OnlineSubtitles;
 use page_cache::PageCache;
 use poster_artwork::ArtworkLoader;
 use subtitle_store::{SubtitleCache, SubtitleLoader};
@@ -47,6 +48,8 @@ pub struct UiServices {
     pub page_cache: Arc<PageCache>,
     /// Intro / recap / credits times from online databases (setting `skip_lookup`).
     pub skips: Arc<skip_times::SkipLookup>,
+    /// Subtitles from the internet for what the provider lacks (setting `online_subtitles`).
+    pub online_subtitles: Arc<OnlineSubtitles>,
     /// Whether the player draws straight into the window's OpenGL context (zero-copy video). On at
     /// every start of the app; the UI clears it, for this run only, when the window has no OpenGL
     /// (known before the first video builds the player that reads it) or the player cannot use it.

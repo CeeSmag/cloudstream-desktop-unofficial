@@ -251,6 +251,17 @@ impl PlaybackService {
         Ok(selected?)
     }
 
+    /// Shows a subtitle file the viewer chose, taking it into the track list if it is not there yet.
+    #[tracing::instrument(level = "debug", skip_all, fields(language = %subtitle.lang), err)]
+    pub fn show_subtitle_file(&self, subtitle: &SubtitleTrack) -> Result<(), ServiceError> {
+        self.subtitle_timing.end_sync();
+        let shown = subtitle_sources(std::slice::from_ref(subtitle))
+            .first()
+            .map_or(Ok(()), |file| self.player.show_subtitle_file(file));
+        self.subtitle_timing.keep_to_its_file(&*self.player);
+        Ok(shown?)
+    }
+
     /// Whether pictures arrive through [`PlaybackService::latest_frame`].
     pub fn is_embedded(&self) -> bool {
         self.player.is_embedded()

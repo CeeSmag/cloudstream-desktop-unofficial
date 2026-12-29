@@ -11,6 +11,7 @@ mod intercepted_upstream;
 mod log_category;
 mod log_file;
 mod logging_setup;
+mod online_subtitle_files;
 mod panic_report;
 mod service_wiring;
 mod sidecar_discovery;

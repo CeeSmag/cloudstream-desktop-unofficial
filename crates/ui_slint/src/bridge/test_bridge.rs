@@ -218,8 +218,44 @@ fn services_in(
         skips: Arc::new(skip_times::SkipLookup::new(Arc::new(
             skip_times::UreqSkipFetcher::default(),
         ))),
+        online_subtitles: Arc::new(online_subtitles::OnlineSubtitles::new(Arc::new(
+            NoSubtitleSite,
+        ))),
         gl_video: Arc::default(),
         direct_video: Arc::default(),
+    }
+}
+
+/// No test reaches the internet: this site knows nothing. Tests that need one bring their own.
+struct NoSubtitleSite;
+
+impl online_subtitles::SubtitleSite for NoSubtitleSite {
+    fn name(&self) -> &'static str {
+        "none"
+    }
+
+    fn find_titles(
+        &self,
+        _name: &str,
+        _kind: online_subtitles::TitleKind,
+        _years: Option<(i32, i32)>,
+    ) -> Result<Vec<online_subtitles::SiteTitle>, online_subtitles::SiteError> {
+        Ok(Vec::new())
+    }
+
+    fn find_files(
+        &self,
+        _request: &online_subtitles::FileRequest,
+    ) -> Result<online_subtitles::FileAnswer, online_subtitles::SiteError> {
+        Ok(online_subtitles::FileAnswer::default())
+    }
+
+    fn owns(&self, _address: &str) -> bool {
+        false
+    }
+
+    fn download(&self, _address: &str) -> Result<Vec<u8>, online_subtitles::SiteError> {
+        Err(online_subtitles::SiteError::Status { status: 404 })
     }
 }
 

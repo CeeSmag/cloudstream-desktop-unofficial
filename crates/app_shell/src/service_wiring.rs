@@ -12,6 +12,7 @@ use extension_api::ProviderGateway;
 use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
 use extension_runtime::{JvmProfile, PluginWorkerPool};
 use memory_budget::SystemProbe;
+use online_subtitles::{OnlineSubtitles, Tsdb, UreqSiteFetcher};
 use player_api::VideoPlayer;
 use player_mpv::{MpvPlayer, PlayerOptions};
 use poster_artwork::{ArtworkLoader, ArtworkLoaderConfig, DiskCache, UreqArtworkFetcher};
@@ -24,6 +25,7 @@ use subtitle_store::{LoadOptions, SubtitleCache, SubtitleLoader, UreqSubtitleFet
 use title_cache::TitleCache;
 
 use crate::app_paths::AppPaths;
+use crate::online_subtitle_files::SubtitleFileRouter;
 use crate::sidecar_discovery;
 use crate::stream_proxy_router::StreamProxyRouter;
 use crate::system_probe::SysinfoProbe;
@@ -124,9 +126,15 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
         data.join("subtitles"),
         std::time::Duration::from_secs(7 * 24 * 60 * 60),
     ));
+    let online_subtitles = Arc::new(OnlineSubtitles::new(Arc::new(Tsdb::new(Arc::new(
+        UreqSiteFetcher::default(),
+    )))));
     let subtitle_loader = Arc::new(SubtitleLoader::new(
         Arc::clone(&subtitles),
-        Arc::new(UreqSubtitleFetcher::default()),
+        Arc::new(SubtitleFileRouter::new(
+            Arc::clone(&online_subtitles),
+            Arc::new(UreqSubtitleFetcher::default()),
+        )),
         LoadOptions::default(),
     ));
     let title_cache = TitleCache::new(data.join("sources"), title_cache::CacheLimits::default());
@@ -156,6 +164,7 @@ fn assemble_services(parts: AssembleParts<'_>) -> UiServices {
         artwork: build_artwork(data),
         page_cache: Arc::new(page_cache::PageCache::new(data.join("cache").join("pages"))),
         skips: Arc::new(SkipLookup::new(Arc::new(UreqSkipFetcher::default()))),
+        online_subtitles,
         gl_video: parts.gl_video,
         direct_video: parts.direct_video,
     }
