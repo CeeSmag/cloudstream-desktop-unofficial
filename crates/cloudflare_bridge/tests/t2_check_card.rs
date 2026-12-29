@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
     spawn_watcher, AllowedHosts, CardPlacement, CloudflareEvent, HelperLaunch, WatchConfig,
-    WatchHandle,
+    WatchHandle, CHECK_REFUSED,
 };
 
 const LIMIT: Duration = Duration::from_secs(5);
@@ -253,6 +253,38 @@ fn a_failed_site_is_left_alone_and_a_retry_lifts_that() {
     rig.file("present-app-retry-1.received");
     rig.ask("after", "site.test");
     rig.file("verify-after.received");
+}
+
+#[test]
+fn a_site_that_refuses_the_check_is_said_so_and_not_asked_again() {
+    let rig = Rig::new("refused");
+    rig.ask("refused-first", "site.test");
+    let failed = loop {
+        let event = rig.next();
+        if matches!(event, CloudflareEvent::Failed { .. }) {
+            break event;
+        }
+    };
+    assert_eq!(
+        failed,
+        CloudflareEvent::Failed {
+            host: "site.test".into(),
+            id: "refused-first".into(),
+            reason: CHECK_REFUSED.into(),
+            retry: false,
+        }
+    );
+    // Neither the next search nor the viewer's Refresh brings its box back.
+    rig.ask("again", "site.test");
+    assert!(rig.file("result-again.txt").contains("retry=true"));
+    rig.watch.forget_skipped();
+    rig.ask("wanted", "site.test");
+    rig.file("result-wanted.txt");
+    rig.ask("other", "other.test");
+    rig.file("verify-other.received");
+    for id in ["again", "wanted"] {
+        assert!(!rig.has(&format!("verify-{id}.received")), "{id}");
+    }
 }
 
 #[test]

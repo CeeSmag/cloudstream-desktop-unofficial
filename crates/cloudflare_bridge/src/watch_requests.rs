@@ -75,7 +75,7 @@ impl PendingRequest {
     /// The check waits for the viewer.
     pub(super) fn needed_viewer(&mut self) {
         self.interactive = true;
-        self.times.needed_input = true;
+        self.times.calls += 1;
     }
 
     pub(super) fn matches(&self, host: &str) -> bool {
@@ -236,7 +236,7 @@ impl Watcher<'_> {
             return;
         }
         entry.interactive = true;
-        entry.times.clicks += 1;
+        entry.times.app_buttons += 1;
         if let (RequestStage::Helper(pid), Some(helper)) = (&entry.stage, self.helper.as_mut()) {
             if helper.pid() == Some(*pid) {
                 if let Err(error) = helper.show_if_running(&entry.request.host, id) {
@@ -255,7 +255,7 @@ impl Watcher<'_> {
         }
         if let Some(entry) = self.requests.remove(id) {
             if entry.stage != RequestStage::Permission {
-                self.leave_alone(&entry);
+                self.leave_alone(&entry, false);
             }
             if matches!(entry.stage, RequestStage::Helper(_)) {
                 let host = &entry.request.host;
@@ -265,10 +265,13 @@ impl Watcher<'_> {
         }
     }
 
-    /// The site's check failed or was skipped: no new one for a while.
-    pub(super) fn leave_alone(&mut self, entry: &PendingRequest) {
-        if let Some(origin) = entry.request.origin_key() {
-            self.skipped.skip(&origin, Instant::now());
+    /// The site's check failed, was skipped or `is_refused` by the site: no new one for a while.
+    pub(super) fn leave_alone(&mut self, entry: &PendingRequest, is_refused: bool) {
+        let (origin, now) = (entry.request.origin_key(), Instant::now());
+        match origin {
+            Some(origin) if is_refused => self.skipped.refuse(&origin, now),
+            Some(origin) => self.skipped.skip(&origin, now),
+            None => {}
         }
     }
 

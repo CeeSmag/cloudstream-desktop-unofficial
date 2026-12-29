@@ -6,7 +6,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use cloudflare_bridge::{MatchedUrl, ResolveEvent, ResolveOutcome, ResolveReply};
+use cloudflare_bridge::{MatchedUrl, PassCookie, ResolveEvent, ResolveOutcome, ResolveReply};
 
 use crate::webview_memory::max_concurrent_resolves;
 
@@ -15,6 +15,15 @@ const MAX_SCRIPT_EVENTS: usize = 200;
 /// Grace window waiting for the sidecar's `resolvereply-<id>-<seq>.txt` after an `interceptUrl`
 /// match before forcing completion.
 const INTERCEPT_REPLY_GRACE: Duration = Duration::from_millis(1_500);
+
+/// The longest a page that found nothing keeps its window while another page waits for one; a page with
+/// less time gives way after half of it. So each page of a small group gets a fair part of its time.
+const LONGEST_TURN: Duration = Duration::from_secs(8);
+/// How long a page that is a site's check may take to pass by itself. Checks that need nobody were seen
+/// to take up to 8 s; past that a check waits for the viewer, who does not see this page.
+const CHALLENGE_PATIENCE: Duration = Duration::from_secs(8);
+/// Why such a page ends before its time, for the log.
+const CHALLENGED: &str = "the site asks for its check, which nobody can answer in a hidden page";
 
 /// Result of cancelling a resolve id in [`ResolveQueue`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,49 +36,67 @@ pub enum CancelState {
     Unknown,
 }
 
-/// FIFO queue and active-set for `WebViewResolver` jobs sharing `--max-windows` with Cloudflare
-/// verification windows.
+/// A page that waits for a window, with its site's clearance when the app keeps one.
+#[derive(Debug)]
+pub struct WaitingPage {
+    /// The resolve id.
+    pub id: String,
+    /// What the page opens with.
+    pub clearance: Option<PassCookie>,
+}
+
+/// Waiting and open `WebViewResolver` pages sharing `--max-windows` with Cloudflare verification
+/// windows.
 #[derive(Debug, Default)]
 pub struct ResolveQueue {
-    queued: VecDeque<String>,
-    queued_set: HashSet<String>,
+    /// Pages of a site whose check was passed come first: the viewer may have done that for them.
+    waiting: VecDeque<WaitingPage>,
     active: HashSet<String>,
 }
 
 impl ResolveQueue {
-    /// Queues `id` unless already queued or active.
-    pub fn enqueue(&mut self, id: String) -> bool {
-        if self.active.contains(&id) || !self.queued_set.insert(id.clone()) {
+    /// Queues `page` unless already queued or active.
+    pub fn enqueue(&mut self, page: WaitingPage) -> bool {
+        if self.active.contains(&page.id) || self.place_of(&page.id).is_some() {
             return false;
         }
-        self.queued.push_back(id);
+        let place = match page.clearance {
+            Some(_) => self
+                .waiting
+                .partition_point(|other| other.clearance.is_some()),
+            None => self.waiting.len(),
+        };
+        self.waiting.insert(place, page);
         true
+    }
+
+    fn place_of(&self, id: &str) -> Option<usize> {
+        self.waiting.iter().position(|page| page.id == id)
+    }
+
+    /// True when a page waits and would open if one of the open ones ended.
+    pub fn wants_a_place(&self, live_site_windows: usize, max_windows: usize) -> bool {
+        !self.waiting.is_empty()
+            && live_site_windows.saturating_add(self.active.len()) <= max_windows.max(1)
     }
 
     /// Promotes as many queued resolves as fit under both `max_windows.max(1)` (sharing slots with
     /// `live_site_windows`) and [`max_concurrent_resolves`].
-    pub fn take_ready(&mut self, live_site_windows: usize, max_windows: usize) -> Vec<String> {
+    pub fn take_ready(&mut self, live_site_windows: usize, max_windows: usize) -> Vec<WaitingPage> {
         let budget = max_windows.max(1);
         let used = live_site_windows.saturating_add(self.active.len());
         let by_budget = budget.saturating_sub(used);
         let by_cap = max_concurrent_resolves(budget).saturating_sub(self.active.len());
         let free = by_budget.min(by_cap);
-        let mut ready = Vec::with_capacity(free.min(self.queued.len()));
-        for _ in 0..free {
-            let Some(id) = self.queued.pop_front() else {
-                break;
-            };
-            self.queued_set.remove(&id);
-            self.active.insert(id.clone());
-            ready.push(id);
-        }
+        let ready: Vec<_> = self.waiting.drain(..free.min(self.waiting.len())).collect();
+        self.active.extend(ready.iter().map(|page| page.id.clone()));
         ready
     }
 
     /// Cancels `id` whether waiting or active.
     pub fn cancel(&mut self, id: &str) -> CancelState {
-        if self.queued_set.remove(id) {
-            self.queued.retain(|entry| entry != id);
+        if let Some(place) = self.place_of(id) {
+            self.waiting.remove(place);
             return CancelState::WasQueued;
         }
         if self.active.remove(id) {
@@ -90,7 +117,7 @@ impl ResolveQueue {
 
     /// Whether any resolve is queued or active.
     pub fn has_work(&self) -> bool {
-        !self.active.is_empty() || !self.queued.is_empty()
+        !self.active.is_empty() || !self.waiting.is_empty()
     }
 }
 
@@ -114,6 +141,10 @@ pub enum ResolveStep {
 #[derive(Debug)]
 pub struct ResolveSessionState {
     deadline: Instant,
+    /// From here on the page gives way to one that waits.
+    turn_ends: Instant,
+    /// Since when the page is the site's check instead of the site.
+    challenged_since: Option<Instant>,
     next_seq: usize,
     in_flight_seq: Option<usize>,
     pending: VecDeque<ResolveEvent>,
@@ -125,10 +156,12 @@ pub struct ResolveSessionState {
 }
 
 impl ResolveSessionState {
-    /// Creates a new session state expiring at `deadline`.
-    pub fn new(deadline: Instant) -> Self {
+    /// A page opened at `now`, with `timeout` to find its video.
+    pub fn new(now: Instant, timeout: Duration) -> Self {
         Self {
-            deadline,
+            deadline: now + timeout,
+            turn_ends: now + LONGEST_TURN.min(timeout / 2),
+            challenged_since: None,
             next_seq: 0,
             in_flight_seq: None,
             pending: VecDeque::new(),
@@ -138,6 +171,20 @@ impl ResolveSessionState {
             script_events_seen: 0,
             stopped: false,
         }
+    }
+
+    /// The site answered the page itself: with its check, or not.
+    pub fn answered(&mut self, is_challenge: bool, now: Instant) {
+        self.challenged_since = is_challenge.then(|| self.challenged_since.unwrap_or(now));
+    }
+
+    /// Another page waits for this one's window; true when this one gives way.
+    pub fn give_way(&mut self, now: Instant) -> bool {
+        let gives_way = now >= self.turn_ends && self.fixed.is_none();
+        if gives_way {
+            self.deadline = now;
+        }
+        gives_way
     }
 
     /// Records the browser's effective `User-Agent` (first non-empty value wins).
@@ -201,7 +248,7 @@ impl ResolveSessionState {
     /// Advances the session by one step given current time `now`.
     pub fn advance(&mut self, now: Instant) -> ResolveStep {
         if self.stopped || self.timed_out(now) {
-            return ResolveStep::Finish(self.done_outcome());
+            return ResolveStep::Finish(self.outcome());
         }
         if self.in_flight_seq.is_some() {
             return ResolveStep::Wait;
@@ -213,25 +260,33 @@ impl ResolveSessionState {
             return ResolveStep::EmitEvent { seq, event };
         }
         if self.fixed.is_some() {
-            return ResolveStep::Finish(self.done_outcome());
+            return ResolveStep::Finish(self.outcome());
         }
         ResolveStep::Wait
     }
 
-    /// Returns a clean `Done` outcome carrying whatever `user_agent` and `fixed` match were found.
-    pub fn done_outcome(&self) -> ResolveOutcome {
+    /// What was found, or that the page never got past the site's check.
+    fn outcome(&self) -> ResolveOutcome {
+        let user_agent = self.user_agent.clone();
+        if self.challenged_since.is_some() && self.fixed.is_none() {
+            return ResolveOutcome::Failed {
+                reason: CHALLENGED.to_owned(),
+                user_agent,
+            };
+        }
         ResolveOutcome::Done {
-            user_agent: self.user_agent.clone(),
+            user_agent,
             fixed: self.fixed.clone(),
         }
     }
 
     fn timed_out(&self, now: Instant) -> bool {
-        if now >= self.deadline {
-            return true;
-        }
-        self.intercept_matched_at
-            .is_some_and(|at| now.saturating_duration_since(at) >= INTERCEPT_REPLY_GRACE)
+        let has_passed = |since: Option<Instant>, limit| {
+            since.is_some_and(|at| now.saturating_duration_since(at) >= limit)
+        };
+        now >= self.deadline
+            || has_passed(self.intercept_matched_at, INTERCEPT_REPLY_GRACE)
+            || (self.fixed.is_none() && has_passed(self.challenged_since, CHALLENGE_PATIENCE))
     }
 }
 

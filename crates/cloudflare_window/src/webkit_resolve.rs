@@ -1,5 +1,6 @@
 //! Linux WebKitGTK hidden isolated resolver backed by an ephemeral `WebView` on the shared
-//! `WebContext` (in-memory only, zero disk folders, never sharing cookies with the pass profile).
+//! `WebContext` (in-memory only, zero disk folders, never sharing cookies with the pass profile; the
+//! site's clearance is put into it before the page loads).
 //!
 //! Uses `connect_resource_load_started` and `connect_decide_policy` to observe sub-resources and
 //! navigations, blocks non-`http`/`https` schemes, pop-ups, and downloads, and injects initial
@@ -7,22 +8,29 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::SystemTime;
 
-use cloudflare_bridge::MatchedUrl;
+use cloudflare_bridge::{CookieExpiry, MatchedUrl, PassCookie};
 use cloudflare_window::resolve_blacklist::{ResolveMatcher, UrlDisposition};
 use tao::platform::unix::WindowExtUnix;
 use tao::window::Window;
 use url::Url;
 use webkit2gtk::glib::prelude::*;
 use webkit2gtk::{
-    NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType,
-    SettingsExt, URIRequest, URIRequestExt, WebView, WebViewExt,
+    gio::Cancellable, CookieManagerExt, NavigationPolicyDecision, NavigationPolicyDecisionExt,
+    PolicyDecision, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
+    ResponsePolicyDecisionExt, SettingsExt, URIRequest, URIRequestExt, URIResponseExt, WebView,
+    WebViewExt, WebsiteDataManagerExt,
 };
 
 use crate::browser_view::BrowserContext;
+use crate::verification::is_challenge_header;
 use crate::webkit_environment::{detach_view, eval_javascript, open_ephemeral_gtk_view};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
+
+/// libsoup's lifetime of a cookie that ends with its browser.
+const SESSION: i32 = -1;
 
 pub(crate) struct ResolveView {
     view: WebView,
@@ -43,7 +51,8 @@ impl ResolveView {
         let view = open_ephemeral_gtk_view(context.raw(), &container);
         configure_user_agent(&view, spec.user_agent.as_deref(), &source);
         install_observers(&view, spec.matcher, spec.script.is_some(), source);
-        load_initial_request(&view, &spec.url, spec.referer.as_deref(), &spec.headers);
+        let request = initial_request(&spec.url, spec.referer.as_deref(), &spec.headers);
+        load_with_clearance(&view, spec.clearance.as_ref(), request);
         Ok(Self { view, container })
     }
 
@@ -97,6 +106,9 @@ fn observe_navigation(
     source: ResolveBrowserSource,
 ) {
     view.connect_decide_policy(move |_, decision, kind| {
+        if kind == PolicyDecisionType::Response {
+            report_answer(decision, &source);
+        }
         if kind != PolicyDecisionType::NavigationAction {
             return false;
         }
@@ -122,6 +134,20 @@ fn observe_navigation(
         report_request(&request, &matcher, has_script, &source);
         false
     });
+}
+
+/// The page's own answer says whether the site or its check is on show.
+fn report_answer(decision: &PolicyDecision, source: &ResolveBrowserSource) {
+    let answer = decision
+        .downcast_ref::<ResponsePolicyDecision>()
+        .filter(|policy| policy.is_main_frame_main_resource())
+        .and_then(|policy| policy.response()?.http_headers());
+    if let Some(headers) = answer {
+        let is_challenge = headers
+            .one("cf-mitigated")
+            .is_some_and(|value| is_challenge_header(&value));
+        source.send(ResolveBrowserEvent::Answered(is_challenge));
+    }
 }
 
 fn observe_resources(
@@ -178,12 +204,46 @@ fn extract_matched(request: &URIRequest, url: String) -> MatchedUrl {
     }
 }
 
-fn load_initial_request(
-    view: &WebView,
+/// Loads `request` once the view has the clearance. A cookie the view does not take leaves the page
+/// where it would be without one: it meets the site's check, and says so.
+fn load_with_clearance(view: &WebView, clearance: Option<&PassCookie>, request: URIRequest) {
+    let store = view
+        .website_data_manager()
+        .and_then(|data| data.cookie_manager());
+    let Some((cookie, store)) = clearance.zip(store) else {
+        return view.load_request(&request);
+    };
+    let weak = view.downgrade();
+    let mut cookie = soup_cookie(cookie);
+    store.add_cookie(&mut cookie, None::<&Cancellable>, move |added| {
+        if let Err(error) = added {
+            tracing::warn!(%error, "a hidden page did not take its site's pass");
+        }
+        if let Some(view) = weak.upgrade() {
+            view.load_request(&request);
+        }
+    });
+}
+
+/// WebKit's cookie, with the reach the site gave it (a leading dot marks a domain cookie).
+fn soup_cookie(cookie: &PassCookie) -> soup::Cookie {
+    let (name, value) = (cookie.name(), cookie.value().expose());
+    let domain = cookie.domain().to_browser();
+    let mut made = soup::Cookie::new(name, value, &domain, cookie.path(), SESSION);
+    made.set_secure(cookie.is_secure());
+    made.set_http_only(cookie.is_http_only());
+    if let CookieExpiry::At(end) = cookie.expires() {
+        let left = end.duration_since(SystemTime::now()).unwrap_or_default();
+        made.set_max_age(i32::try_from(left.as_secs()).unwrap_or(i32::MAX));
+    }
+    made
+}
+
+fn initial_request(
     url: &Url,
     referer: Option<&str>,
     extra_headers: &[(String, String)],
-) {
+) -> URIRequest {
     let request = URIRequest::new(url.as_str());
     if let Some(headers) = request.http_headers() {
         if let Some(ref_val) = referer.filter(|r| !r.is_empty()) {
@@ -198,5 +258,5 @@ fn load_initial_request(
             headers.append(name, value);
         }
     }
-    view.load_request(&request);
+    request
 }

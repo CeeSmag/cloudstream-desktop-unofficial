@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::{CloudflareEvent, HelperStatus, IssuedPass, Outcome, VerifyRequest};
+use crate::{CloudflareEvent, HelperStatus, IssuedPass, Outcome, VerifyRequest, CHECK_REFUSED};
 
 use super::watch::{answer, published_status, Watcher};
 use super::watch_requests::{PendingRequest, RequestStage};
@@ -73,7 +73,8 @@ impl Watcher<'_> {
     }
 
     /// A check ended without a pass. The viewer hears of it, and may try again, unless the request
-    /// was withdrawn or its search is over: then nobody waits for it.
+    /// was withdrawn or its search is over: then nobody waits for it. That a site takes none of their
+    /// answers they hear in any case, and are not offered to go on.
     fn finish_failed(&mut self, entry: PendingRequest, reason: String) {
         let id = entry.request.id.clone();
         if matches!(entry.stage, RequestStage::Withdrawing(_)) {
@@ -81,17 +82,18 @@ impl Watcher<'_> {
             self.withdrew(&id);
             return;
         }
-        self.leave_alone(&entry);
-        if entry.too_late {
+        let is_refused = reason == CHECK_REFUSED;
+        self.leave_alone(&entry, is_refused);
+        if entry.too_late && !is_refused {
             self.emit(CloudflareEvent::Dismissed { id: id.clone() });
         } else {
             self.emit(CloudflareEvent::Failed {
                 host: entry.request.host.clone(),
                 id: id.clone(),
                 reason,
-                retry: true,
+                retry: !is_refused,
             });
-            if !self.owners.is_quiet(&id) {
+            if !is_refused && !self.owners.is_quiet(&id) {
                 let retry = PendingRequest::new(entry.request, RequestStage::Retry);
                 self.requests.insert(id.clone(), retry);
             }
@@ -104,6 +106,7 @@ impl Watcher<'_> {
         let outcome = match (&entry.stage, status) {
             (RequestStage::Withdrawing(_), _) => "withdrawn",
             (_, HelperStatus::Passed { .. }) => "passed",
+            (_, HelperStatus::Failed { reason, .. }) if reason == CHECK_REFUSED => "refused",
             _ => "failed",
         };
         let request = &entry.request;

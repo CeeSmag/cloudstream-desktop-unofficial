@@ -104,6 +104,19 @@ pub(crate) fn decide(query: &PassQuery<'_>) -> PassDecision {
         })
 }
 
+/// The pass a plugin's hidden page at `url` opens with: the newest one a browser would send there.
+pub(crate) fn pass_for_page<'a>(
+    url: &Url,
+    passes: &'a [SavedPass],
+    allowed: &AllowedHosts,
+    now: SystemTime,
+) -> Option<&'a SavedPass> {
+    passes
+        .iter()
+        .filter(|pass| pass.is_fresh(now) && pass.covers(url) && is_issuer_allowed(pass, allowed))
+        .max_by_key(|pass| pass.parts().obtained_at)
+}
+
 /// The viewer's consent to verify a site covers using what that verification produced.
 fn is_issuer_allowed(pass: &SavedPass, allowed: &AllowedHosts) -> bool {
     pass.parts()

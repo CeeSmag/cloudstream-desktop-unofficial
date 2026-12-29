@@ -3,6 +3,8 @@
 use cloudflare_bridge::{IdentityHeaders, PassCookie, CLEARANCE_COOKIE};
 use url::Url;
 
+use crate::viewer_need::ViewerSign;
+
 /// The browser's cookies for the challenged address, with their attributes.
 pub(crate) type Cookies = Vec<PassCookie>;
 
@@ -131,6 +133,8 @@ pub(crate) enum BrowserEvent {
     /// The box of this challenge page is there to be ticked.
     #[cfg_attr(not(windows), allow(dead_code))]
     BoxAppeared(DocumentId),
+    /// The viewer did something in this page.
+    ViewerSeen(DocumentId, ViewerSign),
     Unavailable(String),
 }
 
@@ -289,14 +293,17 @@ impl Verification {
         } else {
             matches_target(&self.effective_target, &response.url)
         };
-        response.site_answered()
-            && url_matches
-            && cookies.iter().any(|cookie| {
-                cookie.name() == CLEARANCE_COOKIE
-                    && !cookie.value().is_empty()
-                    && (!self.encountered_challenge
-                        || !self.baseline.iter().any(|old| old.same_credential(cookie)))
-            })
+        response.site_answered() && url_matches && self.has_new_pass(cookies)
+    }
+
+    /// True when `cookies` hold a pass this check brought, not one from before it.
+    pub(crate) fn has_new_pass(&self, cookies: &Cookies) -> bool {
+        cookies.iter().any(|cookie| {
+            cookie.name() == CLEARANCE_COOKIE
+                && !cookie.value().is_empty()
+                && (!self.encountered_challenge
+                    || !self.baseline.iter().any(|old| old.same_credential(cookie)))
+        })
     }
 }
 
@@ -313,7 +320,7 @@ pub(crate) fn matches_target(target: &Url, candidate: &Url) -> bool {
             .all(|pair| candidate.query_pairs().any(|found| found == pair))
 }
 
-fn is_challenge_header(value: &str) -> bool {
+pub(crate) fn is_challenge_header(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("challenge")
 }
 

@@ -20,6 +20,8 @@ object PageResolve {
     private const val POLL_MS = 50L
     /** Small grace beyond the request timeout so the helper can flush `resolveresult-<id>.txt`. */
     private const val HELPER_GRACE_MS = 3_000L
+    /** How long a page may wait for a free browser window; past this most searches have ended without it. */
+    private const val MAX_WAIT_MS = 30_000L
 
     /** Runs one resolve request against [dir] and cleans up all exchange files on exit. */
     suspend fun resolve(
@@ -30,6 +32,7 @@ object PageResolve {
         val id = UUID.randomUUID().toString()
         val requestFile = File(dir, "resolve-$id.txt")
         val resultFile = File(dir, "resolveresult-$id.txt")
+        val openFile = File(dir, "resolveopen-$id.txt")
         var fixedRequest: Request? = null
         val extraRequests = mutableListOf<Request>()
         var nextSeq = 0
@@ -40,8 +43,16 @@ object PageResolve {
                 "INFO",
                 "webview resolve ${spec.request.method} ${spec.request.url.host} (id $id)",
             )
-            val deadline = System.currentTimeMillis() + spec.timeoutMs.coerceAtLeast(1_000L) + HELPER_GRACE_MS
+            // The plugin's time is for the page: until a window is free for it, the page only waits.
+            var isOpen = false
+            var deadline = System.currentTimeMillis() + MAX_WAIT_MS
             while (currentCoroutineContext().isActive && System.currentTimeMillis() < deadline) {
+                if (!isOpen && openFile.isFile) {
+                    isOpen = true
+                    deadline = System.currentTimeMillis() + spec.timeoutMs.coerceAtLeast(1_000L) + HELPER_GRACE_MS
+                }
+                // Looked for before the events: the app writes it after them, so none is missed.
+                val answer = CloudflareSolver.readAnswer(resultFile)
                 nextSeq = drainEvents(
                     dir,
                     id,
@@ -51,17 +62,8 @@ object PageResolve {
                     onFixed = { fixedRequest = it },
                     onExtra = { extraRequests.add(it) },
                 )
-                if (resultFile.isFile) {
-                    nextSeq = drainEvents(
-                        dir,
-                        id,
-                        nextSeq,
-                        spec.scriptCallback,
-                        requestCallBack,
-                        onFixed = { fixedRequest = it },
-                        onExtra = { extraRequests.add(it) },
-                    )
-                    val result = PageResolveExchangeFormat.decodeResult(resultFile.readText())
+                if (answer != null) {
+                    val result = PageResolveExchangeFormat.decodeResult(answer)
                     if (result.gone) {
                         CloudflareSolver.log("WARN", "webview resolve $id unavailable: ${result.reason ?: "gone"}")
                         return PageResolveOutcome(null, emptyList(), result.userAgent)
@@ -71,10 +73,11 @@ object PageResolve {
                 }
                 delay(POLL_MS)
             }
-            CloudflareSolver.log("WARN", "webview resolve $id timed out after ${spec.timeoutMs / 1000}s")
+            val problem = if (isOpen) "timed out after ${spec.timeoutMs / 1000}s" else "found no free window"
+            CloudflareSolver.log("WARN", "webview resolve $id $problem")
             return PageResolveOutcome(fixedRequest, extraRequests.toList(), null)
         } finally {
-            cleanupExchangeFiles(dir, id, requestFile, resultFile)
+            cleanupExchangeFiles(dir, id, requestFile, resultFile, openFile)
         }
     }
 
@@ -89,9 +92,7 @@ object PageResolve {
     ): Int {
         var seq = startSeq
         while (true) {
-            val eventFile = File(dir, "resolveevent-$id-$seq.txt")
-            if (!eventFile.isFile) break
-            val text = runCatching { eventFile.readText() }.getOrNull() ?: break
+            val text = CloudflareSolver.readAnswer(File(dir, "resolveevent-$id-$seq.txt")) ?: break
             val stop = handleEvent(text, scriptCallback, requestCallBack, onFixed, onExtra)
             writeAtomic(
                 File(dir, "resolvereply-$id-$seq.txt"),
@@ -143,9 +144,8 @@ object PageResolve {
         }
     }
 
-    private fun cleanupExchangeFiles(dir: File, id: String, requestFile: File, resultFile: File) {
-        runCatching { requestFile.delete() }
-        runCatching { resultFile.delete() }
+    private fun cleanupExchangeFiles(dir: File, id: String, vararg files: File) {
+        files.forEach { file -> runCatching { file.delete() } }
         val eventPrefix = "resolveevent-$id-"
         val replyPrefix = "resolvereply-$id-"
         runCatching {

@@ -3,14 +3,15 @@
 //! Each resolve opens a fresh hidden `tao` window whose cookies and storage are never shared with
 //! the Cloudflare pass profile or other resolves: on Linux through an ephemeral in-memory `WebView`
 //! in the helper's shared `WebKitWebContext`; on Windows through a private named profile in the
-//! helper's one WebView2 browser.
+//! helper's one WebView2 browser. The site's own clearance is handed to it, as a new tab of the same
+//! browser would have it (`ResolveLaunchSpec::clearance`).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use cloudflare_bridge::MatchedUrl;
+use cloudflare_bridge::{MatchedUrl, PassCookie};
 use cloudflare_window::resolve_blacklist::ResolveMatcher;
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Window, WindowBuilder};
@@ -48,6 +49,8 @@ pub(crate) struct ResolveLaunchSpec {
     pub(crate) referer: Option<String>,
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) user_agent: Option<String>,
+    /// The site's own clearance, the only thing the page shares with the check that was passed.
+    pub(crate) clearance: Option<PassCookie>,
     pub(crate) script: Option<String>,
     pub(crate) matcher: Arc<ResolveMatcher>,
     pub(crate) profile_dir: PathBuf,
@@ -59,6 +62,8 @@ pub(crate) struct ResolveLaunchSpec {
 pub(crate) enum ResolveBrowserEvent {
     /// Browser reported its default `User-Agent`.
     UserAgent(String),
+    /// The site answered the page itself, with its check (`true`) or not.
+    Answered(bool),
     /// A request matched `interceptUrl`.
     Intercept(MatchedUrl),
     /// A request matched `additionalUrls`.

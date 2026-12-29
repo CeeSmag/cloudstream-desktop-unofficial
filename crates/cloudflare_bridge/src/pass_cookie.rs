@@ -6,11 +6,12 @@
 //! which addresses a saved pass may answer for. Nothing guesses a cookie's reach from a host name.
 
 use std::fmt;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use url::Url;
 
 use crate::cookie_value::CookieValue;
+use crate::exchange::epoch_millis;
 
 /// The cookie Cloudflare sets when its check is passed; a pass is worth keeping only while it lives.
 pub const CLEARANCE_COOKIE: &str = "cf_clearance";
@@ -214,6 +215,45 @@ impl PassCookie {
         self.domain.covers(host)
             && path_matches(url.path(), &self.path)
             && (!self.secure || url.scheme() == "https")
+    }
+
+    /// The cookie as fields of a line to the helper, value and all: never logged.
+    pub(crate) fn to_fields(&self) -> String {
+        let end = match self.expires {
+            CookieExpiry::Session => String::new(),
+            CookieExpiry::At(end) => epoch_millis(end).unwrap_or_default().to_string(),
+        };
+        let fields = [
+            self.name(),
+            self.value.expose(),
+            &self.domain.to_browser(),
+            // The one field nothing has checked for tabs and line breaks.
+            &self.path.replace(char::is_control, " "),
+            if self.secure { "1" } else { "0" },
+            if self.http_only { "1" } else { "0" },
+            &end,
+        ];
+        fields.join("\t")
+    }
+
+    /// Reads [`Self::to_fields`]; None when a field is missing or unreadable.
+    pub(crate) fn from_fields<'a>(mut fields: impl Iterator<Item = &'a str>) -> Option<Self> {
+        let mut next = || fields.next();
+        let parts = CookieParts {
+            name: next()?.to_owned(),
+            value: CookieValue::new(next()?),
+            domain: next()?.to_owned(),
+            path: next()?.to_owned(),
+            secure: next()? == "1",
+            http_only: next()? == "1",
+            expires: match next()? {
+                "" => CookieExpiry::Session,
+                end => CookieExpiry::At(
+                    UNIX_EPOCH.checked_add(Duration::from_millis(end.parse().ok()?))?,
+                ),
+            },
+        };
+        Self::new(parts).ok()
     }
 
     /// True when the same name and value (what the site sees), whatever the attributes.

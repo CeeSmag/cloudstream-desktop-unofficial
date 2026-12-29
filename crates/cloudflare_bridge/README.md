@@ -17,8 +17,10 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   waiting request takes the prompt over.
 - **When a check starts.** A public site's check starts at once (`AllowedHosts::set_ask_first(true)`, Settings >
   Site checks, brings the question back). IP addresses and local names always ask. A site the viewer skipped, or
-  whose check failed, is left alone for 5 minutes (`skipped_sites.rs`; Refresh and Try again lift it), and at
-  most `MAX_SITES_WAITING` sites wait at a time; the rest are answered "ask again next time".
+  whose check failed, is left alone for 5 minutes (`skipped_sites.rs`; Refresh and Try again lift it). One that
+  refused the viewer's answers (`CHECK_REFUSED`) is left alone for 30 minutes, whatever they press; pages that
+  loaded themselves anew with nobody there do not count, and their check ends as any other unanswered one. At
+  most `MAX_SITES_WAITING` sites wait at a time; the others are answered "ask again next time".
 - **The card** (`card_placement.rs`, `WatchHandle::place_card`): where the app wants the check shown. It goes to
   the helper as the `card` command, first thing after every start. `checking` says that a check runs out of
   sight, `needs-input` that it cannot go on without the viewer, `shown` which one is on the card.
@@ -26,20 +28,23 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   is kept, and `Passed { too_late: true }` tells the app to fetch again. But when it turns out to need the viewer
   and nobody waits for the site any more, it is dropped instead of asking them.
 - One `info` line, "site check finished", says how each check went (`check_times.rs`: host, outcome, time until
-  shown, total time, whether the box was needed, clicks).
+  shown, total time, `calls` = how many of its pages called for the viewer, `app_buttons` = presses in the app; ticks are not counted).
 - Verify, Open, Dismiss, and terminal statuses refer to an individual request ID. A pending prompt
   retires when the provider withdraws it.
 - Try again starts a fresh check of the failed request's exact destination. If the
   original sidecar call has ended, the retry reports its result to the app.
 - The folder is looked at up to 33 times a second; a file is opened only when its name says that it is new and
-  wanted (`exchange.rs::fresh_files`).
+  wanted (`exchange.rs::fresh_files`). A reader on Windows that does not let others delete the file (Java's and
+  Python's do not) is refused while our rename still has it open, so the sidecar looks again at its next poll
+  (`CloudflareSolver.readAnswer`). Rust's readers let others delete and are not refused.
 - `VerifyHelper` starts the helper on demand. The watcher tracks which child owns
   an active request. If it exits after publishing the answer, the watcher recovers
   the status from that answer. Only viewer-initiated presentation can request Windows
   foreground permission.
 - The `fetch-<id>.txt` exchange serves browser requests from a verified same-origin document.
 - The `resolve-<id>.txt` exchange (`resolve_exchange.rs`, `watch_resolves.rs`) forwards `WebViewResolver`
-  requests silently to `cloudstream-verify` without showing the Cloudflare permission banner, cancelling
+  requests silently to `cloudstream-verify`, with the site's kept clearance if there is one
+  (`hidden_page_clearance`), without showing the Cloudflare permission banner, cancelling
   on withdrawal and emitting `CloudflareEvent::ResolveRuntimeMissing` if the browser runtime is absent.
 
 - `WatchHandle::set_helper_windows` sets how many verified browser windows the helper keeps (`--max-windows`).

@@ -65,7 +65,7 @@ object BrowserFetch {
     private fun waitFor(answer: File, id: String): String {
         val giveUpAt = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < giveUpAt) {
-            if (answer.isFile) return answer.readText()
+            CloudflareSolver.readAnswer(answer)?.let { return it }
             Thread.sleep(POLL_MS)
         }
         CloudflareSolver.log("WARN", "browser fetch $id: no answer from the app within ${timeoutMs / 1000}s")

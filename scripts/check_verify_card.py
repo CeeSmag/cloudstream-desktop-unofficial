@@ -22,28 +22,39 @@ from check_verify_window import HOST, Helper, Page, visible_windows
 USER32 = ctypes.windll.user32
 GAP_RIGHT, GAP_BOTTOM, WIDTH, HEIGHT = 24, 30, 420, 320
 SECOND = "second.localhost"
+STRICT, PRESSED, ALONE = "strict.localhost", "pressed.localhost", "alone.localhost"
+WIDGET = "widget.localhost"
 MEASURE_SECS = 3
 
 
 class MeasuredPage(Page):
     """The challenge page of the window checks, which also reports how fast the browser runs it.
 
-    Its box is far down the page and wants a click with the words of Cloudflare's widget.
+    Its box is far down the page, in a frame of another site, and wants a click with the words of
+    Cloudflare's widget.
     """
 
     def do_GET(self):
         kind, _, name = self.path.strip("/").partition("/")
+        if kind == "frame":
+            return self.html(f"""<body style="background: teal"><script>addEventListener('pointerdown',
+                (press) => fetch('/pressed/{name}', {{method: 'POST', body: press.isTrusted}}))</script>""")
         if kind != "told":
             return super().do_GET()
-        if self.server.reload[name].is_set():
-            self.server.reload[name].clear()
-            return self.html("reload")
+        for word in ("reload", "anew"):
+            if getattr(self.server, word)[name].is_set():
+                getattr(self.server, word)[name].clear()
+                return self.html(word)
         self.html("box" if self.server.box[name].is_set() else "")
 
     def do_POST(self):
         size = int(self.headers["Content-Length"])
         kind, _, name = self.path.strip("/").partition("/")
-        getattr(self.server, kind)[name] = json.loads(self.rfile.read(size))
+        value = json.loads(self.rfile.read(size))
+        if kind == "began":
+            self.server.began[name].append(value)
+        else:
+            getattr(self.server, kind)[name] = value
         self.html("")
 
     def html(self, body, status=200, headers=None):
@@ -51,26 +62,32 @@ class MeasuredPage(Page):
             mode = self.path.rsplit("/", 1)[-1]
             body += f"""<h1>Card fixture {mode}</h1>
             <div id="box" style="margin: 300vh 0; height: 65px; background: orange">
-            <input type="hidden" name="cf-turnstile-response"></div><script>
+            <input type="hidden" name="cf-turnstile-response">
+            <iframe src="http://{WIDGET}:{self.server.server_port}/frame/{mode}"
+            style="width: 300px; height: 65px; border: 0"></iframe></div><script>
+            fetch('/began/{mode}', {{method: 'POST', body: JSON.stringify(
+                [screenX, screenY].map(side => side * devicePixelRatio))}});
             let frames = 0; const started = performance.now();
             (function count() {{ frames++; requestAnimationFrame(count); }})();
             setTimeout(() => fetch('/speed/{mode}', {{method: 'POST', body: JSON.stringify(
                 {{frames, visibility: document.visibilityState}})}}), {MEASURE_SECS * 1000});
+            const widgetSays = (event) => window.dispatchEvent(new MessageEvent('message', {{
+                origin: 'https://challenges.cloudflare.com', data: {{event}}}}));
             let told = false;
             setInterval(async () => {{
                 const word = await (await fetch('/told/{mode}')).text();
-                if (word === 'reload') location.reload();
+                if (word === 'reload') widgetSays('interactiveEnd');
+                if (word === 'reload' || word === 'anew') location.reload();
                 if (word === 'box' && !told) {{
                     told = true;
-                    window.dispatchEvent(new MessageEvent('message', {{
-                        origin: 'https://challenges.cloudflare.com',
-                        data: {{event: 'interactiveBegin'}}}}));
+                    widgetSays('interactiveBegin');
                 }}
                 if (told) {{
-                    const {{top, bottom}} = document.getElementById('box').getBoundingClientRect();
+                    const {{left, top, bottom}} = document.getElementById('box').getBoundingClientRect();
                     fetch('/looks/{mode}', {{method: 'POST', body: JSON.stringify(
                         {{visibility: document.visibilityState, inView: top >= 0 && bottom <= innerHeight, height: innerHeight,
                         place: [screenX, screenY].map(side => side * devicePixelRatio),
+                        box: [screenX + left + 40, screenY + (top + bottom) / 2].map(side => side * devicePixelRatio),
                         dark: matchMedia('(prefers-color-scheme: dark)').matches}})}});
                 }}
             }}, 30);
@@ -300,6 +317,105 @@ def check_after_tick(helper, app, card):
     answered(helper, app, "same")
 
 
+def press_box(helper, app, card, name):
+    """The viewer's press in the box's frame, handed to the browser's own window: the mouse of whoever uses
+    this PC stays where it is, and so does their keyboard."""
+    server, browser = helper.server, []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def find(window, _):
+        kind = ctypes.create_unicode_buffer(64)
+        USER32.GetClassNameW(window, kind, len(kind))
+        if kind.value == "Chrome_RenderWidgetHostHWND":
+            browser.append(window)
+        return True
+
+    USER32.EnumChildWindows(card, find, 0)
+    server.looks.pop(name, None)
+    app.until("the box in view", lambda: server.looks.get(name, {}).get("inView"), 2)
+    spot = wintypes.POINT(*(round(side) for side in server.looks[name]["box"]))
+    USER32.ScreenToClient(browser[0], ctypes.byref(spot))
+    server.pressed.pop(name, None)
+    for message, buttons in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):  # move, down, up
+        USER32.PostMessageW(browser[0], message, buttons, spot.y << 16 | spot.x)
+    app.until("the press in the frame", lambda: server.pressed.get(name), 2)
+    app.pump(0.2)
+
+
+def check_presence(helper, app, name, host, presses):
+    """The page loads itself anew after each of `presses`, with a press in the box's frame before or with nobody
+    there. No tick is ever reported. Returns what the log says of each."""
+    server = helper.server
+
+    def lines():
+        return [line for line in helper.logs if host in line and "after_press=" in line]
+
+    server.box[name].set()
+    ask(helper, name, host)
+    # The first page appears out of sight and starts once more on the card.
+    for page, is_pressed in enumerate(presses, 2):
+        card = shown_card(helper, app)
+        app.until("the page on the card", lambda: len(server.began[name]) == page)
+        app.pump(0.3)
+        if is_pressed:
+            press_box(helper, app, card, name)
+        server.anew[name].set()
+        app.until("a line in the log", lambda: len(lines()) == page - 1)
+    for line, is_pressed in zip(lines(), presses):
+        words = ("did not accept", "after_press=Some(") if is_pressed else ("no answer was heard of", "after_press=None")
+        assert all(word in line for word in ("after_tick=None", *words)), line
+    return lines()
+
+
+def check_viewer_signs(helper, app):
+    """A press in the box's frame is an answer, also where the box reports no tick. Pages that load themselves
+    anew with nobody there say nothing about answers, before a press or after it."""
+    lines = check_presence(helper, app, "pressed", PRESSED, (False, True, False, True))
+    assert [f"refused={count}" in line for count, line in zip((0, 1, 1, 2), lines)] == [True] * 4, lines
+    app.until("the end of the check", (helper.folder / "result-pressed.txt").is_file, 3)
+    assert "does not accept" in helper.result("pressed"), helper.result("pressed")
+    app.until("no card at the end", lambda: not on_screen(helper), 2)
+
+    check_presence(helper, app, "alone", ALONE, (False,) * 4)
+    app.pump(0.5)
+    assert not (helper.folder / "result-alone.txt").exists(), helper.result("alone")
+    helper.send("cancel", "alone")
+    app.until("no card at the end", lambda: not on_screen(helper), 2)
+
+
+def check_strict_site(helper, app):
+    """A box that appeared out of sight is not the one the viewer gets: the page starts once more
+    where they see it. A site that refuses the answers is not asked for ever."""
+    server, name = helper.server, "strict"
+    began = server.began[name]
+    server.box[name].set()
+    ask(helper, name, STRICT)
+    card = shown_card(helper, app)
+    app.until("the page starts again on the card", lambda: len(began) == 2, 3)
+    app.pump(0.5)
+    first, second = began
+    assert first[1] > USER32.GetSystemMetrics(79), f"The first page was not out of sight: {first}"
+    place_of_card = area_of(card)[:2]
+    assert all(abs(one - other) <= 2 for one, other in zip(second, place_of_card)), (second, place_of_card)
+    assert on_screen(helper) == {card}, "The card did not stay for the page"
+
+    server.reload[name].set()  # what a refused answer looks like: a new challenge page
+    app.until("one more try after the first refusal", lambda: len(began) == 3)
+    app.until("its card", lambda: on_screen(helper) == {card}, 2)
+    app.pump(0.3)
+    server.reload[name].set()
+    app.until("the end of the check", (helper.folder / f"result-{name}.txt").is_file, 3)
+    assert "ok=false" in helper.result(name), helper.result(name)
+    assert "does not accept" in helper.result(name), helper.result(name)
+    app.until("no card at the end", lambda: not on_screen(helper), 1)
+    app.pump(0.3)
+    assert len(began) <= 4, f"The site was asked again: {began}"
+    refusals = [line for line in helper.logs if "did not accept the answer" in line and STRICT in line]
+    assert len(refusals) == 2, refusals
+    for fact in ("refused=1", "status=403", "new_pass=Some(false)", "after_tick=Some("):
+        assert fact in refusals[0], (fact, refusals)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("helper", type=Path)
@@ -311,7 +427,9 @@ def main():
         tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary,
     ):
         server.ready, server.exposed, server.speed = defaultdict(Event), Event(), {}
-        server.box, server.reload, server.looks = defaultdict(Event), defaultdict(Event), {}
+        server.box, server.reload, server.anew = defaultdict(Event), defaultdict(Event), defaultdict(Event)
+        server.looks, server.pressed = {}, {}
+        server.began = defaultdict(list)
         Thread(target=server.serve_forever, daemon=True).start()
         folder = Path(temporary)
         command = [
@@ -329,6 +447,8 @@ def main():
                 check_place(helper, app, card)
                 check_looks(helper, app)
                 check_after_tick(helper, app, card)
+                check_strict_site(helper, app)
+                check_viewer_signs(helper, app)
             except Exception:
                 print("".join(helper.logs))
                 raise
@@ -341,6 +461,8 @@ def main():
                 server.shutdown()
     frames = ", ".join(str(one["frames"]) for one in speed.values())
     print(f"Checks nobody has to see: never on screen; {frames} frames in {MEASURE_SECS} s")
+    print("A site that refuses answers: started in view, asked twice, then left alone")
+    print("Only a tick or a press in the box counts as an answer; pages that load anew with nobody there do not")
     print(f"Check card: passed; on screen {waited * 1000:.0f} ms after the box")
 
 

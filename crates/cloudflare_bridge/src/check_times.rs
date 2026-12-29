@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 pub(crate) struct CheckTimes {
     asked: Instant,
     shown_after: Option<Duration>,
-    pub(crate) needed_input: bool,
-    /// Buttons the viewer pressed in the app for this check.
-    pub(crate) clicks: u32,
+    /// How many pages of the check called for the viewer: 0 passed by itself, 2 and more asked again.
+    pub(crate) calls: u32,
+    /// Buttons the viewer pressed in the app for this check. Ticks on the site's page are not seen
+    /// here; the helper logs them.
+    pub(crate) app_buttons: u32,
 }
 
 impl CheckTimes {
@@ -17,8 +19,8 @@ impl CheckTimes {
         Self {
             asked,
             shown_after: None,
-            needed_input: false,
-            clicks: 0,
+            calls: 0,
+            app_buttons: 0,
         }
     }
 
@@ -36,8 +38,8 @@ impl CheckTimes {
             outcome,
             total_ms = total.as_millis(),
             shown_ms = ?self.shown_after.map(|after| after.as_millis()),
-            needed_input = self.needed_input,
-            clicks = self.clicks,
+            calls = self.calls,
+            app_buttons = self.app_buttons,
             "site check finished"
         );
     }
@@ -62,7 +64,7 @@ mod tests {
         let start = Instant::now();
         let mut times = CheckTimes::starting(start);
         times.shown(start + Duration::from_millis(250));
-        times.clicks = 1;
+        times.calls = 2;
         let ((), log) = log_capture::captured(|| {
             times.log("site.test", "passed", start + Duration::from_millis(2_600));
         });
@@ -71,7 +73,8 @@ mod tests {
             "passed",
             "total_ms=2600",
             "Some(250)",
-            "clicks=1",
+            "calls=2",
+            "app_buttons=0",
         ] {
             assert!(log.text.contains(part), "{part} in {}", log.text);
         }

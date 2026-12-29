@@ -15,6 +15,9 @@ use super::watch::Watcher;
 /// Hard overall ceiling for any single resolve in the watcher (matches sidecar timeout + grace).
 pub(crate) const RESOLVE_OVERALL_CAP: Duration =
     Duration::from_millis(MAX_RESOLVE_TIMEOUT_MS + 10_000);
+/// How long a page may wait for a free window before its own time starts. The sidecar gives up then
+/// (`PageResolve.kt`); this side only makes sure that nothing stays for ever.
+const RESOLVE_WAIT: Duration = Duration::from_secs(30);
 /// Extra grace added to the plugin's requested timeout so the helper finishes flushing its result.
 const RESOLVE_GRACE: Duration = Duration::from_secs(10);
 
@@ -35,13 +38,18 @@ impl Watcher<'_> {
             self.write_quiet_resolve_done(&id);
             return;
         }
+        let clearance = self.hidden_page_clearance(&request.url);
         let Some(helper) = self.helper.as_mut() else {
             let reason = "verification helper is not available".to_owned();
             tracing::warn!(%id, %reason, "cannot run webview resolve");
             self.report_resolve_gone(id, reason);
             return;
         };
-        match helper.send(&HelperCommand::Resolve { id: id.clone() }) {
+        let command = HelperCommand::Resolve {
+            id: id.clone(),
+            clearance,
+        };
+        match helper.send(&command) {
             Ok(pid) => {
                 let budget = (Duration::from_millis(request.timeout_ms) + RESOLVE_GRACE)
                     .min(RESOLVE_OVERALL_CAP);
@@ -49,7 +57,7 @@ impl Watcher<'_> {
                     id,
                     ActiveResolve {
                         pid,
-                        expires: Instant::now() + budget,
+                        expires: Instant::now() + RESOLVE_WAIT + budget,
                     },
                 );
             }
@@ -74,7 +82,7 @@ impl Watcher<'_> {
 
     /// Handles `HelperStatus::ResolveDone`: forgets the active entry and surfaces missing runtime.
     pub(super) fn finish_resolve(&mut self, id: String, gone: bool, reason: Option<String>) {
-        self.resolves.remove(&id);
+        let was_wanted = self.resolves.remove(&id).is_some();
         if gone {
             let message = reason.unwrap_or_else(|| "browser runtime unavailable".to_owned());
             tracing::warn!(%id, reason = %message, "webview resolve failed: runtime unavailable");
@@ -82,6 +90,8 @@ impl Watcher<'_> {
                 id,
                 reason: message,
             });
+        } else if let Some(reason) = reason.filter(|_| was_wanted) {
+            tracing::info!(%id, %reason, "webview resolve ended without a result");
         }
     }
 

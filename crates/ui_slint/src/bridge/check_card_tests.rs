@@ -1,6 +1,7 @@
-use cloudflare_bridge::CloudflareEvent;
+use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED};
 
 use super::*;
+use crate::bridge::cloudflare_drain::tell_refusal_in_player;
 use crate::bridge::stream_events::start_ready_stream;
 use crate::bridge::test_bridge::TestBridge;
 use crate::bridge::title_search::SearchSummary;
@@ -104,6 +105,25 @@ fn the_player_says_how_many_sites_wait_and_closes_the_card_after_the_last() {
     sync_check_card(ctx, ui);
     assert_eq!(banner.get_player_count(), 0);
     assert!(!ctx.session.borrow().check_card.in_player);
+}
+
+#[test]
+fn a_viewer_who_ticked_over_a_video_hears_that_the_site_refuses() {
+    let bridge = TestBridge::new("card_refused");
+    let ui = &bridge.ui;
+    let failed = |reason: &str| CloudflareEvent::Failed {
+        host: "strict.test".into(),
+        id: "r".into(),
+        reason: reason.to_owned(),
+        retry: false,
+    };
+    tell_refusal_in_player(ui, &[failed(CHECK_REFUSED)]);
+    assert_eq!(ui.get_player_feedback(), "", "the banner says it");
+    ui.set_player_open(true);
+    tell_refusal_in_player(ui, &[failed("the check was not passed in time")]);
+    assert_eq!(ui.get_player_feedback(), "");
+    tell_refusal_in_player(ui, &[failed(CHECK_REFUSED)]);
+    assert!(ui.get_player_feedback().contains("does not accept"));
 }
 
 #[test]

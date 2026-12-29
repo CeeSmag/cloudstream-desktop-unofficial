@@ -20,11 +20,22 @@ and talks to it over stdin and stdout.
   `interactiveBegin` when it wants a click; a script passes that on and scrolls the page to the box, which would
   else often lie below the small card. Should that word ever
   change, a page that has run for 12 s without an answer is shown as well. After a tick the page goes, and the
-  window with it; should the site ask again, that page is on the card from its start, box or not: some
-  sites ask for the box only because the page is out of sight.
+  window with it; should the site ask again, that page is on the card from its start, box or not.
+- **A box that appeared out of sight is not the one the viewer gets** (`ViewerNeed::take_fresh_start`): when they
+  come to it, the page is loaded once more on the card. A page takes in where its window is as it starts, and
+  outside every screen is a place no browser of a visitor has. In the logs one site of fourteen showed a box
+  there, every time, and refused every answer to it; with its page on the card from the start the same site had
+  passed by itself.
+- **A site that refuses answers is not asked for ever** (`Refusal`): after the second refused answer the check ends
+  with `CHECK_REFUSED`. Only a page the viewer answered counts (`ViewerSign`): its box reported a tick
+  (`interactiveEnd`), or they pressed in the page after its box appeared, heard of on Windows by the keyboard
+  going to the page (the card never takes it by itself), on Linux as the press itself. Each refusal leaves one
+  `info` line, "the site did not accept the answer to its check": `new_pass=Some(false)` means that the site gave
+  no pass, `Some(true)` that a pass came and was not taken, `after_tick` and `after_press` how long after each
+  sign (None: not heard of). A page nobody answered leaves "the check loaded itself anew" with the same facts.
 - **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2
   does not notice by itself, and its page then reports the place out of sight while the press is on the card.
-  Ticks made that way were refused, and the site asked again without end (seen in the logs of one site).
+  Telling it was not enough for the site above: it refused ticks on pages that knew their place too.
 - **The card** (`card_desk.rs`): one check at a time, the one on the card while its page is, then the one the
   viewer chose, then the oldest that needs them. The window has no border, belongs to the app's window (above it,
   never above other programs, hidden with it when minimised), follows it, and never takes the keyboard by itself.
@@ -55,7 +66,11 @@ and talks to it over stdin and stdout.
 - Hidden `WebViewResolver` windows (`resolve_manager.rs`, `page_resolve.rs`, `webview2_resolve.rs`,
   `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) cap concurrency to 1 (low-end) / 2 (default)
   and never share cookies or write disk folders: Linux uses ephemeral `WebView`s; Windows private named profiles
-  at low memory. *Approved deviation:* `useOkhttp` uses the browser's network stack directly.
+  at low memory. One thing is handed to them, as a new tab would have it: the page's own site's kept
+  `cf_clearance`, with the reach the site gave it, and then the browser keeps its own user agent.
+  Those pages open first. While a page waits, one that found nothing gives way after half its time (at most 8 s);
+  one that stays the site's check ends after 8 s and says so. `resolveopen-<id>.txt` tells the sidecar when the
+  plugin's own time starts (`scripts/check_resolve_pages.py`). *Approved deviation:* `useOkhttp` uses the browser's network stack directly.
 - Both platforms draw without the GPU by default (`CS_VERIFY_GPU=on` or `CS_WEBVIEW2_GPU=on` turns it back
   on: Windows `GPU_OFF_SWITCHES`, Linux `HardwareAccelerationPolicy::Never` + `WEBKIT_DISABLE_DMABUF_RENDERER=1`
   + `GDK_GL=disable`). `CS_WEBVIEW2_EXTRA_ARGS` adds Windows switches (`scripts/measure_verify_window.py`).

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
-    read_resolve_reply, read_resolve_request, HelperStatus, ResolveOutcome, ResolveRequest,
+    read_resolve_reply, read_resolve_request, HelperStatus, PassCookie, ResolveOutcome,
+    ResolveRequest,
 };
 use cloudflare_window::resolve_base64::{decode_utf8, encode};
 use cloudflare_window::resolve_blacklist::ResolveMatcher;
@@ -40,6 +41,8 @@ pub(crate) struct ResolveOpenParts<'a> {
     pub(crate) proxy: EventLoopProxy<HelperEvent>,
     pub(crate) outbox: &'a Outbox,
     pub(crate) profiles: &'a ResolveProfiles,
+    /// The pass of the page's site, if the app keeps one.
+    pub(crate) clearance: Option<PassCookie>,
 }
 
 impl PageResolve {
@@ -49,7 +52,8 @@ impl PageResolve {
             finish_early(parts.outbox, id, false, "resolve request file unavailable");
             return None;
         };
-        let (spec, script, timeout) = match build_launch_spec(request, parts.profiles) {
+        let built = build_launch_spec(request, parts.profiles, parts.clearance);
+        let (spec, script, timeout) = match built {
             Ok(built) => built,
             Err(reason) => {
                 finish_early(parts.outbox, id, false, &reason);
@@ -68,16 +72,19 @@ impl PageResolve {
         }
         let source = ResolveBrowserSource::new(id.to_owned(), parts.proxy);
         match open_resolve_view(parts.target, parts.context, spec, source.clone()) {
-            Ok((view, window)) => Some(Self {
-                id: id.to_owned(),
-                profile_dir,
-                view,
-                _window: window,
-                browser_events: source,
-                script,
-                state: ResolveSessionState::new(Instant::now() + timeout),
-                finished: false,
-            }),
+            Ok((view, window)) => {
+                parts.outbox.resolve_open(id);
+                Some(Self {
+                    id: id.to_owned(),
+                    profile_dir,
+                    view,
+                    _window: window,
+                    browser_events: source,
+                    script,
+                    state: ResolveSessionState::new(Instant::now(), timeout),
+                    finished: false,
+                })
+            }
             Err((gone, reason)) => {
                 let _ = std::fs::remove_dir_all(&profile_dir);
                 finish_early(parts.outbox, id, gone, &reason);
@@ -111,6 +118,12 @@ impl PageResolve {
         self.pump(out, Instant::now())
     }
 
+    /// Another page waits for this window: true when this one had its turn and has ended.
+    pub(crate) fn give_way(&mut self, out: &Outbox) -> bool {
+        let now = Instant::now();
+        self.state.give_way(now) && self.pump(out, now)
+    }
+
     /// Marks this resolve cancelled (caller drops it immediately after to destroy the window).
     pub(crate) fn cancel(&mut self, out: &Outbox) {
         if self.finished {
@@ -127,6 +140,7 @@ impl PageResolve {
     fn handle_browser_event(&mut self, event: ResolveBrowserEvent, now: Instant, out: &Outbox) {
         match event {
             ResolveBrowserEvent::UserAgent(ua) => self.state.set_user_agent(ua),
+            ResolveBrowserEvent::Answered(is_challenge) => self.state.answered(is_challenge, now),
             ResolveBrowserEvent::Intercept(matched) => self.state.push_intercept(matched, now),
             ResolveBrowserEvent::Additional(matched) => self.state.push_additional(matched),
             ResolveBrowserEvent::RunScript => self.run_script(),
@@ -159,10 +173,14 @@ impl PageResolve {
                 ResolveStep::Finish(outcome) => {
                     self.finished = true;
                     out.resolve_result(&self.id, &outcome);
+                    let reason = match outcome {
+                        ResolveOutcome::Failed { reason, .. } => Some(reason),
+                        _ => None,
+                    };
                     out.status(&HelperStatus::ResolveDone {
                         id: self.id.clone(),
                         gone: false,
-                        reason: None,
+                        reason,
                     });
                 }
             }
@@ -195,8 +213,9 @@ impl PageResolve {
 }
 
 fn build_launch_spec(
-    request: ResolveRequest,
+    mut request: ResolveRequest,
     profiles: &ResolveProfiles,
+    clearance: Option<PassCookie>,
 ) -> Result<(ResolveLaunchSpec, Option<String>, Duration), String> {
     let url = Url::parse(&request.url).map_err(|_| "invalid resolve URL".to_owned())?;
     let matcher = Arc::new(ResolveMatcher::compile(
@@ -209,6 +228,13 @@ fn build_launch_spec(
         }
         None => None,
     };
+    if clearance.is_some() {
+        // A pass is good only in the browser it was given to, which is this one as it is.
+        request.user_agent = None;
+        request
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("user-agent"));
+    }
     let timeout = Duration::from_millis(request.timeout_ms);
     let profile_dir = profiles.root.join(&request.id);
     let spec = ResolveLaunchSpec {
@@ -217,6 +243,7 @@ fn build_launch_spec(
         referer: request.referer,
         headers: request.headers,
         user_agent: request.user_agent,
+        clearance,
         script: script.clone(),
         matcher,
         profile_dir,

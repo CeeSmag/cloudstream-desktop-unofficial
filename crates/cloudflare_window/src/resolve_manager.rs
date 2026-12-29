@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::HelperStatus;
-use cloudflare_window::resolve_queue::{CancelState, ResolveQueue};
+use cloudflare_window::resolve_queue::{CancelState, ResolveQueue, WaitingPage};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 
 use crate::browser_view::BrowserContext;
@@ -50,8 +50,8 @@ impl ResolveManager {
         !self.active.is_empty() || !self.pending_cleanup.is_empty()
     }
 
-    pub(crate) fn enqueue(&mut self, id: String, host: ResolveHost<'_>) {
-        if self.queue.enqueue(id) {
+    pub(crate) fn enqueue(&mut self, page: WaitingPage, host: ResolveHost<'_>) {
+        if self.queue.enqueue(page) {
             self.promote(host);
         }
     }
@@ -102,25 +102,46 @@ impl ResolveManager {
                 any_finished = true;
             }
         }
+        if !any_finished
+            && self
+                .queue
+                .wants_a_place(host.site_windows, self.max_windows)
+        {
+            self.end_a_turn(host.out);
+        }
         if any_finished || self.queue.has_work() {
             self.promote(host);
         }
         self.retry_cleanup();
     }
 
+    /// Closes one page that had its turn, for the page that waits.
+    fn end_a_turn(&mut self, out: &Outbox) {
+        let had_turn = self
+            .active
+            .iter_mut()
+            .find_map(|(id, resolve)| resolve.give_way(out).then(|| id.clone()));
+        if let Some(id) = had_turn {
+            tracing::debug!(%id, "a hidden page that found nothing gives way to the next one");
+            self.remove_finished(&id);
+        }
+    }
+
     pub(crate) fn promote(&mut self, host: ResolveHost<'_>) {
         let ready = self.queue.take_ready(host.site_windows, self.max_windows);
-        for id in ready {
+        for WaitingPage { id, clearance } in ready {
+            let has_pass = clearance.is_some();
             let parts = ResolveOpenParts {
                 target: host.target,
                 context: host.context,
                 proxy: host.proxy.clone(),
                 outbox: host.out,
                 profiles: &self.profiles,
+                clearance,
             };
             match PageResolve::open(&id, parts) {
                 Some(resolve) => {
-                    tracing::debug!(%id, active = self.active.len() + 1, "opened hidden resolve window");
+                    tracing::debug!(%id, active = self.active.len() + 1, has_pass, "opened hidden resolve window");
                     self.active.insert(id, resolve);
                 }
                 None => self.queue.finish(&id),

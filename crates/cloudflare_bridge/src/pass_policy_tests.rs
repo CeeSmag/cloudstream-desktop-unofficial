@@ -194,3 +194,50 @@ fn every_reason_reads_well_in_the_log() {
         reasons.iter().map(|reason| reason.as_str()).collect();
     assert_eq!(texts.len(), reasons.len(), "each reason has its own text");
 }
+
+/// The value of the clearance a hidden page at `address` opens with.
+fn page_clearance(address: &str, passes: &[SavedPass], now: SystemTime) -> Option<String> {
+    let url = Url::parse(address).expect("url");
+    pass_for_page(&url, passes, &allowed(), now)
+        .map(|pass| pass.clearance().value().expose().to_owned())
+}
+
+#[test]
+fn a_hidden_page_opens_with_the_newest_pass_a_browser_would_send_there() {
+    let passes = [
+        pass("p1", "old"),
+        Spec::new("p2", "new").obtained(later(60)).build(),
+        Spec::new("p3", "host-only")
+            .domain("www.site.test")
+            .obtained(later(90))
+            .build(),
+    ];
+    let clearance = |address| page_clearance(address, &passes, later(120));
+    assert_eq!(
+        clearance("https://api.site.test/embed/1").as_deref(),
+        Some("new"),
+        "the clearance for www alone stays there"
+    );
+    assert_eq!(
+        clearance("https://www.site.test/").as_deref(),
+        Some("host-only")
+    );
+    for elsewhere in [
+        "https://other.test/embed/1",
+        "https://notsite.test/",
+        "http://www.site.test/",
+    ] {
+        assert_eq!(clearance(elsewhere), None, "{elsewhere}");
+    }
+}
+
+#[test]
+fn a_hidden_page_gets_no_pass_that_ends_or_whose_site_is_not_allowed() {
+    let kept = [pass("p1", "a")];
+    let address = "https://www.site.test/";
+    assert!(page_clearance(address, &kept, now()).is_some());
+    assert_eq!(page_clearance(address, &kept, later(1_800 - 30)), None);
+    let url = Url::parse(address).expect("url");
+    let nobody = AllowedHosts::default();
+    assert!(pass_for_page(&url, &kept, &nobody, now()).is_none());
+}

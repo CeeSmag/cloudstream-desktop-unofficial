@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use cloudflare_bridge::{
     FetchOutcome, FetchRequest, HelperCommand, HelperStatus, Outcome, VerifyRequest,
 };
+use cloudflare_window::resolve_queue::WaitingPage;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::WindowId;
@@ -203,7 +204,7 @@ impl HelperState {
                 }
             }
             HelperCommand::Card(card) => self.card.place(card, &mut self.sites, &self.outbox),
-            HelperCommand::Resolve { id } => {
+            HelperCommand::Resolve { id, clearance } => {
                 let host = ResolveHost {
                     site_windows: self.resolve_busy_sites(),
                     target,
@@ -211,7 +212,7 @@ impl HelperState {
                     proxy: &self.proxy,
                     out: &self.outbox,
                 };
-                self.resolves.enqueue(id, host);
+                self.resolves.enqueue(WaitingPage { id, clearance }, host);
                 self.schedule_fast_tick_if_needed();
             }
             HelperCommand::CancelResolve { id } => {

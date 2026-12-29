@@ -4,8 +4,9 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use cloudflare_bridge::{
-    format_status, write_fetch_result, write_resolve_event, write_resolve_result, write_result,
-    FetchOutcome, HelperStatus, IssuedPass, Outcome, ResolveEvent, ResolveOutcome, VerifyRequest,
+    format_status, write_fetch_result, write_resolve_event, write_resolve_open,
+    write_resolve_result, write_result, FetchOutcome, HelperStatus, IssuedPass, Outcome,
+    ResolveEvent, ResolveOutcome, VerifyRequest,
 };
 
 /// Where answers go.
@@ -91,6 +92,13 @@ impl Outbox {
     pub(crate) fn fetch_result(&self, id: &str, outcome: &FetchOutcome) {
         if let Err(error) = write_fetch_result(&self.exchange, id, outcome) {
             tracing::warn!(%error, %id, "could not answer a browser fetch");
+        }
+    }
+
+    /// Tells the sidecar that a `WebViewResolver` page is open (`resolveopen-<id>.txt`).
+    pub(crate) fn resolve_open(&self, id: &str) {
+        if let Err(error) = write_resolve_open(&self.exchange, id) {
+            tracing::warn!(%error, %id, "could not say that a webview resolve is open");
         }
     }
 

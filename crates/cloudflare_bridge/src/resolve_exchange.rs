@@ -194,6 +194,12 @@ pub fn format_resolve_event(event: &ResolveEvent) -> String {
     }
 }
 
+/// Tells the sidecar that the page is open (`resolveopen-<id>.txt`): the plugin's own time runs from
+/// here, not from the request, which may have waited for a free window.
+pub fn write_resolve_open(dir: &Path, id: &str) -> io::Result<()> {
+    write_named(dir, &format!("resolveopen-{id}"), "").map(|_| ())
+}
+
 /// Atomically writes `resolveevent-<id>-<seq>.txt`.
 pub fn write_resolve_event(
     dir: &Path,

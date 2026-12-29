@@ -71,8 +71,13 @@ fn run_saved_passes(dir: &Path) -> ExitCode {
         if kind == "quit" {
             break;
         }
+        let id = fields.get(1).copied().unwrap_or_default();
+        if kind == "resolve" {
+            // What the page would open with, for the test to read.
+            let pass = fields.get(2..).unwrap_or_default().join(" ");
+            let _ = atomic_write(dir, &format!("resolve-{id}.received"), &pass);
+        }
         if matches!(kind, "verify" | "present") {
-            let id = fields.get(1).copied().unwrap_or_default();
             let host = fields.get(2).copied().unwrap_or_default();
             let _ = fs::write(dir.join(format!("{kind}-{id}.received")), "");
             let body = "ok=true\nuserAgent=Fake/1\ncookie=cf_clearance=clear-value\n";
@@ -102,6 +107,10 @@ fn handle_watch_verify(dir: &Path, host: &str, id: &str) -> Option<ExitCode> {
     send_line(&format!("open\t{host}\t{id}\n"));
     match id {
         "failed-first" => send_line(&format!("failed\t{host}\t{id}\tfixture failure\n")),
+        "refused-first" => send_line(&format!(
+            "failed\t{host}\t{id}\t{}\n",
+            cloudflare_bridge::CHECK_REFUSED
+        )),
         "first" => {}
         other if other.starts_with("app-retry-") || other.starts_with("hold-") => {}
         // On the card until the app closes it (`run_watch`).
