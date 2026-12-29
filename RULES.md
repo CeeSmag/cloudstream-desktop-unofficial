@@ -158,9 +158,10 @@ cargo audit                                                    # known vulnerabi
 python3 scripts/check_file_lengths.py                          # 600-line file limit (§4) + script unit tests
 ```
 
-- **Two-tier cadence**:
-  - **Per intermediate stage commit**: run `cargo fmt --all -- --check`, affected-crate `clippy` + `clippy-strict` + `test`, and fast rule checks (`arch`, `unsafe-audit`, `lengths`, `shellcheck`).
-  - **Before finishing a task / pushing / tagging**: run full workspace `just gates` and confirm 100% green.
+- **Gates run once, at the end**:
+  - **While stages are under way**: run no gates and no tests, neither per change nor per commit. Only compile what you work on (`cargo check -p <crate>`). Tests are still written with the code they cover (§9).
+  - **When all stages of the task are finished**: run the full workspace `just gates` once and confirm 100% green. Fix what fails and run it again until it is. A task is not finished, and nothing is pushed or tagged, before that.
+  - **Work split over branches**: the run that counts is the one on the merged result. It is not repeated when the merge changed nothing in the tested tree.
 - Keep `RULES.md`, `justfile`, `clippy.toml`, and `.github/workflows/ci.yml` aligned whenever gates change.
 - Deep/nightly QA (`just qa-full` / `.github/workflows/quality-nightly.yml`): coverage, mutation testing, `cargo-geiger`, metrics, fuzz sanity, Criterion benches.
 
@@ -200,7 +201,7 @@ Every change ships with tests at the lowest appropriate tier, running fastest fi
 | **T3** | Parity / Contract | Rust behavior vs. Kotlin reference | Golden fixtures and recorded sidecar/extractor replies (§10). |
 | **T4** | End-to-end | Full app/helper flow (headless mpv / real browser helper) | Local test servers; run before release and in nightly/manual checks. |
 
-- **Bug fix rule**: Write a failing test reproducing the bug first, then fix.
+- **Bug fix rule**: Write the test that reproduces the bug first, then fix. In the final run (§8), also show that it fails without the fix.
 - **Zero flaky tests**: Never retry-until-green; fix deterministic synchronization or delete the flaky assertion.
 - **Boundary coverage**: Keep recorded sidecar fixtures (`crates/extension_runtime/tests/fixtures/sidecar_replies/`), JSON-lines protocol tests, opening-flow tests, subtitle delivery tests, and Kotlin sidecar tests (`sidecar/cs-sidecar/src/test`) green.
 
@@ -228,9 +229,9 @@ Any code sharing state across threads (`Mutex`, `RwLock`, `Condvar`, atomics, ch
 
 - **Sync `main` with remote first (mandatory)**: Before planning, analyzing code, or making any change, run `git fetch origin` and check whether local `main` matches `origin/main`. If local `main` is behind `origin/main`, fast-forward it first (`git merge --ff-only origin/main`). If local `main` has diverged (ahead and behind) or the working tree is dirty so a fast-forward cannot complete, stop, report the exact status to the owner, and ask how to reconcile before planning or editing.
 - Releases are cut by tagging `main` (`docs/RELEASING.md`).
-- **Commit per finished stage**: When each logical stage of a plan (or standalone fix/docs change) is done and its checks are green, make one local Conventional Commit immediately so every stage is cleanly revertible. Do not batch unrelated stages into one giant commit; do not commit broken or mid-stage code.
+- **Commit per finished stage**: When each logical stage of a plan (or standalone fix/docs change) is done and compiles, make one local Conventional Commit immediately (the gates come once, after the last stage: §8) so every stage is cleanly revertible. Do not batch unrelated stages into one giant commit; do not commit broken or mid-stage code.
 - **Local only by default**: Never `git push`, tag, or publish a release unless the owner explicitly asks.
-- **Conventional Commits**: `type(scope): imperative summary` (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, `style`). Body explains *why* and what was verified.
+- **Conventional Commits**: `type(scope): imperative summary` (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, `style`). Body explains *why*; what was verified is said once the gates have run (last commit or report).
 - Never `--no-verify`, never force-push shared branches, never commit secrets, `target/`, or large binaries.
 - Never commit or push a real plugin or repository name anywhere (§14).
 
@@ -243,7 +244,7 @@ Any code sharing state across threads (`Mutex`, `RwLock`, `Condvar`, atomics, ch
 3. State a concise plan (files to add/change, pure rules vs. thin I/O wrappers, test tiers).
 4. Write or update tests (T1/T2, plus race tests for concurrent state; reproducing test first for bugs).
 5. Implement within architecture, lock, RAII, and size/complexity rules; wire debug logging where applicable.
-6. Run stage checks (§8) and commit locally (§11); run full `just gates` before finishing/pushing.
+6. Commit each finished stage locally (§11) without running gates; after the last one, run the full `just gates` once (§8).
 7. Update crate `README.md` / `docs/` when behavior or public APIs change.
 8. Report concisely: what changed, what was tested, and what was **not** verified. Never claim success without running checks.
 

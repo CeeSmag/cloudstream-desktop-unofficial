@@ -4,7 +4,7 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 
 # CI (.github/workflows/ci.yml) runs the same checks, on Windows and Linux: change the two together.
-# Everything that must pass before a commit (RULES.md section 8).
+# Everything that must pass once all stages of a task are finished, not per commit (RULES.md section 8).
 [windows]
 gates: fmt clippy dead-code arch unsafe-audit test deny audit lengths
 

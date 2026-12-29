@@ -756,7 +756,7 @@ Required race test elements:
 
 ## 6. Invariants, Quality Gates & Project Rules (RULES.md)
 
-All code must pass these quality gates before commit:
+All code must pass these quality gates. They run once, when all stages of a task are finished, not per change or commit (RULES.md §8):
 
 | Check | Tool / Rule | Constraint |
 |---|---|---|
@@ -780,7 +780,7 @@ All code must pass these quality gates before commit:
 
 ### Daily Developer Commands
 ```powershell
-# Run every quality gate (fmt, clippy, tests, deny, audit, file lengths)
+# Run every quality gate (fmt, clippy, tests, deny, audit, file lengths): once, when all stages are finished
 just gates
 
 # Run all unit and integration tests across workspace

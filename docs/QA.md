@@ -13,13 +13,13 @@ See also:
 
 | Tier / Gate | Command | Scope | Frequency |
 |---|---|---|---|
-| **Format** | `cargo fmt --all -- --check` | Workspace formatting | Every commit / PR |
-| **Clippy (Linux / Windows)** | `cargo clippy --workspace --all-targets -- -D warnings` (`-A clippy::cognitive_complexity` with Wayland on Linux; strict with `--no-default-features`) | Lints, zero panics/unwraps, complexity | Every commit / PR |
-| **Unused Deps & Docs** | `scripts/check_dead_code.sh` | `cargo-machete` + `-D rustdoc::broken_intra_doc_links` | Every commit / PR |
-| **Architecture & Unsafe** | `python3 scripts/check_architecture.py` & `python3 scripts/check_unsafe_audit.py` | One-way crate graph, 0 cycles, `RULES.md` §8 unsafe allowlist + `// SAFETY:` | Every commit / PR |
-| **File Lengths & Scripts** | `python3 scripts/check_file_lengths.py` & `shellcheck scripts/*.sh` | 600-line production cap, script unit tests, shell hygiene | Every commit / PR |
-| **Supply Chain** | `cargo deny check` & `cargo audit` | License allowlist (`deny.toml`), advisories, yanked crates | Every commit / PR |
-| **T1 / T2 / Race / Prop / Slint / BDD** | `cargo test --workspace` (or `cargo nextest run --workspace`) | Unit, integration, deterministic race, `proptest`, headless Slint render/constraints/interaction, Cucumber `.feature` journeys | Every commit / PR |
+| **Format** | `cargo fmt --all -- --check` | Workspace formatting | End of a task / Push / PR |
+| **Clippy (Linux / Windows)** | `cargo clippy --workspace --all-targets -- -D warnings` (`-A clippy::cognitive_complexity` with Wayland on Linux; strict with `--no-default-features`) | Lints, zero panics/unwraps, complexity | End of a task / Push / PR |
+| **Unused Deps & Docs** | `scripts/check_dead_code.sh` | `cargo-machete` + `-D rustdoc::broken_intra_doc_links` | End of a task / Push / PR |
+| **Architecture & Unsafe** | `python3 scripts/check_architecture.py` & `python3 scripts/check_unsafe_audit.py` | One-way crate graph, 0 cycles, `RULES.md` §8 unsafe allowlist + `// SAFETY:` | End of a task / Push / PR |
+| **File Lengths & Scripts** | `python3 scripts/check_file_lengths.py` & `shellcheck scripts/*.sh` | 600-line production cap, script unit tests, shell hygiene | End of a task / Push / PR |
+| **Supply Chain** | `cargo deny check` & `cargo audit` | License allowlist (`deny.toml`), advisories, yanked crates | End of a task / Push / PR |
+| **T1 / T2 / Race / Prop / Slint / BDD** | `cargo test --workspace` (or `cargo nextest run --workspace`) | Unit, integration, deterministic race, `proptest`, headless Slint render/constraints/interaction, Cucumber `.feature` journeys | End of a task / Push / PR |
 | **Coverage** | `scripts/coverage.sh` | `cargo-llvm-cov` line/branch/function report (`target/coverage/`) + per-crate thresholds | Nightly / Pre-release |
 | **Mutation** | `scripts/run_mutants.sh --diff` / `--core` | `cargo-mutants` on PR diff or 6 core crates (`core_model`, `skip_times`, `title_cache`, `subtitle_store`, `stream_proxy`, `playback_session`) | PR diff / Nightly |
 | **Unsafe Transitive Audit & Metrics** | `cargo geiger` & `python3 scripts/quality_metrics.py` | Dependency unsafe footprint + per-crate LOC/tests/coverage/mutants JSON & Markdown | Nightly / Pre-release |
@@ -73,7 +73,7 @@ Run on **both** Linux (`CloudStream-<ver>-x86_64.AppImage`) and Windows (`CloudS
 ## 4. Release Sign-Off Criteria
 
 A release tag (`v*`) may be published only when:
-1. All **fast per-commit gates** (`just gates`) pass on both **Windows** and **Linux** CI, plus the Windows **Sidecar Kotlin/Gradle** job passes.
+1. All **fast gates** (`just gates`) pass on both **Windows** and **Linux** CI, plus the Windows **Sidecar Kotlin/Gradle** job passes.
 2. Zero `cargo deny check` or `cargo audit` failures.
 3. Whole-workspace coverage (`scripts/coverage.sh`) meets or exceeds every per-crate threshold in `scripts/coverage_config.json`.
 4. PR diff mutation testing (`scripts/run_mutants.sh --diff`) has zero unexplained surviving logic mutants (any equivalent mutants documented below).
