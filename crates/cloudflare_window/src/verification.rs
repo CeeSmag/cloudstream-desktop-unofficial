@@ -131,6 +131,9 @@ pub(crate) enum BrowserEvent {
     /// The box of this challenge page is there to be ticked.
     #[cfg_attr(not(windows), allow(dead_code))]
     BoxAppeared(DocumentId),
+    /// The viewer answered the box of this challenge page.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    BoxAnswered(DocumentId),
     Unavailable(String),
 }
 
@@ -289,14 +292,17 @@ impl Verification {
         } else {
             matches_target(&self.effective_target, &response.url)
         };
-        response.site_answered()
-            && url_matches
-            && cookies.iter().any(|cookie| {
-                cookie.name() == CLEARANCE_COOKIE
-                    && !cookie.value().is_empty()
-                    && (!self.encountered_challenge
-                        || !self.baseline.iter().any(|old| old.same_credential(cookie)))
-            })
+        response.site_answered() && url_matches && self.has_new_pass(cookies)
+    }
+
+    /// True when `cookies` hold a pass this check brought, not one from before it.
+    pub(crate) fn has_new_pass(&self, cookies: &Cookies) -> bool {
+        cookies.iter().any(|cookie| {
+            cookie.name() == CLEARANCE_COOKIE
+                && !cookie.value().is_empty()
+                && (!self.encountered_challenge
+                    || !self.baseline.iter().any(|old| old.same_credential(cookie)))
+        })
     }
 }
 

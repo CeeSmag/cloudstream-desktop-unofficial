@@ -22,6 +22,7 @@ from check_verify_window import HOST, Helper, Page, visible_windows
 USER32 = ctypes.windll.user32
 GAP_RIGHT, GAP_BOTTOM, WIDTH, HEIGHT = 24, 30, 420, 320
 SECOND = "second.localhost"
+STRICT = "strict.localhost"
 MEASURE_SECS = 3
 
 
@@ -43,7 +44,11 @@ class MeasuredPage(Page):
     def do_POST(self):
         size = int(self.headers["Content-Length"])
         kind, _, name = self.path.strip("/").partition("/")
-        getattr(self.server, kind)[name] = json.loads(self.rfile.read(size))
+        value = json.loads(self.rfile.read(size))
+        if kind == "began":
+            self.server.began[name].append(value)
+        else:
+            getattr(self.server, kind)[name] = value
         self.html("")
 
     def html(self, body, status=200, headers=None):
@@ -52,19 +57,24 @@ class MeasuredPage(Page):
             body += f"""<h1>Card fixture {mode}</h1>
             <div id="box" style="margin: 300vh 0; height: 65px; background: orange">
             <input type="hidden" name="cf-turnstile-response"></div><script>
+            fetch('/began/{mode}', {{method: 'POST', body: JSON.stringify(
+                [screenX, screenY].map(side => side * devicePixelRatio))}});
             let frames = 0; const started = performance.now();
             (function count() {{ frames++; requestAnimationFrame(count); }})();
             setTimeout(() => fetch('/speed/{mode}', {{method: 'POST', body: JSON.stringify(
                 {{frames, visibility: document.visibilityState}})}}), {MEASURE_SECS * 1000});
+            const widgetSays = (event) => window.dispatchEvent(new MessageEvent('message', {{
+                origin: 'https://challenges.cloudflare.com', data: {{event}}}}));
             let told = false;
             setInterval(async () => {{
                 const word = await (await fetch('/told/{mode}')).text();
-                if (word === 'reload') location.reload();
+                if (word === 'reload') {{
+                    widgetSays('interactiveEnd');
+                    location.reload();
+                }}
                 if (word === 'box' && !told) {{
                     told = true;
-                    window.dispatchEvent(new MessageEvent('message', {{
-                        origin: 'https://challenges.cloudflare.com',
-                        data: {{event: 'interactiveBegin'}}}}));
+                    widgetSays('interactiveBegin');
                 }}
                 if (told) {{
                     const {{top, bottom}} = document.getElementById('box').getBoundingClientRect();
@@ -300,6 +310,39 @@ def check_after_tick(helper, app, card):
     answered(helper, app, "same")
 
 
+def check_strict_site(helper, app):
+    """A box that appeared out of sight is not the one the viewer gets: the page starts once more
+    where they see it. A site that refuses the answers is not asked for ever."""
+    server, name = helper.server, "strict"
+    began = server.began[name]
+    server.box[name].set()
+    ask(helper, name, STRICT)
+    card = shown_card(helper, app)
+    app.until("the page starts again on the card", lambda: len(began) == 2, 3)
+    app.pump(0.5)
+    first, second = began
+    assert first[1] > USER32.GetSystemMetrics(79), f"The first page was not out of sight: {first}"
+    place_of_card = area_of(card)[:2]
+    assert all(abs(one - other) <= 2 for one, other in zip(second, place_of_card)), (second, place_of_card)
+    assert on_screen(helper) == {card}, "The card did not stay for the page"
+
+    server.reload[name].set()  # what a refused answer looks like: a new challenge page
+    app.until("one more try after the first refusal", lambda: len(began) == 3)
+    app.until("its card", lambda: on_screen(helper) == {card}, 2)
+    app.pump(0.3)
+    server.reload[name].set()
+    app.until("the end of the check", (helper.folder / f"result-{name}.txt").is_file, 3)
+    assert "ok=false" in helper.result(name), helper.result(name)
+    assert "does not accept" in helper.result(name), helper.result(name)
+    app.until("no card at the end", lambda: not on_screen(helper), 1)
+    app.pump(0.3)
+    assert len(began) <= 4, f"The site was asked again: {began}"
+    refusals = [line for line in helper.logs if "did not accept the answer" in line and STRICT in line]
+    assert len(refusals) == 2, refusals
+    for fact in ("refused=1", "status=403", "new_pass=Some(false)", "after_tick=Some("):
+        assert fact in refusals[0], (fact, refusals)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("helper", type=Path)
@@ -312,6 +355,7 @@ def main():
     ):
         server.ready, server.exposed, server.speed = defaultdict(Event), Event(), {}
         server.box, server.reload, server.looks = defaultdict(Event), defaultdict(Event), {}
+        server.began = defaultdict(list)
         Thread(target=server.serve_forever, daemon=True).start()
         folder = Path(temporary)
         command = [
@@ -329,6 +373,7 @@ def main():
                 check_place(helper, app, card)
                 check_looks(helper, app)
                 check_after_tick(helper, app, card)
+                check_strict_site(helper, app)
             except Exception:
                 print("".join(helper.logs))
                 raise
@@ -341,6 +386,7 @@ def main():
                 server.shutdown()
     frames = ", ".join(str(one["frames"]) for one in speed.values())
     print(f"Checks nobody has to see: never on screen; {frames} frames in {MEASURE_SECS} s")
+    print("A site that refuses answers: started in view, asked twice, then left alone")
     print(f"Check card: passed; on screen {waited * 1000:.0f} ms after the box")
 
 

@@ -102,6 +102,10 @@ fn handle_watch_verify(dir: &Path, host: &str, id: &str) -> Option<ExitCode> {
     send_line(&format!("open\t{host}\t{id}\n"));
     match id {
         "failed-first" => send_line(&format!("failed\t{host}\t{id}\tfixture failure\n")),
+        "refused-first" => send_line(&format!(
+            "failed\t{host}\t{id}\t{}\n",
+            cloudflare_bridge::CHECK_REFUSED
+        )),
         "first" => {}
         other if other.starts_with("app-retry-") || other.starts_with("hold-") => {}
         // On the card until the app closes it (`run_watch`).

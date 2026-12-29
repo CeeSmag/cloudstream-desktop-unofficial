@@ -20,11 +20,19 @@ and talks to it over stdin and stdout.
   `interactiveBegin` when it wants a click; a script passes that on and scrolls the page to the box, which would
   else often lie below the small card. Should that word ever
   change, a page that has run for 12 s without an answer is shown as well. After a tick the page goes, and the
-  window with it; should the site ask again, that page is on the card from its start, box or not: some
-  sites ask for the box only because the page is out of sight.
+  window with it; should the site ask again, that page is on the card from its start, box or not.
+- **A box that appeared out of sight is not the one the viewer gets** (`ViewerNeed::take_fresh_start`): when they
+  come to it, the page is loaded once more on the card. A page takes in where its window is as it starts, and
+  outside every screen is a place no browser of a visitor has. In the logs one site of fourteen showed a box
+  there, every time, and refused every answer to it; with its page on the card from the start the same site had
+  passed by itself.
+- **A site that refuses answers is not asked for ever** (`Refusal`): after the second refused answer the check ends
+  with `CHECK_REFUSED`. Each refusal leaves one `info` line, "the site did not accept the answer to its check":
+  `new_pass=Some(false)` means that the site gave no pass, `Some(true)` that a pass came and was not taken,
+  `after_tick` how long after the tick (None: no tick was heard of, `interactiveEnd`).
 - **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2
   does not notice by itself, and its page then reports the place out of sight while the press is on the card.
-  Ticks made that way were refused, and the site asked again without end (seen in the logs of one site).
+  Telling it was not enough for the site above: it refused ticks on pages that knew their place too.
 - **The card** (`card_desk.rs`): one check at a time, the one on the card while its page is, then the one the
   viewer chose, then the oldest that needs them. The window has no border, belongs to the app's window (above it,
   never above other programs, hidden with it when minimised), follows it, and never takes the keyboard by itself.

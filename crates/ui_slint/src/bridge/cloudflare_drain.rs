@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED};
 use slint::ComponentHandle;
 
 use crate::cloudflare_prompts::{BannerPhase, BannerSnapshot, PromptQueue};
@@ -10,7 +11,11 @@ use crate::{CloudStream, CloudflareBannerPhase, CloudflareBannerState};
 use super::bridge_context::BridgeContext;
 use super::check_card::{refetch_after_late_pass, sync_check_card};
 use super::home_loading::load_home;
+use super::player_feedback::show_feedback;
 use super::preference_callbacks::saved;
+
+/// Said over the video; the banner names the site and for how long it is left out.
+const REFUSED_IN_PLAYER: &str = "A site does not accept the check here; it is left out";
 
 /// Projects `queue`'s current snapshot into the `CloudflareBannerState` Slint global.
 pub(crate) fn render_banner(ui: &CloudStream, queue: &PromptQueue) {
@@ -101,7 +106,7 @@ fn reload_empty_home(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-fn take_pending_events(ctx: &BridgeContext) -> Vec<cloudflare_bridge::CloudflareEvent> {
+fn take_pending_events(ctx: &BridgeContext) -> Vec<CloudflareEvent> {
     let events: Vec<_> = ctx
         .extras
         .borrow()
@@ -112,12 +117,23 @@ fn take_pending_events(ctx: &BridgeContext) -> Vec<cloudflare_bridge::Cloudflare
     let failed = events.iter().any(|event| {
         matches!(
             event,
-            cloudflare_bridge::CloudflareEvent::Failed { .. }
-                | cloudflare_bridge::CloudflareEvent::ResolveRuntimeMissing { .. }
+            CloudflareEvent::Failed { .. } | CloudflareEvent::ResolveRuntimeMissing { .. }
         )
     });
     if let (true, Some(ui)) = (failed, ctx.window()) {
         super::webview_dialog::on_cloudflare_failed(ctx, &ui);
+        tell_refusal_in_player(&ui, &events);
     }
     events
+}
+
+/// The banner lies behind the video, so a viewer who just ticked a box over it would only see the card
+/// close.
+pub(super) fn tell_refusal_in_player(ui: &CloudStream, events: &[CloudflareEvent]) {
+    let refused = events.iter().any(
+        |event| matches!(event, CloudflareEvent::Failed { reason, .. } if reason == CHECK_REFUSED),
+    );
+    if refused && ui.get_player_open() {
+        show_feedback(ui, "source", REFUSED_IN_PLAYER.to_owned(), None);
+    }
 }

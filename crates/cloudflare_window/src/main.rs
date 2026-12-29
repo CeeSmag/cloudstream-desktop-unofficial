@@ -12,6 +12,7 @@
 mod browser_cookies;
 mod browser_view;
 mod card_desk;
+mod check_log;
 mod check_stage;
 mod context_reaper;
 mod context_slimming;

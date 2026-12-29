@@ -3,13 +3,14 @@
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
-    CardPlacement, FetchOutcome, FetchRequest, HelperStatus, IdentityHeaders, Outcome, PassCookie,
-    VerifyRequest,
+    CardPlacement, FetchOutcome, FetchRequest, HelperStatus, IdentityHeaders, Outcome,
+    VerifyRequest, CHECK_REFUSED,
 };
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use url::{Origin, Url};
 
 use crate::browser_view::{open_view, BrowserContext, BrowserSource, BrowserView, RecycleParts};
+use crate::check_log;
 use crate::check_stage::CheckStage;
 use crate::context_slimming::{should_slim, slim_address, SlimDelays, SlimState};
 use crate::helper_events::HelperEvent;
@@ -133,8 +134,20 @@ impl SiteWindow {
     pub(crate) fn show(&mut self, activate: bool) {
         if self.is_pending() {
             self.stage.want(activate);
-            self.reveal();
+            if !self.stage.is_out_of_view() && self.need.take_fresh_start() {
+                self.start_afresh();
+            } else {
+                self.reveal();
+            }
         }
+    }
+
+    /// Loads the page once more, now that the viewer sees where it starts. The window waits for it
+    /// on the card.
+    fn start_afresh(&mut self) {
+        tracing::info!(host = %self.waiters.owner().host, "the check starts again where the viewer sees it");
+        self.stage.open();
+        self.view.navigate(&self.target);
     }
 
     /// When the check began.
@@ -155,11 +168,12 @@ impl SiteWindow {
         if !self.is_pending() {
             return None;
         }
-        let has_page = self.challenge_page().is_some();
+        let has_page = self.challenge_page().is_some() || self.need.is_starting_afresh();
         Some(if self.stage.is_attached() {
             Standing {
                 has_page,
-                needs_viewer: has_page && self.need.is_needed(now),
+                needs_viewer: has_page
+                    && (self.need.is_starting_afresh() || self.need.is_needed(now)),
             }
         } else {
             // Its page only runs while it is shown, so it stays open until it has its answer.
@@ -221,7 +235,7 @@ impl SiteWindow {
 
     /// Lets the challenge page run where the window may be open.
     fn reveal(&mut self) {
-        if self.may_rest() {
+        if self.may_rest() || self.need.is_starting_afresh() {
             return;
         }
         self.is_resting = false;
@@ -243,7 +257,6 @@ impl SiteWindow {
 
     fn new_challenge(&mut self, out: &Outbox) {
         if self.need.was_asked_before() {
-            tracing::info!(host = %self.waiters.owner().host, "the site asks again after the viewer saw its check");
             self.tell_need(out);
         } else if self.stage.is_attached() {
             out.status(&self.checking_status());
@@ -252,7 +265,11 @@ impl SiteWindow {
 
     /// The page goes, after a tick for instance: nothing is asked of the viewer until the next one.
     fn challenge_left(&mut self, out: &Outbox) {
-        let was_asked = self.need.leave_page() || self.stage.is_shown();
+        let is_seen = self.stage.is_shown();
+        let was_asked = self.need.leave_page(is_seen) || is_seen;
+        if self.need.is_starting_afresh() {
+            return; // the app keeps the card open for the page to come
+        }
         if was_asked && self.stage.is_attached() && self.is_pending() {
             out.status(&self.checking_status());
         }
@@ -280,9 +297,14 @@ impl SiteWindow {
             }
             BrowserEvent::Committed(document, url) => self.page_arrived(document, &url, out),
             BrowserEvent::BoxAppeared(document) => {
-                tracing::debug!(id = %self.waiters.owner().id, "the check shows its box");
-                self.need.box_appeared(document);
+                let is_seen = self.stage.is_shown();
+                tracing::debug!(id = %self.waiters.owner().id, is_seen, "the check shows its box");
+                self.need.box_appeared(document, is_seen, Instant::now());
                 self.tell_need(out);
+            }
+            BrowserEvent::BoxAnswered(document) => {
+                tracing::debug!(id = %self.waiters.owner().id, "the box was answered");
+                self.need.box_answered(document, Instant::now());
             }
             BrowserEvent::Response(response) => self.response(response, out),
             BrowserEvent::Unavailable(reason) => self.fail_pending(&reason, out),
@@ -302,6 +324,9 @@ impl SiteWindow {
     }
 
     fn response(&mut self, observed: ObservedResponse, out: &Outbox) {
+        if matches!(self.phase, Phase::Checking(_)) {
+            check_log::response(self.waiters.owner(), &self.target, &observed);
+        }
         let ObservedResponse {
             document,
             response,
@@ -317,15 +342,32 @@ impl SiteWindow {
             tracing::debug!(id = %self.waiters.owner().id, "the small page was challenged; dropping the window");
             self.phase = Phase::Finished;
         }
-        if !matches!(self.phase, Phase::Checking(_)) {
+        if response.is_interstitial() && self.refuses_answers(&response, &cookies) {
+            self.fail_pending(CHECK_REFUSED, out);
             return;
         }
-        self.log_response(document, &response, &cookies);
         let Phase::Checking(check) = &mut self.phase else {
             return;
         };
         let decision = check.response(document, &response, cookies);
         self.apply_decision(decision, leaves_origin || response.attachment, out);
+    }
+
+    /// Notes a challenge page that came for the viewer's answer to the one before. True when the site
+    /// has refused enough of them.
+    fn refuses_answers(&mut self, response: &MainResponse, cookies: &Cookies) -> bool {
+        let Some(refusal) = self.need.challenged_again(Instant::now()) else {
+            return false;
+        };
+        let new_pass = match &self.phase {
+            // The cookies are looked at once a box was heard of.
+            Phase::Checking(check) if refusal.after_box.is_some() => {
+                Some(check.has_new_pass(cookies))
+            }
+            _ => None,
+        };
+        check_log::refusal(self.waiters.owner(), refusal, response, new_pass);
+        refusal.is_final()
     }
 
     fn apply_decision(&mut self, decision: Decision, close_after: bool, out: &Outbox) {
@@ -356,22 +398,6 @@ impl SiteWindow {
             Decision::Unconfirmed => self.fail_pending(UNCONFIRMED, out),
             Decision::Wait => self.challenge_loaded(out),
         }
-    }
-
-    /// What the browser's main response says: who wrote it (the declared body and whether the site
-    /// answered, not Cloudflare's gate), where a redirect leads and which cookies exist (names only).
-    fn log_response(&self, document: DocumentId, response: &MainResponse, cookies: &Cookies) {
-        let names: Vec<&str> = cookies.iter().map(PassCookie::name).collect();
-        let redirect_origin = response
-            .redirect
-            .as_ref()
-            .map(|url| url.origin().ascii_serialization());
-        let leaves_origin = response.leaves_origin(&self.target);
-        tracing::debug!(
-            id = %self.waiters.owner().id, ?document, status = response.status, challenged = response.challenge,
-            body = ?response.body, site_answered = response.site_answered(),
-            leaves_origin, ?redirect_origin, cookie_names = ?names, "verification main response"
-        );
     }
 
     fn identified(&mut self, result: Result<BrowserIdentity, String>, out: &Outbox) {
@@ -507,7 +533,7 @@ impl SiteWindow {
     }
 
     fn hide_window(&mut self) {
-        self.need.leave_page();
+        self.need.leave_page(false);
         self.stage.close();
     }
 

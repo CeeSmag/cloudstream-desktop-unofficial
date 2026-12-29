@@ -3,7 +3,7 @@
 #[path = "webview2_response.rs"]
 mod response;
 
-use cloudflare_window::check_box::{is_box_message, WATCH_SCRIPT};
+use cloudflare_window::check_box::{box_word, BoxWord, WATCH_SCRIPT};
 use serde_json::{json, Value};
 use windows_webview::ScriptId;
 
@@ -20,6 +20,8 @@ pub(super) struct Observer {
     loader: RefCell<Option<MainLoader>>,
     /// The window has moved to the site's small page, whose contents are our own.
     pub(super) is_small_page: Cell<bool>,
+    /// This check has shown a box. What follows an answer is looked at closer: did a pass come of it?
+    had_box: Cell<bool>,
 }
 
 struct MainLoader {
@@ -38,6 +40,7 @@ impl Observer {
             frame: RefCell::default(),
             loader: RefCell::default(),
             is_small_page: Cell::new(false),
+            had_box: Cell::new(false),
         }
     }
 
@@ -64,9 +67,14 @@ impl Observer {
 
     /// The page on show says something; all that is listened for is its box.
     fn heard(&self, message: &str) {
-        if let Some(document) = self.committed.get().filter(|_| is_box_message(message)) {
-            self.source.send(BrowserEvent::BoxAppeared(document));
-        }
+        let (Some(document), Some(word)) = (self.committed.get(), box_word(message)) else {
+            return;
+        };
+        self.had_box.set(true);
+        self.source.send(match word {
+            BoxWord::Appeared => BrowserEvent::BoxAppeared(document),
+            BoxWord::Answered => BrowserEvent::BoxAnswered(document),
+        });
     }
 
     fn identify_frame(self: &Rc<Self>) {
@@ -170,7 +178,9 @@ impl Observer {
             self.resume(&paused.request_id, true);
             return;
         };
-        if !should_read_cookies(&self.source.target, &response) {
+        let is_wanted = should_read_cookies(&self.source.target, &response)
+            || (self.had_box.get() && response.is_interstitial());
+        if !is_wanted {
             self.release(
                 &paused.request_id,
                 ObservedResponse {

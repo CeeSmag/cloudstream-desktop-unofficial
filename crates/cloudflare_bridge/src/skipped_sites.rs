@@ -6,41 +6,67 @@ use std::time::{Duration, Instant};
 
 /// How long a site is left alone.
 pub(crate) const SKIP_TIME: Duration = Duration::from_secs(5 * 60);
+/// The same for a site that took none of the viewer's answers: a new check would only go the same
+/// way. About as long as a pass lasts, so that nobody is asked more often than on a site that works.
+pub(crate) const REFUSED_TIME: Duration = Duration::from_secs(30 * 60);
+/// Why the helper gave up on such a site. The viewer reads it after the site's name.
+pub const CHECK_REFUSED: &str =
+    "it does not accept the check in this app. It is left out for 30 minutes";
 /// Most sites remembered; the ones closest to their end are forgotten first.
 const MAX_SITES: usize = 128;
+
+/// Why a site is left alone, and until when.
+#[derive(Debug, Clone, Copy)]
+struct Rest {
+    until: Instant,
+    refuses: bool,
+}
 
 /// The sites left alone, by origin.
 #[derive(Debug, Default)]
 pub(crate) struct SkippedSites {
-    until: HashMap<String, Instant>,
+    resting: HashMap<String, Rest>,
 }
 
 impl SkippedSites {
     /// Leaves `origin` alone from `now` on.
     pub(crate) fn skip(&mut self, origin: &str, now: Instant) {
-        self.until.retain(|_, until| now < *until);
-        if self.until.len() >= MAX_SITES {
-            let first = self.until.iter().min_by_key(|(_, until)| **until);
+        self.rest(origin, now, now + SKIP_TIME, false);
+    }
+
+    /// The same for an `origin` that does not accept the check.
+    pub(crate) fn refuse(&mut self, origin: &str, now: Instant) {
+        self.rest(origin, now, now + REFUSED_TIME, true);
+    }
+
+    fn rest(&mut self, origin: &str, now: Instant, until: Instant, refuses: bool) {
+        self.resting.retain(|_, rest| now < rest.until);
+        if self.resting.len() >= MAX_SITES {
+            let first = self.resting.iter().min_by_key(|(_, rest)| rest.until);
             if let Some(origin) = first.map(|(origin, _)| origin.clone()) {
-                self.until.remove(&origin);
+                self.resting.remove(&origin);
             }
         }
-        self.until.insert(origin.to_owned(), now + SKIP_TIME);
+        let rest = Rest { until, refuses };
+        self.resting.insert(origin.to_owned(), rest);
     }
 
     /// True while `origin` is left alone.
     pub(crate) fn is_skipped(&self, origin: &str, now: Instant) -> bool {
-        self.until.get(origin).is_some_and(|until| now < *until)
+        self.resting
+            .get(origin)
+            .is_some_and(|rest| now < rest.until)
     }
 
     /// `origin` may be checked again: it passed, or the viewer asked for it.
     pub(crate) fn forget(&mut self, origin: &str) {
-        self.until.remove(origin);
+        self.resting.remove(origin);
     }
 
-    /// Every site may be checked again.
+    /// The viewer wants every site tried again. One that refuses the check would only ask them for
+    /// the same in vain, so it stays out.
     pub(crate) fn clear(&mut self) {
-        self.until.clear();
+        self.resting.retain(|_, rest| rest.refuses);
     }
 }
 
@@ -72,13 +98,25 @@ mod tests {
     }
 
     #[test]
+    fn a_site_that_refuses_the_check_stays_out_for_longer() {
+        let (mut sites, now) = (SkippedSites::default(), Instant::now());
+        sites.refuse("a", now);
+        sites.clear();
+        assert!(sites.is_skipped("a", now + REFUSED_TIME - Duration::from_millis(1)));
+        assert!(!sites.is_skipped("a", now + REFUSED_TIME));
+        sites.forget("a");
+        assert!(!sites.is_skipped("a", now), "it passed after all");
+        assert!(CHECK_REFUSED.contains(&format!("{} minutes", REFUSED_TIME.as_secs() / 60)));
+    }
+
+    #[test]
     fn only_so_many_sites_are_remembered() {
         let (mut sites, now) = (SkippedSites::default(), Instant::now());
         for index in 0..=MAX_SITES {
             let at = now + Duration::from_millis(u64::try_from(index).expect("small"));
             sites.skip(&format!("site{index}"), at);
         }
-        assert_eq!(sites.until.len(), MAX_SITES);
+        assert_eq!(sites.resting.len(), MAX_SITES);
         assert!(!sites.is_skipped("site0", now), "the oldest goes first");
         assert!(sites.is_skipped(&format!("site{MAX_SITES}"), now));
     }
