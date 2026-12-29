@@ -12,11 +12,11 @@ use slint::{
 };
 use ui_slint::{
     AvailablePlugin, BrowseFilter, CastItem, CloudStream, CloudflareBannerPhase,
-    CloudflareBannerState, DetailsMeta, DubChoice, EpisodeItem, FilterChip, HomeExpanded,
-    HomePreview, PaginationItem, PluginItem, PluginList, PluginSettingRow, PluginSettingsDialog,
-    PosterItem, RepoDetail, RepoList, RepositoryItem, SecurityDialog, SeekMark, SeekPreview,
-    SettingsSection, SettingsView, ShelfSection, SourceItem, SourceMenuInfo, TitlePageExtras,
-    TrackChoice, WebViewDialog,
+    CloudflareBannerState, DetailsMeta, DirectVideo, DubChoice, EpisodeItem, FilterChip,
+    HomeExpanded, HomePreview, PaginationItem, PluginItem, PluginList, PluginSettingRow,
+    PluginSettingsDialog, PosterItem, RepoDetail, RepoList, RepositoryItem, SecurityDialog,
+    SeekMark, SeekPreview, SettingsSection, SettingsView, ShelfSection, SourceItem, SourceMenuInfo,
+    TitlePageExtras, TrackChoice, WebViewDialog,
 };
 
 const WIDTH: u32 = 1280;
@@ -809,6 +809,7 @@ fn verify_overlays(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     verify_player_scroll_isolation(ui, window);
     ui.set_player_open_panel(0);
     ui.set_player_waiting("".into());
+    verify_player_site_checks(ui, window);
     ui.set_player_open(false);
     ui.set_tab(4);
     ui.global::<SettingsView>()
@@ -898,7 +899,7 @@ fn verify_plugin_settings_dialog(ui: &CloudStream, window: &MinimalSoftwareWindo
 
 fn verify_cloudflare_banner_states(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     let banner = ui.global::<CloudflareBannerState>();
-    banner.set_host("vcloud.my".into());
+    banner.set_host("films.test".into());
     banner.set_message("window closed".into());
     banner.set_can_retry(true);
     banner.set_waiting_count(2);
@@ -927,6 +928,32 @@ fn verify_cloudflare_banner_states(ui: &CloudStream, window: &MinimalSoftwareWin
     banner.set_phase(CloudflareBannerPhase::Hidden);
     banner.set_waiting_count(0);
     banner.set_can_cycle(false);
+}
+
+/// In the player a check that waits is a button in the top bar, and one that failed is not shown.
+fn verify_player_site_checks(ui: &CloudStream, window: &MinimalSoftwareWindow) {
+    let banner = ui.global::<CloudflareBannerState>();
+    ui.set_player_chrome_visible(true);
+    // As on Windows: the video is behind the window, so nothing drawn under the player is hidden.
+    ui.set_video_frame(Image::default());
+    ui.global::<DirectVideo>().set_shown(true);
+    banner.set_host("site.test".into());
+    banner.set_message("it does not accept the check in this app".into());
+    for (phase, waiting, name) in [
+        (CloudflareBannerPhase::Failed, 0, "09h_player_check_failed"),
+        (
+            CloudflareBannerPhase::NeedsInput,
+            3,
+            "09i_player_checks_wait",
+        ),
+    ] {
+        banner.set_phase(phase);
+        banner.set_player_count(waiting);
+        assert_non_blank(&render_frame(window, name), name);
+    }
+    banner.set_phase(CloudflareBannerPhase::Hidden);
+    banner.set_player_count(0);
+    ui.global::<DirectVideo>().set_shown(false);
 }
 
 fn verify_security_dialog_overlay(ui: &CloudStream, window: &MinimalSoftwareWindow) {

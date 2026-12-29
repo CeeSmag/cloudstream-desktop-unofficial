@@ -122,7 +122,8 @@ pub(crate) fn on_home_arrived(ctx: &BridgeContext, ui: &CloudStream) {
     maybe_prompt_at_home(ctx, ui);
 }
 
-fn maybe_prompt_at_home(ctx: &BridgeContext, ui: &CloudStream) {
+/// The launch prompt, if it is due. Over a video it waits until the player closes.
+pub(crate) fn maybe_prompt_at_home(ctx: &BridgeContext, ui: &CloudStream) {
     let status = current_status(ctx);
     let (arrived, shown, open) = {
         let session = ctx.session.borrow();
@@ -133,7 +134,8 @@ fn maybe_prompt_at_home(ctx: &BridgeContext, ui: &CloudStream) {
             state.dialog.is_some(),
         )
     };
-    if !arrived || open || !should_prompt_at_home(status.as_ref(), shown) {
+    let is_busy = open || ui.get_player_open();
+    if !arrived || is_busy || !should_prompt_at_home(status.as_ref(), shown) {
         return;
     }
     if let Some(status) = status {
@@ -143,8 +145,12 @@ fn maybe_prompt_at_home(ctx: &BridgeContext, ui: &CloudStream) {
     }
 }
 
-/// A Cloudflare check failed: if WebView2 is why, explain it (once per run).
+/// A Cloudflare check failed: if WebView2 is why, explain it (once per run, and never over a video:
+/// the next check that fails on a page does it then).
 pub(crate) fn on_cloudflare_failed(ctx: &BridgeContext, ui: &CloudStream) {
+    if ui.get_player_open() {
+        return;
+    }
     let blocks = current_status(ctx).filter(RuntimeStatus::blocks_verification);
     let mut session = ctx.session.borrow_mut();
     let state = &mut session.webview;

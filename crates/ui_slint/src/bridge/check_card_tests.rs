@@ -184,6 +184,35 @@ fn opening_the_card_over_a_video_is_the_go_ahead() {
     assert_eq!(queue.awaiting_permission(), ["b"]);
 }
 
+#[test]
+fn the_card_over_a_video_stays_asked_for_while_the_approved_check_starts() {
+    let bridge = TestBridge::new("card_approved");
+    let (ctx, ui) = (&bridge.ctx, &bridge.ui);
+    wire_check_card(ctx, ui);
+    ui.set_player_open(true);
+    let now = std::time::Instant::now();
+    let (host, id) = (String::from("a.test"), String::from("a"));
+    let hear = |event| {
+        ctx.prompts.borrow_mut().apply_event(event, now);
+        sync_check_card(ctx, ui);
+    };
+    hear(CloudflareEvent::NeedsPermission {
+        host: host.clone(),
+        id: id.clone(),
+    });
+    ui.global::<CloudflareBannerState>().invoke_open_in_player();
+    hear(CloudflareEvent::Verifying {
+        host,
+        id: id.clone(),
+    });
+    assert!(
+        ctx.session.borrow().check_card.in_player,
+        "the viewer need not ask twice for the same check"
+    );
+    hear(CloudflareEvent::Dismissed { id });
+    assert!(!ctx.session.borrow().check_card.in_player);
+}
+
 /// Whether starting the first source puts site checks on hold. Quiet mode also arms the timer that
 /// closes the check program, which is what shows here.
 fn is_quiet_after_start(label: &str, still_loading: bool) -> bool {

@@ -196,7 +196,7 @@ fn a_refresh_that_got_nothing_keeps_the_saved_home_and_says_so() {
     let bridge = saved_home_on_screen("refresh_nothing");
     show_home(&bridge.ctx, &bridge.ui, &answer(Vec::new(), &["Popular"]));
     assert_eq!(shelf_titles(&bridge.ui), ["Popular", "New", "Old"]);
-    assert_eq!(bridge.ui.get_notice(), STALE_HOME_NOTICE);
+    assert_eq!(bridge.ui.get_app_notice(), STALE_HOME_NOTICE);
     // Still the last session's: a later answer goes over it.
     let shelves = vec![shelf("Popular", &["one"])];
     show_home(&bridge.ctx, &bridge.ui, &answer(shelves, &[]));

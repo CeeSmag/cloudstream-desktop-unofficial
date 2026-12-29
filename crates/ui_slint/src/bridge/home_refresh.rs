@@ -134,7 +134,7 @@ pub(crate) fn complete_home(ctx: &BridgeContext, ui: &CloudStream, content: &Hom
         // Stays unfinished, so a passed site check loads it again.
         tracing::warn!(provider = %content.provider, "Home could not be refreshed; the saved one stays");
         ui.global::<HomePreview>().set_loading(false);
-        ui.set_notice(STALE_HOME_NOTICE.into());
+        ui.set_app_notice(STALE_HOME_NOTICE.into());
         return true;
     }
     let saved = {
