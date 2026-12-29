@@ -110,14 +110,14 @@ fn permission_granted_reports_host_without_mutating_banner() {
     let now = t0();
     let outcome = queue.apply_event(
         CloudflareEvent::PermissionGranted {
-            host: "vcloud.my".into(),
+            host: "films.test".into(),
         },
         now,
     );
     assert_eq!(
         outcome,
         ApplyOutcome {
-            granted_host: Some("vcloud.my".into()),
+            granted_host: Some("films.test".into()),
             passed: false,
             passed_late: false,
             changed: false,
@@ -248,10 +248,10 @@ fn check_that_ends_before_its_turn_is_dropped_silently() {
 fn passed_banner_immediately_yields_to_waiting_verifying_check() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    start_check(&mut queue, "vcloud.my", "r1");
+    start_check(&mut queue, "films.test", "r1");
     start_check(&mut queue, "other.site", "r2");
 
-    let outcome = queue.apply_event(passed("vcloud.my", "r1"), now);
+    let outcome = queue.apply_event(passed("films.test", "r1"), now);
     assert!(outcome.passed);
     assert!(outcome.changed);
     assert_eq!(shown_id(&queue), Some("r2"));
@@ -264,10 +264,10 @@ fn passed_banner_immediately_yields_to_waiting_verifying_check() {
 fn passed_banner_immediately_yields_to_waiting_failed_check() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    start_check(&mut queue, "vcloud.my", "r1");
+    start_check(&mut queue, "films.test", "r1");
     queue.apply_event(failed("other.site", "r2", "closed", true), now);
 
-    let outcome = queue.apply_event(passed("vcloud.my", "r1"), now);
+    let outcome = queue.apply_event(passed("films.test", "r1"), now);
     assert!(outcome.passed);
     assert_eq!(shown_id(&queue), Some("r2"));
     assert_eq!(queue.snapshot().phase, BannerPhase::Failed);
@@ -278,10 +278,10 @@ fn passed_banner_immediately_yields_to_waiting_failed_check() {
 fn passed_banner_immediately_yields_to_waiting_permission_check_and_is_not_restored() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    start_check(&mut queue, "vcloud.my", "r1");
-    queue.apply_event(passed("vcloud.my", "r1"), now);
+    start_check(&mut queue, "films.test", "r1");
+    queue.apply_event(passed("films.test", "r1"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
-    assert_eq!(queue.snapshot().host, "vcloud.my");
+    assert_eq!(queue.snapshot().host, "films.test");
 
     queue.apply_event(needs_permission("other.site", "r2"), now);
     assert_eq!(shown_id(&queue), Some("r2"));
@@ -293,18 +293,18 @@ fn passed_banner_immediately_yields_to_waiting_permission_check_and_is_not_resto
 fn incoming_verifying_or_failed_check_immediately_replaces_shown_verified_banner() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    start_check(&mut queue, "vcloud.my", "r1");
-    queue.apply_event(passed("vcloud.my", "r1"), now);
+    start_check(&mut queue, "films.test", "r1");
+    queue.apply_event(passed("films.test", "r1"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
 
     // Same host or another host starting a verifying check must immediately replace Verified.
-    start_check(&mut queue, "vcloud.my", "r2");
+    start_check(&mut queue, "films.test", "r2");
     assert_eq!(shown_id(&queue), Some("r2"));
     assert_eq!(queue.snapshot().phase, BannerPhase::Verifying);
     assert_eq!(queue.snapshot().waiting_count, 0);
 
     // Passing r2 and receiving a Failed check must also immediately replace Verified.
-    queue.apply_event(passed("vcloud.my", "r2"), now);
+    queue.apply_event(passed("films.test", "r2"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
     queue.apply_event(failed("other.site", "r3", "timed out", true), now);
     assert_eq!(shown_id(&queue), Some("r3"));
@@ -316,8 +316,8 @@ fn incoming_verifying_or_failed_check_immediately_replaces_shown_verified_banner
 fn verified_banner_expires_at_exact_deadline_and_never_sticks() {
     let mut queue = PromptQueue::default();
     let start = t0();
-    start_check(&mut queue, "vcloud.my", "r1");
-    queue.apply_event(passed("vcloud.my", "r1"), start);
+    start_check(&mut queue, "films.test", "r1");
+    queue.apply_event(passed("films.test", "r1"), start);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
 
     assert!(
@@ -356,12 +356,12 @@ fn expire_does_nothing_for_active_prompts() {
 fn new_check_or_pass_for_same_host_clears_stale_failed_prompt() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    queue.apply_event(failed("VCloud.MY", "old", "closed", true), now);
+    queue.apply_event(failed("Films.TEST", "old", "closed", true), now);
     queue.apply_event(failed("other.site", "other", "closed", true), now);
     assert_eq!(shown_id(&queue), Some("old"));
 
     // New verifying check for same host (different case) clears stale failure and takes over.
-    start_check(&mut queue, "vcloud.my", "fresh");
+    start_check(&mut queue, "films.test", "fresh");
     assert_eq!(
         shown_id(&queue),
         Some("other"),
@@ -376,8 +376,8 @@ fn new_check_or_pass_for_same_host_clears_stale_failed_prompt() {
     assert_eq!(queue.snapshot().waiting_count, 0);
 
     // Waiting failure for same host is also cleared when a NeedsPermission arrives for that host.
-    queue.apply_event(failed("vcloud.my", "f-wait", "err", true), now);
-    queue.apply_event(needs_permission("vcloud.my", "p-new"), now);
+    queue.apply_event(failed("films.test", "f-wait", "err", true), now);
+    queue.apply_event(needs_permission("films.test", "p-new"), now);
     assert_eq!(shown_id(&queue), Some("p-new"));
     assert_eq!(
         queue.snapshot().waiting_count,
@@ -421,8 +421,8 @@ fn primary_action_maps_each_phase_and_ignores_non_retryable_or_verified() {
 fn dismissing_verified_banner_emits_no_watcher_command() {
     let mut queue = PromptQueue::default();
     let now = t0();
-    start_check(&mut queue, "vcloud.my", "r1");
-    queue.apply_event(passed("vcloud.my", "r1"), now);
+    start_check(&mut queue, "films.test", "r1");
+    queue.apply_event(passed("films.test", "r1"), now);
     assert_eq!(queue.snapshot().phase, BannerPhase::Verified);
 
     assert_eq!(queue.dismiss_shown(), None);

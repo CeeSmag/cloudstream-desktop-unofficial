@@ -899,7 +899,7 @@ fn verify_plugin_settings_dialog(ui: &CloudStream, window: &MinimalSoftwareWindo
 
 fn verify_cloudflare_banner_states(ui: &CloudStream, window: &MinimalSoftwareWindow) {
     let banner = ui.global::<CloudflareBannerState>();
-    banner.set_host("vcloud.my".into());
+    banner.set_host("films.test".into());
     banner.set_message("window closed".into());
     banner.set_can_retry(true);
     banner.set_waiting_count(2);
