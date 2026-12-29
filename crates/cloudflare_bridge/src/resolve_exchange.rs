@@ -148,7 +148,7 @@ pub fn parse_resolve_request(text: &str) -> Option<ResolveRequest> {
 
 /// Reads new, unexpired `resolve-*.txt` files in `dir`, remembering seen request ids in `seen`.
 pub fn pending_resolves(dir: &Path, seen: &mut HashSet<String>) -> Vec<ResolveRequest> {
-    fresh_files(dir, "resolve-")
+    fresh_files(dir, "resolve-", seen)
         .into_iter()
         .filter_map(|(text, file)| {
             parse_resolve_request(&text)

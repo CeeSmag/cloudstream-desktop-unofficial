@@ -14,6 +14,7 @@ use tao::window::WindowId;
 use crate::browser_view::BrowserContext;
 use crate::card_desk::{CardDesk, Wish};
 use crate::context_reaper::{contexts_to_release, ContextLimits, ContextState};
+use crate::context_slimming::SlimDelays;
 use crate::helper_events::HelperEvent;
 use crate::input_threads::start_input_threads;
 use crate::outbox::Outbox;
@@ -37,9 +38,12 @@ const COOKIE_PASS_IDLE_TTL: Duration = Duration::from_secs(20);
 /// A window used within this time is kept even above the limit, so a burst of sites that each
 /// verify at once does not release a window the sidecar is about to use.
 const CONTEXT_GRACE: Duration = Duration::from_secs(30);
-/// A passed window quiet for this long is moved to the site's small page (`context_slimming.rs`);
-/// a fetch that is about to come meets the real page, and a later one the small page.
-const SLIM_AFTER: Duration = Duration::from_secs(10);
+/// How long a passed window keeps the site's own page (`context_slimming.rs`): a fetch that is about
+/// to come meets the real page, and a later one the small page.
+const SLIM_AFTER: SlimDelays = SlimDelays {
+    needs_browser: Duration::from_secs(10),
+    has_cookies: Duration::from_secs(3),
+};
 
 pub(crate) struct HelperConfig {
     pub(crate) exchange: PathBuf,
@@ -348,10 +352,10 @@ impl HelperState {
             out: &self.outbox,
         };
         self.resolves.tick(host);
-        let fast = self.sites.values().any(SiteWindow::fetching)
-            || self.resolves.needs_fast_tick()
-            || self.card.follows_app();
-        self.next_tick = Instant::now() + tick_delay(fast);
+        let fetching =
+            self.sites.values().any(SiteWindow::fetching) || self.resolves.needs_fast_tick();
+        let follow = self.card.follow_delay(&self.sites);
+        self.next_tick = Instant::now() + tick_delay(fetching, follow);
     }
 
     fn schedule_fast_tick_if_needed(&mut self) {
@@ -382,7 +386,7 @@ impl HelperState {
             self.remove(&key);
         }
         for site in self.sites.values_mut() {
-            site.slim_if_quiet(SLIM_AFTER, &mut self.context);
+            site.slim_if_quiet(&SLIM_AFTER, &mut self.context);
         }
     }
 
@@ -442,12 +446,10 @@ impl HelperState {
     }
 }
 
-fn tick_delay(any_fetching: bool) -> Duration {
-    if any_fetching {
-        ACTIVE_FETCH_TICK
-    } else {
-        TICK
-    }
+/// The shorter of what fetches and the card's place call for.
+fn tick_delay(any_fetching: bool, follow: Option<Duration>) -> Duration {
+    let fetching = any_fetching.then_some(ACTIVE_FETCH_TICK);
+    fetching.into_iter().chain(follow).min().unwrap_or(TICK)
 }
 
 #[cfg(test)]
@@ -455,9 +457,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tick_delay_uses_fast_cadence_only_while_fetches_are_in_flight() {
-        assert_eq!(tick_delay(true), ACTIVE_FETCH_TICK);
-        assert_eq!(tick_delay(false), TICK);
+    fn tick_delay_is_the_shortest_that_something_calls_for() {
+        assert_eq!(tick_delay(true, None), ACTIVE_FETCH_TICK);
+        assert_eq!(tick_delay(false, None), TICK);
         assert!(ACTIVE_FETCH_TICK < TICK);
+        let (soon, later) = (Duration::from_millis(6), Duration::from_millis(60));
+        assert_eq!(tick_delay(false, Some(soon)), soon);
+        assert_eq!(tick_delay(true, Some(soon)), soon);
+        assert_eq!(tick_delay(true, Some(later)), ACTIVE_FETCH_TICK);
     }
 }

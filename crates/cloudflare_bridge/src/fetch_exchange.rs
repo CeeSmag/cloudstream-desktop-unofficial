@@ -127,7 +127,7 @@ pub fn format_fetch_result(outcome: &FetchOutcome) -> String {
 
 /// Browser fetches that are new since `seen` (which is updated), oldest first.
 pub fn pending_fetches(dir: &Path, seen: &mut HashSet<String>) -> Vec<FetchRequest> {
-    fresh_files(dir, "fetch-")
+    fresh_files(dir, "fetch-", seen)
         .into_iter()
         .filter_map(|(text, _)| parse_fetch_request(&text))
         .filter(|request| seen.insert(request.id.clone()))

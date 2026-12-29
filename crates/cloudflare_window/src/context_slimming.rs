@@ -16,6 +16,16 @@ use url::Url;
 /// 404 page, which is still a document of the right origin.
 const SLIM_PATH: &str = "/robots.txt";
 
+/// How long a passed window stays on the site's own page, which loads in full although nobody sees
+/// it: pictures, scripts and advertisements that can cost more than the whole check did.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SlimDelays {
+    /// The sidecar reaches the site through this window.
+    pub(crate) needs_browser: Duration,
+    /// The sidecar was handed the cookies and needs the window only if the site refuses them.
+    pub(crate) has_cookies: Duration,
+}
+
 /// What decides whether to slim a window.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SlimState {
@@ -23,6 +33,8 @@ pub(crate) struct SlimState {
     pub(crate) passed: bool,
     /// Already moved to the small page.
     pub(crate) slimmed: bool,
+    /// The sidecar's requests go through it.
+    pub(crate) needs_browser: bool,
     /// A browser fetch is running in it.
     pub(crate) fetching: bool,
     /// Time since the window was last used.
@@ -37,8 +49,13 @@ pub(crate) fn slim_address(target: &Url) -> Option<Url> {
 }
 
 /// Whether to move the window to its small page now: passed, not already slim, no fetch running,
-/// and quiet for at least `after` (so a fetch that is about to come meets the real page).
-pub(crate) fn should_slim(state: &SlimState, after: Duration) -> bool {
+/// and quiet for long enough (so a fetch that is about to come meets the real page).
+pub(crate) fn should_slim(state: &SlimState, delays: &SlimDelays) -> bool {
+    let after = if state.needs_browser {
+        delays.needs_browser
+    } else {
+        delays.has_cookies
+    };
     state.passed && !state.slimmed && !state.fetching && state.idle >= after
 }
 

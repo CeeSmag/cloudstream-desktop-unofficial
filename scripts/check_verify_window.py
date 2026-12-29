@@ -44,6 +44,12 @@ class Page(BaseHTTPRequestHandler):
                 self.reply('{"ok":true}', "application/json")
             else:
                 self.reply('{"ok":false,"error":"forbidden"}', "application/json; charset=UTF-8", 403)
+        elif address.path == "/robots.txt":
+            # A site without one, whose "not found" page is an app like any other of its pages.
+            self.html("<title>Not found</title><script>fetch('/not-found-ran')</script>", 404)
+        elif address.path == "/not-found-ran":
+            self.server.not_found_ran = True
+            self.html("")
         elif address.path == "/blocked":
             self.html("<title>Access denied</title>", 403)
         elif address.path == "/resolve-page":
@@ -91,7 +97,7 @@ class Page(BaseHTTPRequestHandler):
             </script>""", 403, {"cf-mitigated": "challenge"})
             return
         cookie = [("Set-Cookie", f"cf_clearance={mode}; Path={path}; HttpOnly")]
-        if mode in ("same", "second", "delivery"):
+        if mode in ("same", "second", "delivery", "small"):
             self.html("<title>Verified content</title>", headers=cookie)
         elif mode == "domain-nodot":
             self.html(
@@ -399,6 +405,23 @@ def check_site_refusal(helper):
     assert "ok=false" in helper.result("blocked")
 
 
+def check_small_page(helper):
+    """A passed window soon leaves the site's heavy page and still answers fetches."""
+    host = "small.localhost"
+    helper.start("small", mode="verify", host=host)
+    helper.server.ready["small"].set()
+    helper.expect("passed", "small", host=host)
+    passed = time.monotonic()
+    moved = f"http://{host}:{helper.server.server_port}/robots.txt"
+    while not any("moving a quiet" in line and moved in line for line in helper.logs):
+        assert time.monotonic() - passed < 6, "The window stays on the site's heavy page"
+        time.sleep(0.05)
+    time.sleep(1)
+    assert not getattr(helper.server, "not_found_ran", False), "The site's own small page runs"
+    answer = helper.browser_fetch("small-fetch", host, "/api-refusal", "X-Fixture-Ticket: ok")
+    assert "ok=true\n" in answer and "status=200\n" in answer, answer
+
+
 def check_page_resolve(helper):
     """Verify hidden isolated WebViewResolver flow, header injection, blacklisting, and profile cleanup."""
     req_id = "res1"
@@ -545,6 +568,7 @@ def run_helper(args, server):
                     check_terminal_order(helper)
                     check_unproven_redirect(helper)
                     check_failed_delivery(helper)
+                    check_small_page(helper)
                     check_page_resolve(helper)
             except Exception:
                 print("".join(helper.logs))

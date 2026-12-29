@@ -2,12 +2,17 @@
 //! then one at a time is shown, and the next one follows by itself.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cloudflare_bridge::CardPlacement;
 
 use crate::outbox::Outbox;
 use crate::site_window::{SiteWindow, Standing};
+
+/// How often the card looks where the app's window is.
+const FOLLOW_RESTING: Duration = Duration::from_millis(25);
+/// The same while the viewer moves it, so that the card does not trail behind.
+const FOLLOW_MOVING: Duration = Duration::from_millis(6);
 
 /// One site's check, as far as the card is concerned.
 #[derive(Debug, Clone, Copy)]
@@ -91,9 +96,15 @@ impl CardDesk {
         self.preferred = Some((key.to_owned(), wish));
     }
 
-    /// True while a card is on screen that has to follow the app's window.
-    pub(crate) fn follows_app(&self) -> bool {
-        self.current.is_some() && self.placement.is_some_and(|card| card.is_attached())
+    /// How soon to look again where the app's window is; None while no card has to follow it.
+    pub(crate) fn follow_delay(&self, sites: &HashMap<String, SiteWindow>) -> Option<Duration> {
+        self.placement.filter(|card| card.is_attached())?;
+        let site = sites.get(self.current.as_deref()?)?;
+        Some(if site.stage.is_moving(Instant::now()) {
+            FOLLOW_MOVING
+        } else {
+            FOLLOW_RESTING
+        })
     }
 
     /// Puts the right check on the card and keeps it where the app's window is.
@@ -112,6 +123,9 @@ impl CardDesk {
             site.stage.follow(&placement);
         }
         self.show_current(sites, out);
+        for site in sites.values_mut() {
+            site.rest_or_wake();
+        }
     }
 
     fn choose(&self, sites: &HashMap<String, SiteWindow>) -> Option<String> {
@@ -152,8 +166,6 @@ impl CardDesk {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     const LOADING: Standing = Standing {

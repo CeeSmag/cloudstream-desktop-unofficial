@@ -89,6 +89,9 @@ impl BrowserView {
     /// the window only navigates to the small page: the old page is left for the browser to trim.
     /// The quiet window also asks WebView2 to trim the page's memory: nobody looks at it.
     pub(crate) fn recycle(&mut self, _parts: RecycleParts, url: &Url) {
+        if let Some(host) = self.slot.borrow().as_ref() {
+            host.observer.is_small_page.set(true);
+        }
         self.navigate(url);
         if let Some(host) = self.host() {
             set_memory_use(host.webview(), WindowUse::Quiet);

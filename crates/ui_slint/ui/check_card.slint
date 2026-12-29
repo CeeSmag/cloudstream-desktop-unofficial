@@ -1,4 +1,3 @@
-import { Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvButton } from "controls.slint";
@@ -85,10 +84,12 @@ export component CheckCard inherits Rectangle {
         width: CheckCardState.page-width;
         height: CheckCardState.page-height;
         background: Theme.card;
-        Spinner {
-            width: 28px;
-            height: 28px;
-            indeterminate: true;
+        // The page covers this place as long as the card is open. Nothing may move here: it would
+        // redraw the whole app window at full speed, unseen, until the viewer has ticked the box.
+        TvIcon {
+            commands: Icons.shield;
+            size: 28px;
+            color: Theme.muted;
         }
     }
 }

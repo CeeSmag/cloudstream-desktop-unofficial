@@ -3,11 +3,15 @@
 //! browser runs the page at full speed.
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use cloudflare_bridge::CardPlacement;
 use tao::window::Window;
 
 use crate::window_place::WindowPlace;
+
+/// How long after a move the next one is expected.
+const STILL_MOVING: Duration = Duration::from_millis(300);
 
 pub(crate) struct CheckStage {
     pub(crate) window: Rc<Window>,
@@ -23,6 +27,8 @@ pub(crate) struct CheckStage {
     is_open: bool,
     /// The window takes the keyboard when it is shown.
     takes_keyboard: bool,
+    /// When the card last moved, with the app's window or to it.
+    moved_at: Option<Instant>,
 }
 
 impl CheckStage {
@@ -35,7 +41,14 @@ impl CheckStage {
             is_shown: false,
             is_open: false,
             takes_keyboard: false,
+            moved_at: None,
         }
+    }
+
+    /// True while the app's window is being moved or resized, as far as one can tell.
+    pub(crate) fn is_moving(&self, now: Instant) -> bool {
+        self.moved_at
+            .is_some_and(|moved| now.saturating_duration_since(moved) < STILL_MOVING)
     }
 
     /// True when the window belongs to the app's card and can run its page out of sight.
@@ -45,6 +58,13 @@ impl CheckStage {
 
     pub(crate) fn is_shown(&self) -> bool {
         self.is_shown
+    }
+
+    /// True when nobody sees the page now, nor will when it is opened: it belongs out of sight, or
+    /// the app is minimised.
+    pub(crate) fn is_out_of_view(&self) -> bool {
+        self.card
+            .is_some_and(|card| !self.is_wanted || !WindowPlace::has_room(&card))
     }
 
     /// True when a page may run in the window now.
@@ -123,7 +143,11 @@ impl CheckStage {
         };
         if self.is_wanted {
             // While the app is minimised its windows are hidden with it, wherever they are.
-            self.is_shown |= self.place.put_on_card(&self.window, &card);
+            let moved = self.place.put_on_card(&self.window, &card);
+            self.is_shown |= moved.is_some();
+            if moved == Some(true) {
+                self.moved_at = Some(Instant::now());
+            }
         }
         if !self.is_shown {
             self.place.put_out_of_sight(&self.window, &card);

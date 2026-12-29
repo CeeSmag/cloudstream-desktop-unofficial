@@ -40,7 +40,7 @@ fn slint_phase(phase: BannerPhase) -> CloudflareBannerPhase {
     }
 }
 
-/// Drains watcher events and expires any elapsed `"verified"` banner on the UI tick.
+/// Drains watcher events and ends prompts whose time is over on the UI tick.
 pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
     let pending = take_pending_events(ctx);
     let now = Instant::now();
@@ -61,7 +61,7 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
             changed |= outcome.changed;
         }
         if queue.expire(now) {
-            tracing::debug!("expired verified Cloudflare banner");
+            tracing::debug!("a Cloudflare prompt had its time");
             changed = true;
         }
         if changed {

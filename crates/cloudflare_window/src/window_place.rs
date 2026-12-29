@@ -55,14 +55,16 @@ pub(crate) struct WindowPlace {
 
 #[cfg(windows)]
 impl WindowPlace {
-    /// On the card; false when the app's window is minimised or gone.
-    pub(crate) fn put_on_card(&mut self, window: &Window, card: &CardPlacement) -> bool {
-        let corner = crate::windows_presentation::client_corner(card.owner);
-        let Some(spot) = corner.map(|corner| card_spot(corner, card)) else {
-            return false;
-        };
-        self.move_to(window, spot);
-        true
+    /// False while the app's window is minimised or gone.
+    pub(crate) fn has_room(card: &CardPlacement) -> bool {
+        crate::windows_presentation::client_corner(card.owner).is_some()
+    }
+
+    /// On the card. None when the app's window is minimised or gone; else whether the window had to
+    /// move.
+    pub(crate) fn put_on_card(&mut self, window: &Window, card: &CardPlacement) -> Option<bool> {
+        let corner = crate::windows_presentation::client_corner(card.owner)?;
+        Some(self.move_to(window, card_spot(corner, card)))
     }
 
     /// Outside every screen, but next to the one the app is on: the page keeps its sharpness and
@@ -77,11 +79,13 @@ impl WindowPlace {
         }
     }
 
-    fn move_to(&mut self, window: &Window, spot: Spot) {
-        if self.spot.replace(spot) != Some(spot) {
+    fn move_to(&mut self, window: &Window, spot: Spot) -> bool {
+        let is_elsewhere = self.spot.replace(spot) != Some(spot);
+        if is_elsewhere {
             window.set_inner_size(tao::dpi::PhysicalSize::new(spot.2, spot.3));
             window.set_outer_position(tao::dpi::PhysicalPosition::new(spot.0, spot.1));
         }
+        is_elsewhere
     }
 }
 
@@ -92,8 +96,12 @@ pub(crate) struct WindowPlace {}
 
 #[cfg(not(windows))]
 impl WindowPlace {
-    pub(crate) fn put_on_card(&mut self, _window: &Window, _card: &CardPlacement) -> bool {
+    pub(crate) fn has_room(_card: &CardPlacement) -> bool {
         false
+    }
+
+    pub(crate) fn put_on_card(&mut self, _window: &Window, _card: &CardPlacement) -> Option<bool> {
+        None
     }
 
     pub(crate) fn put_out_of_sight(&mut self, _window: &Window, _card: &CardPlacement) {}

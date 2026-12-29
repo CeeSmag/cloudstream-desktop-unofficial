@@ -13,6 +13,9 @@ and talks to it over stdin and stdout.
   is something for them to do. A browser runs a page it does not show at almost a standstill (over 6 s: 1 frame
   against 991), so until then the window is open but lies just outside every screen, where the page runs at full
   speed. It lies next to the screen the app is on, so nothing changes size when it comes on the card.
+- **A page that only waits rests** (`SiteWindow::rest_or_wake`): once its box is there, a page has nothing to do
+  until the viewer sees it, but would go on drawing. While another site is on the card, the card is closed or the
+  app is minimised, the browser is told that nobody sees the page, and pauses it.
 - **When the viewer is needed** (`viewer_need.rs`, `check_box.rs`): Cloudflare's widget tells the page around it
   `interactiveBegin` when it wants a click; a script passes that on and scrolls the page to the box, which would
   else often lie below the small card. Should that word ever
@@ -46,8 +49,9 @@ and talks to it over stdin and stdout.
   and BFCache off). Active Linux checks stay in separate `WebKitWebProcess`es so slimming frees heavy heaps.
 - `context_reaper.rs` (pure) releases `browserOnly`/fetched windows after 2 minutes, unused cookie-passed
   windows after 20 s, and excess windows LRU above `--max-windows <n>` (30 s grace); active checks/fetches stay.
-- A passed window quiet for 10 s shrinks (`context_slimming.rs`): Linux replaces it with a tiny same-origin
-  stub pooled in one `WebKitWebProcess` (`related_view`); Windows navigates to `robots.txt` at low memory.
+- A passed window soon leaves the site's heavy page (`context_slimming.rs`: after 3 s, or 10 s where the sidecar
+  fetches through it). Linux replaces it with a tiny same-origin stub pooled in one `WebKitWebProcess`
+  (`related_view`); Windows navigates to `robots.txt` at low memory and runs an empty page in its place.
 - Hidden `WebViewResolver` windows (`resolve_manager.rs`, `page_resolve.rs`, `webview2_resolve.rs`,
   `webkit_resolve.rs`, `resolve_blacklist.rs`, `resolve_queue.rs`) cap concurrency to 1 (low-end) / 2 (default)
   and never share cookies or write disk folders: Linux uses ephemeral `WebView`s; Windows private named profiles
@@ -72,4 +76,5 @@ lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the
 
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
 <helper>` (Linux: X11 + `xdotool` + WM);
-`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/measure_verify_window.py` for memory.
+`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/measure_site_checks.py`
+(Windows: processor time, memory and waiting time of checks) and `scripts/measure_verify_window.py` for memory.

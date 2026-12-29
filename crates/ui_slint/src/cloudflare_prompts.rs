@@ -13,67 +13,11 @@
 //! - A newer active check or successful verification for a host clears any stale `Failed` prompt
 //!   for that same host.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use cloudflare_bridge::CloudflareEvent;
 
-/// How long a terminal `"<host> is verified."` confirmation stays visible when no other check waits.
-pub(crate) const VERIFIED_SHOWN: Duration = Duration::from_millis(2_500);
-
-/// The phase of one site's Cloudflare verification prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PromptPhase {
-    /// The check is on the card; `needs_input` once it did not pass by itself.
-    OnCard { needs_input: bool },
-    /// The check runs out of sight and nobody needs to know.
-    Starting,
-    /// Waiting for the viewer to approve opening a verification window for this site.
-    NeedsPermission,
-    /// The check waits for the viewer, but the card is closed (a video is playing).
-    NeedsInput,
-    /// A check the viewer started themself is under way.
-    Verifying,
-    /// The check failed; `can_retry` controls whether the viewer can launch a fresh attempt.
-    Failed { reason: String, can_retry: bool },
-    /// Brief terminal confirmation shown only when no active check is waiting, until `until`.
-    Verified { until: Instant },
-}
-
-impl PromptPhase {
-    /// Display priority: lower number wins the banner.
-    fn priority(&self) -> u8 {
-        match self {
-            Self::OnCard { .. } => 0,
-            Self::NeedsPermission => 1,
-            Self::NeedsInput => 2,
-            Self::Failed { .. } => 3,
-            Self::Verifying => 4,
-            Self::Verified { .. } => 5,
-            Self::Starting => 6,
-        }
-    }
-
-    /// True when the prompt is actionable or in flight (not a terminal confirmation).
-    fn is_active(&self) -> bool {
-        !matches!(self, Self::Verified { .. })
-    }
-
-    /// True when an `incoming` prompt should immediately take the banner from `self`.
-    fn yields_to(&self, incoming: &Self) -> bool {
-        match self {
-            Self::Verified { .. } => incoming.is_active() && *incoming != Self::Starting,
-            Self::Starting => *incoming != Self::Starting,
-            Self::Verifying => matches!(
-                incoming,
-                Self::OnCard { .. } | Self::NeedsPermission | Self::NeedsInput
-            ),
-            Self::NeedsPermission | Self::NeedsInput | Self::Failed { .. } => {
-                matches!(incoming, Self::OnCard { .. })
-            }
-            Self::OnCard { .. } => false,
-        }
-    }
-}
+pub(crate) use crate::prompt_phase::{PromptPhase, CARD_LINGERS, VERIFIED_SHOWN};
 
 /// One site's verification prompt tracked by [`PromptQueue`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,7 +123,9 @@ impl PromptQueue {
             return BannerSnapshot::hidden();
         };
         let (phase, message, can_retry) = match &shown.prompt.phase {
-            PromptPhase::OnCard { .. } => (BannerPhase::OnCard, String::new(), false),
+            PromptPhase::OnCard { .. } | PromptPhase::BetweenPages { .. } => {
+                (BannerPhase::OnCard, String::new(), false)
+            }
             PromptPhase::Starting => (BannerPhase::Hidden, String::new(), false),
             PromptPhase::NeedsPermission => (BannerPhase::NeedsPermission, String::new(), false),
             PromptPhase::NeedsInput => (BannerPhase::NeedsInput, String::new(), false),
@@ -215,6 +161,12 @@ impl PromptQueue {
             .count()
     }
 
+    fn is_shown(&self, id: &str) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.prompt.request_id == id)
+    }
+
     fn phase_of(&self, id: &str) -> Option<&PromptPhase> {
         self.shown
             .iter()
@@ -237,6 +189,7 @@ impl PromptQueue {
                 matches!(
                     phase,
                     PromptPhase::OnCard { .. }
+                        | PromptPhase::BetweenPages { .. }
                         | PromptPhase::NeedsPermission
                         | PromptPhase::NeedsInput
                 )
@@ -268,8 +221,10 @@ impl PromptQueue {
     pub(crate) fn card_closed(&mut self) -> bool {
         let before = self.snapshot();
         for entry in self.shown.iter_mut().chain(&mut self.waiting) {
-            if matches!(entry.prompt.phase, PromptPhase::OnCard { .. }) {
-                entry.prompt.phase = PromptPhase::NeedsInput;
+            match entry.prompt.phase {
+                PromptPhase::OnCard { .. } => entry.prompt.phase = PromptPhase::NeedsInput,
+                PromptPhase::BetweenPages { .. } => entry.prompt.phase = PromptPhase::Starting,
+                _ => {}
             }
         }
         self.reconcile();
@@ -290,19 +245,21 @@ impl PromptQueue {
                 self.raise_fresh(id, host, phase);
             }
             CloudflareEvent::Checking { host, id } => {
-                let phase = match self.phase_of(&id) {
-                    Some(known @ PromptPhase::Verifying) => known.clone(),
-                    _ => PromptPhase::Starting,
-                };
+                let phase = self.phase_out_of_sight(&id, now);
                 self.raise_fresh(id, host, phase);
             }
             CloudflareEvent::Shown { host, id } => {
-                let needs_input = self.phase_of(&id) == Some(&PromptPhase::NeedsInput);
+                let needs_input = matches!(
+                    self.phase_of(&id),
+                    Some(PromptPhase::NeedsInput | PromptPhase::OnCard { needs_input: true })
+                );
                 self.raise_fresh(id, host, PromptPhase::OnCard { needs_input });
             }
             CloudflareEvent::NeedsInput { host, id } => {
                 let phase = match self.phase_of(&id) {
-                    Some(PromptPhase::OnCard { .. }) => PromptPhase::OnCard { needs_input: true },
+                    Some(PromptPhase::OnCard { .. } | PromptPhase::BetweenPages { .. }) => {
+                        PromptPhase::OnCard { needs_input: true }
+                    }
                     _ => PromptPhase::NeedsInput,
                 };
                 self.raise_fresh(id, host, phase);
@@ -339,15 +296,18 @@ impl PromptQueue {
         }
     }
 
-    /// Expires a shown `Verified` confirmation whose deadline has elapsed at `now`.
+    /// Ends a shown `Verified` confirmation, or a card without a page, whose time is over at `now`.
     pub(crate) fn expire(&mut self, now: Instant) -> bool {
-        let expired = self.shown.as_ref().is_some_and(
-            |shown| matches!(shown.prompt.phase, PromptPhase::Verified { until } if now >= until),
-        );
-        if !expired {
+        let Some(shown) = self.shown.as_mut() else {
             return false;
+        };
+        match shown.prompt.phase {
+            PromptPhase::Verified { until } if now >= until => self.shown = None,
+            PromptPhase::BetweenPages { until } if now >= until => {
+                shown.prompt.phase = PromptPhase::Starting;
+            }
+            _ => return false,
         }
-        self.shown = None;
         self.reconcile();
         true
     }
@@ -373,6 +333,7 @@ impl PromptQueue {
                 can_retry: false, ..
             }
             | PromptPhase::Verified { .. }
+            | PromptPhase::BetweenPages { .. }
             | PromptPhase::Starting => None,
         }
     }
@@ -452,6 +413,19 @@ impl PromptQueue {
         }
     }
 
+    /// The check needs nobody now: it only began, or its page went after a tick.
+    fn phase_out_of_sight(&self, id: &str, now: Instant) -> PromptPhase {
+        match self.phase_of(id) {
+            Some(known @ (PromptPhase::Verifying | PromptPhase::BetweenPages { .. })) => {
+                known.clone()
+            }
+            Some(PromptPhase::OnCard { .. }) if self.is_shown(id) => PromptPhase::BetweenPages {
+                until: now + CARD_LINGERS,
+            },
+            _ => PromptPhase::Starting,
+        }
+    }
+
     fn raise_fresh(&mut self, request_id: String, host: String, phase: PromptPhase) {
         self.clear_failed_for_host(&host, &request_id);
         self.raise(CloudflarePrompt {
@@ -492,8 +466,11 @@ impl PromptQueue {
     }
 
     fn settle_passed(&mut self, host: String, id: String, now: Instant) {
-        if self.phase_of(&id) == Some(&PromptPhase::Starting) {
-            // Nobody was told that it began, so nobody is told that it passed.
+        if matches!(
+            self.phase_of(&id),
+            Some(PromptPhase::Starting | PromptPhase::BetweenPages { .. })
+        ) {
+            // Nobody was told that it began, or the closing card says enough.
             self.remove_id(&id);
         } else if let Some(shown) = self
             .shown
@@ -560,7 +537,10 @@ impl PromptQueue {
             return;
         }
         let next = self.waiting.remove(best_idx);
-        if let Some(previous) = self.shown.replace(next) {
+        if let Some(mut previous) = self.shown.replace(next) {
+            if matches!(previous.prompt.phase, PromptPhase::BetweenPages { .. }) {
+                previous.prompt.phase = PromptPhase::Starting;
+            }
             if previous.prompt.phase.is_active() {
                 self.waiting.push(previous);
             }
