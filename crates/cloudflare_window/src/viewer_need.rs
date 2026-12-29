@@ -21,6 +21,13 @@ const HEARS_OF_BOXES: bool = cfg!(windows);
 /// itself (a slow line, a page that lay too long). No check in the logs passed after a refusal.
 const MAX_REFUSED: u8 = 2;
 
+/// How long a page before the viewer's eyes may show neither its box nor an answer. In the logs the box
+/// came 1.7 to 3.3 s after the page, and checks that passed by themselves did after 2 to 5 s, at most
+/// 8 s. One that takes longer than this has got stuck, also on a slow line.
+const STANDSTILL: Duration = Duration::from_secs(12);
+/// How often a check's page is loaded again because of that, before the check ends.
+const MAX_RELOADS: u8 = 2;
+
 /// What tells that the viewer is there. A page may load itself anew without them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -37,8 +44,20 @@ struct Page {
     document: DocumentId,
     since: Instant,
     box_since: Option<Instant>,
+    /// The box waits to be ticked. It may come back in the same page.
+    is_box_open: bool,
     ticked: Option<Instant>,
+    /// The first press after the box was there.
     pressed: Option<Instant>,
+    /// The last sign of the viewer, box or not.
+    touched: Option<Instant>,
+}
+
+/// What becomes of a page that stands still before the viewer's eyes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standstill {
+    LoadAgain,
+    GiveUp,
 }
 
 /// The site sent one more challenge page after one the viewer saw.
@@ -74,7 +93,11 @@ enum FreshStart {
     /// The box appeared where the viewer does not see it.
     Due,
     /// The page is on its way.
-    Loading,
+    Loading {
+        since: Instant,
+        /// The app has heard that the check needs the viewer.
+        was_told: bool,
+    },
 }
 
 /// The challenge page being waited for, and whether the app has heard that it needs the viewer.
@@ -90,6 +113,9 @@ pub(crate) struct ViewerNeed {
     /// When the page on the card went; what the site makes of it is still to come.
     left_at: Option<Instant>,
     refused: u8,
+    /// Since when the viewer sees the window; None while they do not.
+    seen_since: Option<Instant>,
+    reloads: u8,
 }
 
 impl ViewerNeed {
@@ -109,12 +135,17 @@ impl ViewerNeed {
             document,
             since: now,
             box_since: None,
+            is_box_open: false,
             ticked: None,
             pressed: None,
+            touched: None,
         });
         self.left_at = None;
         // The app still shows the card for the page that started afresh.
-        self.told = std::mem::take(&mut self.fresh_start) == FreshStart::Loading;
+        self.told = matches!(
+            std::mem::take(&mut self.fresh_start),
+            FreshStart::Loading { was_told: true, .. }
+        );
         if self.asked_before && !starts_seen && HEARS_OF_BOXES {
             self.fresh_start = FreshStart::Due;
         }
@@ -125,6 +156,7 @@ impl ViewerNeed {
     pub(crate) fn box_appeared(&mut self, document: DocumentId, is_seen: bool, now: Instant) {
         if let Some(page) = self.page.as_mut().filter(|page| page.document == document) {
             page.box_since = Some(now);
+            page.is_box_open = true;
             if !is_seen {
                 self.fresh_start = FreshStart::Due;
             }
@@ -136,11 +168,15 @@ impl ViewerNeed {
         let Some(page) = self.page.as_mut().filter(|page| page.document == document) else {
             return;
         };
+        page.touched = Some(now);
         if page.box_since.is_none() && HEARS_OF_BOXES {
             return;
         }
         match sign {
-            ViewerSign::Tick => page.ticked = Some(now),
+            ViewerSign::Tick => {
+                page.ticked = Some(now);
+                page.is_box_open = false;
+            }
             ViewerSign::Press => _ = page.pressed.get_or_insert(now),
         }
     }
@@ -148,25 +184,64 @@ impl ViewerNeed {
     /// True once when the viewer comes to a page whose box appeared out of their sight: it is loaded
     /// anew before their eyes. A page takes in where it is as it starts, and in the logs the one site
     /// that showed a box out of sight took no answer to it, but passed by itself on the card.
-    pub(crate) fn take_fresh_start(&mut self) -> bool {
-        if self.fresh_start != FreshStart::Due {
-            return false;
+    pub(crate) fn take_fresh_start(&mut self, now: Instant) -> bool {
+        let is_due = self.fresh_start == FreshStart::Due;
+        if is_due {
+            self.start_afresh(now);
         }
-        self.fresh_start = FreshStart::Loading;
+        is_due
+    }
+
+    fn start_afresh(&mut self, now: Instant) {
+        self.fresh_start = FreshStart::Loading {
+            since: now,
+            was_told: self.told,
+        };
         self.page = None;
         self.told = false;
         self.asked_before = true;
-        true
+    }
+
+    /// Notes whether the viewer sees the window. A page nobody sees may be paused, so only the time
+    /// before their eyes counts.
+    pub(crate) fn note_view(&mut self, is_seen: bool, now: Instant) {
+        self.seen_since = is_seen.then(|| self.seen_since.unwrap_or(now));
+    }
+
+    /// Since when the viewer looks at a page, or at the place of one, where nothing happens. None while
+    /// a box waits for them or they do not look.
+    fn still_since(&self) -> Option<Instant> {
+        let last = match (self.fresh_start, self.page) {
+            (FreshStart::Loading { since, .. }, _) => since,
+            (_, Some(page)) if !page.is_box_open => page.touched.unwrap_or(page.since),
+            _ => return None,
+        };
+        self.seen_since.map(|seen| seen.max(last))
+    }
+
+    /// Says once when a page has stood still for too long, and what to do about it. Never where boxes
+    /// are not heard of: the viewer may be looking at one.
+    pub(crate) fn take_standstill(&mut self, now: Instant) -> Option<Standstill> {
+        let still = now.saturating_duration_since(self.still_since()?);
+        if !HEARS_OF_BOXES || still < STANDSTILL {
+            return None;
+        }
+        if self.reloads >= MAX_RELOADS {
+            return Some(Standstill::GiveUp);
+        }
+        self.reloads += 1;
+        self.start_afresh(now);
+        Some(Standstill::LoadAgain)
     }
 
     /// True while the page that starts afresh is on its way; the card stays for it.
     pub(crate) fn is_starting_afresh(&self) -> bool {
-        self.fresh_start == FreshStart::Loading
+        matches!(self.fresh_start, FreshStart::Loading { .. })
     }
 
     /// True once the page only waits for a tick: nothing in it goes on without the viewer.
     pub(crate) fn only_waits(&self) -> bool {
-        self.page.is_some_and(|page| page.box_since.is_some())
+        self.page.is_some_and(|page| page.is_box_open)
     }
 
     /// True once an earlier page of this check needed the viewer. The next one runs before their eyes

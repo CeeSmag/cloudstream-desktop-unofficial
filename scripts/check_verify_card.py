@@ -26,6 +26,7 @@ STRICT, PRESSED, ALONE = "strict.localhost", "pressed.localhost", "alone.localho
 WIDGET = "widget.localhost"
 MEASURE_SECS = 3
 ANSWER_SECS = 10  # `ANSWER_TIME` in crates/cloudflare_bridge
+STANDSTILL_SECS = 12  # `STANDSTILL` in crates/cloudflare_window
 
 
 class MeasuredPage(Page):
@@ -387,6 +388,31 @@ def check_closed_card(helper, app):
     app.until("no card at the end", lambda: not on_screen(helper))
 
 
+def check_empty_page(helper, app):
+    """A page on the card that never shows its box is loaded again by itself, twice, and then the check ends."""
+    server, name = helper.server, "empty"
+    ask(helper, name, f"{name}.localhost")
+    app.until("the page out of sight", lambda: len(server.began[name]) == 1)
+    server.slow[name] = Event()
+    server.box[name].set()
+    app.until("the card", lambda: told(helper, "shown", name))
+    server.box[name].clear()
+    server.slow.pop(name).set()
+    times = []
+    for page in (2, 3, 4):
+        app.until(f"page {page}", lambda: len(server.began[name]) == page, STANDSTILL_SECS + 3)
+        times.append(time.monotonic())
+        assert on_card(app, server.began[name][-1]["place"]), server.began[name][-1]
+    app.until("the end of the check", (helper.folder / f"result-{name}.txt").is_file, STANDSTILL_SECS + 3)
+    times.append(time.monotonic())
+    waits = [later - sooner for sooner, later in zip(times, times[1:])]
+    assert all(abs(wait - STANDSTILL_SECS) < 1.5 for wait in waits), waits
+    assert "did not get any further" in helper.result(name) and "retry=true" in helper.result(name), helper.result(name)
+    app.until("no card at the end", lambda: not on_screen(helper), 1)
+    app.pump(0.3)
+    assert len(server.began[name]) == 4, "The page was loaded after the end"
+
+
 def press_box(helper, app, card, name):
     """The viewer's press in the box's frame, handed to the browser's own window: the mouse of whoever uses
     this PC stays where it is, and so does their keyboard."""
@@ -528,6 +554,7 @@ def main():
                 check_closed_card(helper, app)
                 check_strict_site(helper, app)
                 check_viewer_signs(helper, app)
+                check_empty_page(helper, app)
                 pages = check_starts(server)
             except Exception:
                 print("".join(helper.logs))
@@ -543,6 +570,7 @@ def main():
     print(f"Checks nobody has to see: never on screen; {frames} frames in {MEASURE_SECS} s")
     print(f"All {pages} pages were visible from their first script")
     print("The card stays with a ticked site until it answers; a card that opens again starts its page once")
+    print("A page on the card without its box is loaded again twice, then the check ends")
     print("A site that refuses answers: started in view, asked twice, then left alone")
     print("Only a tick or a press in the box counts as an answer; pages that load anew with nobody there do not")
     print(f"Check card: passed; on screen {waited * 1000:.0f} ms after the box")

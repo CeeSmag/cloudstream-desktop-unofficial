@@ -291,6 +291,9 @@ impl SiteWindow {
     pub(crate) fn tick(&mut self, out: &Outbox) {
         self.fetches.poll(&self.view, out);
         self.tell_need(out);
+        if self.is_pending() {
+            self.see_to_standstill(out);
+        }
         if self.is_pending() && Instant::now() >= self.deadline {
             self.close("the check was not passed in time", out);
         }

@@ -79,7 +79,7 @@ pub use resolve_exchange::{
 pub use saved_pass::{
     PassParts, PassRefusal, SavedPass, ServedPass, MAX_PASS_LIFETIME, SERVE_MARGIN,
 };
-pub use skipped_sites::CHECK_REFUSED;
+pub use skipped_sites::{CHECK_REFUSED, CHECK_STOOD_STILL};
 pub use verify_helper::{HelperLaunch, VerifyHelper};
 pub use wall_clock::{SystemClock, WallClock};
 pub use watch::{spawn_watcher, WatchConfig, WatchHandle};

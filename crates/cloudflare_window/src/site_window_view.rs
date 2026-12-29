@@ -3,12 +3,13 @@
 
 use std::time::Instant;
 
-use cloudflare_bridge::HelperStatus;
+use cloudflare_bridge::{HelperStatus, CHECK_STOOD_STILL};
 
 use super::{Phase, SiteWindow};
 use crate::browser_view::BrowserView;
 use crate::outbox::Outbox;
 use crate::verification::DocumentId;
+use crate::viewer_need::Standstill;
 
 /// What a check wants of the card right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +26,7 @@ impl SiteWindow {
     pub(crate) fn show(&mut self, activate: bool) {
         if self.is_pending() {
             self.stage.want(activate);
-            if !self.stage.is_out_of_view() && self.need.take_fresh_start() {
+            if !self.stage.is_out_of_view() && self.need.take_fresh_start(Instant::now()) {
                 self.start_afresh();
             } else {
                 self.reveal();
@@ -39,6 +40,18 @@ impl SiteWindow {
         tracing::info!(host = %self.waiters.owner().host, "the check starts again where the viewer sees it");
         self.stage.await_page();
         self.view.navigate(&self.target);
+    }
+
+    /// Loads a page again that stands still before the viewer's eyes, or ends the check.
+    pub(super) fn see_to_standstill(&mut self, out: &Outbox) {
+        let now = Instant::now();
+        let is_seen = self.stage.is_shown() && !self.stage.is_out_of_view();
+        self.need.note_view(is_seen, now);
+        match self.need.take_standstill(now) {
+            Some(Standstill::LoadAgain) => self.start_afresh(),
+            Some(Standstill::GiveUp) => self.fail_pending(CHECK_STOOD_STILL, out),
+            None => {}
+        }
     }
 
     /// When the check began.
