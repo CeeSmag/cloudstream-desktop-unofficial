@@ -5,7 +5,7 @@ use core_model::PlayableLink;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = subtitle_store::normalize_subtitle(data);
+    let _ = subtitle_store::normalize_subtitle(data, "Arabic");
     if let Ok(text) = std::str::from_utf8(data) {
         let link = PlayableLink {
             url: text.to_owned(),

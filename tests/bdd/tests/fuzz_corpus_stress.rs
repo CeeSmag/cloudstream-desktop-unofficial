@@ -47,10 +47,10 @@ fn read_corpus(target: &str) -> Vec<Vec<u8>> {
 #[test]
 fn fuzz_corpus_subtitle_normalize_never_panics() {
     for seed in read_corpus("subtitle_normalize") {
-        let _ = subtitle_store::normalize_subtitle(&seed);
+        let _ = subtitle_store::normalize_subtitle(&seed, "Arabic");
         for i in 0..200u64 {
             let mutated = mutate_bytes(&seed, i);
-            let _ = subtitle_store::normalize_subtitle(&mutated);
+            let _ = subtitle_store::normalize_subtitle(&mutated, "Arabic");
         }
     }
 }
@@ -58,10 +58,10 @@ fn fuzz_corpus_subtitle_normalize_never_panics() {
 #[test]
 fn fuzz_corpus_m3u8_and_pipe_links_never_panic() {
     for seed in read_corpus("m3u8_rewrite") {
-        let _ = subtitle_store::normalize_subtitle(&seed);
+        let _ = subtitle_store::normalize_subtitle(&seed, "Arabic");
         for i in 0..200u64 {
             let mutated = mutate_bytes(&seed, i);
-            let _ = subtitle_store::normalize_subtitle(&mutated);
+            let _ = subtitle_store::normalize_subtitle(&mutated, "Arabic");
             let text = String::from_utf8_lossy(&mutated).into_owned();
             let _ = app_services::normalize_pipe_link(PlayableLink {
                 url: text,

@@ -4,5 +4,5 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = subtitle_store::normalize_subtitle(data);
+    let _ = subtitle_store::normalize_subtitle(data, "Arabic");
 });
