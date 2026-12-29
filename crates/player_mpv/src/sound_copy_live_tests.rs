@@ -136,6 +136,38 @@ fn sound_copy_lies_where_it_was_in_the_film() {
     assert_eq!(left, 1, "only the film is left");
 }
 
+/// Packets are missing for seven seconds, as at a cut between two parts of a stream: what comes
+/// before and after keeps its place.
+#[test]
+#[ignore = "needs libmpv (set CS_LIBMPV_PATH)"]
+fn sound_copy_keeps_its_place_around_a_hole() {
+    let folder = folder("hole");
+    let mut film = made_up_sound();
+    let hole = 100 * RATE..107 * RATE;
+    let file = folder.join("film.mkv");
+    std::fs::write(&file, matroska_of(&film, &hole)).expect("written");
+    film[hole].fill(0);
+    let player = player(&folder);
+    // The hole at the end, in the middle and at the start of the copy, and none.
+    for (position_ms, longest_ms) in [(60_000, 90_000), (90_000, 60_000), (118_000, 42_000)] {
+        play_paused_at(&player, &file.to_string_lossy(), position_ms);
+        check(&player, &film, longest_ms);
+        let copy = player.copy_sound(longest_ms, &|| true).expect("copied");
+        let half = copy.samples.len() / 2;
+        for (part, from) in [(&copy.samples[..half], 0), (&copy.samples[half..], half)] {
+            let part = SoundCopy {
+                start_ms: copy.start_ms + i64::try_from(from * 1000 / RATE).expect("small"),
+                samples: part.to_vec(),
+            };
+            let off = misplaced_ms(&film, &part);
+            println!("half from {} ms: {off} ms off", part.start_ms);
+            assert!(off.abs() <= 60, "{off} ms off");
+        }
+    }
+    drop(player);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[test]
 #[ignore = "needs libmpv (set CS_LIBMPV_PATH)"]
 fn sound_copy_ends_at_once_when_it_is_no_longer_wanted() {
@@ -191,4 +223,57 @@ fn wav_of(samples: &[i16]) -> Vec<u8> {
     file.extend(size.to_le_bytes());
     file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
     file
+}
+
+/// One EBML element: its id, its length, its content.
+fn element(id: &[u8], content: &[u8]) -> Vec<u8> {
+    let length = u64::try_from(content.len()).expect("length") | (1 << 56);
+    [id, &length.to_be_bytes(), content].concat()
+}
+
+fn number(id: &[u8], value: u32) -> Vec<u8> {
+    element(id, &value.to_be_bytes())
+}
+
+/// The sound as Matroska, a cluster every half second; those inside `hole` are left out.
+fn matroska_of(film: &[i16], hole: &std::ops::Range<usize>) -> Vec<u8> {
+    let kind = element(&[0x42, 0x82], b"matroska");
+    let seconds = (film.len() / RATE) as f64;
+    let info = [
+        number(&[0x2A, 0xD7, 0xB1], 1_000_000),
+        element(&[0x44, 0x89], &(seconds * 1000.0).to_be_bytes()),
+    ]
+    .concat();
+    let audio = [
+        element(&[0xB5], &f64::from(SoundCopy::SAMPLE_RATE).to_be_bytes()),
+        number(&[0x9F], 1),
+        number(&[0x62, 0x64], 16),
+    ]
+    .concat();
+    let track = [
+        number(&[0xD7], 1),
+        number(&[0x73, 0xC5], 1),
+        number(&[0x83], 2),
+        element(&[0x86], b"A_PCM/INT/LIT"),
+        element(&[0xE1], &audio),
+    ]
+    .concat();
+    let tracks = element(&[0xAE], &track);
+    let mut segment = [
+        element(&[0x15, 0x49, 0xA9, 0x66], &info),
+        element(&[0x16, 0x54, 0xAE, 0x6B], &tracks),
+    ]
+    .concat();
+    for (index, part) in film.chunks(RATE / 2).enumerate() {
+        if hole.contains(&(index * RATE / 2)) {
+            continue;
+        }
+        let time = number(&[0xE7], u32::try_from(index * 500).expect("small"));
+        let bytes = part.iter().flat_map(|sample| sample.to_le_bytes());
+        let block: Vec<u8> = [0x81, 0, 0, 0x80].into_iter().chain(bytes).collect();
+        let cluster = [time, element(&[0xA3], &block)].concat();
+        segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+    }
+    let header = element(&[0x1A, 0x45, 0xDF, 0xA3], &kind);
+    [header, element(&[0x18, 0x53, 0x80, 0x67], &segment)].concat()
 }

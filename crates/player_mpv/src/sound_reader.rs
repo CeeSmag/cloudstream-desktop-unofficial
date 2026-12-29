@@ -28,6 +28,8 @@ const OPTIONS: &[(&str, &str)] = &[
     ("audio-samplerate", "16000"),
     ("audio-channels", "mono"),
     ("audio-format", "s16"),
+    // Fills holes in the sound with silence, so that what comes after one keeps its place.
+    ("af", "lavfi=[aresample=async=1]"),
     // One core is enough for sound, and leaves the others to the app.
     ("ad-lavc-threads", "1"),
 ];
