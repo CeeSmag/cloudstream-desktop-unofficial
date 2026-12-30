@@ -22,7 +22,17 @@ internal object ClosedClasses {
     /** They open files by path, past the check of the plugin's folder. */
     private val FILE_SYSTEMS = listOf("okio.internal.ResourceFileSystem")
 
-    private val PREFIXES = CLASS_DEFINERS + SCRIPT_SOURCES + ADDRESS_OPENER + FILE_SYSTEMS
+    /**
+     * Of the JDK: a class loader, the tools (`jar` and others), log handlers that write files, connect
+     * or are made by name, and parameters that name a file or a server to read from.
+     */
+    private val JDK = listOf(
+        "java.security.SecureClassLoader", "java.util.spi.ToolProvider",
+        "java.util.logging.FileHandler", "java.util.logging.LogManager", "java.util.logging.MemoryHandler", "java.util.logging.SocketHandler",
+        "java.security.DomainLoadStoreParameter", "java.security.Policy", "java.security.URIParameter", "java.security.cert.LDAPCertStoreParameters",
+    )
+
+    private val PREFIXES = CLASS_DEFINERS + SCRIPT_SOURCES + ADDRESS_OPENER + FILE_SYSTEMS + JDK
 
     fun isClosed(className: String): Boolean = PREFIXES.any { className.startsWith(it) }
 }

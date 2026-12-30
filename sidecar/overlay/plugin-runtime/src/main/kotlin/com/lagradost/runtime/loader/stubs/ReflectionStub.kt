@@ -4,6 +4,7 @@ import com.lagradost.common.logging.AppLogger
 import com.lagradost.runtime.loader.CompatPluginClassLoader
 import com.lagradost.runtime.loader.PluginTrust
 import com.lagradost.runtime.loader.SafePluginClassLoader
+import com.lagradost.runtime.security.CallRewrites
 import com.lagradost.runtime.security.GuardedMemberPolicy
 import com.lagradost.runtime.security.KotlinReflectionPolicy
 import com.lagradost.runtime.security.PluginSecurityPolicy
@@ -178,7 +179,8 @@ object ReflectionStub {
     /** The answer for a class never changes, and Kotlin's callables ask for the same few again and again. */
     private val classRules = object : ClassValue<ClassRule>() {
         override fun computeValue(type: Class<*>): ClassRule {
-            val byMember = type.name == "java.net.URL" || KotlinReflectionPolicy.isGuardedOwner(type.name.replace('.', '/'))
+            val owner = type.name.replace('.', '/')
+            val byMember = type.name == "java.net.URL" || CallRewrites.isOwner(owner) || KotlinReflectionPolicy.isGuardedOwner(owner)
             return ClassRule(isOpenClass(type), isClosedClass(type), byMember)
         }
     }
@@ -220,8 +222,11 @@ object ReflectionStub {
     private fun isOpenMember(className: String, memberName: String?): Boolean {
         if (className == "java.net.URL") return memberName !in BLOCKED_URL_MEMBERS
         val owner = className.replace('.', '/')
-        val isClosed = memberName != null && !KotlinReflectionPolicy.isOpen(owner, memberName)
-        // Trusted plugins may do with Kotlin's reflection what they like.
+        val isClosed = memberName != null && (
+            CallRewrites.isReplaced(owner, memberName) ||
+                (KotlinReflectionPolicy.isGuardedOwner(owner) && !KotlinReflectionPolicy.isOpen(owner, memberName))
+            )
+        // Trusted plugins may do with these by reflection what they like.
         return !isClosed || PluginTrust.callerIsTrusted()
     }
 

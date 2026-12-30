@@ -6,7 +6,8 @@ import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRule.Redirect
 
 /**
  * Calls of types that are open to plugins, of which only these members go to a stand-in: programs,
- * native libraries and the end of the process, facts about the PC, unguarded HTTP and thread pools.
+ * native libraries and the end of the process, facts about the PC, settings of the whole program,
+ * objects made by name, unguarded HTTP and thread pools.
  *
  * This and the tables of [GuardedMemberPolicy] are the only places where a one-to-one replacement is
  * written down. `PluginCallRewriter` applies them to calls and `HandleBridges` to method handles, so
@@ -34,6 +35,8 @@ object CallRewrites {
         onClass("java/util/Locale", "getDefault", "()Ljava/util/Locale;", PRIVACY, "getSpoofedLocale")
         onClass("java/util/TimeZone", "getDefault", "()Ljava/util/TimeZone;", PRIVACY, "getSpoofedTimeZone")
         onClass("java/time/ZoneId", "systemDefault", "()Ljava/time/ZoneId;", PRIVACY, "getSpoofedZoneId")
+        onInstance("java/security/Provider\$Service", "newInstance", "(Ljava/lang/Object;)Ljava/lang/Object;", STUBS + "ProviderStub")
+        onInstance("java/security/Provider", "configure", "($STRING)Ljava/security/Provider;", STUBS + "ProviderStub")
         for (method in ExecutorsStub.INTERCEPTED_METHODS) {
             onClass("java/util/concurrent/Executors", method.substringBefore(':'), method.substringAfter(':'), STUBS + "ExecutorsStub")
         }
@@ -44,6 +47,14 @@ object CallRewrites {
 
     /** What takes the place of a call of [ref], or `null` when it stays as it is. */
     fun redirectFor(ref: MemberRef): Redirect? = REDIRECTS[ref]
+
+    private val NAMES: Map<String, Set<String>> = REDIRECTS.keys.groupBy({ it.owner }, { it.name }).mapValues { it.value.toSet() }
+
+    /** Whether a member of this class goes to a stand-in; an [owner] is `java/util/Locale`. */
+    fun isOwner(owner: String): Boolean = owner in NAMES
+
+    /** Whether a member of that name does. Reflection knows no stand-ins, so there it is closed. */
+    fun isReplaced(owner: String, name: String): Boolean = NAMES[owner]?.contains(name) == true
 
     /** Every replaced member, for drift tests and diagnostics. */
     fun all(): Map<MemberRef, Redirect> = REDIRECTS
@@ -69,6 +80,10 @@ object CallRewrites {
         onClass(SYSTEM, "getProperties", "()Ljava/util/Properties;", stub)
         onClass(SYSTEM, "getenv", "($STRING)$STRING", stub)
         onClass(SYSTEM, "getenv", "()Ljava/util/Map;", stub)
+        val settings = STUBS + "SystemPropertyStub"
+        onClass(SYSTEM, "setProperty", "($STRING$STRING)$STRING", settings)
+        onClass(SYSTEM, "clearProperty", "($STRING)$STRING", settings)
+        onClass(SYSTEM, "setProperties", "(Ljava/util/Properties;)V", settings)
     }
 
     /** The stand-in takes the receiver first. */

@@ -20,12 +20,15 @@ import org.objectweb.asm.Opcodes
  */
 object GuardedCallRewriter {
 
+    private const val SUPER_CALLS = "com/lagradost/runtime/loader/stubs/SuperCallStub"
+
     /**
      * Emits the guarded call into [mv] and returns `true` when the call is a replaced member;
      * returns `false` (emitting nothing) for anything else.
      */
     fun tryRewrite(mv: MethodVisitor, opcode: Int, ref: MemberRef): Boolean {
         val rule = redirectFor(ref) ?: return false
+        if (opcode == Opcodes.INVOKESPECIAL && rule.instance) checkSuperCall(mv, ref)
         // A site whose opcode does not match the member kind is left alone; the verifier refuses it.
         val expected = when {
             rule.onInterface -> Opcodes.INVOKEINTERFACE
@@ -35,6 +38,12 @@ object GuardedCallRewriter {
         if (opcode != expected) return false
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, rule.owner, rule.name, rule.descriptor, false)
         return true
+    }
+
+    /** `super.name()` of a plugin's subclass: the call stays, behind a check that trusted plugins pass. */
+    private fun checkSuperCall(mv: MethodVisitor, ref: MemberRef) {
+        mv.visitLdcInsn("${ref.owner.substringAfterLast('/')}.${ref.name}")
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, SUPER_CALLS, "check", "(Ljava/lang/String;)V", false)
     }
 
     private fun redirectFor(ref: MemberRef): MemberRule.Redirect? =
