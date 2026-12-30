@@ -7,9 +7,10 @@ use cloudflare_bridge::ANSWER_TIME;
 
 use crate::verification::DocumentId;
 
-/// How many answers of the viewer a site may refuse before the check ends. One can go wrong by
-/// itself (a slow line, a page that lay too long). No check in the logs passed after a refusal.
-const MAX_REFUSED: u8 = 2;
+/// How many answers of the viewer a site may refuse before the check ends. From outside, a press is an
+/// answer wherever it is, but as a rule two pages come before the one with the box: who sees those and
+/// presses in both has not answered anything yet, and must not lose the site by it.
+const MAX_REFUSED: u8 = 3;
 
 /// How long nothing may happen before the viewer's eyes until they are offered to load the page once
 /// more. In the logs a page that worked by itself went on after at most 8 s, and its box came within
@@ -76,6 +77,18 @@ impl ViewerNeed {
         if let Some(page) = self.page.as_mut().filter(|page| page.document == document) {
             page.pressed = Some(now);
         }
+    }
+
+    /// The page is let in only now; it had waited for its turn.
+    pub(crate) fn page_starts(&mut self, now: Instant) {
+        if let Some(page) = self.page.as_mut() {
+            page.since = now;
+        }
+    }
+
+    /// When the page started that is there now.
+    pub(crate) fn page_since(&self) -> Option<Instant> {
+        self.page.map(|page| page.since)
     }
 
     /// The page is asked for anew though the site has not answered the viewer: what comes next is no

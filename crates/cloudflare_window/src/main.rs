@@ -12,6 +12,7 @@
 mod browser_cookies;
 mod browser_view;
 mod card_desk;
+mod check_course;
 #[cfg(all(windows, feature = "check-lab"))]
 mod check_lab;
 mod check_log;

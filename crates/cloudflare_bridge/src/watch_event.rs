@@ -22,7 +22,8 @@ pub enum CloudflareEvent {
         /// The site.
         host: String,
     },
-    /// The page of the check went, after the viewer's answer as a rule; nothing is asked of them now.
+    /// The check runs out of the viewer's sight, or its page went after their answer; nothing is asked
+    /// of them now.
     Checking {
         /// The pending request.
         id: String,
@@ -36,7 +37,7 @@ pub enum CloudflareEvent {
         /// The site.
         host: String,
     },
-    /// The site sent a challenge page, which is for the viewer.
+    /// The check does not go on without the viewer.
     NeedsInput {
         /// The pending request.
         id: String,

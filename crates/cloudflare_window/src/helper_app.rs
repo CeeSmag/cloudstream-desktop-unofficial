@@ -14,6 +14,7 @@ use tao::window::WindowId;
 
 use crate::browser_view::BrowserContext;
 use crate::card_desk::{CardDesk, Wish};
+use crate::check_course::{next_unseen, Call};
 use crate::context_reaper::{contexts_to_release, ContextLimits, ContextState};
 use crate::context_slimming::SlimDelays;
 use crate::helper_events::HelperEvent;
@@ -248,17 +249,34 @@ impl HelperState {
         self.sites.values().filter(|site| site.busy()).count()
     }
 
-    /// Puts the right check on the card. Then every page starts that may: a challenge page only once
-    /// it is before the viewer's eyes.
+    /// Puts the right check on the card, and lets the next ones run without the viewer. Then every page
+    /// starts that may.
     fn serve_card(&mut self) {
         self.card.serve(&mut self.sites, &self.outbox);
+        self.start_unseen_checks();
         for site in self.sites.values_mut() {
             site.let_in();
         }
     }
 
+    /// Goes on whether or not the app has room for its card.
+    fn start_unseen_checks(&mut self) {
+        let pending = || self.sites.iter().filter(|(_, site)| site.is_pending());
+        let running = pending().filter(|(_, site)| site.course().runs_unseen());
+        let waiting = pending().filter(|(_, site)| site.waits_unseen());
+        let waiting = waiting.map(|(key, site)| (site.opened_at(), key.clone()));
+        for key in next_unseen(waiting.collect(), running.count()) {
+            if let Some(site) = self.sites.get_mut(&key) {
+                site.start_unseen(&self.outbox);
+            }
+        }
+    }
+
     fn show(&mut self, id: &str, wish: Wish) {
         if let Some(key) = self.key_holding(id) {
+            if let Some(site) = self.sites.get_mut(&key).filter(|_| wish.look) {
+                site.call_viewer(Call::ViewerAsked);
+            }
             if self.card.placement().is_some() {
                 self.card.prefer(&key, wish);
             } else if let Some(site) = self.sites.get_mut(&key) {

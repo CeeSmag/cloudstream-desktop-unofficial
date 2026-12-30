@@ -16,7 +16,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from check_verify_card import (
-    STILL_SECS, USER32, AppWindow, MeasuredPage, on_screen, place, press_box, serve, shown_card, told,
+    PAGE_SECS, STILL_SECS, USER32, AppWindow, MeasuredPage, on_screen, place, press_box, serve, shown_card, told,
 )
 from check_verify_window import HOST, Helper
 
@@ -70,10 +70,14 @@ def over(helper, app, name, seconds=5):
     app.pump(0.3)
 
 
-def on_the_card(helper, app, name, page=1):
-    """The page number `page` of `name` runs on the card."""
+def runs(helper, app, name, page=1):
     app.until(f"page {page} of {name}", lambda: len(helper.server.began[name]) == page)
     app.pump(0.5)
+
+
+def on_the_card(helper, app, name, page=1):
+    """The page number `page` of `name` runs on the card."""
+    runs(helper, app, name, page)
     return shown_card(helper, app)
 
 
@@ -97,66 +101,76 @@ def without_details(helper, app, name):
 
 
 def by_itself(helper, app):
-    """The page goes on without the viewer, as many do."""
+    """The page goes on without the viewer, as many do, and is never seen."""
     ask(helper, "itself", "one.localhost")
-    on_the_card(helper, app, "itself")
+    runs(helper, app, "itself")
+    assert not on_screen(helper), "The page is on a screen"
     helper.server.ready["itself"].set()
     over(helper, app, "itself")
     return tell(helper, "itself", (
         "began; passes in the browser: none", "asked for: the check begins",
         "reference 8f1a2b3c4d5e6f70, data centre AMS; asked for with: none",
-        "the page starts visible on the card", "loads itself; nobody had pressed in it",
+        "the page starts visible out of the viewer's sight", "loads itself; nobody had pressed in it",
         "answered: 200 the site itself", "ended: passed",
     ))
 
 
 def after_a_press(helper, app):
-    """The pass from the check before is there from the start and known as an old one."""
+    """The usual course: a page that brings a pass by itself, then the one with the box. The pass from the check
+    before is there from the start and known as an old one."""
     ask(helper, "pressed", "one.localhost")
-    card = on_the_card(helper, app, "pressed")
+    runs(helper, app, "pressed")
+    helper.server.anew["pressed"].set()
+    card = on_the_card(helper, app, "pressed", 2)
     press_box(helper, app, card, "pressed")
     helper.server.lets_in.add("pressed")
     helper.server.anew["pressed"].set()
     over(helper, app, "pressed")
     return tell(helper, "pressed", (
         "began; passes in the browser: pass 1 (from before)", "asked for with: pass 1 (from before)",
+        "the page starts visible out of the viewer's sight", "pass 2 (new) came", "asked for with: pass 2 (new)",
+        "from now on for the viewer: the site asks once more after a new pass",
         "the page starts visible on the card", "the viewer pressed in the page",
-        "loads itself after a press", "asked for with: pass 2 (new)", "ended: passed",
+        "loads itself after a press", "asked for with: pass 3 (new)", "ended: passed",
     ))
 
 
 def refused(helper, app):
-    """Two answers that bring a pass the site does not take, with a page between them that loads itself anew and
-    brings one as well. That one is no news when the next answer brings none."""
+    """A viewer who wants to see the check, and three answers that bring a pass the site does not take, with a page
+    between them that loads itself anew and brings one as well."""
     server = helper.server
     ask(helper, "refused", "two.localhost")
-    for page, is_pressed in enumerate((True, False, True), 1):
+    runs(helper, app, "refused")
+    helper.send("show", "two.localhost", "refused")
+    for page, is_pressed in enumerate((True, False, True, True), 1):
         card = on_the_card(helper, app, "refused", page)
         if is_pressed:
             press_box(helper, app, card, "refused")
         server.anew["refused"].set()
     over(helper, app, "refused")
     return tell(helper, "refused", (
-        "a file of the site's check did not load (Script): status 500", "the viewer pressed in the page",
+        "a file of the site's check did not load (Script): status 500",
+        "from now on for the viewer: the viewer wants to see it", "the page is now visible on the card",
+        "the viewer pressed in the page",
         "data centre FRA (the page before came from AMS: the connection has changed); asked for with: pass 1 (new)",
         "did not accept the answer, although a new pass had come of it; refusals so far: 1",
         "loads itself; nobody had pressed in it", "asked for with: pass 2 (new)", "the viewer pressed in the page",
-        "refusals so far: 2", "ended: refused",
+        "refusals so far: 2", "the viewer pressed in the page", "refusals so far: 3", "ended: refused",
     ))
 
 
 def loaded_again(helper, app):
-    """Nothing happens in the page, so the viewer has it loaded again."""
+    """Nothing happens in the page, so it comes onto the card, and then the viewer has it loaded again."""
     server, name = helper.server, "still"
     ask(helper, name, "three.localhost")
-    on_the_card(helper, app, name)
-    app.until("the offer", lambda: told(helper, "stands-still", name), STILL_SECS + 2)
+    app.until("the offer", lambda: told(helper, "stands-still", name), PAGE_SECS + STILL_SECS + 3)
     assert len(server.asked[name]) == 1, "The page was loaded without the viewer"
     helper.send("load-again", name)
     on_the_card(helper, app, name, 2)
     server.ready[name].set()
     over(helper, app, name)
     return tell(helper, name, (
+        "from now on for the viewer: its page does not go on by itself", "the page is now visible on the card",
         "nothing happens in the page; the viewer may load it again",
         "asked for: the viewer wants it loaded again", "ended: passed",
     ))
@@ -164,10 +178,10 @@ def loaded_again(helper, app):
 
 def skipped(helper, app):
     ask(helper, "skipped", "four.localhost")
-    on_the_card(helper, app, "skipped")
+    runs(helper, app, "skipped")
     helper.send("cancel", "skipped")
     over(helper, app, "skipped")
-    return tell(helper, "skipped", ("the page starts visible on the card", "ended: not passed, verification was cancelled"))
+    return tell(helper, "skipped", ("the page starts visible out of the viewer's sight", "ended: not passed, verification was cancelled"))
 
 
 def run(helper, app):

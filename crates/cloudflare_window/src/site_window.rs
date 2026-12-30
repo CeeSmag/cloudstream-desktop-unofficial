@@ -10,6 +10,7 @@ use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use url::{Origin, Url};
 
 use crate::browser_view::{open_view, BrowserContext, BrowserSource, BrowserView, RecycleParts};
+use crate::check_course::{Call, CheckCourse};
 use crate::check_log;
 use crate::check_stage::CheckStage;
 use crate::check_story::CheckStory;
@@ -63,15 +64,14 @@ pub(crate) struct SiteWindow {
     needs_browser: bool,
     /// Same-origin waiters whose URL differed from the owner when a URL-specific redirect finished.
     deferred: Vec<VerifyRequest>,
-    /// What the check needs of the viewer.
+    /// Whether the check needs the viewer yet.
+    course: CheckCourse,
+    /// What it needs of them.
     need: ViewerNeed,
     /// The browser is told that its page is seen.
     is_revealed: bool,
     /// Since when the answer for the next page is there and judged, until that page starts.
     held_since: Option<Instant>,
-    /// When the version `quiet` of the check lab met the first challenge page.
-    #[cfg(all(windows, feature = "check-lab"))]
-    unseen_since: Option<Instant>,
     /// The check's course, for the detailed log only.
     story: Option<CheckStory>,
 }
@@ -82,6 +82,19 @@ pub(crate) struct WindowParts<'a> {
     pub(crate) proxy: EventLoopProxy<HelperEvent>,
     /// The card the window belongs on; None gives it an ordinary window.
     pub(crate) card: Option<CardPlacement>,
+}
+
+/// A check that can run without being seen starts so.
+fn first_course(stage: &CheckStage) -> CheckCourse {
+    #[cfg(all(windows, feature = "check-lab"))]
+    if crate::check_lab::starts_in_view() {
+        return CheckCourse::ForViewer;
+    }
+    if stage.is_attached() {
+        CheckCourse::Waiting
+    } else {
+        CheckCourse::ForViewer
+    }
 }
 
 impl SiteWindow {
@@ -101,10 +114,12 @@ impl SiteWindow {
         )?;
         let fetches = PageFetches::new(parts.proxy, request.id.clone());
         let story = CheckStory::begin(is_detailed(), &request.id, Instant::now());
+        let stage = CheckStage::new(window, parts.card, present);
         Ok(Self {
             view,
             browser_events: source,
-            stage: CheckStage::new(window, parts.card, present),
+            course: first_course(&stage),
+            stage,
             waiters: Waiters::new(request),
             target,
             phase: Phase::Loading,
@@ -121,8 +136,6 @@ impl SiteWindow {
             need: ViewerNeed::default(),
             is_revealed: false,
             held_since: None,
-            #[cfg(all(windows, feature = "check-lab"))]
-            unseen_since: None,
             story,
         })
     }
@@ -209,9 +222,15 @@ impl SiteWindow {
             tracing::debug!(id = %self.waiters.owner().id, "the small page was challenged; dropping the window");
             self.phase = Phase::Finished;
         }
-        if response.is_interstitial() && self.refuses_answers(&response, &cookies) {
-            self.fail_pending(CHECK_REFUSED, out);
-            return;
+        if response.is_interstitial() {
+            let has_new_pass = self.has_new_pass(&cookies);
+            if self.refuses_answers(&response, has_new_pass) {
+                self.fail_pending(CHECK_REFUSED, out);
+                return;
+            }
+            if has_new_pass && self.course.runs_unseen() {
+                self.call_viewer(Call::PassNotEnough);
+            }
         }
         let Phase::Checking(check) = &mut self.phase else {
             return;
@@ -220,15 +239,16 @@ impl SiteWindow {
         self.apply_decision(decision, leaves_origin || response.attachment, out);
     }
 
+    /// True when a pass came with the last page, which the site has been sent now.
+    fn has_new_pass(&self, cookies: &Cookies) -> bool {
+        matches!(&self.phase, Phase::Checking(check) if check.has_untried_pass(cookies))
+    }
+
     /// Notes a challenge page that came after one the viewer had pressed in. True when the site has
     /// refused enough of their answers.
-    fn refuses_answers(&mut self, response: &MainResponse, cookies: &Cookies) -> bool {
+    fn refuses_answers(&mut self, response: &MainResponse, has_new_pass: bool) -> bool {
         let Some(refusal) = self.need.challenged_again(Instant::now()) else {
             return false;
-        };
-        let has_new_pass = match &self.phase {
-            Phase::Checking(check) => check.has_untried_pass(cookies),
-            _ => false,
         };
         check_log::refusal(self.waiters.owner(), refusal, response, has_new_pass);
         self.tell(|story, now| story.asked_again(&refusal, has_new_pass, now));
@@ -305,6 +325,7 @@ impl SiteWindow {
 
     pub(crate) fn tick(&mut self, out: &Outbox) {
         self.fetches.poll(&self.view, out);
+        self.end_unseen_run();
         self.tell_need(out);
         if self.is_pending() {
             self.tell_standstill(out);

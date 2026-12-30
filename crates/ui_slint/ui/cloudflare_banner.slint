@@ -114,7 +114,8 @@ export component CloudflareBanner inherits Rectangle {
             vertical-alignment: center;
         }
 
-        if root.is-permission || root.is-needs-input || root.is-in-window || (root.is-failed && CloudflareBannerState.can-retry): TvButton {
+        // A check the viewer started themself goes on out of sight at first; they may want to see it.
+        if root.is-permission || root.is-needs-input || root.is-in-window || root.is-verifying || (root.is-failed && CloudflareBannerState.can-retry): TvButton {
             text: root.is-permission ? "Verify" : (root.is-failed ? "Try again" : "Show check");
             kind: "primary";
             compact: true;

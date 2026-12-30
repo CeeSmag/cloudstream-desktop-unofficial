@@ -67,8 +67,8 @@ pub enum HelperStatus {
         /// The site.
         host: String,
     },
-    /// The page went, after the viewer's answer as a rule; nothing is asked of them until the site
-    /// sends another one.
+    /// The site's challenge page runs out of the viewer's sight, or it went after their answer; nothing
+    /// is asked of them now.
     Checking {
         /// The site.
         host: String,
@@ -82,7 +82,7 @@ pub enum HelperStatus {
         /// The request that owns the check.
         id: String,
     },
-    /// The site sent a challenge page: it is for the viewer, from its first moment on.
+    /// The check does not go on without the viewer: all its pages are for them from now on.
     NeedsInput {
         /// The site.
         host: String,

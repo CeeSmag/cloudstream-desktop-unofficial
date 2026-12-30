@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 pub(crate) struct CheckTimes {
     asked: Instant,
     shown_after: Option<Duration>,
-    /// How often it was the viewer's turn: 0 when the site let the browser in at once, 2 and more
-    /// when it asked again after an answer.
+    /// How often it was the viewer's turn: 0 when the check passed without them, 2 and more when the
+    /// site asked again after an answer.
     pub(crate) calls: u32,
     /// Buttons the viewer pressed in the app for this check. Ticks on the site's page are not seen
     /// here; the helper logs them.

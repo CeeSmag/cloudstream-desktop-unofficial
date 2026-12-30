@@ -4,8 +4,8 @@ Run with python scripts/check_verify_card.py path/to/cloudstream-verify.
 Local pages only: it never contacts a real site.
 
 What it protects: sites refused every check whose page the app had touched, and took the same checks from
-pages left alone. So a page starts on the card, before the viewer's eyes, one site at a time; it runs no script
-of the app, is not scrolled by it, and is not loaded again by it while it is there.
+pages left alone, on the card and out of sight. So a check runs out of sight until it needs the viewer, then on the
+card, one site at a time; its pages run no script of the app, are not scrolled by it, and are not loaded again by it.
 """
 
 import argparse
@@ -32,6 +32,7 @@ MEASURE_SECS = 3
 ANSWER_SECS = 10  # `ANSWER_TIME` in crates/cloudflare_bridge
 STILL_SECS = 20  # `STILL_TIME` in crates/cloudflare_window
 FRESH_SECS = 30  # `FRESH` in crates/cloudflare_window
+PAGE_SECS = 8  # `PAGE_TIME` in crates/cloudflare_window
 
 # The measures of Cloudflare's page in a narrow window, with the longest text it was seen to have and a site's
 # name that needs two lines. The box is a frame of another site, as Cloudflare's is.
@@ -95,7 +96,9 @@ class MeasuredPage(Page):
             return super().do_GET()
         is_told = self.server.anew[name].is_set()
         self.server.anew[name].clear()
-        self.html("anew" if is_told else "")
+        new = self.server.brings.pop(name, None) if is_told else None
+        cookie = [("Set-Cookie", f"cf_clearance={new}; Path=/challenge/{name}; HttpOnly")] if new else None
+        self.html("anew" if is_told else "", headers=cookie)
 
     def do_POST(self):
         size = int(self.headers["Content-Length"])
@@ -253,35 +256,60 @@ def press_box(helper, app, card, name):
     app.pump(0.2)
 
 
-def check_start(helper, app):
-    """The first site's page starts on the card and runs at full speed there. The second one's waits for its turn
-    before its first script, and neither is ever anywhere else."""
-    server = helper.server
+def is_out_of_sight(place):
+    """True when a page that is at `place` is on no screen."""
+    left, top = USER32.GetSystemMetrics(76), USER32.GetSystemMetrics(77)
+    right, bottom = left + USER32.GetSystemMetrics(78), top + USER32.GetSystemMetrics(79)
+    return not (left <= place[0] < right and top <= place[1] < bottom)
+
+
+def go_on(server, name, brings=None):
+    """The page of `name` loads itself anew, with a new pass if it `brings` one."""
+    if brings:
+        server.brings[name] = brings
+    server.anew[name].set()
+
+
+def check_unseen(helper, app):
+    """The first pages run at full speed where nobody sees them, two at once. A page that stays comes onto the card
+    as it is, one site at a time, and a check that ends before that was never seen."""
+    server, first = helper.server, ("same", "second")
     USER32.SetForegroundWindow(app.handle)
     app.pump(0.2)
     place(helper, app)
     started = time.monotonic()
-    ask(helper, "same", HOST)
-    app.until("the page on the card", lambda: server.began["same"])
+    for name, host in (("same", HOST), ("second", "second.localhost"), ("third", "third.localhost")):
+        ask(helper, name, host)
+        app.until(f"{name} is asked", lambda: server.asked[name])
+    app.until("both pages", lambda: all(server.began[name] for name in first), 2)
     waited = time.monotonic() - started
-    ask(helper, "second", "second.localhost")
-    app.until("the second site is asked", lambda: server.asked["second"])
-    card, = visible_windows(helper.proc.pid)
-    while "same" not in server.speed:
+    while not set(first) <= server.speed.keys():
         app.pump(0.01)
-        assert visible_windows(helper.proc.pid) <= {card}, "A second window is open"
-        assert time.monotonic() - started < 12, "The page does not run"
-    speed = server.speed["same"]
-    assert speed["frames"] > 20 * MEASURE_SECS, f"The page is slowed down: {speed}"
-    assert not speed["turns"], f"The page was hidden in between: {speed}"
-    assert on_card(app, server.began["same"][0]["place"]), (server.began["same"], app.card_area())
-    assert not server.began["second"], "The second site's page runs where nobody sees it"
-    for name in ("same", "second"):
-        assert told(helper, "needs-input", name) == 1, helper.logs[-5:]
+        assert not on_screen(helper), "A check that needs nobody is on a screen"
+        assert time.monotonic() - started < 12, "The pages do not run"
+    for name in first:
+        speed, page = server.speed[name], server.began[name][0]
+        assert speed["frames"] > 20 * MEASURE_SECS, f"{name} is slowed down: {speed}"
+        assert not speed["turns"], f"{name} was hidden in between: {speed}"
+        assert is_out_of_sight(page["place"]), page
+        assert (told(helper, "checking", name), told(helper, "needs-input", name)) == (1, 0), helper.logs[-5:]
+    assert not server.began["third"], "Three pages run at once"
+
+    card = shown_card(helper, app)
+    stayed = time.monotonic() - started
+    assert PAGE_SECS <= stayed < PAGE_SECS + 2, f"The page came onto the card after {stayed:.1f} s"
+    app.until("the second one waits", lambda: told(helper, "needs-input", "second") == 1, 2)
     assert (told(helper, "shown", "same"), told(helper, "shown", "second")) == (1, 0)
+    check_rests(helper, app, "second", True)
+    app.until("the third one's turn", lambda: server.began["third"], 2)
+    app.pump(0.5)
+    server.ready["third"].set()
+    answered(helper, app, "third")
+    assert not told(helper, "needs-input", "third") and on_screen(helper) == {card}, "A check that needed nobody was seen"
+    assert [len(server.asked[name]) for name in (*first, "third")] == [1, 1, 1], "The app loaded a page again"
     # Somebody may be using this PC, so the keyboard may move on; it must not move to a check.
     assert process_of(USER32.GetForegroundWindow()) != helper.proc.pid, "The card took the keyboard"
-    return card, waited, speed["frames"]
+    return card, waited, server.speed["same"]["frames"]
 
 
 def check_rests(helper, app, name, expected):
@@ -349,8 +377,13 @@ def check_looks(helper, app):
 
 def check_standstill(helper, app, card):
     """A page in which nothing happens is left alone; the app only hears that it may offer to load it again. A press
-    takes that back, and it is the viewer who has it loaded again."""
+    takes that back, and it is the viewer who has it loaded again. Meanwhile another check comes to need them."""
     server = helper.server
+    ask(helper, "fresh", "fresh.localhost")
+    app.until("a page out of sight", lambda: server.began["fresh"])
+    go_on(server, "fresh", brings="new")
+    app.until("the word that it needs the viewer", lambda: told(helper, "needs-input", "fresh"), 2)
+
     offer = lambda is_still: said_of(helper, "stands-still", "same") == [str(int(is_still))]  # noqa: E731
     app.until("the offer", lambda: offer(True), STILL_SECS + 2)
     app.pump(3)
@@ -365,16 +398,16 @@ def check_standstill(helper, app, card):
 
 def check_after_press(helper, app, card):
     """The card stays with the site that was just answered until its word is known: first it asks once more, then it
-    never answers, and only then the next site has its turn. That one's page had waited so long that the site is
-    asked for a new one, and the old one never runs."""
+    never answers, and only then the next sites have their turn. One goes on where its page was; the other one's had
+    not started yet and has waited so long that the site is asked for a new one."""
     server = helper.server
-    pages, others = server.began["same"], server.began["second"]
+    pages = server.began["same"]
     before = len(pages)
     server.slow["same"] = Event()
     press_box(helper, app, card, "same")
-    server.anew["same"].set()
+    go_on(server, "same")
     app.until("the page is gone", lambda: not on_screen(helper), 1)
-    app.until("the word that the site works on it", lambda: told(helper, "checking", "same") == 1, 1)
+    app.until("the word that the site works on it", lambda: told(helper, "checking", "same") == 2, 1)
     app.pump(1.5)
     assert not told(helper, "shown", "second"), "The card went to the next site"
     assert not on_screen(helper), "A window without a page covers the app's card"
@@ -385,18 +418,22 @@ def check_after_press(helper, app, card):
     assert told(helper, "needs-input", "same") == 2, "The app was not told that it is the viewer's turn"
 
     # A site that never answers does not keep the others waiting for ever.
-    app.pump(max(0, server.asked["second"][0] + FRESH_SECS + 1 - time.monotonic()))
+    app.pump(max(0, server.asked["fresh"][1] + FRESH_SECS + 1 - time.monotonic()))
     server.slow["same"] = Event()
     gone = time.monotonic()
-    server.anew["same"].set()
+    go_on(server, "same")
     app.until("the next site's turn", lambda: told(helper, "shown", "second"), ANSWER_SECS + 3)
     waited = time.monotonic() - gone
     assert waited > ANSWER_SECS - 1, f"The card waited only {waited:.1f} s for the answer"
-    app.until("the next site's page", lambda: len(others) == 1)
-    assert len(server.asked["second"]) == 2, "The page had waited too long and started all the same"
-    assert on_card(app, others[0]["place"]), others
+    check_rests(helper, app, "second", False)
+    assert len(server.asked["second"]) == 1, "The page did not go on where it was"
     server.ready["second"].set()
     answered(helper, app, "second")
+    app.until("the last site's page", lambda: len(server.began["fresh"]) == 2)
+    assert len(server.asked["fresh"]) == 3, "The page had waited too long and started all the same"
+    assert on_card(app, server.began["fresh"][1]["place"]), server.began["fresh"]
+    server.ready["fresh"].set()
+    answered(helper, app, "fresh")
 
     # The answer comes after all.
     app.until("no card", lambda: not on_screen(helper), 2)
@@ -410,72 +447,119 @@ def check_after_press(helper, app, card):
     answered(helper, app, "same")
 
 
+def check_usual_course(helper, app):
+    """As real sites do it: the first page loads itself anew, the second one as well with a pass, and the site asks
+    all the same. Only the third page, with the box, is for the viewer, and it starts before their eyes."""
+    server, name = helper.server, "usual"
+    ask(helper, name, f"{name}.localhost")
+    for number, brings in ((1, None), (2, "new")):
+        app.until(f"page {number}", lambda: len(server.began[name]) == number)
+        app.pump(1)
+        assert not on_screen(helper), f"Page {number} is on a screen"
+        assert is_out_of_sight(server.began[name][-1]["place"]), server.began[name]
+        go_on(server, name, brings)
+    app.until("the page with the box", lambda: len(server.began[name]) == 3, 3)
+    assert on_card(app, server.began[name][-1]["place"]), ("It did not start on the card", server.began[name])
+    assert len(server.asked[name]) == 3, "The app asked for a page"
+    assert [told(helper, word, name) for word in ("checking", "needs-input", "shown")] == [1, 1, 1], helper.logs[-9:]
+    press_box(helper, app, shown_card(helper, app), name)
+    server.ready[name].set()
+    answered(helper, app, name)
+    app.until("no card at the end", lambda: not on_screen(helper))
+
+
 def check_closed_card(helper, app):
-    """A video opens and the card closes while a page is on its way to it and two more sites wait. Nothing runs
-    meanwhile, and when it opens again every page starts once, on the card, when its turn comes."""
-    server, names = helper.server, ("early", "later", "last")
-    for name in names:
-        ask(helper, name, f"{name}.localhost")
-        app.until(f"{name} is asked", lambda: server.asked[name])
-    app.until("the first page", lambda: server.began["early"])
-    server.slow["early"] = Event()
-    server.anew["early"].set()
-    app.until("the first page is gone", lambda: not on_screen(helper))
+    """While a video plays or a dialog is open there is no card. Checks run out of sight all the same: one ends there,
+    also while the app is minimised, and the others go as far as they get without the viewer."""
+    server = helper.server
     place(helper, app, visible=False)
-    app.pump(0.2)
-    server.slow.pop("early").set()
-    app.pump(1)
+    for name in ("alone", "stays"):
+        ask(helper, name, f"{name}.localhost")
+        app.until(f"{name} runs", lambda: server.began[name])
+    server.ready["alone"].set()
+    answered(helper, app, "alone")
+    ask(helper, "course", "course.localhost")
+    app.until("the next one runs", lambda: server.began["course"])
+    go_on(server, "course", brings="new")
+    app.until("both wait for the viewer", lambda: all(told(helper, "needs-input", name) for name in ("stays", "course")), PAGE_SECS + 2)
+    check_rests(helper, app, "stays", True)
+    app.tk.iconify()
+    app.pump(0.3)
+    ask(helper, "small", "small.localhost")
+    app.until("a page while the app is minimised", lambda: server.began["small"])
+    server.ready["small"].set()
+    answered(helper, app, "small")
+    app.tk.deiconify()
+    app.pump(0.5)
     assert not on_screen(helper), "The card is closed"
-    starts = [len(server.began[name]) for name in names]
-    assert starts == [1, 0, 0], f"A page started without the viewer: {starts}"
+    assert not [line for line in helper.logs if line.startswith("shown") and line.split("\t")[2].strip() in ("alone", "stays", "course", "small")]
+    assert [len(server.began[name]) for name in ("stays", "course")] == [1, 1], "A page for the viewer started without them"
 
     place(helper, app)
-    for name, pages in zip(names, (2, 1, 1)):
-        app.until(f"{name} on the card", lambda: len(server.began[name]) == pages)
+    for name, pages in (("stays", 1), ("course", 2)):
+        app.until(f"{name} on the card", lambda: told(helper, "shown", name) and len(server.began[name]) == pages)
         app.pump(0.6)
-        assert len(server.began[name]) == pages, f"{name} started several times"
-        assert on_card(app, server.began[name][-1]["place"]), server.began[name][-1]
+        assert len(server.asked[name]) == pages, f"{name} was loaded again"
         assert len(on_screen(helper)) == 1, "Not one check on the card"
         server.ready[name].set()
         answered(helper, app, name)
+    assert on_card(app, server.began["course"][1]["place"]), server.began["course"]
     app.until("no card at the end", lambda: not on_screen(helper))
 
 
 def go_through(helper, app, name, presses):
-    """The page loads itself anew after each of `presses`, with a press in the box's frame before or with nobody
-    there."""
+    """The viewer asks to see the check at once. Its page loads itself anew after each of `presses`, with a press in
+    the box's frame before or with nobody there."""
     server, host = helper.server, f"{name}.localhost"
     ask(helper, name, host)
+    app.until("the page", lambda: server.began[name])
+    assert not on_screen(helper), "Nobody has asked for it yet"
+    helper.send("show", host, name)
+    app.until("the check they asked for", lambda: on_screen(helper), 1)
+    assert len(server.asked[name]) == 1, "The page was loaded again for it"
     for page, is_pressed in enumerate(presses, 1):
         card = shown_card(helper, app)
         app.until("the page on the card", lambda: len(server.began[name]) == page)
         app.pump(0.3)
         if is_pressed:
             press_box(helper, app, card, name)
-        server.anew[name].set()
+        go_on(server, name)
         app.until("the page is gone", lambda: len(server.asked[name]) == page + 1)
     app.pump(0.5)
     return [line for line in helper.logs if host in line and "did not accept the answer" in line]
 
 
 def check_answers(helper, app):
-    """A site that refuses two answers is not asked again. Only a page with a press in it was answered: pages load
-    themselves anew without the viewer as well, before their box comes."""
-    lines = go_through(helper, app, "strict", (False, True, False, True))
-    assert len(lines) == 2, lines
+    """Who presses in the two pages before the box has not used up their answers. A site that refuses three is not
+    asked again. Only a page with a press in it was answered."""
+    server = helper.server
+    assert len(go_through(helper, app, "hasty", (True, True))) == 2
+    app.until("the page with the box", lambda: len(server.began["hasty"]) == 3)
+    press_box(helper, app, shown_card(helper, app), "hasty")
+    server.ready["hasty"].set()
+    answered(helper, app, "hasty")
+
+    lines = go_through(helper, app, "strict", (False, True, False, True, True))
+    assert len(lines) == 3, lines
     for count, line in enumerate(lines, 1):
         for fact in (f"refused={count}", "status=403", "has_new_pass=false"):
             assert fact in line, (fact, line)
     app.until("the end of the check", (helper.folder / "result-strict.txt").is_file, 3)
     assert "ok=false" in helper.result("strict") and "does not accept" in helper.result("strict"), helper.result("strict")
     app.until("no card at the end", lambda: not on_screen(helper), 2)
-    assert len(helper.server.began["strict"]) == 4, "The site was asked again"
-    assert told(helper, "needs-input", "strict") == 2, "The card's words changed with every page"
+    assert len(server.began["strict"]) == 5, "The site was asked again"
+    assert told(helper, "needs-input", "strict") == 3, "The card's words changed with every page"
 
-    assert not go_through(helper, app, "alone", (False,) * 5)
-    assert not (helper.folder / "result-alone.txt").exists(), helper.result("alone")
-    helper.send("cancel", "alone")
+    assert not go_through(helper, app, "nobody", (False,) * 5)
+    assert not (helper.folder / "result-nobody.txt").exists(), helper.result("nobody")
+    helper.send("cancel", "nobody")
     app.until("no card at the end", lambda: not on_screen(helper), 2)
+
+    ask(helper, "dropped", "dropped.localhost")
+    app.until("a page out of sight", lambda: server.began["dropped"])
+    helper.send("cancel", "dropped")
+    app.until("its end", (helper.folder / "result-dropped.txt").is_file, 3)
+    app.until("its window's end", lambda: not visible_windows(helper.proc.pid), 3)
 
 
 def check_pages(server):
@@ -492,25 +576,28 @@ def serve(server):
     """What the pages say and are told."""
     server.ready, server.exposed, server.anew = defaultdict(Event), Event(), defaultdict(Event)
     server.asked, server.began = defaultdict(list), defaultdict(list)
-    server.looks, server.pressed, server.slow, server.speed = {}, {}, {}, {}
+    server.looks, server.pressed, server.slow, server.speed, server.brings = {}, {}, {}, {}, {}
     Thread(target=server.serve_forever, daemon=True).start()
 
 
 def run(helper, app):
-    card, waited, frames = check_start(helper, app)
+    card, waited, frames = check_unseen(helper, app)
     check_card(helper, app, card)
     check_place(helper, app, card)
     check_looks(helper, app)
     check_standstill(helper, app, card)
     check_after_press(helper, app, card)
+    check_usual_course(helper, app)
     check_closed_card(helper, app)
     check_answers(helper, app)
     pages = check_pages(helper.server)
-    print(f"All {pages} pages started on the card, visible from their first script; {frames} frames in {MEASURE_SECS} s")
+    print(f"All {pages} pages started visible from their first script; {frames} frames in {MEASURE_SECS} s out of sight")
+    print(f"A page that stays, one that follows a new pass and one asked for are on the card; what ends before is never seen")
     print("No page was touched, scrolled or loaded again by the app; the box of a tall page is in view")
     print("A page in which nothing happens is offered to be loaded again, and the viewer's word loads it")
     print("The card stays with an answered site until its word is known; the next page waits for its turn")
-    print("A site that refuses two answers is left alone; pages that load anew without a press do not count")
+    print("Without a card checks go as far as they get alone, also while the app is minimised")
+    print("Presses in the two pages before the box cost nothing; a site that refuses three answers is left alone")
     print(f"Check card: passed; the first page was there after {waited * 1000:.0f} ms")
 
 

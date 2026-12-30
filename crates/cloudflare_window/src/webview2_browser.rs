@@ -224,13 +224,7 @@ fn install_host(
     native
         .controller()
         .set_bounds(0, 0, size.width, size.height)?;
-    #[cfg(feature = "check-lab")]
-    let asks_for_dark = crate::check_lab::asks_for_dark();
-    #[cfg(not(feature = "check-lab"))]
-    let asks_for_dark = true;
-    if asks_for_dark {
-        prefer_dark(native.webview());
-    }
+    prefer_dark(native.webview());
     let native = Rc::new(native);
     let observer = Rc::new(protocol::Observer::new(
         source.clone(),

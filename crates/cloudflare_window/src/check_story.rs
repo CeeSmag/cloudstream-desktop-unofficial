@@ -13,6 +13,7 @@ use cloudflare_bridge::{
     CookieExpiry, CookieValue, Outcome, PassCookie, CHECK_REFUSED, CLEARANCE_COOKIE,
 };
 
+use crate::check_course::Call;
 use crate::page_notes::{secs_until, Gate, PageNote, PassSeen, Reach};
 use crate::verification::{Cookies, MainResponse, ObservedResponse};
 use crate::viewer_need::Refusal;
@@ -28,7 +29,7 @@ pub(crate) enum Why {
     First,
     /// Nothing had happened in the last one for a while, and the viewer took up the offer.
     ViewerAsked,
-    /// Its answer lay too long until the card was free.
+    /// Its answer lay too long until its turn came.
     WaitedTooLong,
 }
 
@@ -37,7 +38,7 @@ impl fmt::Display for Why {
         formatter.write_str(match self {
             Self::First => "the check begins",
             Self::ViewerAsked => "the viewer wants it loaded again",
-            Self::WaitedTooLong => "it had waited too long for its turn on the card",
+            Self::WaitedTooLong => "it had waited too long for its turn",
         })
     }
 }
@@ -306,6 +307,11 @@ impl CheckStory {
         if self.page.started.is_some() && self.sight.replace(sight) != Some(sight) {
             self.tell(now, format_args!("the page is now {sight}"));
         }
+    }
+
+    /// The check needs the viewer from now on.
+    pub(crate) fn calls_viewer(&mut self, call: Call, now: Instant) {
+        self.tell(now, format_args!("from now on for the viewer: {call}"));
     }
 
     /// The viewer pressed in the page: on its box, as a rule.

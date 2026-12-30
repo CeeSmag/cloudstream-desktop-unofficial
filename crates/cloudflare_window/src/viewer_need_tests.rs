@@ -14,11 +14,11 @@ fn on_card(now: Instant) -> ViewerNeed {
 }
 
 #[test]
-fn every_challenge_page_is_for_the_viewer_and_the_app_hears_it_once() {
+fn the_app_hears_once_that_a_check_waits_for_the_viewer() {
     let (mut need, now) = (ViewerNeed::default(), Instant::now());
     assert!(!need.take_due(), "no page yet");
     need.observe(FIRST, now);
-    assert!(need.take_due(), "from its first moment");
+    assert!(need.take_due());
     need.observe(FIRST, now);
     assert!(!need.take_due(), "told once");
 }
@@ -57,7 +57,8 @@ fn a_site_that_refuses_answers_is_not_asked_for_ever() {
     assert_eq!(first, expected);
     assert!(!first.is_final(), "one may go wrong");
     assert_eq!(need.challenged_again(now), None, "counted once");
-    assert!(refuse(&mut need, SECOND, now).is_final());
+    assert!(!refuse(&mut need, SECOND, now).is_final());
+    assert!(refuse(&mut need, DocumentId(9), now).is_final());
 }
 
 #[test]
@@ -153,4 +154,33 @@ fn a_check_that_lost_the_card_tells_of_its_next_page() {
     need.call_off();
     need.observe(SECOND, now);
     assert!(need.take_due());
+}
+
+/// The usual course: two pages that go on by themselves, the second with a pass, and the box on the
+/// third. Impatient presses in the first two are no answers, and the site must not be left out for them.
+#[test]
+fn presses_before_the_box_never_end_a_check() {
+    let (mut need, now) = (ViewerNeed::default(), Instant::now());
+    for page in [1, 2] {
+        need.observe(DocumentId(page), now);
+        need.pressed(DocumentId(page), now);
+        need.leave_page(true, now);
+        let refusal = need.challenged_again(now);
+        assert!(!refusal.is_some_and(|refusal| refusal.is_final()), "{page}");
+    }
+}
+
+#[test]
+fn a_page_counts_from_its_start_however_long_it_waited() {
+    let (mut need, now) = (ViewerNeed::default(), Instant::now());
+    assert_eq!(need.page_since(), None);
+    need.page_starts(now);
+    assert_eq!(need.page_since(), None, "there is none");
+    need.observe(FIRST, now);
+    let start = now + STILL_TIME;
+    need.page_starts(start);
+    need.observe(FIRST, start + MOMENT);
+    assert_eq!(need.page_since(), Some(start));
+    need.leave_page(false, start);
+    assert_eq!(need.page_since(), None);
 }

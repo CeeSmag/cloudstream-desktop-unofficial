@@ -2,8 +2,8 @@
 //!
 //! One site at a time is shown while the others wait behind it (`+N more`). The check on the card
 //! always comes first: it is what the viewer looks at. Then `NeedsPermission` > `NeedsInput` >
-//! `Failed` > `Verifying` > `Verified`. A check without a page for the viewer (`Starting`) is not
-//! shown at all: many sites let the browser in at once.
+//! `Failed` > `Verifying` > `Verified`. A check that runs out of the viewer's sight (`Starting`) is not
+//! shown at all: it may well pass by itself.
 //!
 //! Key invariants:
 //! - A terminal `Verified` confirmation carries a mandatory expiry deadline and **never** blocks
@@ -160,8 +160,8 @@ impl PromptQueue {
         }
     }
 
-    /// How many sites the viewer sees announced behind the shown one. Checks without a page for them
-    /// do not count: many pass by themselves.
+    /// How many sites the viewer sees announced behind the shown one. Checks that run out of their
+    /// sight do not count: they may pass by themselves.
     fn waiting_behind(&self) -> usize {
         self.waiting
             .iter()

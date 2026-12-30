@@ -120,13 +120,11 @@ fn handle_watch_verify(dir: &Path, host: &str, id: &str) -> Option<ExitCode> {
             send_line(&format!("shown\t{host}\t{id}\n"));
             send_line(&format!("stands-still\t{host}\t{id}\t1\n"));
         }
-        // The viewer has answered and the site works on it, until the app closes the card.
-        other if other.starts_with("run-") => {
-            send_line(&format!("needs-input\t{host}\t{id}\n"));
+        // Out of sight until the app closes the card, which passes them too; opening it brings up the
+        // box of the `box-` ones.
+        other if other.starts_with("run-") || other.starts_with("box-") => {
             send_line(&format!("checking\t{host}\t{id}\n"));
         }
-        // Opening the card brings up their pages, and closing it passes them.
-        other if other.starts_with("box-") => {}
         "second" => {
             finish_watch(dir, host, id);
             finish_watch(dir, host, "first");

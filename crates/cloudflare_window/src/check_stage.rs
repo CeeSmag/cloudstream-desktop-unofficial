@@ -1,5 +1,5 @@
-//! A check's window and whether the viewer sees it. It opens for a page of its check on the app's
-//! card, where the viewer answers it, and nowhere else.
+//! A check's window and whether the viewer sees it. It opens on the app's card for a page they have to
+//! answer, and outside every screen for one that may go on without them.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -21,7 +21,8 @@ pub(crate) struct CheckStage {
     is_wanted: bool,
     /// The check has the card, or an ordinary window that is open.
     is_shown: bool,
-    /// The window is open. On the card it is closed while its next page is on its way.
+    /// The window is open, be it out of sight. On the card it is closed while its next page is on its
+    /// way.
     is_open: bool,
     /// The window takes the keyboard when it is shown.
     takes_keyboard: bool,
@@ -139,8 +140,8 @@ impl CheckStage {
         }
     }
 
-    /// The version `quiet` of the check lab: the window opens where no screen is.
-    #[cfg(all(windows, feature = "check-lab"))]
+    /// Opens the window where no screen is: only in an open window the browser runs a page at full
+    /// speed.
     pub(crate) fn open_out_of_sight(&mut self) {
         if let Some(card) = self.card {
             self.place.put_out_of_sight(&self.window, &card);

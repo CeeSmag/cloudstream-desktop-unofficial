@@ -64,7 +64,13 @@ const CARD: Sight = Sight {
     is_hidden: false,
 };
 
-/// A check whose first answer the site refuses, and in whose second page nothing happens.
+const UNSEEN: Sight = Sight {
+    place: Place::OutOfSight,
+    is_hidden: false,
+};
+
+/// A check whose first page starts out of sight and stays, whose first answer the site refuses, and in
+/// whose second page nothing happens.
 fn refused_check(story: &mut CheckStory, start: Instant) {
     let at = |tenths: u64| start + Duration::from_millis(tenths * 100);
     story.held_before(&vec![secret_pass("SECRET-OLD")], at(1));
@@ -72,7 +78,7 @@ fn refused_check(story: &mut CheckStory, start: Instant) {
     story.note(PageNote::AskedWith(vec![seen("SECRET-OLD")]), at(3));
     story.note(gate("AMS"), at(4));
     story.answered(&answer(403, true), at(4));
-    story.started(CARD, (420, 320), at(5));
+    story.started(UNSEEN, (420, 320), at(5));
     story.note(
         PageNote::NotLoaded {
             what: Part::Widget,
@@ -82,9 +88,11 @@ fn refused_check(story: &mut CheckStory, start: Instant) {
         at(6),
     );
     let hidden = Sight {
-        place: Place::OutOfSight,
         is_hidden: true,
+        ..UNSEEN
     };
+    story.calls_viewer(Call::PageStays, at(24));
+    story.is_at(CARD, at(25));
     story.is_at(hidden, at(26));
     story.is_at(CARD, at(27));
     story.is_at(CARD, at(28));
@@ -124,8 +132,10 @@ fn a_check_can_be_followed_from_its_lines_alone() {
         "began; passes in the browser: pass 1 (from before), whole domain, path /, secure",
         "the page is asked for: the check begins",
         "answered: 403 a challenge page, server cloudflare, cf-mitigated challenge, reference 8f1a2b3c4d5e6f70, data centre AMS; asked for with: pass 1 (from before)",
-        "the page starts visible on the card, 420 x 320",
+        "the page starts visible out of the viewer's sight, 420 x 320",
         "a file of Cloudflare's widget did not load (Script): net::ERR_FAILED",
+        "from now on for the viewer: its page does not go on by itself",
+        "the page is now visible on the card",
         "the page is now hidden out of the viewer's sight",
         "the page is now visible on the card",
         "the viewer pressed in the page, 4.0 s after it started",
@@ -236,7 +246,7 @@ fn a_page_that_is_loaded_again_says_why() {
     });
     for part in [
         "the viewer wants it loaded again",
-        "it had waited too long for its turn on the card",
+        "it had waited too long for its turn",
         "loads itself; nobody had pressed in it",
         "ended: not passed, the app closed",
         "loaded again 2",

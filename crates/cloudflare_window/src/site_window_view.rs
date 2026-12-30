@@ -1,5 +1,6 @@
-//! What the viewer sees of a check. Its challenge pages start on the card, before the viewer's eyes,
-//! and stay there; a page that is at work or waits for them is never loaded again by the app itself.
+//! What the viewer sees of a check. Its challenge pages run out of their sight until the check needs
+//! them; from then on they start on the card, before the viewer's eyes, and stay there. A page that is at
+//! work or waits for the viewer is never loaded again by the app itself.
 
 use std::time::{Duration, Instant};
 
@@ -7,12 +8,13 @@ use cloudflare_bridge::HelperStatus;
 
 use super::{Phase, SiteWindow};
 use crate::browser_view::BrowserView;
+use crate::check_course::{Call, CheckCourse};
 use crate::check_story::{CheckStory, Why};
 use crate::outbox::Outbox;
 use crate::verification::DocumentId;
 
-/// How long a page may wait for its turn on the card before it starts. One that waited longer is
-/// asked for once more instead: what the site sent is not good for ever.
+/// How long a page may wait for its turn, unseen or on the card, before it starts. One that waited
+/// longer is asked for once more instead: what the site sent is not good for ever.
 const FRESH: Duration = Duration::from_secs(30);
 
 /// What a check wants of the card right now.
@@ -32,8 +34,59 @@ impl SiteWindow {
         }
     }
 
-    /// Lets the page start whose answer has been judged. A challenge page for the card waits until it is
-    /// before the viewer's eyes; it has not done anything yet, so it loses nothing by it.
+    /// From now on the check is for the viewer, for the reason `call`. A page that runs already goes on
+    /// and comes onto the card as it is.
+    pub(crate) fn call_viewer(&mut self, call: Call) {
+        if self.is_pending() && !self.course.is_for_viewer() {
+            self.course = CheckCourse::ForViewer;
+            self.tell(|story, now| story.calls_viewer(call, now));
+            if self.challenge_page().is_none() {
+                self.stage.await_page();
+            }
+        }
+    }
+
+    /// Calls the viewer when the check does not go on without them.
+    pub(super) fn end_unseen_run(&mut self) {
+        // An answer that is held has no page yet, which could stay.
+        let page_since = self.need.page_since().filter(|_| self.held_since.is_none());
+        if let Some(call) = self.course.call(page_since, Instant::now()) {
+            self.call_viewer(call);
+        }
+    }
+
+    pub(crate) fn course(&self) -> CheckCourse {
+        self.course
+    }
+
+    /// True when a page is there which may run out of the viewer's sight as soon as it is its turn.
+    pub(crate) fn waits_unseen(&self) -> bool {
+        self.course == CheckCourse::Waiting && self.challenge_page().is_some()
+    }
+
+    /// It is this check's turn to run out of the viewer's sight, until it ends or needs them.
+    pub(crate) fn start_unseen(&mut self, out: &Outbox) {
+        self.course = CheckCourse::Unseen {
+            since: Instant::now(),
+        };
+        self.run_unseen();
+        out.status(&self.checking_status());
+    }
+
+    /// Opens the window outside every screen for the page that is about to start. The browser takes it
+    /// for one that is seen, else it would run it at almost a standstill.
+    fn run_unseen(&mut self) {
+        let page = self.challenge_page().filter(|_| self.course.runs_unseen());
+        if page.is_some_and(|document| self.view.reveal(document)) {
+            self.is_revealed = true;
+            self.stage.open_out_of_sight();
+            self.tell_sight();
+        }
+    }
+
+    /// Lets the page start whose answer has been judged. A challenge page waits until it is before the
+    /// viewer's eyes, or until its turn comes to run without them; it has not done anything yet, so it
+    /// loses nothing by it.
     pub(crate) fn let_in(&mut self) {
         let Some(since) = self.held_since else {
             return;
@@ -47,6 +100,7 @@ impl SiteWindow {
             }
         }
         self.held_since = None;
+        self.need.page_starts(Instant::now());
         // The event that tells of the window's move is still to come, and the page takes in its place
         // at once.
         self.view.moved();
@@ -55,7 +109,7 @@ impl SiteWindow {
 
     fn may_start(&self) -> bool {
         !self.stage.is_attached()
-            || self.is_revealed && (self.stage.is_shown() || self.is_kept_unseen())
+            || self.is_revealed && (self.stage.is_shown() || self.course.runs_unseen())
     }
 
     /// Asks the site for a new page in the place of the one that is there.
@@ -112,7 +166,7 @@ impl SiteWindow {
         if !self.is_pending() {
             return None;
         }
-        let has_page = self.challenge_page().is_some() && !self.is_kept_unseen();
+        let has_page = self.course.is_for_viewer() && self.challenge_page().is_some();
         let is_awaited = if self.stage.is_attached() {
             self.need.awaits_answer(now)
         } else {
@@ -166,7 +220,7 @@ impl SiteWindow {
     /// changed. A page nobody sees (another check has the card, the app is minimised) goes on drawing
     /// otherwise.
     pub(crate) fn rest_or_wake(&mut self) {
-        if !self.is_pending() || self.runs_unseen() {
+        if !self.is_pending() || self.course.runs_unseen() {
             return;
         }
         if self.stage.is_in_view() {
@@ -214,58 +268,12 @@ impl SiteWindow {
 
     /// Tells the app once that the check waits for the viewer.
     pub(super) fn tell_need(&mut self, out: &Outbox) {
-        if self.challenge_page().is_some() && !self.is_kept_unseen() && self.need.take_due() {
+        let has_page = self.course.is_for_viewer() && self.challenge_page().is_some();
+        if has_page && self.need.take_due() {
             out.status(&HelperStatus::NeedsInput {
                 host: self.waiters.owner().host.clone(),
                 id: self.waiters.owner().id.clone(),
             });
-        }
-    }
-}
-
-/// Only the version `quiet` of the check lab lets a page run where nobody sees it.
-#[cfg(not(all(windows, feature = "check-lab")))]
-impl SiteWindow {
-    #[allow(clippy::unused_self)]
-    const fn is_kept_unseen(&self) -> bool {
-        false
-    }
-
-    #[allow(clippy::unused_self)]
-    const fn runs_unseen(&self) -> bool {
-        false
-    }
-
-    #[allow(clippy::unused_self)]
-    const fn run_unseen(&mut self) {}
-}
-
-#[cfg(all(windows, feature = "check-lab"))]
-impl SiteWindow {
-    /// True from the first challenge page on, for a while. Then its window moves onto the card, and
-    /// nothing is loaded again.
-    fn is_kept_unseen(&self) -> bool {
-        self.stage.is_attached()
-            && self
-                .unseen_since
-                .is_some_and(|since| since.elapsed() < crate::check_lab::UNSEEN_FOR)
-    }
-
-    /// True until the card has it, so that it never stops in between.
-    fn runs_unseen(&self) -> bool {
-        self.is_revealed && !self.stage.is_shown() && self.unseen_since.is_some()
-    }
-
-    fn run_unseen(&mut self) {
-        if !crate::check_lab::starts_unseen() {
-            return;
-        }
-        self.unseen_since.get_or_insert_with(Instant::now);
-        let page = self.challenge_page().filter(|_| self.is_kept_unseen());
-        if page.is_some_and(|document| self.view.reveal(document)) {
-            self.is_revealed = true;
-            self.stage.open_out_of_sight();
-            self.tell_sight();
         }
     }
 }

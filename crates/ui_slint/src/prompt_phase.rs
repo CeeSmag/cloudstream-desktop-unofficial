@@ -20,7 +20,7 @@ pub(crate) enum PromptPhase {
     /// The page on the card went, after a tick for instance; the card waits for what follows. Only
     /// the shown prompt is ever in this phase.
     BetweenPages { until: Instant },
-    /// The check has no page for the viewer yet, or none any more, and nobody needs to know.
+    /// The check runs out of the viewer's sight, or has no page for them any more. Nobody needs to know.
     Starting,
     /// Waiting for the viewer to approve opening a verification window for this site.
     NeedsPermission,

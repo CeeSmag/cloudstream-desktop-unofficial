@@ -623,7 +623,7 @@ fn the_check_on_the_card_comes_before_everything_else() {
     assert!(card.needs_input);
     assert_eq!(
         card.waiting_count, 1,
-        "a check without a page for the viewer is not announced"
+        "a check that runs out of sight is not announced"
     );
 
     queue.apply_event(verifying("card.test", "c"), now);
@@ -637,7 +637,7 @@ fn the_check_on_the_card_comes_before_everything_else() {
 }
 
 #[test]
-fn a_check_without_a_page_for_the_viewer_is_not_announced() {
+fn a_check_that_runs_out_of_sight_is_not_announced() {
     let (mut queue, now) = (PromptQueue::default(), t0());
     queue.apply_event(verifying("a.test", "a"), now);
     queue.apply_event(checking("a.test", "a"), now);

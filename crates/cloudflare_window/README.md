@@ -10,16 +10,24 @@ and talks to it over stdin and stdout.
   check of its own. Without a card the window starts concealed and may be shown only while the owner has a confirmed
   top-level challenge (Windows: the app's foreground grant is used at most once per presentation action).
 - **A check's page is left alone** (`webview2_protocol.rs`; `tests/check_pages_are_left_alone.rs` keeps it so): no
-  script of ours runs in it, nothing in it is listened to, it is not scrolled, and it is not loaded again while the
-  viewer has it. The app once put a script into every page (it told of the box and scrolled to it) and ran the page
-  outside every screen until its box appeared. A person then met the same two sites in several versions: with the
-  script none of 4 visits got in, without it all 5 in which the page was on the card did. What a site minds in it was
-  not looked for; the place out of sight, once blamed for it, was not the reason for those refusals.
-- **The page starts on the card** (`SiteWindow::let_in`): its response is held until the check has judged it and its
-  window is open, uncovered and told to the browser, so its first script finds it visible and in its place. One site
-  at a time: another site's page has not run a line until its turn, and one that waited over 30 s is asked for anew.
-- **A page nobody sees knows it** (`SiteWindow::rest_or_wake`): while the card is closed or the app minimised the
-  browser is told that the page is hidden, and pauses it. Nothing is loaded again when it comes back.
+  script of ours runs in it, nothing in it is listened to, it is not scrolled, and it is not loaded again unless the
+  viewer asks for it. The app once put a script into every page and loaded pages again by itself. In two tests a
+  person met the same two sites in several versions of this program: with the script none of 4 visits got in; without
+  it all 13 in which they came to see the box did, 9 with every page on the card and 4 with the first pages out of
+  sight. So the place was not the reason.
+- **A check runs out of sight until it needs the viewer** (`check_course.rs`, Windows). In every visit of those tests
+  the first page loaded itself anew after about 3 s, the second brought a pass and did the same, and only the third,
+  after about 10 s, had the box. So the window of the first pages is open outside every screen (`window_place.rs`), and
+  the browser takes them for seen: hidden pages run at almost a standstill. A check that ends there is never seen. A
+  check is for the viewer from the first of these on, and for good: the site sends a challenge page although it was
+  sent a pass that came during this check; a page stays for 8 s (the box is on it, as a rule); the check has run for
+  30 s; the viewer asks to see it (`show`). A page that runs then comes onto the card as it is. The unseen part goes on
+  while the card is closed for a video or a dialog. `MAX_UNSEEN` = 2 checks at once run so (`docs/MEMORY.md` H17).
+- **A page for the viewer starts on the card** (`SiteWindow::let_in`): its response is held until the check has judged
+  it and its window is open, uncovered and told to the browser, so its first script finds it visible and in its place.
+  Pages whose turn has not come, unseen or on the card, have not run a line; one that waited over 30 s is asked for anew.
+- **A page nobody sees knows it** (`SiteWindow::rest_or_wake`), once it is for the viewer: while the card is closed or
+  the app minimised the browser is told that the page is hidden, and pauses it. Nothing is loaded again when it comes back.
 - **What is known comes from outside the page** (`viewer_need.rs`): presses (on Windows the keyboard going to the
   page, which the card never does by itself; on Linux the press), new documents, and passes.
 - **After a press the card stays with its site** (`ViewerNeed::awaits_answer`) until that passed, failed or asks once
@@ -27,10 +35,11 @@ and talks to it over stdin and stdout.
   there is no page (`CheckStage::await_page`): it would be a black hole.
 - **Nothing happens** (`ViewerNeed::offer_change`): after 20 s before the viewer's eyes without a new page or a press the
   app is told (`stands-still`), and the card offers "Load again". Only the viewer's word (`load-again`) loads a page.
-- **A site that refuses answers is not asked for ever** (`Refusal`): after the second refused answer the check ends
-  with `CHECK_REFUSED`. Only a page with a press in it counts. Each refusal leaves one `info` line, "the site did not
-  accept the answer to its check": `has_new_pass` says whether the browser holds a pass that came since the last
-  page, `after_press` how long after the press the next page came.
+- **A site that refuses answers is not asked for ever** (`Refusal`): after the third refused answer the check ends
+  with `CHECK_REFUSED`. Only a page with a press in it counts. From outside, any press is an answer, so a viewer who
+  has the check shown early and presses in the two pages before the box still has one to give. Each refusal leaves
+  one `info` line, "the site did not accept the answer to its check": `has_new_pass` says whether the browser holds a
+  pass that came since the last page, `after_press` how long after the press the next page came.
 - **Passes from before** are known from the start (`webview2_cookies.rs`): DevTools lists them all, WebView2's own list
   leaves out those bound to a site (partitioned) while the window is still on an empty page.
 - **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2 does not
@@ -40,13 +49,13 @@ and talks to it over stdin and stdout.
   the box below Cloudflare's longest text (`ui_slint::check_card_layout::USUAL`); the viewer can scroll and enlarge it. The window has no border, belongs to the app's window (above it,
   never above other programs, hidden with it when minimised), follows it, and never takes the keyboard by itself.
 - **Linux**: Wayland does not let a program place its windows, so a check is a small ordinary window there, shown as
-  soon as its challenge has loaded.
+  soon as its challenge has loaded: no part of it runs out of sight.
 - **Dark** (`webview2_environment.rs::prefer_dark`, on Linux GTK's dark setting): pages are asked for their dark
   version, as the app around them is dark; the pages in plugins' settings too. A page that has none stays light.
 - Nothing in the page is clicked, typed or answered for the viewer: the tick is theirs.
-- **The check lab** (`check_lab.rs`, only with `--features check-lab`, never in the program people get): `CS_CHECK_LAB`
-  = `quiet` starts a page out of sight and moves its window onto the card after 6 s, `no-dark` does not ask for dark.
-  `scripts/check_lab.py` is a window in which a person meets the same real sites in several versions and ticks them.
+- **The check lab** (`check_lab.rs`, only with `--features check-lab`, never in the program people get): with
+  `CS_CHECK_LAB=in-view` every page starts on the card, the first one too. `scripts/check_lab.py` is a window in which a
+  person meets the same real sites in this version and in the shipped program, and ticks them.
 - Navigation hides the previous document first; downloads and popups are refused. TLS uses the browser's
   default validation.
 - The helper reads the challenge origin's own response and takes a scoped cookie snapshot (domain, path,
@@ -100,7 +109,7 @@ lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the
 
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
 <helper>` (Linux: X11 + `xdotool` + WM);
-`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window, and that pages are left alone); `scripts/check_verify_log.py
+`scripts/check_verify_card.py <helper>` (Windows: the course of checks on a stand-in app window, and that pages are left alone); `scripts/check_verify_log.py
 <helper>` (Windows: the detailed log, with marked secrets); `scripts/check_lab_try.py <helpers>`
 (Windows: the test window with made-up sites); `scripts/measure_site_checks.py`
 (Windows: processor time, memory and waiting time of checks) and `scripts/measure_verify_window.py` for memory.
