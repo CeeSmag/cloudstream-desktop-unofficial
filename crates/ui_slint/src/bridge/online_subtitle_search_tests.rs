@@ -2,14 +2,21 @@
 
 use std::sync::atomic::Ordering as AtomicOrdering;
 
+use app_services::{Decoding, LinkHealth, SeekSupport};
 use online_subtitles::{Place, TitleId, TitleKind};
-use playback_session::MAX_SUBTITLE_DOWNLOADS;
+use playback_session::{CheckedOpen, MAX_SUBTITLE_DOWNLOADS};
 use player_api::{TrackKind, VideoPlayer};
+use slint::ComponentHandle;
 
 use super::*;
 use crate::bridge::online_subtitle_rig::{language, provided, text_of, OnlineRig, VIDEO_MS};
 use crate::bridge::player_exit::exit_player;
+use crate::bridge::preference_callbacks::apply_player_language_preferences;
+use crate::bridge::smoother_switch::{offer_smoother_source, wire_smoother_switch};
+use crate::bridge::start_over_confirm::{pick_source, wire_start_over_confirm};
+use crate::bridge::stream_events::{toggle_focus_sources, toggle_focus_subtitles};
 use crate::bridge::stream_opening::{build_refresh_job, switch_source};
+use crate::{SmootherSource, StartOverConfirm};
 
 /// When the talking ends in a file that suits the rig's film.
 const END_S: u32 = (VIDEO_MS / 1000) as u32 - 200;
@@ -328,7 +335,7 @@ fn opening_the_same_title_again_brings_its_files_without_asking() {
 }
 
 #[test]
-fn the_next_episode_is_asked_for_by_its_own_number() {
+fn the_next_and_previous_episode_get_their_own_files() {
     let rig = OnlineRig::new("online_episodes", &["ara"]);
     rig.site.offer(
         "ar",
@@ -344,7 +351,7 @@ fn the_next_episode_is_asked_for_by_its_own_number() {
     );
     rig.show_title("https://p.test/show", "TvSeries", Some("tt7654321"));
     rig.ctx().session.borrow_mut().episodes = vec![Default::default(); 2];
-    for episode in [1, 2] {
+    for episode in [1, 2, 1] {
         let ticket = rig.open(&rig.item(Some(episode)));
         rig.start(ticket, &[]);
         rig.finish(ticket);
@@ -353,16 +360,15 @@ fn the_next_episode_is_asked_for_by_its_own_number() {
         let text = std::fs::read_to_string(shown).expect("saved");
         let line = if episode == 1 { "one" } else { "two" };
         assert!(text.contains(line), "episode {episode}: {text}");
-        let place = rig.site.shelf().questions.last().expect("asked").place;
-        let episode = u32::try_from(episode).expect("a number");
-        assert_eq!(
-            place,
-            Place::Episode {
-                season: Some(1),
-                episode
-            }
-        );
     }
+    let shelf = rig.site.shelf();
+    let asked: Vec<Place> = shelf.questions.iter().map(|asked| asked.place).collect();
+    let place = |episode| Place::Episode {
+        season: Some(1),
+        episode,
+    };
+    assert_eq!(asked, [place(1), place(2)], "going back asks nothing again");
+    assert_eq!(shelf.downloads.len(), 2);
 }
 
 /// The site answers only after the video was left, or after another one was opened.
@@ -485,4 +491,155 @@ fn online_track_carries_its_language_and_origin() {
     rig.wait_until("the file", |rig| rig.online_labels() == 1);
     assert_eq!(rig.shown(), "Arabic (online, machine-made)");
     assert_eq!(language("ara").name, "Arabic");
+}
+
+#[test]
+fn with_turning_on_switched_off_files_are_only_added() {
+    let rig = OnlineRig::new("online_not_on", &["ara"]);
+    with_arabic(&rig);
+    let services = &rig.ctx().services;
+    let saved = services.settings.set_auto_select_subtitles(false);
+    saved.expect("saved");
+    apply_player_language_preferences(services);
+    rig.play_film(&[]);
+    rig.wait_until("Arabic files", |rig| rig.online_labels() == 3);
+    rig.settle();
+    assert_eq!(rig.shown(), "Off");
+}
+
+/// The viewer chooses the track `chosen` while the site is asked; it stays.
+fn keeps_what_the_viewer_chose(rig: &OnlineRig, chosen: Option<i64>, label: &str) {
+    with_arabic(rig);
+    rig.site.hold_up();
+    rig.play_film(&[provided("English", "https://p.test/en.srt")]);
+    rig.wait_until("English", |rig| rig.shown() == "English");
+    let picked = rig.player.select_track(TrackKind::Subtitle, chosen);
+    picked.expect("it can");
+    rig.site.go_on();
+    rig.wait_until("Arabic files", |rig| rig.online_labels() == 3);
+    rig.settle();
+    assert_eq!(rig.shown(), label);
+}
+
+#[test]
+fn a_providers_file_the_viewer_chose_stays() {
+    let rig = OnlineRig::new("online_chosen", &["ara", "eng"]);
+    keeps_what_the_viewer_chose(&rig, Some(1_000), "English");
+}
+
+#[test]
+fn subtitles_the_viewer_turned_off_stay_off() {
+    let rig = OnlineRig::new("online_turned_off", &["ara", "eng"]);
+    keeps_what_the_viewer_chose(&rig, None, "Off");
+}
+
+/// The first source is too much for this PC, and the second one can be read as `second` says.
+fn with_a_simpler_source(rig: &OnlineRig, second: SeekSupport) {
+    let seen = rig.ctx().session.borrow().sources_seen();
+    let kinds = [
+        (Decoding::Processor, SeekSupport::Seekable),
+        (Decoding::GraphicsCard, second),
+    ];
+    let links = seen.links.into_iter().zip(kinds);
+    let links = links.map(|((link, _), (decoding, seek))| {
+        let health = LinkHealth::Working {
+            size_bytes: None,
+            subtitles: Vec::new(),
+            seek,
+            decoding,
+        };
+        (link, Some(health))
+    });
+    rig.ctx().session.borrow().live.publish(CheckedOpen {
+        links: links.collect(),
+        play_index: Some(0),
+        subtitles: Vec::new(),
+    });
+}
+
+fn has_kept_its_files(rig: &OnlineRig, starts: usize) {
+    rig.settle();
+    assert_eq!(rig.player.played().starts, starts);
+    assert_eq!(rig.shown(), "Arabic (online) 1");
+    assert_eq!(rig.online_labels(), 3);
+    assert_eq!(rig.site.shelf().questions.len(), 1);
+    assert_eq!(rig.site.shelf().downloads.len(), 3);
+}
+
+#[test]
+fn a_smoother_source_keeps_the_files() {
+    let rig = OnlineRig::new("online_smoother", &["ara"]);
+    with_arabic(&rig);
+    let (ctx, ui) = (rig.ctx(), &rig.bridge.ui);
+    wire_smoother_switch(ctx, ui);
+    rig.play_film(&[]);
+    rig.wait_until("Arabic files", |rig| rig.online_labels() == 3);
+    with_a_simpler_source(&rig, SeekSupport::Seekable);
+    offer_smoother_source(ctx, ui);
+    let offer = ui.global::<SmootherSource>();
+    assert!(offer.get_offered());
+    offer.invoke_switch();
+    has_kept_its_files(&rig, 2);
+}
+
+#[test]
+fn starting_over_keeps_the_files() {
+    let rig = OnlineRig::new("online_start_over", &["ara"]);
+    with_arabic(&rig);
+    let (ctx, ui) = (rig.ctx(), &rig.bridge.ui);
+    wire_start_over_confirm(ctx, ui);
+    rig.play_film(&[]);
+    rig.wait_until("Arabic files", |rig| rig.online_labels() == 3);
+    with_a_simpler_source(&rig, SeekSupport::FromStartOnly);
+    ui.set_position_ms(3_000_000.0);
+    pick_source(ctx, 1);
+    let question = ui.global::<StartOverConfirm>();
+    assert!(question.get_shown());
+    assert_eq!(rig.player.played().starts, 1, "it asks first");
+    question.invoke_start_over();
+    has_kept_its_files(&rig, 2);
+}
+
+/// Sources Focus holds the online files back like the provider's; Subtitles Focus does not outlive
+/// the provider's search because of them.
+#[test]
+fn both_kinds_of_focus_work_with_online_files() {
+    let rig = OnlineRig::new("online_focus", &["ara"]);
+    with_arabic(&rig);
+    let (ctx, ui) = (rig.ctx(), &rig.bridge.ui);
+    let ticket = rig.open(&rig.item(None));
+    rig.start(ticket, &[]);
+    toggle_focus_sources(ctx, ui);
+    rig.settle();
+    assert!(is_quiet(&rig), "the provider still searches");
+    let since = Instant::now().checked_sub(Duration::from_secs(21));
+    ctx.session.borrow_mut().online.watch = Watch::Playing {
+        since: since.expect("a running PC"),
+    };
+    rig.wait_until("the question", |rig| !is_quiet(rig));
+    rig.settle();
+    assert!(rig.site.shelf().downloads.is_empty(), "sources first");
+    toggle_focus_subtitles(ctx, ui);
+    assert!(ui.get_focus_subtitles());
+    rig.wait_until("Arabic files", |rig| rig.online_labels() == 3);
+    rig.finish(ticket);
+    assert!(!ui.get_focus_subtitles());
+    assert!(!ui.get_subtitles_loading());
+}
+
+#[test]
+fn the_indicator_counts_the_online_files() {
+    let rig = OnlineRig::new("online_indicator", &["ara"]);
+    with_arabic(&rig);
+    rig.site.hold_up_downloads();
+    rig.play_film(&[]);
+    let status = |rig: &OnlineRig| String::from(rig.bridge.ui.get_subtitles_status());
+    rig.wait_until("the count", |rig| {
+        status(rig) == "Loading subtitles… (0 of 3)"
+    });
+    assert!(rig.bridge.ui.get_subtitles_loading());
+    rig.site.go_on();
+    rig.wait_until("the end", |rig| !rig.bridge.ui.get_subtitles_loading());
+    assert_eq!(status(&rig), "");
+    assert_eq!(rig.online_labels(), 3);
 }

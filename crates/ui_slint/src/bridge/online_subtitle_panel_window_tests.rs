@@ -1,7 +1,9 @@
 //! The list, and that a file chosen from it does everything a provider's file does.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use app_services::SyncStage;
 use online_subtitles::{SiteError, SiteTitle, TitleId, TitleKind};
 use player_api::{SubtitleDelay, VideoPlayer};
 use subtitle_sync::Span;
@@ -10,6 +12,7 @@ use super::*;
 use crate::bridge::online_subtitle_rig::{provided, text_of, OnlineRig, VIDEO_MS};
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::stream_opening::switch_source;
+use crate::bridge::subtitle_auto_sync::show_stage;
 use crate::bridge::test_speech::{dialogue, srt};
 use crate::SubtitleTiming;
 
@@ -335,6 +338,45 @@ fn the_automatic_sync_works_on_a_chosen_file_and_a_refusal_leads_to_the_next() {
     let found = rig.player.played().delay;
     assert!((found.speed() - speed).abs() < 1e-6, "{found:?}");
     assert!(!timing.get_sync_refused());
+}
+
+/// The first minutes were not enough: it goes on while the video runs and answers for the online
+/// file, and choosing the next file from the list ends it.
+#[test]
+fn a_sync_that_goes_on_while_watching_works_on_a_chosen_file() {
+    let said = dialogue(1);
+    let late = srt(&said, 2_000);
+    let rig = OnlineRig::saying("panel_goes_on", &["ara"], said);
+    rig.site.offer("ar", GROUP, END_S, Some(late.as_bytes()));
+    let other = srt(&dialogue(77), 0);
+    let other = rig.site.offer("ar", OTHER, END_S, Some(other.as_bytes()));
+    rig.play_film(&[]);
+    rig.wait_until("both files", |rig| rig.online_labels() == 2);
+    let timing = rig.bridge.ui.global::<SubtitleTiming>();
+    let go_on_listening = || {
+        rig.player.is_sound_held.store(true, Ordering::SeqCst);
+        timing.invoke_sync();
+        show_stage(rig.ctx(), SyncStage::WhileWatching);
+        assert!(timing.get_sync_goes_on());
+    };
+    go_on_listening();
+    rig.player.is_sound_held.store(false, Ordering::SeqCst);
+    rig.wait_until("the answer", |_| {
+        !timing.get_sync_goes_on() && !timing.get_syncing()
+    });
+    let moved = rig.player.played().delay.ms();
+    assert!((moved + 2_000).abs() <= 150, "{moved}");
+    assert_eq!(rig.popup(), "Subtitles synced");
+
+    timing.invoke_reset();
+    go_on_listening();
+    rig.open_list();
+    rig.list().invoke_pick(other.as_str().into());
+    rig.wait_until("its end", |_| !timing.get_sync_goes_on());
+    rig.player.is_sound_held.store(false, Ordering::SeqCst);
+    rig.settle();
+    assert_eq!(rig.state_of(&other), "On");
+    assert_eq!(rig.player.played().delay, SubtitleDelay::NONE);
 }
 
 /// The same bytes from the site and from the provider become the same saved text, whatever the

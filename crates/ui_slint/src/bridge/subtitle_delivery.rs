@@ -63,14 +63,21 @@ pub(crate) struct DeliveryRequest {
     pub(crate) sender: UiSender,
 }
 
+/// The downloads of files found online. They come when the provider's are over and their workers
+/// have ended, so every batch brings its own.
+#[derive(Default)]
+struct OnlineBatches {
+    all: Vec<Arc<SubtitlePrefetch>>,
+    /// Whether downloads wait for the sources, also those that start only now.
+    is_paused: bool,
+}
+
 /// Manages background subtitle downloads for the currently open video.
 pub(crate) struct SubtitleDeliveryHandle {
     request: DeliveryRequest,
     active: Arc<AtomicBool>,
     prefetch: Arc<SubtitlePrefetch>,
-    /// The downloads of files found online. They come when the provider's are over and their
-    /// workers have ended, so every batch brings its own.
-    online: Mutex<Vec<Arc<SubtitlePrefetch>>>,
+    online: Mutex<OnlineBatches>,
     budget: Arc<Mutex<QueueBudget>>,
 }
 
@@ -113,17 +120,20 @@ impl SubtitleDeliveryHandle {
     /// Downloads files found online, in this order, as far as the budget allows.
     pub(crate) fn submit_online(&self, tracks: &[SubtitleTrack]) {
         let accepted = self.lock_budget().filter_accepted(tracks);
-        self.download_online(accepted);
+        self.download_online(accepted, false);
     }
 
-    /// Downloads the online file the viewer chose, whatever the budget says.
+    /// Downloads the online file the viewer chose, whatever the budget says and at once: they wait
+    /// for this one, not for the sources.
     pub(crate) fn submit_chosen(&self, track: &SubtitleTrack) {
         if self.lock_budget().accept_chosen(track) {
-            self.download_online(vec![track.clone()]);
+            self.download_online(vec![track.clone()], true);
         }
     }
 
-    fn download_online(&self, tracks: Vec<SubtitleTrack>) {
+    fn download_online(&self, tracks: Vec<SubtitleTrack>, is_urgent: bool) {
+        // Held until the batch is noted: `stop` and `set_paused` come before all of this or find it.
+        let mut online = self.lock_online();
         if !self.active.load(Ordering::SeqCst) || tracks.is_empty() {
             return;
         }
@@ -133,21 +143,22 @@ impl SubtitleDeliveryHandle {
             &self.budget,
             OfferedBy::OnlineSite,
         );
-        // Noted before anything is queued: a `stop` from here on either finds it or is seen below.
-        self.lock_online().push(Arc::clone(&batch));
-        if self.active.load(Ordering::SeqCst) {
+        if online.is_paused && !is_urgent {
+            // Finishing would let it go; `set_paused` does that when the wait is over.
+            batch.set_paused(true);
+            batch.submit(tracks);
+        } else {
             batch.submit(tracks);
             batch.finish();
-        } else {
-            batch.stop();
         }
+        online.all.push(batch);
     }
 
     fn lock_budget(&self) -> MutexGuard<'_, QueueBudget> {
         self.budget.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lock_online(&self) -> MutexGuard<'_, Vec<Arc<SubtitlePrefetch>>> {
+    fn lock_online(&self) -> MutexGuard<'_, OnlineBatches> {
         self.online.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -165,8 +176,14 @@ impl SubtitleDeliveryHandle {
     /// Pauses or resumes pulling new subtitle downloads (used when Sources Focus is active).
     pub(crate) fn set_paused(&self, paused: bool) {
         self.prefetch.set_paused(paused);
-        for batch in self.lock_online().iter() {
-            batch.set_paused(paused);
+        let mut online = self.lock_online();
+        online.is_paused = paused;
+        for batch in &online.all {
+            if paused {
+                batch.set_paused(true);
+            } else {
+                batch.finish();
+            }
         }
     }
 
@@ -193,7 +210,7 @@ impl SubtitleDeliveryHandle {
     pub(crate) fn stop(&self) {
         self.active.store(false, Ordering::SeqCst);
         self.prefetch.stop();
-        for batch in self.lock_online().iter() {
+        for batch in &self.lock_online().all {
             batch.stop();
         }
     }
@@ -202,7 +219,7 @@ impl SubtitleDeliveryHandle {
     pub(crate) fn snapshot(&self) -> SubtitleLoadSnapshot {
         let mut snapshot = SubtitleLoadSnapshot::default();
         snapshot.add(&self.prefetch.summary());
-        for batch in self.lock_online().iter() {
+        for batch in &self.lock_online().all {
             snapshot.add(&batch.summary());
         }
         snapshot

@@ -520,6 +520,27 @@ fn online_files_come_in_order_are_counted_and_failures_are_named() {
     assert_eq!(handle.snapshot().submitted, 4);
 }
 
+/// Sources Focus holds back what is added by itself, also when it is added only then; the file the
+/// viewer chose comes.
+#[test]
+fn online_files_wait_for_the_sources_unless_the_viewer_chose_them() {
+    let scratch = Scratch::new();
+    let (loader, fetcher) = loader_in(&scratch, Duration::ZERO);
+    let pump = EventPump::new(|| false);
+    let handle = start_with(&loader, "prov\nfocus", vec![arabic()], &pump);
+    handle.set_paused(true);
+    handle.submit_online(&[sub("Arabic", "https://s/1.vtt")]);
+    std::thread::sleep(Duration::from_millis(40));
+    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 0);
+    handle.submit_chosen(&sub("Arabic", "https://s/2.vtt"));
+    wait_until("the chosen one", || handle.snapshot().ready == 1);
+    let mut ready = Vec::new();
+    ready_languages(&pump, &mut ready);
+    assert_eq!(ready[0].1, "https://s/2.vtt");
+    handle.set_paused(false);
+    wait_until("the other one", || handle.snapshot().ready == 2);
+}
+
 /// Race test: online files are submitted from two threads while a third leaves the video. Whatever
 /// the order, no worker goes on afterwards and nothing comes after the leaving was noticed.
 #[test]
@@ -539,6 +560,10 @@ fn online_files_racing_with_leaving_the_video_stop_with_it() {
             });
             scope.spawn(|| handle.submit_chosen(&sub("Arabic", &url(9))));
             scope.spawn(|| {
+                handle.set_paused(true);
+                handle.set_paused(false);
+            });
+            scope.spawn(|| {
                 std::thread::sleep(Duration::from_micros(round * 40));
                 handle.stop();
             });
@@ -551,5 +576,34 @@ fn online_files_racing_with_leaving_the_video_stop_with_it() {
         std::thread::sleep(Duration::from_millis(3));
         assert_eq!(fetcher.calls.load(Ordering::SeqCst), calls, "round {round}");
         assert_eq!(pump.drain().len(), 0, "round {round}");
+    }
+}
+
+/// Race test: Sources Focus is switched on and off while online files are submitted. Once it is
+/// off everything that was submitted has come, whatever the order.
+#[test]
+fn online_files_racing_with_the_focus_are_never_left_waiting() {
+    let scratch = Scratch::new();
+    let (loader, _) = loader_in(&scratch, Duration::ZERO);
+    for round in 0..60 {
+        let pump = EventPump::new(|| false);
+        let key = format!("prov\nfocus-{round}");
+        let handle = start_with(&loader, &key, vec![arabic()], &pump);
+        handle.finish_discovery();
+        let url = |n: usize| format!("https://s/focus/{round}/{n}.vtt");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for n in 0..4 {
+                    handle.submit_online(&[sub("Arabic", &url(n))]);
+                }
+            });
+            scope.spawn(|| {
+                for n in 0..9 {
+                    handle.set_paused(n % 2 == 0);
+                }
+                handle.set_paused(false);
+            });
+        });
+        wait_until("every file", || handle.snapshot().ready == 4);
     }
 }

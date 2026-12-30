@@ -21,6 +21,7 @@ use super::bridge_context::BridgeContext;
 use super::event_dispatch::{apply_event_for_tests, drain_events};
 use super::online_subtitle_shelf::{Files, ShelfSite};
 use super::player_polling::poll_player;
+use super::preference_callbacks::apply_player_language_preferences;
 use super::session::DetailsTarget;
 use super::stream_opening::open_session_ui;
 use super::test_bridge::TestBridge;
@@ -103,6 +104,8 @@ pub(crate) struct FilePlayer {
     pub(crate) is_loaded: AtomicBool,
     /// What people say in the video.
     film: Vec<Span>,
+    /// Lets a sync listen until it is stopped or this is taken back.
+    pub(crate) is_sound_held: AtomicBool,
 }
 
 impl FilePlayer {
@@ -191,7 +194,18 @@ impl VideoPlayer for FilePlayer {
         self.played().delay = delay;
         Ok(())
     }
-    fn copy_sound(&self, _: i64, _: i64, _: &dyn Fn() -> bool) -> Result<SoundCopy, PlayerError> {
+    fn copy_sound(
+        &self,
+        _: i64,
+        _: i64,
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<SoundCopy, PlayerError> {
+        while self.is_sound_held.load(Ordering::SeqCst) {
+            if !keep_going() {
+                return Err(PlayerError::Unavailable("stopped".to_owned()));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         Ok(SoundCopy {
             start_ms: 0,
             samples: made_up_speech(&self.film, 0, 590_000),
@@ -231,6 +245,7 @@ impl OnlineRig {
             played: Mutex::default(),
             is_loaded: AtomicBool::new(true),
             film,
+            is_sound_held: AtomicBool::new(false),
         });
         let as_site = || Arc::clone(&site) as Arc<dyn SubtitleSite>;
         // The downloads' own memory is not what is tested here.
@@ -265,7 +280,7 @@ impl OnlineRig {
         let languages: Vec<Language> = codes.iter().map(|code| language(code)).collect();
         let settings = &self.ctx().services.settings;
         settings.set_preferred_subtitles(&languages).expect("saved");
-        self.player.set_preferred_subtitles(&languages);
+        apply_player_language_preferences(&self.ctx().services);
         languages
     }
 
