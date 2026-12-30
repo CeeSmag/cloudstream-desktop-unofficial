@@ -3,12 +3,14 @@ package com.lagradost.runtime.testsupport
 import com.lagradost.runtime.loader.CompatPluginClassLoader
 import com.lagradost.runtime.loader.PluginBytecodeTransformer
 import com.lagradost.runtime.loader.SafePluginClassLoader
+import com.lagradost.runtime.loader.stubs.PluginFileSecurityStub
 import com.lagradost.runtime.security.PluginSecurityBlockedException
 import com.lagradost.runtime.security.PluginSecurityVerifier
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.security.KeyStore
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -19,8 +21,17 @@ import java.util.zip.ZipOutputStream
 class CompiledPlugins(private val folder: File, private val address: String = "") : AutoCloseable {
 
     private val loaders = mutableListOf<CompatPluginClassLoader>()
+    private val folderBefore = PluginFileSecurityStub.customBaseDir
 
-    override fun close() = loaders.forEach { it.close() }
+    init {
+        // Never the folder of the person who runs the tests.
+        PluginFileSecurityStub.customBaseDir = File(folder, "app")
+    }
+
+    override fun close() {
+        loaders.forEach { it.close() }
+        PluginFileSecurityStub.customBaseDir = folderBefore
+    }
 
     /** A JAR with the compiled test classes of [packageName], each through [change] first. */
     fun jarOf(packageName: String, change: (String, ByteArray) -> ByteArray = { _, bytes -> bytes }): File {
@@ -62,8 +73,17 @@ class CompiledPlugins(private val folder: File, private val address: String = ""
             "closedFile" -> field.set(null, Class.forName(ClosedBean::class.java.name + "Kt"))
             "closedObject" -> field.set(null, ClosedBean("made up"))
             "closedAddress" -> field.set(null, address)
+            "outsideFolder" -> field.set(null, outsideFolder().toURI().toString())
             "outsideFile" -> field.set(null, File(folder, "outside.json").apply { writeText("{\"n\":1}") }.toURI().toString())
         }
+    }
+
+    private fun outsideFolder() = File(folder, "outside").apply {
+        deleteRecursively()
+        File(this, "folder").mkdirs()
+        for (name in listOf("read.json", "delete.txt", "rename.txt", "folder/a.txt")) File(this, name).writeText("{\"n\":1}")
+        ZipOutputStream(File(this, "some.zip").outputStream()).use { it.putNextEntry(ZipEntry("made-up.txt")) }
+        File(this, "some.p12").outputStream().use { KeyStore.getInstance("PKCS12").apply { load(null, null) }.store(it, CharArray(0)) }
     }
 
     /** Transformed, verified and loaded: what an untrusted plugin goes through. */

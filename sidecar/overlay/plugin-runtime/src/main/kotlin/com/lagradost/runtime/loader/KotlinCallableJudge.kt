@@ -91,7 +91,7 @@ internal object KotlinCallableJudge {
             emptyList()
         }
         if (members.isEmpty()) return isUnresolvedInLibrary(callable, container)
-        return members.all { isOpen(it.declaringClass, if (it is java.lang.reflect.Constructor<*>) "<init>" else it.name) }
+        return members.all { ReflectionStub.isReflectionAllowed(it) }
     }
 
     private fun membersOf(callable: KCallable<*>): List<Member> = when (callable) {

@@ -5,6 +5,7 @@ import com.lagradost.runtime.loader.CompatPluginClassLoader
 import com.lagradost.runtime.loader.PluginTrust
 import com.lagradost.runtime.loader.SafePluginClassLoader
 import com.lagradost.runtime.security.CallRewrites
+import com.lagradost.runtime.security.FileRules
 import com.lagradost.runtime.security.GuardedMemberPolicy
 import com.lagradost.runtime.security.KotlinReflectionPolicy
 import com.lagradost.runtime.security.PluginSecurityPolicy
@@ -12,6 +13,7 @@ import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Member
 import java.lang.reflect.Method
 
 /**
@@ -195,6 +197,15 @@ object ReflectionStub {
             (!rule.byMember || isOpenMember(rootClass.name, memberName))
     }
 
+    /**
+     * The same for a member itself. One that is handed a file is closed as well: a call of the plugin's
+     * own has the file checked first, which nobody does here.
+     */
+    fun isReflectionAllowed(member: Member): Boolean {
+        val name = if (member is Constructor<*>) "<init>" else member.name
+        return isReflectionAllowed(member.declaringClass, name) && (!FileRules.isHandedAFile(member) || PluginTrust.callerIsTrusted())
+    }
+
     /** What a plugin may not name it may not reflect on either; its own classes are its own affair. */
     private fun isClosedClass(rootClass: Class<*>): Boolean =
         !rootClass.isPrimitive && rootClass.classLoader !is CompatPluginClassLoader && !PluginSecurityPolicy.isClassAllowed(rootClass.name)
@@ -232,13 +243,13 @@ object ReflectionStub {
 
     @JvmStatic
     fun invoke(method: Method, obj: Any?, args: Array<Any?>?): Any? {
-        requireAllowed(method.declaringClass, method.name, "invoke")
+        requireAllowed(method, "invoke")
         return method.invoke(obj, *(args ?: emptyArray()))
     }
 
     @JvmStatic
     fun get(field: Field, obj: Any?): Any? {
-        requireAllowed(field.declaringClass, field.name, "get")
+        requireAllowed(field, "get")
         return field.get(obj)
     }
 
@@ -268,7 +279,7 @@ object ReflectionStub {
 
     @JvmStatic
     fun set(field: Field, obj: Any?, value: Any?) {
-        requireAllowed(field.declaringClass, field.name, "set")
+        requireAllowed(field, "set")
         field.set(obj, value)
     }
 
@@ -297,7 +308,7 @@ object ReflectionStub {
     fun setDouble(field: Field, obj: Any?, value: Double) = primitive(field).setDouble(obj, value)
 
     private fun primitive(field: Field): Field {
-        requireAllowed(field.declaringClass, field.name, "field access", unlessTrusted = true)
+        requireAllowed(field, "field access", unlessTrusted = true)
         // The JVM would judge this class as the caller, not the plugin's, whose own fields are at stake.
         if (isOwnClass(field.declaringClass)) field.trySetAccessible()
         return field
@@ -307,14 +318,14 @@ object ReflectionStub {
 
     @JvmStatic
     fun newInstance(constructor: Constructor<*>, args: Array<Any?>?): Any {
-        requireAllowed(constructor.declaringClass, "<init>", "newInstance")
+        requireAllowed(constructor, "newInstance")
         return constructor.newInstance(*(args ?: emptyArray()))
     }
 
     /** `Class.newInstance()`, which Android code still uses. */
     @JvmStatic
     fun newInstance(target: Class<*>): Any {
-        requireAllowed(target, "<init>", "newInstance", unlessTrusted = true)
+        if (!isReflectionAllowed(target, "<init>") && !PluginTrust.callerIsTrusted()) refuse(target, "<init>", "newInstance")
         @Suppress("DEPRECATION")
         return if (isOwnClass(target)) newOwnInstance(target) else target.newInstance()
     }
@@ -349,18 +360,16 @@ object ReflectionStub {
     }
 
     private fun requireOpenable(accessibleObject: AccessibleObject, unlessTrusted: Boolean = false) {
-        val (declaringClass, memberName) = when (accessibleObject) {
-            is Method -> accessibleObject.declaringClass to accessibleObject.name
-            is Field -> accessibleObject.declaringClass to accessibleObject.name
-            is Constructor<*> -> accessibleObject.declaringClass to "<init>"
-            else -> return
-        }
-        requireAllowed(declaringClass, memberName, "setAccessible", unlessTrusted)
+        if (accessibleObject is Member) requireAllowed(accessibleObject, "setAccessible", unlessTrusted)
     }
 
     /** [unlessTrusted]: trusted plugins always had this one unguarded; the others hold for them too. */
-    private fun requireAllowed(declaringClass: Class<*>, memberName: String, action: String, unlessTrusted: Boolean = false) {
-        if (isReflectionAllowed(declaringClass, memberName) || (unlessTrusted && PluginTrust.callerIsTrusted())) return
+    private fun requireAllowed(member: Member, action: String, unlessTrusted: Boolean = false) {
+        if (isReflectionAllowed(member) || (unlessTrusted && PluginTrust.callerIsTrusted())) return
+        refuse(member.declaringClass, if (member is Constructor<*>) "<init>" else member.name, action)
+    }
+
+    private fun refuse(declaringClass: Class<*>, memberName: String, action: String): Nothing {
         AppLogger.w("Plugin Security: Blocked reflection $action on ${declaringClass.name}.$memberName")
         throw SecurityException(
             "Plugin Security: Reflection $action on ${declaringClass.name}.$memberName is blocked by Default Deny policy.",

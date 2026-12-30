@@ -3,6 +3,7 @@ package com.lagradost.runtime.loader
 import com.lagradost.runtime.security.CallRewrites
 import com.lagradost.runtime.security.GuardedMemberPolicy
 import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRef
+import com.lagradost.runtime.security.PluginSecurityPolicy
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.MethodVisitor
@@ -22,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class CallTargets(private val library: ClassLoader, private val pluginClass: (String) -> ByteArray?) {
 
-    private class Shape(val superName: String?, val members: Set<String>)
+    private class Shape(val superName: String?, val members: Set<String>, val isOfPlugin: Boolean)
 
     private val shapes = ConcurrentHashMap<String, Optional<Shape>>()
 
@@ -30,6 +31,14 @@ internal class CallTargets(private val library: ClassLoader, private val pluginC
     fun of(ref: MemberRef): MemberRef {
         val owners = inherited[ref.name + ref.descriptor] ?: return ref
         return if (ref.owner in owners) ref else guardedAncestor(ref, owners)?.let { ref.copy(owner = it) } ?: ref
+    }
+
+    /** Whether a call of [ref] stays in the plugin's code; what its classes inherit from a library is the library's. */
+    fun isOwnMember(ref: MemberRef): Boolean {
+        val declaring = generateSequence(shapeOf(ref.owner)) { shape -> shape.superName?.let(::shapeOf) }
+            .takeWhile { it.isOfPlugin }
+            .firstOrNull { ref.name + ref.descriptor in it.members }
+        return declaring != null
     }
 
     private fun guardedAncestor(ref: MemberRef, owners: Set<String>): String? {
@@ -44,8 +53,12 @@ internal class CallTargets(private val library: ClassLoader, private val pluginC
         return null
     }
 
-    private fun shapeOf(name: String): Shape? =
-        shapes.getOrPut(name) { Optional.ofNullable(pluginClass(name)?.let(::shapeOfBytes) ?: shapeInLibrary(name)) }.orElse(null)
+    /** A class in the plugin's JAR with the name of one of the program's that is open to it is never loaded. */
+    private fun shapeOf(name: String): Shape? = shapes.getOrPut(name) {
+        val isOpen = PluginSecurityPolicy.isClassAllowed(name.replace('/', '.'))
+        val ofLibrary = if (isOpen) shapeInLibrary(name) else null
+        Optional.ofNullable(ofLibrary ?: pluginClass(name)?.let(::shapeOfBytes) ?: shapeInLibrary(name))
+    }.orElse(null)
 
     private fun shapeOfBytes(bytes: ByteArray): Shape {
         val members = HashSet<String>()
@@ -59,12 +72,12 @@ internal class CallTargets(private val library: ClassLoader, private val pluginC
             },
             ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG,
         )
-        return Shape(reader.superName, members)
+        return Shape(reader.superName, members, isOfPlugin = true)
     }
 
     private fun shapeInLibrary(name: String): Shape? = try {
         val type = Class.forName(name.replace('/', '.'), false, library)
-        Shape(type.superclass?.let(Type::getInternalName), type.declaredMethods.map { it.name + Type.getMethodDescriptor(it) }.toSet())
+        Shape(type.superclass?.let(Type::getInternalName), type.declaredMethods.map { it.name + Type.getMethodDescriptor(it) }.toSet(), isOfPlugin = false)
     } catch (_: ClassNotFoundException) {
         null
     } catch (_: LinkageError) {

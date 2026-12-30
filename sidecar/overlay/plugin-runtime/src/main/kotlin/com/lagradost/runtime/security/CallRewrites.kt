@@ -7,7 +7,7 @@ import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRule.Redirect
 /**
  * Calls of types that are open to plugins, of which only these members go to a stand-in: programs,
  * native libraries and the end of the process, facts about the PC, settings of the whole program,
- * objects made by name, unguarded HTTP and thread pools.
+ * objects made by name, unguarded HTTP, thread pools and files ([FileRules]).
  *
  * This and the tables of [GuardedMemberPolicy] are the only places where a one-to-one replacement is
  * written down. `PluginCallRewriter` applies them to calls and `HandleBridges` to method handles, so
@@ -40,9 +40,7 @@ object CallRewrites {
         for (method in ExecutorsStub.INTERCEPTED_METHODS) {
             onClass("java/util/concurrent/Executors", method.substringBefore(':'), method.substringAfter(':'), STUBS + "ExecutorsStub")
         }
-        for (arguments in listOf("$STRING[$STRING", "Ljava/net/URI;")) {
-            onClass("java/nio/file/Paths", "get", "($arguments)Ljava/nio/file/Path;", STUBS + "PluginFileSecurityStub", "getPath")
-        }
+        putAll(FileRules.redirects())
     }
 
     /** What takes the place of a call of [ref], or `null` when it stays as it is. */

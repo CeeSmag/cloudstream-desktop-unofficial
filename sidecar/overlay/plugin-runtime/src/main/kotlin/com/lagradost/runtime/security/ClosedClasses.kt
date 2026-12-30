@@ -20,7 +20,11 @@ internal object ClosedClasses {
     private const val ADDRESS_OPENER = "androidx.compose.ui.platform.DesktopUriHandler"
 
     /** They open files by path, past the check of the plugin's folder. */
-    private val FILE_SYSTEMS = listOf("okio.internal.ResourceFileSystem")
+    private val FILE_SYSTEMS = listOf(
+        "okio.FileSystem", "okio.JvmSystemFileSystem", "okio.NioSystemFileSystem", "okio.NioFileSystemWrappingFileSystem",
+        "okio.internal.ResourceFileSystem", "kotlin.io.path.", "kotlinx.io.files.",
+        "com.android.dex.", "com.android.dx.", "com.android.multidex.",
+    )
 
     /**
      * Of the JDK: a class loader, the tools (`jar` and others), log handlers that write files, connect

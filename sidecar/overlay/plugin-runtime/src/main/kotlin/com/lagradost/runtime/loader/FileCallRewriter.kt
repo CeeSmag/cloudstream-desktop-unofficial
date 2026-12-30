@@ -1,60 +1,53 @@
 package com.lagradost.runtime.loader
 
+import com.lagradost.runtime.security.FileRules
 import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRef
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 
 /**
- * Sends the path a plugin makes or opens a file with through `PluginFileSecurityStub`, which keeps it
- * in the plugin's own folder. Stateless.
+ * Sends the paths and files that plugin code hands to the JDK or a library through the checks of
+ * [FileRules], which keep them in the plugin's own folder. Stateless.
  */
 internal object FileCallRewriter {
 
-    private const val STUB = "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub"
-    private const val STRING = "Ljava/lang/String;"
-    private const val FILE = "Ljava/io/File;"
+    private const val FILE = "java/io/File"
+    private const val TEXT = "Ljava/lang/String;"
 
-    private val OPENERS = listOf("FileInputStream", "FileOutputStream", "FileReader", "FileWriter", "RandomAccessFile").map { "java/io/$it" }.toSet()
+    /** What a `new File(...)` is made with -> the check that makes one path of it. */
+    private val MAKERS = mapOf(
+        "($TEXT)V" to "checkPath",
+        "($TEXT$TEXT)V" to "checkChild",
+        "(L$FILE;$TEXT)V" to "checkChild",
+        "(Ljava/net/URI;)V" to "checkUri",
+    )
 
-    /** Emits the call with a checked path and returns `true` when [ref] makes or opens a file. */
+    /** Emits the call with one checked path and returns `true` when [ref] makes a `File`. */
     fun tryRewrite(mv: MethodVisitor, opcode: Int, ref: MemberRef): Boolean {
-        if (opcode != Opcodes.INVOKESPECIAL || ref.name != "<init>") return false
-        return when (ref.owner) {
-            "java/io/File" -> makesFile(mv, ref)
-            in OPENERS -> opensFile(mv, ref)
-            else -> false
-        }
-    }
-
-    private fun makesFile(mv: MethodVisitor, ref: MemberRef): Boolean {
-        val descriptor = when (ref.descriptor) {
-            "($STRING)V" -> mv.check("checkPath", "($STRING)$STRING").let { ref.descriptor }
-            "($STRING$STRING)V" -> mv.check("checkParentChild", "($STRING$STRING)$STRING").let { "($STRING)V" }
-            "($FILE$STRING)V" -> mv.check("checkFileChildPath", "($FILE$STRING)$STRING").let { "($STRING)V" }
-            "(Ljava/net/URI;)V" -> mv.check("checkUri", "(Ljava/net/URI;)Ljava/net/URI;").let { ref.descriptor }
-            else -> return false
-        }
-        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, ref.owner, ref.name, descriptor, false)
+        if (opcode != Opcodes.INVOKESPECIAL || ref.owner != FILE || ref.name != "<init>") return false
+        val check = MAKERS[ref.descriptor] ?: return false
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, FileRules.STUB, check, ref.descriptor.removeSuffix("V") + TEXT, false)
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, FILE, "<init>", "($TEXT)V", false)
         return true
     }
 
-    private fun opensFile(mv: MethodVisitor, ref: MemberRef): Boolean {
-        val isPath = ref.descriptor.startsWith("($STRING")
-        when (ref.descriptor) {
-            "($STRING)V", "($FILE)V" -> mv.checkFirst(isPath)
-            "($STRING$STRING)V", "($FILE$STRING)V", "(${STRING}Z)V", "(${FILE}Z)V" -> {
-                mv.visitInsn(Opcodes.SWAP)
-                mv.checkFirst(isPath)
-                mv.visitInsn(Opcodes.SWAP)
-            }
-            else -> return false
+    /**
+     * Emits the [checks] (one of them at least) of the arguments that are on the stack for a call of
+     * [ref]. To get at them they are put into locals from [newLocal] and back.
+     */
+    fun checkArguments(mv: MethodVisitor, ref: MemberRef, checks: List<FileRules.Check?>, newLocal: (Type) -> Int) {
+        val first = checks.indexOfFirst { it != null }
+        val types = Type.getArgumentTypes(ref.descriptor)
+        val locals = types.map { 0 }.toIntArray()
+        for (at in types.lastIndex downTo first) {
+            locals[at] = newLocal(types[at])
+            mv.visitVarInsn(types[at].getOpcode(Opcodes.ISTORE), locals[at])
         }
-        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, ref.owner, ref.name, ref.descriptor, false)
-        return true
+        for (at in first..types.lastIndex) {
+            mv.visitVarInsn(types[at].getOpcode(Opcodes.ILOAD), locals[at])
+            val check = checks[at] ?: continue
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, FileRules.STUB, check.function, check.descriptor, false)
+        }
     }
-
-    private fun MethodVisitor.checkFirst(isPath: Boolean) =
-        if (isPath) check("checkPath", "($STRING)$STRING") else check("checkFile", "($FILE)$FILE")
-
-    private fun MethodVisitor.check(name: String, descriptor: String) = visitMethodInsn(Opcodes.INVOKESTATIC, STUB, name, descriptor, false)
 }

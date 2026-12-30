@@ -30,7 +30,9 @@ object LibraryCallGuard {
 
     /** Before a member is called, read or written. */
     @JvmStatic
-    fun check(member: Member) = require(member.declaringClass, if (member is Constructor<*>) CONSTRUCTOR else member.name)
+    fun check(member: Member) {
+        if (!ReflectionStub.isReflectionAllowed(member)) requireNoPlugin(member.declaringClass, if (member is Constructor<*>) CONSTRUCTOR else member.name)
+    }
 
     /** Before an object of [type] is made. */
     @JvmStatic
@@ -111,7 +113,12 @@ object LibraryCallGuard {
         if (PluginTrust.callerIsTrusted()) InetAddress.getByName(host) else InetAddressStub.getByName(host)
 
     private fun require(type: Class<*>, member: String?) {
-        if (ReflectionStub.isReflectionAllowed(type, member) || PluginTrust.callerIsTrusted()) return
+        if (!ReflectionStub.isReflectionAllowed(type, member)) requireNoPlugin(type, member)
+    }
+
+    /** Of what is closed to plugins: trusted ones may have it, and so may the app itself. */
+    private fun requireNoPlugin(type: Class<*>, member: String?) {
+        if (PluginTrust.callerIsTrusted()) return
         // The app makes its own replies with the same libraries, on threads no plugin is running on.
         if (OWN_PACKAGES.any { type.name.startsWith(it) } && !PluginTrust.isPluginRunning()) return
         val name = if (member == null) type.name else "${type.name}.$member"

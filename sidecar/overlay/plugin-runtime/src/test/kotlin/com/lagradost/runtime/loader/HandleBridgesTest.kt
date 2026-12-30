@@ -64,13 +64,11 @@ class HandleBridgesTest {
     @BeforeEach
     fun open() {
         plugins = CompiledPlugins(tempDir)
-        com.lagradost.runtime.loader.stubs.PluginFileSecurityStub.customBaseDir = tempDir
     }
 
     @AfterEach
     fun close() {
         plugins.close()
-        com.lagradost.runtime.loader.stubs.PluginFileSecurityStub.customBaseDir = null
     }
 
     @Test
@@ -219,7 +217,7 @@ class HandleBridgesTest {
         val jar = plugins.transformed(plugins.jarOf(HANDLES))
         val once = SyntheticJar.calls(jar)
 
-        assertEquals(once.size, SyntheticJar.calls(plugins.transformed(jar)).filterNot { "PluginFileSecurityStub" in it }.size + once.count { "PluginFileSecurityStub" in it })
+        assertEquals(once.size, SyntheticJar.calls(plugins.transformed(jar)).filterNot { "FileAccessStub" in it }.size + once.count { "FileAccessStub" in it })
     }
 
     private fun MethodVisitor.callAndReturn(owner: String, name: String, descriptor: String) {

@@ -5,18 +5,14 @@ import com.lagradost.runtime.loader.PluginTrust
 import com.lagradost.runtime.loader.SafePluginClassLoader
 import com.lagradost.runtime.loader.stubs.ReflectionStub
 import com.lagradost.runtime.testsupport.GuardedWorld
+import com.lagradost.runtime.testsupport.OpenJdk
 import com.lagradost.runtime.testsupport.SyntheticClass
 import com.lagradost.runtime.testsupport.SyntheticJar
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
-import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.MethodInsnNode
 import java.io.File
-import java.net.URI
-import java.nio.file.FileSystems
-import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -31,13 +27,13 @@ class JdkSurfaceTest {
 
     @Test
     fun `no class loader is open to plugins`() {
-        val loaders = openClasses.filter { type -> generateSequence(load(type.name)) { it.superclass }.any { it == ClassLoader::class.java } }
+        val loaders = OpenJdk.classes.filter { type -> generateSequence(load(type.name)) { it.superclass }.any { it == ClassLoader::class.java } }
         assertEquals(emptyList(), loaders.map { it.name })
     }
 
     @Test
     fun `every open type that makes or calls something by name is reviewed`() {
-        val found = openClasses.filter { type -> type.methods.any { method -> method.instructions.any { it is MethodInsnNode && isByName(it) } } }
+        val found = OpenJdk.classes.filter { type -> type.methods.any { method -> method.instructions.any { it is MethodInsnNode && isByName(it) } } }
             .map { it.name.replace('/', '.') }.filterNot { it in PER_SYSTEM }.toSortedSet()
 
         assertEquals(emptyList(), found.filter { name -> REVIEWED.keys.none { name == it || name.startsWith("$it\$") } })
@@ -108,16 +104,6 @@ class JdkSurfaceTest {
     private companion object {
         const val REFUSED = "com.example.byname.refused"
         const val ORDINARY = "com.example.byname.ordinary"
-
-        /** Types of the JDK that plugins may name. */
-        val openClasses: List<ClassNode> by lazy {
-            Files.walk(FileSystems.getFileSystem(URI("jrt:/")).getPath("/modules")).use { files ->
-                files.filter { file ->
-                    val name = if (file.nameCount > 2) file.subpath(2, file.nameCount).toString() else ""
-                    name.startsWith("java") && name.endsWith(".class") && PluginSecurityPolicy.isClassAllowed(name.removeSuffix(".class").replace('/', '.'))
-                }.map { file -> ClassNode().also { ClassReader(Files.readAllBytes(file)).accept(it, ClassReader.SKIP_DEBUG) } }.toList()
-            }
-        }
 
         /** Not on every system: they load the library of the JDK they need. */
         val PER_SYSTEM = setOf("java.util.prefs.WindowsPreferences", "java.util.prefs.FileSystemPreferences", "java.util.prefs.MacOSXPreferencesFile")

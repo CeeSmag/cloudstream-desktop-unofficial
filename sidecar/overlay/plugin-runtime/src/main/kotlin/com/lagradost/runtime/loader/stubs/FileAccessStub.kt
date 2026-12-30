@@ -1,0 +1,241 @@
+package com.lagradost.runtime.loader.stubs
+
+import android.content.Context
+import com.lagradost.common.platform.PlatformPaths
+import com.lagradost.runtime.loader.PluginTrust
+import java.io.File
+import java.io.FileFilter
+import java.io.FilenameFilter
+import java.io.IOException
+import java.net.URI
+import java.nio.file.Path
+
+/**
+ * Stands in for what a plugin does with files: everything happens in its own folder, as
+ * [PluginFileSecurityStub] decides, or not at all. Which calls come here is in `FileRules`.
+ *
+ * A question about a place outside is answered as if nothing were there, and a change does nothing
+ * (that is how `java.io.File` reports failure too); opening or handing on such a file is refused.
+ * Trusted plugins are left alone, except for the `check…` functions, which always held for them.
+ */
+@Suppress("TooManyFunctions")
+object FileAccessStub {
+
+    private const val CACHE = "cache"
+    private const val DEFAULT_PREFIX = 1
+    private const val DEFAULT_SUFFIX = 2
+    private const val DEFAULT_FOLDER = 4
+
+    /** Where a context keeps files that was made without a plugin's folder. */
+    private val folderOfNobody: File by lazy { Context.getDefaultBaseDir().canonicalFile }
+
+    // Checks of paths on their way out; the result is what the call gets instead.
+
+    @JvmStatic
+    fun checkPath(path: String): String {
+        val name = nameInFolderOfNobody(path) ?: return PluginFileSecurityStub.checkPath(path)
+        val own = File(PluginFileSecurityStub.checkPath(name))
+        // The context made its folder when it was asked for it; here that is this plugin's own.
+        (if (File(name).parent == null) own else own.parentFile).mkdirs()
+        return own.path
+    }
+
+    @JvmStatic
+    fun checkChild(parent: String?, child: String): String = checkPath(File(parent, child).path)
+
+    @JvmStatic
+    fun checkChild(parent: File?, child: String): String = checkPath(File(parent, child).path)
+
+    @JvmStatic
+    fun checkUri(address: URI): String = checkPath(File(address).path)
+
+    /** The file as a plain `File`: a subclass of the plugin could tell another path later. */
+    @JvmStatic
+    fun checkFile(file: File): File {
+        val path = checkPath(file.path)
+        return if (file.javaClass == File::class.java && file.path == path) file else File(path)
+    }
+
+    @JvmStatic
+    fun guardPath(path: String?): String? = if (path == null || PluginTrust.callerIsTrusted()) path else checkPath(path)
+
+    @JvmStatic
+    fun guardFile(file: File?): File? = if (file == null || PluginTrust.callerIsTrusted()) file else checkFile(file)
+
+    @JvmStatic
+    fun guardFiles(files: Array<File?>?): Array<File?>? =
+        if (files == null || PluginTrust.callerIsTrusted()) files else Array(files.size) { at -> files[at]?.let(::checkFile) }
+
+    @JvmStatic
+    fun guardNioPath(path: Path?): Path? = if (path == null || PluginTrust.callerIsTrusted()) path else checkFile(path.toFile()).toPath()
+
+    @JvmStatic
+    fun getPath(first: String, vararg more: String): Path = File(checkPath(more.fold(File(first), ::File).path)).toPath()
+
+    @JvmStatic
+    fun getPath(address: URI): Path = File(checkUri(address)).toPath()
+
+    // Stand-ins for the methods of `java.io.File`.
+
+    @JvmStatic
+    fun exists(file: File): Boolean = inside(file, false) { it.exists() }
+
+    @JvmStatic
+    fun isFile(file: File): Boolean = inside(file, false) { it.isFile }
+
+    @JvmStatic
+    fun isDirectory(file: File): Boolean = inside(file, false) { it.isDirectory }
+
+    @JvmStatic
+    fun isHidden(file: File): Boolean = inside(file, false) { it.isHidden }
+
+    @JvmStatic
+    fun canRead(file: File): Boolean = inside(file, false) { it.canRead() }
+
+    @JvmStatic
+    fun canWrite(file: File): Boolean = inside(file, false) { it.canWrite() }
+
+    @JvmStatic
+    fun canExecute(file: File): Boolean = inside(file, false) { it.canExecute() }
+
+    @JvmStatic
+    fun length(file: File): Long = inside(file, 0) { it.length() }
+
+    @JvmStatic
+    fun lastModified(file: File): Long = inside(file, 0) { it.lastModified() }
+
+    @JvmStatic
+    fun getTotalSpace(file: File): Long = inside(file, 0) { it.totalSpace }
+
+    @JvmStatic
+    fun getFreeSpace(file: File): Long = inside(file, 0) { it.freeSpace }
+
+    @JvmStatic
+    fun getUsableSpace(file: File): Long = inside(file, 0) { it.usableSpace }
+
+    @JvmStatic
+    fun delete(file: File): Boolean = inside(file, false) { it.delete() }
+
+    @JvmStatic
+    fun deleteOnExit(file: File) = inside(file, Unit) { it.deleteOnExit() }
+
+    @JvmStatic
+    fun mkdir(file: File): Boolean = inside(file, false) { it.mkdir() }
+
+    @JvmStatic
+    fun mkdirs(file: File): Boolean = inside(file, false) { it.mkdirs() }
+
+    @JvmStatic
+    fun setLastModified(file: File, time: Long): Boolean = inside(file, false) { it.setLastModified(time) }
+
+    @JvmStatic
+    fun setReadOnly(file: File): Boolean = inside(file, false) { it.setReadOnly() }
+
+    @JvmStatic
+    fun setReadable(file: File, isReadable: Boolean): Boolean = setReadable(file, isReadable, true)
+
+    @JvmStatic
+    fun setReadable(file: File, isReadable: Boolean, ownerOnly: Boolean): Boolean = inside(file, false) { it.setReadable(isReadable, ownerOnly) }
+
+    @JvmStatic
+    fun setWritable(file: File, isWritable: Boolean): Boolean = setWritable(file, isWritable, true)
+
+    @JvmStatic
+    fun setWritable(file: File, isWritable: Boolean, ownerOnly: Boolean): Boolean = inside(file, false) { it.setWritable(isWritable, ownerOnly) }
+
+    @JvmStatic
+    fun setExecutable(file: File, isExecutable: Boolean): Boolean = setExecutable(file, isExecutable, true)
+
+    @JvmStatic
+    fun setExecutable(file: File, isExecutable: Boolean, ownerOnly: Boolean): Boolean =
+        inside(file, false) { it.setExecutable(isExecutable, ownerOnly) }
+
+    @JvmStatic
+    fun list(file: File): Array<String>? = inside(file, null) { it.list() }
+
+    @JvmStatic
+    fun list(file: File, filter: FilenameFilter?): Array<String>? = inside(file, null) { it.list(filter) }
+
+    @JvmStatic
+    fun listFiles(file: File): Array<File>? = inside(file, null) { it.listFiles() }
+
+    @JvmStatic
+    fun listFiles(file: File, filter: FilenameFilter?): Array<File>? = inside(file, null) { it.listFiles(filter) }
+
+    @JvmStatic
+    fun listFiles(file: File, filter: FileFilter?): Array<File>? = inside(file, null) { it.listFiles(filter) }
+
+    @JvmStatic
+    fun renameTo(file: File, target: File): Boolean = inside(file, false) { from -> inside(target, false) { from.renameTo(it) } }
+
+    @JvmStatic
+    fun createNewFile(file: File): Boolean = (guardFile(file) ?: file).createNewFile()
+
+    @JvmStatic
+    fun toPath(file: File): Path = (guardFile(file) ?: file).toPath()
+
+    @JvmStatic
+    fun listRoots(): Array<File>? = if (PluginTrust.callerIsTrusted()) File.listRoots() else emptyArray()
+
+    // Temporary files, which would lie in the folder of the whole system.
+
+    @JvmStatic
+    fun createTempFile(prefix: String, suffix: String?): File = createTempFile(prefix, suffix, null)
+
+    @JvmStatic
+    fun createTempFile(prefix: String, suffix: String?, folder: File?): File =
+        File.createTempFile(prefix, suffix, guardFile(folder) ?: ownTempFolder())
+
+    @JvmStatic
+    fun createTempDir(prefix: String, suffix: String?, folder: File?): File {
+        val made = createTempFile(prefix, suffix, folder)
+        made.delete()
+        return if (made.mkdir()) made else throw IOException("Unable to create temporary directory $made.")
+    }
+
+    @JvmStatic
+    fun createTempFileOrDefault(prefix: String?, suffix: String?, folder: File?, defaults: Int, @Suppress("UNUSED_PARAMETER") marker: Any?): File =
+        createTempFile(orTmp(prefix, defaults), suffix.takeIf { defaults and DEFAULT_SUFFIX == 0 }, folder.takeIf { defaults and DEFAULT_FOLDER == 0 })
+
+    @JvmStatic
+    fun createTempDirOrDefault(prefix: String?, suffix: String?, folder: File?, defaults: Int, @Suppress("UNUSED_PARAMETER") marker: Any?): File =
+        createTempDir(orTmp(prefix, defaults), suffix.takeIf { defaults and DEFAULT_SUFFIX == 0 }, folder.takeIf { defaults and DEFAULT_FOLDER == 0 })
+
+    private fun orTmp(prefix: String?, defaults: Int): String = if (prefix == null || defaults and DEFAULT_PREFIX != 0) "tmp" else prefix
+
+    private fun ownTempFolder(): File? =
+        if (PluginTrust.callerIsTrusted()) null else File(PluginFileSecurityStub.checkPath(CACHE)).apply { mkdirs() }
+
+    // Folders of a context by name; it makes them, wherever the name leads.
+
+    @JvmStatic
+    fun getDir(context: Context, name: String?, mode: Int): File = context.getDir(requireName(name), mode)
+
+    @JvmStatic
+    fun getExternalFilesDir(context: Context, type: String?): File? = context.getExternalFilesDir(requireName(type))
+
+    private fun requireName(name: String?): String? {
+        if (name == null || ".." !in name.split('/', '\\') || PluginTrust.callerIsTrusted()) return name
+        throw SecurityException("Plugin Security: '$name' leads out of the plugin's folder.")
+    }
+
+    /** What [act] says about the file, or [nothing] when it is outside. */
+    private inline fun <T> inside(file: File, nothing: T, act: (File) -> T): T {
+        if (PluginTrust.callerIsTrusted()) return act(file)
+        val own = try {
+            checkFile(file)
+        } catch (_: SecurityException) {
+            return nothing
+        }
+        return act(own)
+    }
+
+    /** The path below [folderOfNobody], or `null` when it is not there; for a trusted plugin that is a place like any other. */
+    private fun nameInFolderOfNobody(path: String): String? {
+        val file = File(path)
+        val program = PluginFileSecurityStub.customBaseDir ?: PlatformPaths.appDataDir
+        if (!file.isAbsolute || folderOfNobody == program.canonicalFile || PluginTrust.callerIsTrusted()) return null
+        val target = file.canonicalFile
+        return if (target.startsWith(folderOfNobody)) target.relativeTo(folderOfNobody).path else null
+    }
+}

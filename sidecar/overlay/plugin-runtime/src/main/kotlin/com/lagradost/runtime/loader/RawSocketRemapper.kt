@@ -29,6 +29,9 @@ object RawSocketRemapper {
         "java/net/SocketAddress" to "com/lagradost/runtime/loader/stubs/SocketAddressStub",
     )
 
+    /** The types that take the place of others in plugin code. */
+    val STAND_INS: Set<String> = MAP.values.toSet()
+
     private val remapper = object : Remapper() {
         override fun map(internalName: String): String = MAP[internalName] ?: internalName
     }

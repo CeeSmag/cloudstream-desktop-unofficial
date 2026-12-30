@@ -1,9 +1,11 @@
 package com.lagradost.runtime.loader
 
+import com.lagradost.runtime.security.FileRules
 import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRef
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.commons.LocalVariablesSorter
 
 /**
  * Every replacement of a call in plugin code, in one place: used on the JAR
@@ -22,14 +24,21 @@ internal class PluginCallRewriter(next: ClassVisitor, private val targets: CallT
 
     override fun visitMethod(access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?): MethodVisitor? {
         val next = super.visitMethod(access, name, descriptor, signature, exceptions) ?: return null
-        return Calls(next)
+        return Calls(access, descriptor.orEmpty(), next)
     }
 
-    private inner class Calls(next: MethodVisitor) : MethodVisitor(Opcodes.ASM9, next) {
+    /** Its superclass makes room for locals of its own next to the plugin's. */
+    private inner class Calls(access: Int, descriptor: String, next: MethodVisitor) :
+        LocalVariablesSorter(Opcodes.ASM9, access, descriptor, next) {
         override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
             if (ComposeKeyCalls.tryRewrite(mv, owner, name, descriptor)) return
             if (GuardedCallRewriter.tryRewrite(mv, opcode, targets.of(MemberRef(owner, name, descriptor)))) return
-            if (FileCallRewriter.tryRewrite(mv, opcode, MemberRef(owner, name, descriptor))) return
+            val ref = MemberRef(owner, name, descriptor)
+            if (FileCallRewriter.tryRewrite(mv, opcode, ref)) return
+            val checks = FileRules.checksFor(ref)
+            if (checks.isNotEmpty() && !owner.startsWith(STUBS) && !targets.isOwnMember(ref)) {
+                FileCallRewriter.checkArguments(mv, ref, checks, ::newLocal)
+            }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
             if (owner == REQUESTS && name == "<init>" && superName != REQUESTS) attachBaseClient()
         }

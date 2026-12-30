@@ -23,10 +23,15 @@ class ConnectionGuardTest {
         assertEquals(0, server.calls.get())
     }
 
-    /** The plain client connects, so what stops the untrusted plugin is the guard and not the server. */
+    /**
+     * The plain client connects, so what stops the untrusted plugin is the guard and not the server.
+     * OkHttp connects on threads of its own, and there "trusted" means that this process never had an
+     * untrusted plugin (the sidecar has one plugin each), so the test takes a world of its own.
+     */
     @Test
     fun `trusted plugins are held only by the guard of built clients, as before`() = Server().use { server ->
-        val answers = GuardedWorld.shared.plugins("callsTo", tempDir, server.address, WEB, FILE, true).associate { it.substringBefore(": ") to it.substringAfter(": ") }
+        val lines = GuardedWorld().use { it.plugins("callsTo", tempDir, server.address, WEB, FILE, true) }
+        val answers = lines.associate { it.substringBefore(": ") to it.substringAfter(": ") }
 
         assertEquals("hello", answers["plainClient"])
         assertEquals("hello", answers["ownClient"])

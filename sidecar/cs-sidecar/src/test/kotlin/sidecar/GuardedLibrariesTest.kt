@@ -4,6 +4,7 @@ import com.lagradost.runtime.library.LibraryGuards
 import com.lagradost.runtime.security.PluginSecurityPolicy
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Handle
+import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
@@ -42,6 +43,35 @@ class GuardedLibrariesTest {
             val original = checkNotNull(javaClass.classLoader.getResourceAsStream(name.replace('.', '/') + ".class")) { name }.use { it.readBytes() }
             assertTrue(weaver.apply(original).size > original.size, name)
         }
+    }
+
+    /**
+     * A file or path a plugin hands on is checked at its call (`FileRules`), and so is the text it makes
+     * one of. A library that opens a file by a text itself would get round that.
+     */
+    @Test
+    fun `no open library member opens a file by a text`() {
+        val found = classPathJars().flatMap(::openersByText).filter { name -> OWN.none { name.startsWith(it) } }.toSortedSet()
+
+        assertEquals(DESCRIBE_ONLY.toSortedSet(), found)
+    }
+
+    private fun openersByText(jar: File): List<String> = ZipFile(jar).use { zip ->
+        zip.entries().asSequence().filter { it.name.endsWith(".class") && !it.name.startsWith("META-INF") }
+            .filter { PluginSecurityPolicy.isClassAllowed(it.name.removeSuffix(".class").replace('/', '.')) }
+            .map { entry -> ClassNode().also { type -> zip.getInputStream(entry).use { ClassReader(it).accept(type, ClassReader.SKIP_DEBUG) } } }
+            .flatMap { type ->
+                val name = type.name.replace('/', '.')
+                type.methods.filter { method -> isVisible(method.access) && "java/io/File;" !in method.desc.substringBefore(')') && "nio/file/Path;" !in method.desc.substringBefore(')') }
+                    .filter { method -> method.instructions.any { it is MethodInsnNode && isOpenedByText(it) } }.map { "$name.${it.name}" }
+            }.toList()
+    }
+
+    private fun isVisible(access: Int) = access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) != 0 && access and Opcodes.ACC_SYNTHETIC == 0
+
+    private fun isOpenedByText(call: MethodInsnNode): Boolean {
+        val isByText = call.desc.startsWith("(Ljava/lang/String;") || call.desc.startsWith("(Ljava/net/URI;")
+        return isByText && (call.name == "<init>" && call.owner in FILE_TYPES || call.owner == "java/nio/file/Paths" || call.owner == "java/nio/file/Path")
     }
 
     private fun classPathJars() = System.getProperty("java.class.path").split(File.pathSeparator).filter { it.endsWith(".jar") }.map(::File)
@@ -114,6 +144,20 @@ class GuardedLibrariesTest {
         /** Connections to the web and what they look up, which have guards of their own (`URLStub`, the app's proxy selector). */
         val NETWORK = listOf(
             "com.lagradost.nicehttp.DnsKt", "okhttp3.Dns\$Companion\$DnsSystem", "okhttp3.internal.connection.RouteSelector", "org.jsoup.helper.UrlConnectionExecutor",
+        )
+
+        val FILE_TYPES = setOf(
+            "java/io/File", "java/io/FileInputStream", "java/io/FileOutputStream", "java/io/RandomAccessFile", "java/io/FileReader", "java/io/FileWriter",
+            "java/io/PrintStream", "java/io/PrintWriter", "java/util/Formatter", "java/util/zip/ZipFile", "java/util/jar/JarFile",
+        )
+
+        /** They give a `File` or a path that is checked when the plugin uses it, or ask first themselves. */
+        val DESCRIBE_ONLY = listOf(
+            "com.fasterxml.jackson.core.TokenStreamFactory._optimizedStreamFromURL",
+            "com.fasterxml.jackson.databind.deser.std.FromStringDeserializer\$Std._deserialize",
+            "com.fasterxml.jackson.databind.ext.NioPathDeserializer.deserialize",
+            "com.lagradost.cloudstream3.plugins.PluginData.toSitePlugin", "com.lagradost.cloudstream3.plugins.PluginManager.getPluginPath",
+            "kotlin.io.FilePathComponents.subPath", "okio.Path.toFile", "okio.Path.toNioPath",
         )
 
         val REVIEWED = FIXED_TARGETS + HARMLESS_TARGETS + MADE_FOR_IT + CLOSED + NETWORK

@@ -6,7 +6,7 @@ import org.objectweb.asm.Handle
 /**
  * Member-level policy for JDK types that are safe only in part, and the one place where the rewriter
  * and the verifier ask about guarded members. The members of reflection itself are in
- * [JavaReflectionPolicy] and [KotlinReflectionPolicy].
+ * [JavaReflectionPolicy] and [KotlinReflectionPolicy], those of the stand-ins in [StandIns].
  *
  * [PluginSecurityPolicy] decides per class. That is too coarse for types such as
  * [java.net.InetAddress] or [java.net.HttpURLConnection]: safe instance HTTP calls on an
@@ -210,7 +210,8 @@ object GuardedMemberPolicy {
 
     fun isGuardedOwner(internalName: String): Boolean =
         internalName in INET_HIERARCHY || internalName == PROXY || internalName in HTTP_CONN_HIERARCHY ||
-            JavaReflectionPolicy.isGuardedOwner(internalName) || KotlinReflectionPolicy.isGuardedOwner(internalName)
+            JavaReflectionPolicy.isGuardedOwner(internalName) || KotlinReflectionPolicy.isGuardedOwner(internalName) ||
+            StandIns.isGuardedOwner(internalName)
 
     /** The method handles a constant holds, those inside a dynamic constant included. */
     fun handlesIn(constant: Any?): List<Handle> = when (constant) {
@@ -233,6 +234,7 @@ object GuardedMemberPolicy {
             else -> when {
                 JavaReflectionPolicy.isGuardedOwner(ref.owner) -> JavaReflectionPolicy.ruleFor(ref)
                 KotlinReflectionPolicy.isGuardedOwner(ref.owner) -> KotlinReflectionPolicy.ruleFor(ref)
+                StandIns.isGuardedOwner(ref.owner) -> StandIns.ruleFor(ref)
                 else -> null
             }
         }
