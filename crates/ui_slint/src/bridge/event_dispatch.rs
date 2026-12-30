@@ -17,6 +17,7 @@ use super::home_preview::show_home_preview_loaded;
 use super::home_refresh::show_arrived_rows;
 use super::layer_preload::apply_preloaded_page;
 use super::live_guide::show_channel_info;
+use super::online_subtitle_panel::on_online_file_failed;
 use super::online_subtitle_search::take_answer;
 use super::player_timeline::show_online_parts;
 use super::plugin_settings_dialog::{show_listed, show_saved};
@@ -84,6 +85,7 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::OpenUpdate(_, open) => show_open_update(ctx, ui, open),
         UiEvent::OpenFinished(_) => on_open_finished(ctx, ui),
         UiEvent::SubtitleReady(_, ready) => on_subtitle_ready(ctx, ui, ready),
+        UiEvent::OnlineSubtitleFailed(_, address) => on_online_file_failed(ctx, &address),
         UiEvent::OnlineSubtitlesFound(_, answer) => take_answer(ctx, *answer),
         UiEvent::SubtitleLinesRead(_, lines) => show_lines(ctx, ui, lines),
         UiEvent::SubtitleSyncStage(_, stage) => show_stage(ctx, stage),

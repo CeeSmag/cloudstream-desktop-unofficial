@@ -109,6 +109,28 @@ impl TestBridge {
         Self::build(label, Some(player), Arc::new(NoPlugins), artwork_loader())
     }
 
+    /// Like [`TestBridge::with_player`], with `site` as the only place online subtitles come from
+    /// and every subtitle download answered by `files`.
+    pub(crate) fn with_online_subtitles(
+        label: &str,
+        player: Arc<dyn VideoPlayer>,
+        site: Arc<dyn online_subtitles::SubtitleSite>,
+        files: Arc<dyn subtitle_store::SubtitleFetcher>,
+    ) -> Self {
+        let mut bridge = Self::with_player(label, player);
+        let services = Rc::get_mut(&mut bridge.ctx.services).expect("nobody else has them yet");
+        services.online_subtitles = Arc::new(online_subtitles::OnlineSubtitles::new(site));
+        services.subtitle_loader = Arc::new(SubtitleLoader::new(
+            Arc::clone(&services.subtitles),
+            files,
+            LoadOptions {
+                attempts: 1,
+                ..LoadOptions::default()
+            },
+        ));
+        bridge
+    }
+
     /// Like [`TestBridge::new`], with a custom plugin gateway (for provider/Home tests).
     pub(crate) fn with_gateway(label: &str, gateway: Arc<dyn ProviderGateway>) -> Self {
         Self::build(label, None, gateway, artwork_loader())

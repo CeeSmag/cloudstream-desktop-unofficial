@@ -17,6 +17,7 @@ use crate::{CloudStream, TrackChoice};
 use super::bridge_context::BridgeContext;
 use super::direct_video::{hide_direct_video, show_direct_video};
 use super::keep_awake_sync::sync_keep_awake;
+use super::online_subtitle_panel::show_online_list;
 use super::online_subtitle_search::find_missing_subtitles;
 use super::playback_reactions::react_to_status;
 use super::player_callbacks::flush_single_click;
@@ -53,6 +54,7 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     let tracks = playback.tracks();
     show_tracks_if_changed(ctx, ui, &tracks);
     find_missing_subtitles(ctx, &status, &tracks);
+    show_online_list(ctx, ui);
     sync_subtitles_indicator(ctx, ui);
     sync_subtitle_timing(ctx, ui);
     show_notices(ctx, ui, &playback.take_notices());

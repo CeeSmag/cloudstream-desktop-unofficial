@@ -54,6 +54,7 @@ mod layer_suspend;
 mod library_actions;
 mod live_guide;
 mod live_guide_callbacks;
+mod online_subtitle_panel;
 mod online_subtitle_search;
 mod performance_callbacks;
 mod playback_reactions;
@@ -108,7 +109,11 @@ mod viewport_pitches;
 mod webview_dialog;
 
 #[cfg(test)]
+mod online_subtitle_rig;
+#[cfg(test)]
 mod test_bridge;
+#[cfg(test)]
+mod test_speech;
 
 pub use app_extras::{AppExtras, DebugLogSwitch, KeepAwakeSwitch, WipeRequest};
 pub use app_start::run_desktop_app_with;

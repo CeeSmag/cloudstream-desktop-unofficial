@@ -11,6 +11,7 @@ use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
 use super::layer_lifecycle::on_layer4_enter;
+use super::online_subtitle_panel::on_online_file_ready;
 use super::player_exit::{arm_playback_plugin_parker, enter_playback_cloudflare_quiet};
 use super::player_polling::sync_subtitles_indicator;
 use super::session::resolve_selected_index;
@@ -106,7 +107,9 @@ pub(crate) fn show_open_update(ctx: &BridgeContext, ui: &CloudStream, open: Chec
 pub(crate) fn on_subtitle_ready(ctx: &BridgeContext, ui: &CloudStream, ready: ReadySubtitleEvent) {
     let added = {
         let mut session = ctx.session.borrow_mut();
-        session.delivered_subtitle_urls.insert(ready.remote_url);
+        session
+            .delivered_subtitle_urls
+            .insert(ready.remote_url.clone());
         let duplicate = session
             .ready_subtitles
             .iter()
@@ -115,7 +118,7 @@ pub(crate) fn on_subtitle_ready(ctx: &BridgeContext, ui: &CloudStream, ready: Re
             None
         } else {
             session.ready_subtitles.push(ready.track.clone());
-            Some(ready.track)
+            Some(ready.track.clone())
         };
         session.on_subtitle_ready_focus();
         added
@@ -127,6 +130,7 @@ pub(crate) fn on_subtitle_ready(ctx: &BridgeContext, ui: &CloudStream, ready: Re
             }
         }
     }
+    on_online_file_ready(ctx, &ready);
     sync_subtitles_indicator(ctx, ui);
 }
 

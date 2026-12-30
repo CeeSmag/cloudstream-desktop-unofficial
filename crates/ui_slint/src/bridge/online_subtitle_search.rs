@@ -538,3 +538,7 @@ pub(crate) fn take_answer(ctx: &BridgeContext, answer: OnlineAnswer) {
     session.online.set_search(language, search);
     session.add_wanted_files(&language);
 }
+
+#[cfg(test)]
+#[path = "online_subtitle_search_tests.rs"]
+mod tests;

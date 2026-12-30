@@ -11,6 +11,7 @@ import {
 import { SourcePanel } from "source_panel.slint";
 import { SubtitleLanguagePanel } from "subtitle_language_panel.slint";
 import { SubtitleTiming, SubtitleTimingPanel } from "subtitle_timing.slint";
+import { OnlineSubtitleList, OnlineSubtitlePanel } from "online_subtitles.slint";
 import { LivePill } from "live_controls.slint";
 import { ChannelOverlay } from "channel_overlay.slint";
 
@@ -49,7 +50,7 @@ export component PlayerOverlay inherits Rectangle {
     in property <bool> fullscreen: false;
     in-out property <bool> show-sources: false;
     /// Open track chooser dropdown: 0 none, 1 audio, 2 subtitles, 3 subtitle languages, 4 subtitle
-    /// timing.
+    /// timing, 5 subtitles found online.
     in-out property <int> open-panel: 0;
     in-out property <bool> chrome-visible: true;
     in property <[SourceItem]> sources: [];
@@ -212,6 +213,7 @@ export component PlayerOverlay inherits Rectangle {
             if event.text == "b" && SmootherSource.offered { SmootherSource.switch(); return accept; }
             if SubtitleTiming.key(event.text, event.modifiers.shift, event.modifiers.control) { return accept; }
             if event.text == "y" && !event.modifiers.control && SubtitleTiming.available { root.sync-subtitles(); return accept; }
+            if event.text == "o" && !event.modifiers.control && OnlineSubtitleList.available { root.toggle-track-panel(5); return accept; }
             if event.text == "s" && root.skip-label != "" { root.skip-segment(); return accept; }
             if event.text == "N" && root.has-next-episode { root.next-episode(); return accept; }
             if event.text == Key.Escape {
@@ -651,6 +653,8 @@ export component PlayerOverlay inherits Rectangle {
         more => { root.open-panel = 4; }
         quick-label: SubtitleTiming.available ? "Automatic sync (Y)" : "";
         quick => { root.sync-subtitles(); keys.focus(); }
+        find-label: OnlineSubtitleList.available ? "Find subtitles online (O)" : "";
+        find => { root.open-panel = 5; }
         close => { root.open-panel = 0; }
     }
 
@@ -678,6 +682,19 @@ export component PlayerOverlay inherits Rectangle {
         back => { root.open-panel = 2; keys.focus(); }
         close => { root.open-panel = 0; keys.focus(); }
         release-keyboard => { keys.focus(); }
+        can-find-online: OnlineSubtitleList.available;
+        find-online => { root.open-panel = 5; }
+    }
+
+    // Subtitles from the internet (from the Subtitles panel, or a sync that did not work out)
+    if root.open-panel == 5: OnlineSubtitlePanel {
+        x: parent.width - self.width - 32px;
+        y: 72px;
+        room: min(560px, parent.height - 170px);
+        back => { root.open-panel = 2; keys.focus(); }
+        close => { root.open-panel = 0; keys.focus(); }
+        languages => { root.open-panel = 3; keys.focus(); }
+        sync => { root.sync-subtitles(); keys.focus(); }
     }
 
     // Sources Dropdown (drops down cleanly from top-right menu bar)

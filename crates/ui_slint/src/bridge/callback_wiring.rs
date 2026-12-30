@@ -18,6 +18,7 @@ use super::home_expanded::wire_home_expanded;
 use super::home_preview::wire_home_preview;
 use super::library_actions::wire_library_actions;
 use super::live_guide_callbacks::wire_live_guide;
+use super::online_subtitle_panel::wire_online_subtitle_list;
 use super::performance_callbacks::wire_performance_settings;
 use super::player_callbacks::wire_player;
 use super::player_timeline::wire_timeline;
@@ -62,6 +63,7 @@ pub(crate) fn wire_callbacks(ctx: &BridgeContext, ui: &CloudStream) {
     wire_settings_sections(ctx, ui);
     wire_seek_source_preference(ctx, ui);
     wire_online_subtitle_setting(ctx, ui);
+    wire_online_subtitle_list(ctx, ui);
     wire_start_over_confirm(ctx, ui);
     wire_preferences(ctx, ui);
     wire_debug_logging(ctx, ui);

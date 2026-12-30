@@ -162,6 +162,9 @@ export component SubtitleTimingPanel inherits Rectangle {
     callback close();
     /// The panel has done with the keyboard: it goes back to the player.
     callback release-keyboard();
+    /// Whether other files can be looked for; offered when a sync left the subtitle as it is.
+    in property <bool> can-find-online: false;
+    callback find-online();
 
     width: 320px;
     height: body.preferred-height;
@@ -264,6 +267,13 @@ export component SubtitleTimingPanel inherits Rectangle {
                     wrap: word-wrap;
                     accessible-role: text;
                     accessible-label: self.text;
+                }
+
+                if SubtitleTiming.sync-refused && root.can-find-online: TvButton {
+                    text: "Find another one online";
+                    icon: Icons.globe;
+                    compact: true;
+                    clicked => { root.find-online(); }
                 }
 
                 HorizontalLayout {
