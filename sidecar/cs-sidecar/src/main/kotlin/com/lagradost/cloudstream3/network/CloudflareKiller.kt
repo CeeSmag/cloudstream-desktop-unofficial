@@ -69,7 +69,8 @@ class CloudflareKiller : Interceptor {
             response.code in CHALLENGE_CODES &&
             response.header("Server")?.startsWith("cloudflare") == true
         ) {
-            sidecar.SidecarLog.warn("Cloudflare challenge on ${request.url.host}: cannot be solved without a browser")
+            // The site that answers, which a redirect can make another one than the site that was asked.
+            sidecar.SidecarLog.warn("Cloudflare challenge on ${response.request.url.host}: cannot be solved without a browser")
         }
         return response
     }

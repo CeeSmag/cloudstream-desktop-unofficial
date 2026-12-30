@@ -213,6 +213,27 @@ class CloudflareKillerTest {
     }
 
     @Test
+    fun `the warning without verification names the site that answered, not the one that sent the request on to it`() {
+        val captured = java.io.ByteArrayOutputStream()
+        val original = System.err
+        System.setErr(java.io.PrintStream(captured, true, "UTF-8"))
+        try {
+            val client = OkHttpClient.Builder()
+                .addInterceptor(CloudflareKiller())
+                .addInterceptor { chain ->
+                    val landed = chain.request().newBuilder().url("https://new.test/").build()
+                    Response.Builder().request(landed).protocol(Protocol.HTTP_1_1)
+                        .code(403).message("m").header("Server", "cloudflare")
+                        .body("challenge".toResponseBody()).build()
+                }.build()
+            client.newCall(Request.Builder().url("https://old.test/").build()).execute().close()
+        } finally {
+            System.setErr(original)
+        }
+        assertTrue("Cloudflare challenge on new.test:" in captured.toString("UTF-8"), captured.toString("UTF-8"))
+    }
+
+    @Test
     fun `exposes TAG and stable companion constants and handles concurrent savedCookies safely`() {
         assertEquals("CloudflareKiller", CloudflareKiller.TAG)
         assertEquals(Int::class.javaPrimitiveType, CloudflareKiller::class.java.getDeclaredField("\$stable").type)

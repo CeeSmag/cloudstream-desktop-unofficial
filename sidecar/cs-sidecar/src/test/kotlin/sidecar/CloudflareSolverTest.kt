@@ -2,6 +2,7 @@ package sidecar
 
 import com.lagradost.runtime.loader.stubs.BrowserFetch
 import com.lagradost.runtime.loader.stubs.CloudflareSolver
+import com.lagradost.runtime.loader.stubs.CloudflareSolverRequests
 import com.lagradost.runtime.loader.stubs.URLStub
 import com.sun.net.httpserver.HttpServer
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -1090,10 +1091,10 @@ class CloudflareSolverTest {
     @Test
     fun `redirectRequest enforces HTTP redirect method rules`() {
         val post = Request.Builder().url("https://a.test/x").post("body".toRequestBody()).build()
-        val downgraded = CloudflareSolver.redirectRequest(post, "https://b.test/y".toHttpUrl(), 302)
+        val downgraded = CloudflareSolverRequests.redirectRequest(post, "https://b.test/y".toHttpUrl(), 302)
         assertEquals("GET", downgraded.method)
         assertNull(downgraded.body)
-        val preserved = CloudflareSolver.redirectRequest(post, "https://b.test/y".toHttpUrl(), 307)
+        val preserved = CloudflareSolverRequests.redirectRequest(post, "https://b.test/y".toHttpUrl(), 307)
         assertEquals("POST", preserved.method)
     }
 
