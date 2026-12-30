@@ -155,10 +155,7 @@ impl HelperState {
                 for request in deferred {
                     self.open_or_join(request, target, false);
                 }
-                self.card.serve(&mut self.sites, &self.outbox);
-                if let Some(site) = self.sites.get(&id) {
-                    site.admit();
-                }
+                self.serve_card();
             }
             HelperEvent::ResolveBrowser { id } => {
                 let host = ResolveHost {
@@ -209,10 +206,14 @@ impl HelperState {
                         site.retire(&id, "verification was cancelled", &self.outbox);
                     }
                     self.retain_context(&key);
-                    self.card.serve(&mut self.sites, &self.outbox);
+                    self.serve_card();
                 }
             }
-            HelperCommand::Card(card) => self.card.place(card, &mut self.sites, &self.outbox),
+            HelperCommand::LoadAgain { id } => self.load_again(&id),
+            HelperCommand::Card(card) => {
+                self.card.place(card);
+                self.serve_card();
+            }
             HelperCommand::Resolve { id, clearance } => {
                 let host = ResolveHost {
                     site_windows: self.resolve_busy_sites(),
@@ -247,14 +248,30 @@ impl HelperState {
         self.sites.values().filter(|site| site.busy()).count()
     }
 
+    /// Puts the right check on the card. Then every page starts that may: a challenge page only once
+    /// it is before the viewer's eyes.
+    fn serve_card(&mut self) {
+        self.card.serve(&mut self.sites, &self.outbox);
+        for site in self.sites.values_mut() {
+            site.let_in();
+        }
+    }
+
     fn show(&mut self, id: &str, wish: Wish) {
         if let Some(key) = self.key_holding(id) {
             if self.card.placement().is_some() {
                 self.card.prefer(&key, wish);
-                self.card.serve(&mut self.sites, &self.outbox);
             } else if let Some(site) = self.sites.get_mut(&key) {
                 site.show(wish.activate);
             }
+            self.serve_card();
+        }
+    }
+
+    fn load_again(&mut self, id: &str) {
+        let key = self.key_holding(id);
+        if let Some(site) = key.and_then(|key| self.sites.get_mut(&key)) {
+            site.load_again();
         }
     }
 
@@ -357,7 +374,7 @@ impl HelperState {
             self.retain_context(&id);
         }
         self.release_unused_windows();
-        self.card.serve(&mut self.sites, &self.outbox);
+        self.serve_card();
         let host = ResolveHost {
             site_windows: self.resolve_busy_sites(),
             target,

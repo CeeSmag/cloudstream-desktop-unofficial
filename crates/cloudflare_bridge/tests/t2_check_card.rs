@@ -159,7 +159,7 @@ fn a_check_nobody_saw_ends_with_its_search() {
 }
 
 #[test]
-fn a_check_that_runs_out_of_sight_goes_on_after_the_search_gave_up() {
+fn an_answered_check_goes_on_after_the_search_gave_up() {
     let rig = Rig::new("running");
     rig.ask("run-1", "site.test");
     rig.wait_until_running("run-1");
@@ -175,38 +175,20 @@ fn a_check_that_runs_out_of_sight_goes_on_after_the_search_gave_up() {
 }
 
 #[test]
-fn the_viewer_is_not_asked_for_a_search_that_is_over() {
-    let rig = Rig::new("forsaken");
-    rig.ask("box-1", "site.test");
-    rig.wait_until_running("box-1");
-    rig.give_up("box-1");
+fn the_offer_to_load_a_page_again_reaches_the_app_and_its_yes_the_helper() {
+    let rig = Rig::new("still");
+    rig.ask("still-1", "site.test");
+    rig.wait_until_shown("still-1");
+    let offer = |is_still| CloudflareEvent::StandsStill {
+        id: "still-1".into(),
+        is_still,
+    };
+    assert_eq!(rig.next(), offer(true));
+    rig.watch.load_again("still-1");
+    assert_eq!(rig.next(), offer(false));
+    rig.watch.load_again("gone");
     rig.settle();
-    rig.watch.place_card(CARD);
-    assert_eq!(
-        rig.next(),
-        CloudflareEvent::Dismissed { id: "box-1".into() }
-    );
-    assert!(rig.has("cancel-box-1.received"));
-    rig.ask("run-2", "site.test");
-    rig.wait_until_running("run-2");
-}
-
-#[test]
-fn the_viewer_is_asked_while_another_search_waits_for_the_site() {
-    let rig = Rig::new("shared");
-    rig.ask("box-1", "site.test");
-    rig.wait_until_running("box-1");
-    rig.ask("hold-2", "site.test");
-    rig.file("verify-hold-2.received");
-    rig.give_up("box-1");
-    rig.settle();
-    rig.watch.place_card(CARD);
-    let asked = rig.next();
-    assert!(
-        matches!(&asked, CloudflareEvent::NeedsInput { id, .. } if id == "box-1"),
-        "{asked:?}"
-    );
-    assert!(!rig.has("cancel-box-1.received"));
+    assert_eq!(rig.watch.events.try_iter().count(), 0, "no such check");
 }
 
 #[test]
@@ -397,10 +379,10 @@ fn race_giving_up_against_passing_ends_every_check_once() {
     }
 }
 
-/// Searches give up at the very moment the boxes of their checks appear: every site either ends
+/// Searches give up at the very moment the pages of their checks come: every site either ends
 /// there or asks the viewer, never both, and every check still ends exactly once.
 #[test]
-fn race_giving_up_against_a_box_never_asks_for_a_check_that_ended() {
+fn race_giving_up_against_a_page_never_asks_for_a_check_that_ended() {
     const SITES: usize = 8;
     let rig = Rig::new("box_race");
     for round in 0..6 {
@@ -410,7 +392,7 @@ fn race_giving_up_against_a_box_never_asks_for_a_check_that_ended() {
             .collect();
         for (site, id) in ids.iter().enumerate() {
             rig.ask(id, &format!("site{site}.test"));
-            rig.wait_until_running(id);
+            rig.file(&format!("verify-{id}.received"));
         }
         std::thread::scope(|scope| {
             for (index, id) in ids.iter().enumerate() {

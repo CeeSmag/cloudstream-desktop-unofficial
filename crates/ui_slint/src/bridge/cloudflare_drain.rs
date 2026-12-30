@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED, CHECK_STOOD_STILL};
+use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED};
 use slint::ComponentHandle;
 
 use crate::cloudflare_prompts::{BannerPhase, BannerSnapshot, PromptQueue};
@@ -17,7 +17,6 @@ use super::preference_callbacks::saved;
 /// Said over the video, where the banner never shows. Any other failure says nothing there: the card
 /// that closes is enough.
 const REFUSED_IN_PLAYER: &str = "A site does not accept the check here; it is left out";
-const STOOD_STILL_IN_PLAYER: &str = "A site's check did not load; it is left out for now";
 
 /// Projects `queue`'s current snapshot into the `CloudflareBannerState` Slint global.
 pub(crate) fn render_banner(ui: &CloudStream, queue: &PromptQueue) {
@@ -31,6 +30,7 @@ fn apply_snapshot(ui: &CloudStream, snap: &BannerSnapshot) {
     banner.set_message(snap.message.as_str().into());
     banner.set_can_retry(snap.can_retry);
     banner.set_needs_input(snap.needs_input);
+    banner.set_can_load_again(snap.can_load_again);
     banner.set_waiting_count(i32::try_from(snap.waiting_count).unwrap_or(i32::MAX));
     banner.set_can_cycle(snap.can_cycle);
 }
@@ -156,19 +156,13 @@ fn take_pending_events(ctx: &BridgeContext) -> Vec<CloudflareEvent> {
 }
 
 /// There is no banner in the player, so a viewer who looked at a check over the video would only see
-/// the card close. These two ends come about only while they do.
+/// the card close. This end comes about only while they do.
 pub(super) fn tell_lost_check_in_player(ui: &CloudStream, events: &[CloudflareEvent]) {
-    let words = events.iter().find_map(|event| match event {
-        CloudflareEvent::Failed { reason, .. } if reason == CHECK_REFUSED => {
-            Some(REFUSED_IN_PLAYER)
-        }
-        CloudflareEvent::Failed { reason, .. } if reason == CHECK_STOOD_STILL => {
-            Some(STOOD_STILL_IN_PLAYER)
-        }
-        _ => None,
-    });
-    if let Some(words) = words.filter(|_| ui.get_player_open()) {
-        show_feedback(ui, "source", words.to_owned(), None);
+    let is_refused = events.iter().any(
+        |event| matches!(event, CloudflareEvent::Failed { reason, .. } if reason == CHECK_REFUSED),
+    );
+    if is_refused && ui.get_player_open() {
+        show_feedback(ui, "source", REFUSED_IN_PLAYER.to_owned(), None);
     }
 }
 

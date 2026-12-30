@@ -37,6 +37,7 @@ fn command_round_trip() {
             clearance: issued().cookies.pop(),
         },
         HelperCommand::CancelResolve { id: "res-1".into() },
+        HelperCommand::LoadAgain { id: "r1".into() },
         HelperCommand::Card(CardPlacement {
             visible: true,
             owner: 7,
@@ -94,6 +95,16 @@ fn status_round_trip_and_tabs_in_reason_are_flattened() {
         HelperStatus::Checking {
             host: "site.test".to_owned(),
             id: "r1".to_owned(),
+        },
+        HelperStatus::StandsStill {
+            host: "site.test".to_owned(),
+            id: "r1".to_owned(),
+            is_still: true,
+        },
+        HelperStatus::StandsStill {
+            host: "site.test".to_owned(),
+            id: "r1".to_owned(),
+            is_still: false,
         },
     ];
     let parsed: Vec<_> = statuses

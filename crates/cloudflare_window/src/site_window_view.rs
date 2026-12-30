@@ -1,25 +1,25 @@
-//! What the viewer sees of a check: when its page is on the card, runs out of sight, rests or starts
-//! again, and what the app is told of it.
+//! What the viewer sees of a check. Its challenge pages start on the card, before the viewer's eyes,
+//! and stay there; a page that is at work or waits for them is never loaded again by the app itself.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use cloudflare_bridge::{HelperStatus, CHECK_STOOD_STILL};
+use cloudflare_bridge::HelperStatus;
 
 use super::{Phase, SiteWindow};
-use crate::additions::{self, Addition};
 use crate::browser_view::BrowserView;
-use crate::check_story::Why;
+use crate::check_story::{CheckStory, Why};
 use crate::outbox::Outbox;
 use crate::verification::DocumentId;
-use crate::viewer_need::Standstill;
+
+/// How long a page may wait for its turn on the card before it starts. One that waited longer is
+/// asked for once more instead: what the site sent is not good for ever.
+const FRESH: Duration = Duration::from_secs(30);
 
 /// What a check wants of the card right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Standing {
-    /// There is a page to show.
+    /// There is a page for the viewer.
     pub(crate) has_page: bool,
-    /// The viewer has something to do on it.
-    pub(crate) needs_viewer: bool,
     /// The card stays with it, once it is there.
     pub(crate) keeps_card: bool,
 }
@@ -28,32 +28,67 @@ impl SiteWindow {
     pub(crate) fn show(&mut self, activate: bool) {
         if self.is_pending() {
             self.stage.want(activate);
-            if !self.stage.is_out_of_view() && self.need.take_fresh_start(Instant::now()) {
-                self.start_afresh(Why::WhereSeen);
-            } else {
-                self.reveal();
-            }
+            self.reveal();
         }
     }
 
-    /// Loads the page once more before the viewer's eyes. The window waits for it on the card.
-    fn start_afresh(&mut self, why: Why) {
-        tracing::info!(host = %self.waiters.owner().host, "the check's page is loaded once more: {why}");
+    /// Lets the page start whose answer has been judged. A challenge page for the card waits until it is
+    /// before the viewer's eyes; it has not done anything yet, so it loses nothing by it.
+    pub(crate) fn let_in(&mut self) {
+        let Some(since) = self.held_since else {
+            return;
+        };
+        if self.challenge_page().is_some() {
+            if !self.may_start() {
+                return;
+            }
+            if since.elapsed() > FRESH {
+                return self.load(Why::WaitedTooLong);
+            }
+        }
+        self.held_since = None;
+        // The event that tells of the window's move is still to come, and the page takes in its place
+        // at once.
+        self.view.moved();
+        self.view.admit();
+    }
+
+    fn may_start(&self) -> bool {
+        !self.stage.is_attached()
+            || self.is_revealed && (self.stage.is_shown() || self.is_kept_unseen())
+    }
+
+    /// Asks the site for a new page in the place of the one that is there.
+    fn load(&mut self, why: Why) {
+        tracing::info!(host = %self.waiters.owner().host, "the check's page is asked for again: {why}");
+        self.held_since = None;
+        self.need.forget_answer();
         self.tell(|story, _| story.asks(why));
-        self.stage.await_page();
         self.view.navigate(&self.target);
     }
 
-    /// Loads a page again that stands still before the viewer's eyes, or ends the check.
-    pub(super) fn see_to_standstill(&mut self, out: &Outbox) {
-        let now = Instant::now();
-        let is_seen = self.stage.is_shown() && !self.stage.is_out_of_view();
-        self.need.note_view(is_seen, now);
-        match self.need.take_standstill(now) {
-            Some(Standstill::LoadAgain) => self.start_afresh(Why::StoodStill),
-            Some(Standstill::GiveUp) => self.fail_pending(CHECK_STOOD_STILL, out),
-            None => {}
+    /// The viewer wants the page loaded once more.
+    pub(crate) fn load_again(&mut self) {
+        if self.challenge_page().is_some() {
+            self.load(Why::ViewerAsked);
         }
+    }
+
+    /// Tells the app when nothing has happened for a while in the page on the card, so that it offers
+    /// to load it again, and when that is over.
+    pub(super) fn tell_standstill(&mut self, out: &Outbox) {
+        let is_seen = self.stage.is_attached() && self.stage.is_shown() && self.is_revealed;
+        let Some(is_still) = self.need.offer_change(is_seen, Instant::now()) else {
+            return;
+        };
+        if is_still {
+            self.tell(CheckStory::stands_still);
+        }
+        out.status(&HelperStatus::StandsStill {
+            host: self.waiters.owner().host.clone(),
+            id: self.waiters.owner().id.clone(),
+            is_still,
+        });
     }
 
     /// When the check began.
@@ -68,15 +103,8 @@ impl SiteWindow {
         };
         let next = check
             .next_document()
-            .filter(|_| BrowserView::HOLDS_RESPONSES && additions::has(Addition::ShownFirst));
+            .filter(|_| BrowserView::HOLDS_RESPONSES);
         check.visible_document().or(next)
-    }
-
-    /// Lets the page start whose response was drained, now that the window is where it belongs. The
-    /// event that tells of the window's move is still to come, and the page takes in its place at once.
-    pub(crate) fn admit(&self) {
-        self.view.moved();
-        self.view.admit();
     }
 
     /// What the check wants of the card; None once it has its answer.
@@ -84,22 +112,16 @@ impl SiteWindow {
         if !self.is_pending() {
             return None;
         }
-        let has_page = self.challenge_page().is_some() || self.need.is_starting_afresh();
-        Some(if self.stage.is_attached() {
-            Standing {
-                has_page,
-                needs_viewer: has_page
-                    && (self.need.is_starting_afresh() || self.need.is_needed(now)),
-                keeps_card: has_page || self.need.awaits_answer(now),
-            }
+        let has_page = self.challenge_page().is_some() && !self.is_kept_unseen();
+        let is_awaited = if self.stage.is_attached() {
+            self.need.awaits_answer(now)
         } else {
-            // Its page only runs while it is shown, so it stays open until it has its answer.
-            let is_open = has_page || self.stage.is_shown();
-            Standing {
-                has_page: is_open,
-                needs_viewer: has_page,
-                keeps_card: is_open,
-            }
+            // A window of its own stays open until the check has its answer.
+            self.stage.is_shown()
+        };
+        Some(Standing {
+            has_page,
+            keeps_card: has_page || is_awaited,
         })
     }
 
@@ -112,13 +134,18 @@ impl SiteWindow {
         self.stage.is_shown() && !was_shown
     }
 
-    /// The card is for another check, or closed, while this one goes on.
-    pub(crate) fn take_off_card(&mut self) {
-        if self.is_pending() && !self.stage.leave_card() {
-            self.view.conceal();
-            self.is_revealed = false;
+    /// The card is for another check, or closed, while this one goes on. The app hears that nothing is
+    /// asked of the viewer when no page is left that could be.
+    pub(crate) fn take_off_card(&mut self, out: &Outbox) {
+        if !self.is_pending() {
+            return;
         }
-        self.tell_sight();
+        self.stage.close();
+        self.rest_or_wake();
+        if self.challenge_page().is_none() && self.stage.is_attached() {
+            self.need.call_off();
+            out.status(&self.checking_status());
+        }
     }
 
     pub(crate) fn shown_status(&self) -> HelperStatus {
@@ -135,34 +162,27 @@ impl SiteWindow {
         }
     }
 
-    /// A page that shows its box does nothing more until the viewer ticks it, but goes on drawing.
-    /// While they do not see it, the browser is told so and pauses it.
-    fn may_rest(&self) -> bool {
-        self.need.only_waits() && self.stage.is_out_of_view()
-    }
-
-    /// Pauses the page or lets it go on, after the card, the app's window or the page changed.
+    /// Tells the browser whether its page is seen, after the card, the app's window or the page
+    /// changed. A page nobody sees (another check has the card, the app is minimised) goes on drawing
+    /// otherwise.
     pub(crate) fn rest_or_wake(&mut self) {
-        if !self.is_pending() || self.may_rest() == self.is_resting {
+        if !self.is_pending() || self.runs_unseen() {
             return;
         }
-        if self.is_resting {
+        if self.stage.is_in_view() {
             self.reveal();
-        } else {
-            self.is_resting = true;
+        } else if std::mem::take(&mut self.is_revealed) {
             self.view.conceal();
-            self.is_revealed = false;
+            self.tell_sight();
         }
-        self.tell_sight();
     }
 
-    /// Lets the challenge page run where the window may be open.
+    /// Shows the challenge page once the window may be open.
     fn reveal(&mut self) {
-        if self.may_rest() || self.need.is_starting_afresh() {
+        if self.is_revealed && self.stage.is_shown() || !self.stage.is_in_view() {
             return;
         }
-        self.is_resting = false;
-        let page = self.challenge_page().filter(|_| self.stage.may_run());
+        let page = self.challenge_page();
         if page.is_some_and(|document| self.view.reveal(document)) {
             self.is_revealed = true;
             self.stage.open();
@@ -170,49 +190,82 @@ impl SiteWindow {
         }
     }
 
-    /// A challenge page may be on show now: it starts to run.
+    /// A challenge page may be on show now, or about to start.
     pub(super) fn challenge_loaded(&mut self, out: &Outbox) {
         if let Some(document) = self.challenge_page() {
-            let starts_seen = !self.stage.is_attached()
-                || self.stage.is_shown()
-                || !additions::has(Addition::OutOfSight);
-            if self.need.observe(document, starts_seen, Instant::now()) {
-                self.new_challenge(out);
-            }
+            self.need.observe(document, Instant::now());
+            self.run_unseen();
+            self.tell_need(out);
         }
         self.reveal();
     }
 
-    fn new_challenge(&mut self, out: &Outbox) {
-        if self.need.was_asked_before() {
-            self.tell_need(out);
-        } else if self.stage.is_attached() {
-            out.status(&self.checking_status());
-        }
-    }
-
-    /// The page goes, after a tick for instance: nothing is asked of the viewer until the next one.
+    /// The page goes. After the viewer's answer nothing is asked of them until the next one.
     pub(super) fn challenge_left(&mut self, out: &Outbox) {
-        let is_seen = self.stage.is_shown();
-        if is_seen {
+        let had_card = self.stage.is_shown();
+        if had_card {
             self.stage.await_page();
         }
-        let was_asked = self.need.leave_page(is_seen, Instant::now()) || is_seen;
-        if self.need.is_starting_afresh() {
-            return; // the app keeps the card open for the page to come
-        }
-        if was_asked && self.stage.is_attached() && self.is_pending() {
+        let was_answered = self.need.leave_page(had_card, Instant::now());
+        if was_answered && self.stage.is_attached() && self.is_pending() {
             out.status(&self.checking_status());
         }
     }
 
     /// Tells the app once that the check waits for the viewer.
     pub(super) fn tell_need(&mut self, out: &Outbox) {
-        if self.challenge_page().is_some() && self.need.take_due(Instant::now()) {
+        if self.challenge_page().is_some() && !self.is_kept_unseen() && self.need.take_due() {
             out.status(&HelperStatus::NeedsInput {
                 host: self.waiters.owner().host.clone(),
                 id: self.waiters.owner().id.clone(),
             });
+        }
+    }
+}
+
+/// Only the version `quiet` of the check lab lets a page run where nobody sees it.
+#[cfg(not(all(windows, feature = "check-lab")))]
+impl SiteWindow {
+    #[allow(clippy::unused_self)]
+    const fn is_kept_unseen(&self) -> bool {
+        false
+    }
+
+    #[allow(clippy::unused_self)]
+    const fn runs_unseen(&self) -> bool {
+        false
+    }
+
+    #[allow(clippy::unused_self)]
+    const fn run_unseen(&mut self) {}
+}
+
+#[cfg(all(windows, feature = "check-lab"))]
+impl SiteWindow {
+    /// True from the first challenge page on, for a while. Then its window moves onto the card, and
+    /// nothing is loaded again.
+    fn is_kept_unseen(&self) -> bool {
+        self.stage.is_attached()
+            && self
+                .unseen_since
+                .is_some_and(|since| since.elapsed() < crate::check_lab::UNSEEN_FOR)
+    }
+
+    /// True until the card has it, so that it never stops in between.
+    fn runs_unseen(&self) -> bool {
+        self.is_revealed && !self.stage.is_shown() && self.unseen_since.is_some()
+    }
+
+    fn run_unseen(&mut self) {
+        if !crate::check_lab::starts_unseen() {
+            return;
+        }
+        self.unseen_since.get_or_insert_with(Instant::now);
+        let page = self.challenge_page().filter(|_| self.is_kept_unseen());
+        if page.is_some_and(|document| self.view.reveal(document)) {
+            self.is_revealed = true;
+            self.stage.open_out_of_sight();
+            self.tell_sight();
         }
     }
 }

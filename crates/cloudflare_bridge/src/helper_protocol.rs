@@ -27,6 +27,11 @@ pub enum HelperCommand {
         /// Request associated with the viewer action.
         id: String,
     },
+    /// Load the page of an ongoing check once more: the viewer took up the offer.
+    LoadAgain {
+        /// A request belonging to the check.
+        id: String,
+    },
     /// Retire a request after the provider or viewer cancels it.
     Cancel {
         /// The pending request to retire.
@@ -62,7 +67,8 @@ pub enum HelperStatus {
         /// The site.
         host: String,
     },
-    /// The site's challenge page runs out of sight; nothing is asked of the viewer (any more).
+    /// The page went, after the viewer's answer as a rule; nothing is asked of them until the site
+    /// sends another one.
     Checking {
         /// The site.
         host: String,
@@ -76,12 +82,22 @@ pub enum HelperStatus {
         /// The request that owns the check.
         id: String,
     },
-    /// The box of the check appeared, or it takes too long: it needs the viewer.
+    /// The site sent a challenge page: it is for the viewer, from its first moment on.
     NeedsInput {
         /// The site.
         host: String,
         /// The pending request waiting for this check.
         id: String,
+    },
+    /// Whether nothing has happened for a while in the page on the card. It may be stuck, or its box
+    /// may be waiting: only the viewer can tell, so they are offered to load it again.
+    StandsStill {
+        /// The site.
+        host: String,
+        /// The request that owns the check.
+        id: String,
+        /// False when something happened after all.
+        is_still: bool,
     },
     /// The check was passed; the window is hidden and kept for browser fetches.
     Passed {
@@ -145,6 +161,7 @@ pub fn format_command(command: &HelperCommand) -> String {
         HelperCommand::Activate { host, id } => {
             format!("activate\t{}\t{}\n", field(host), field(id))
         }
+        HelperCommand::LoadAgain { id } => format!("load-again\t{}\n", field(id)),
         HelperCommand::Cancel { id } => format!("cancel\t{}\n", field(id)),
         HelperCommand::Resolve { id, clearance } => match clearance {
             None => format!("resolve\t{}\n", field(id)),
@@ -168,6 +185,9 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
         "quit" => Some(HelperCommand::Quit),
         "log" => Some(HelperCommand::DetailedLog(parts.next()? == "1")),
         "card" => CardPlacement::from_fields(parts).map(HelperCommand::Card),
+        "load-again" => Some(HelperCommand::LoadAgain {
+            id: parts.next()?.to_owned(),
+        }),
         "cancel" => Some(HelperCommand::Cancel {
             id: parts.next()?.to_owned(),
         }),
@@ -183,15 +203,7 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
             id: parts.next()?.to_owned(),
         }),
         verb @ ("verify" | "present") => {
-            let text = format!(
-                "id={}\nhost={}\nurl={}\nmethod={}\n",
-                parts.next()?,
-                parts.next()?,
-                parts.next()?,
-                parts.next()?
-            );
-            let mut request = crate::parse_request(&text)?;
-            request.standalone = parts.next() == Some("1");
+            let request = check_of(parts)?;
             Some(if verb == "present" {
                 HelperCommand::Present(request)
             } else {
@@ -200,6 +212,20 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
         }
         _ => None,
     }
+}
+
+/// The check a `verify` or `present` line asks for.
+fn check_of<'a>(mut parts: impl Iterator<Item = &'a str>) -> Option<VerifyRequest> {
+    let text = format!(
+        "id={}\nhost={}\nurl={}\nmethod={}\n",
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?
+    );
+    let mut request = crate::parse_request(&text)?;
+    request.standalone = parts.next() == Some("1");
+    Some(request)
 }
 
 /// The line for `status`, newline included.
@@ -213,6 +239,12 @@ pub fn format_status(status: &HelperStatus) -> String {
         HelperStatus::NeedsInput { host, id } => {
             format!("needs-input\t{}\t{}\n", field(host), field(id))
         }
+        HelperStatus::StandsStill { host, id, is_still } => format!(
+            "stands-still\t{}\t{}\t{}\n",
+            field(host),
+            field(id),
+            u8::from(*is_still)
+        ),
         HelperStatus::Passed { host, id, issued } => match issued {
             None => format!("passed\t{}\t{}\n", field(host), field(id)),
             Some(pass) => format!(
@@ -266,11 +298,12 @@ pub enum StatusLine {
 }
 
 /// The status words; a line starting with one of them is a status, valid or not.
-const STATUS_VERBS: [&str; 8] = [
+const STATUS_VERBS: [&str; 9] = [
     "open",
     "checking",
     "shown",
     "needs-input",
+    "stands-still",
     "passed",
     "fetched",
     "failed",
@@ -300,6 +333,11 @@ pub fn classify_status_line(line: &str) -> StatusLine {
         "checking" => StatusLine::Status(HelperStatus::Checking { host, id }),
         "shown" => StatusLine::Status(HelperStatus::Shown { host, id }),
         "needs-input" => StatusLine::Status(HelperStatus::NeedsInput { host, id }),
+        "stands-still" => StatusLine::Status(HelperStatus::StandsStill {
+            host,
+            id,
+            is_still: parts.next() == Some("1"),
+        }),
         "fetched" => StatusLine::Status(HelperStatus::Fetched { host, id }),
         "failed" => StatusLine::Status(HelperStatus::Failed {
             host,

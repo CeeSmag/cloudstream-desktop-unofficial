@@ -6,12 +6,11 @@ whether it may go on. Nothing leaves the PC. Processor time and memory are those
 of every browser process under it; 100 % is one busy core.
 
     python scripts/measure_site_checks.py <cloudstream-verify> [--runs 3] [--json out.json]
-        [--only first,unseen] [--page ring|frames] [--gpu] [--detailed]
+        [--only first,card] [--page ring|frames] [--gpu] [--detailed]
 
 * first: one check in a helper that has to start, then a second one in the running helper;
-* unseen: checks that need nobody, 1 and 4 at once;
-* waiting: one check on the card and 3 more whose box waits for its turn, how the card follows the
-  app's window, and the same with the app minimised and the card closed;
+* card: one check on the card, and with 3 more sites whose pages wait for their turn; how the card
+  follows the app's window, and the same with the app minimised and the card closed;
 * after: what the site itself costs once its check is passed (its page is full of pictures and
   scripts), and what is left once the helper is quiet;
 * app (with --app): the whole app at rest, the time for its checks, and with a card on screen.
@@ -51,7 +50,7 @@ COUNT = "(function count(){ requestAnimationFrame(count); })();"
 
 
 class CheckPage(Page):
-    """A challenge that passes, or shows its box, when the server says so."""
+    """A challenge that passes when the server says so."""
 
     def do_GET(self):
         kind, _, name = self.path.strip("/").partition("/")
@@ -70,15 +69,8 @@ class CheckPage(Page):
             name = self.path.rsplit("/", 1)[-1]
             count = COUNT if self.server.page == "frames" else ""
             body = f"""<h1>One moment</h1>{RING}<div><input type="hidden" name="cf-turnstile-response"></div>
-            <script>{count} let told = false;
-            setInterval(async () => {{
-                const word = await (await fetch('/told/{name}')).text();
-                if (word === 'pass') location.search = '?solved=1';
-                if (word === 'box' && !told) {{
-                    told = true;
-                    window.dispatchEvent(new MessageEvent('message', {{
-                        origin: 'https://challenges.cloudflare.com', data: {{event: 'interactiveBegin'}}}}));
-                }}
+            <script>{count} setInterval(async () => {{
+                if (await (await fetch('/told/{name}')).text() === 'pass') location.search = '?solved=1';
             }}, 250);</script>"""
         super().html(body, status, headers)
 
@@ -267,7 +259,7 @@ def ms(seconds):
 def measure_first(session):
     session.place(session.helper, session.app)
     session.ask("cold", "pass")
-    page, passed = session.when("checking", "cold"), session.when("passed", "cold")
+    page, passed = session.when("shown", "cold"), session.when("passed", "cold")
     figures = {
         "first: page after ms": ms(page - session.began),
         "first: passed after ms": ms(passed - session.began),
@@ -278,7 +270,7 @@ def measure_first(session):
     session.app.pump(1)
     before = session.used()
     asked = session.ask("warm", "pass")
-    page, passed = session.when("checking", "warm"), session.when("passed", "warm")
+    page, passed = session.when("shown", "warm"), session.when("passed", "warm")
     session.app.pump(0.5)
     return {
         **figures,
@@ -286,25 +278,6 @@ def measure_first(session):
         "next: passed after ms": ms(passed - asked),
         "next: processor s": session.used() - before,
     }
-
-
-def measure_unseen(session):
-    figures = {}
-    session.place(session.helper, session.app)
-    names = []
-    for count in (1, 4):
-        while len(names) < count:
-            names.append(f"site{len(names)}")
-            session.ask(names[-1])
-        for name in names:
-            session.when("checking", name)
-        session.app.pump(1)
-        figures[f"unseen {count}: processor %"] = session.use()
-        working, commit, processes = session.tree.memory()
-        figures[f"unseen {count}: memory MiB"] = working
-        figures[f"unseen {count}: commit MiB"] = commit
-        figures[f"unseen {count}: processes"] = processes
-    return figures
 
 
 def drag(app):
@@ -326,50 +299,44 @@ def drag(app):
     return statistics.mean(behind)
 
 
-def measure_waiting(session):
+def measure_card(session):
     session.place(session.helper, session.app)
     names = [f"site{number}" for number in range(4)]
-    for name in names:
-        session.ask(name)
-        session.when("checking", name)
-    session.app.pump(1)
-    # The card goes to the first box there is, so the others follow once it is taken.
-    session.server.word[names[0]] = "box"
+    session.ask(names[0])
     session.when("shown", names[0])
+    session.app.pump(1)
+    figures = {"card: processor %": session.use()}
+    figures["card: memory MiB"], figures["card: commit MiB"], figures["card: processes"] = session.tree.memory()
     for name in names[1:]:
-        session.server.word[name] = "box"
-    for name in names:
+        session.ask(name)
         session.when("needs-input", name)
     session.app.pump(1)
-    figures = {
-        "waiting 1+3: processor %": session.use(),
-        "waiting 1+3: memory MiB": session.tree.memory()[0],
-        "waiting 1+3: commit MiB": session.tree.memory()[1],
-    }
+    figures["card and 3 waiting: processor %"] = session.use()
+    figures["card and 3 waiting: memory MiB"], figures["card and 3 waiting: commit MiB"] = session.tree.memory()[:2]
     figures["drag: card behind by px"] = drag(session.app)
     session.app.tk.iconify()
     session.app.pump(1)
-    figures["waiting 1+3, app minimised: processor %"] = session.use()
+    figures["the same, app minimised: processor %"] = session.use()
     session.app.tk.deiconify()
     session.app.pump(0.5)
     # The card is closed, for a video or a dialog; all four wait.
     session.place(session.helper, session.app, visible=False)
     session.app.pump(1)
-    figures["waiting 4, card closed: processor %"] = session.use()
+    figures["the same, card closed: processor %"] = session.use()
     session.place(session.helper, session.app)
     session.app.pump(0.5)
     leaves = time.perf_counter()
     session.server.word[names[0]] = "pass"
     session.when("passed", names[0])
     follows = session.when("shown", names[1])
-    figures["waiting: next card after ms"] = ms(follows - leaves)
+    figures["card: next site after ms"] = ms(follows - leaves)
     return figures
 
 
 def measure_after(session):
     session.place(session.helper, session.app)
     session.ask("busy")
-    session.when("checking", "busy")
+    session.when("shown", "busy")
     session.server.word["busy"] = "pass"
     session.when("passed", "busy")
     before = session.used()
@@ -429,7 +396,7 @@ def measure_app(options, app_window, server, folder):
             (exchange / f"request-{name}.txt").unlink()
             (exchange / f"result-{name}.txt").unlink()
             app_window.pump(1)
-        ask("asks", "box")
+        ask("asks", "")
         log = data / "logs" / "cloudstream.log"
         app_window.pump(2.5)
         rest = [handle for pid, handle in tree.handles.items() if pid != app.pid]
@@ -455,7 +422,7 @@ def measure_app(options, app_window, server, folder):
     return figures
 
 
-PARTS = {"first": measure_first, "unseen": measure_unseen, "waiting": measure_waiting, "after": measure_after}
+PARTS = {"first": measure_first, "card": measure_card, "after": measure_after}
 
 
 def run(options, app):

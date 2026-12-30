@@ -40,7 +40,7 @@ impl SiteWindow {
     fn sight(&self) -> Sight {
         let place = if !self.stage.is_attached() {
             Place::OwnWindow
-        } else if self.stage.is_shown() && !self.stage.is_out_of_view() {
+        } else if self.stage.is_shown() && self.stage.is_in_view() {
             Place::OnCard
         } else {
             Place::OutOfSight

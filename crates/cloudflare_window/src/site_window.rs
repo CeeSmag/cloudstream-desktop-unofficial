@@ -63,12 +63,15 @@ pub(crate) struct SiteWindow {
     needs_browser: bool,
     /// Same-origin waiters whose URL differed from the owner when a URL-specific redirect finished.
     deferred: Vec<VerifyRequest>,
-    /// Whether the check can go on without the viewer.
+    /// What the check needs of the viewer.
     need: ViewerNeed,
-    /// The browser pauses the page until the viewer sees it.
-    is_resting: bool,
     /// The browser is told that its page is seen.
     is_revealed: bool,
+    /// Since when the answer for the next page is there and judged, until that page starts.
+    held_since: Option<Instant>,
+    /// When the version `quiet` of the check lab met the first challenge page.
+    #[cfg(all(windows, feature = "check-lab"))]
+    unseen_since: Option<Instant>,
     /// The check's course, for the detailed log only.
     story: Option<CheckStory>,
 }
@@ -116,8 +119,10 @@ impl SiteWindow {
             needs_browser: false,
             deferred: Vec::new(),
             need: ViewerNeed::default(),
-            is_resting: false,
             is_revealed: false,
+            held_since: None,
+            #[cfg(all(windows, feature = "check-lab"))]
+            unseen_since: None,
             story,
         })
     }
@@ -153,6 +158,7 @@ impl SiteWindow {
             BrowserEvent::Started(document) => {
                 self.tell(CheckStory::loading);
                 self.committed = None;
+                self.held_since = None;
                 self.is_revealed = false;
                 self.fetches.abandon(out);
                 self.challenge_left(out);
@@ -161,16 +167,11 @@ impl SiteWindow {
                 }
             }
             BrowserEvent::Committed(document, url) => self.page_arrived(document, &url, out),
-            BrowserEvent::BoxAppeared(document) => {
-                self.tell(CheckStory::box_appeared);
-                let is_seen = self.stage.is_shown();
-                self.need.box_appeared(document, is_seen, Instant::now());
-                self.tell_need(out);
-            }
             BrowserEvent::Note(note) => self.tell(|story, now| story.note(note, now)),
-            BrowserEvent::ViewerSeen(document, sign) => {
-                self.tell(|story, now| story.viewer_seen(sign, now));
-                self.need.viewer_seen(document, sign, Instant::now());
+            BrowserEvent::Pressed(document) => {
+                self.tell(CheckStory::pressed);
+                self.need.pressed(document, Instant::now());
+                self.tell_need(out);
             }
             BrowserEvent::Response(response) => self.response(response, out),
             BrowserEvent::Unavailable(reason) => self.fail_pending(&reason, out),
@@ -192,6 +193,7 @@ impl SiteWindow {
 
     fn response(&mut self, observed: ObservedResponse, out: &Outbox) {
         self.tell(|story, now| story.answered(&observed, now));
+        self.held_since = Some(Instant::now());
         let ObservedResponse {
             document,
             response,
@@ -218,21 +220,18 @@ impl SiteWindow {
         self.apply_decision(decision, leaves_origin || response.attachment, out);
     }
 
-    /// Notes a challenge page that came after one the viewer saw. True when the site has refused
-    /// enough of their answers.
+    /// Notes a challenge page that came after one the viewer had pressed in. True when the site has
+    /// refused enough of their answers.
     fn refuses_answers(&mut self, response: &MainResponse, cookies: &Cookies) -> bool {
         let Some(refusal) = self.need.challenged_again(Instant::now()) else {
             return false;
         };
-        let new_pass = match &self.phase {
-            // The cookies are looked at once a box was heard of.
-            Phase::Checking(check) if refusal.after_box.is_some() => {
-                Some(check.has_new_pass(cookies))
-            }
-            _ => None,
+        let has_new_pass = match &self.phase {
+            Phase::Checking(check) => check.has_untried_pass(cookies),
+            _ => false,
         };
-        check_log::refusal(self.waiters.owner(), refusal, response, new_pass);
-        self.tell(|story, now| story.asked_again(&refusal, new_pass, now));
+        check_log::refusal(self.waiters.owner(), refusal, response, has_new_pass);
+        self.tell(|story, now| story.asked_again(&refusal, has_new_pass, now));
         refusal.is_final()
     }
 
@@ -308,7 +307,7 @@ impl SiteWindow {
         self.fetches.poll(&self.view, out);
         self.tell_need(out);
         if self.is_pending() {
-            self.see_to_standstill(out);
+            self.tell_standstill(out);
         }
         if self.is_pending() && Instant::now() >= self.deadline {
             self.close("the check was not passed in time", out);

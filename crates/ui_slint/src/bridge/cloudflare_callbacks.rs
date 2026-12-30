@@ -75,7 +75,7 @@ fn handle_primary(ctx: &BridgeContext) {
             queue.begin_retry(&id, attempt);
             render_banner(&ui, &queue);
         }
-        BannerCommand::Dismiss { .. } => {}
+        BannerCommand::Dismiss { .. } | BannerCommand::LoadAgain { .. } => {}
     }
 }
 

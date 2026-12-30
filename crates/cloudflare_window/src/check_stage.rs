@@ -1,6 +1,5 @@
-//! A check's window and whether the viewer sees it. The app's card shows a check only when the
-//! viewer has something to do on it; until then its window is open out of sight, so that the
-//! browser runs the page at full speed.
+//! A check's window and whether the viewer sees it. It opens for a page of its check on the app's
+//! card, where the viewer answers it, and nowhere else.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -15,15 +14,14 @@ const STILL_MOVING: Duration = Duration::from_millis(300);
 
 pub(crate) struct CheckStage {
     pub(crate) window: Rc<Window>,
-    /// The app's card the window belongs to; None for an ordinary window, which cannot run its
-    /// page out of sight.
+    /// The app's card the window belongs to; None for an ordinary window.
     card: Option<CardPlacement>,
     place: WindowPlace,
     /// The viewer is to see the window.
     is_wanted: bool,
-    /// The viewer sees the window.
+    /// The check has the card, or an ordinary window that is open.
     is_shown: bool,
-    /// The window is open, be it out of sight.
+    /// The window is open. On the card it is closed while its next page is on its way.
     is_open: bool,
     /// The window takes the keyboard when it is shown.
     takes_keyboard: bool,
@@ -51,7 +49,7 @@ impl CheckStage {
             .is_some_and(|moved| now.saturating_duration_since(moved) < STILL_MOVING)
     }
 
-    /// True when the window belongs to the app's card and can run its page out of sight.
+    /// True when the window belongs to the app's card.
     pub(crate) fn is_attached(&self) -> bool {
         self.card.is_some()
     }
@@ -60,16 +58,10 @@ impl CheckStage {
         self.is_shown
     }
 
-    /// True when nobody sees the page now, nor will when it is opened: it belongs out of sight, or
-    /// the app is minimised.
-    pub(crate) fn is_out_of_view(&self) -> bool {
-        self.card
-            .is_some_and(|card| !self.is_wanted || !WindowPlace::has_room(&card))
-    }
-
-    /// True when a page may run in the window now.
-    pub(crate) fn may_run(&self) -> bool {
-        self.is_wanted || self.is_attached()
+    /// True when a page in the window is before the viewer's eyes, or will be once it is there: the
+    /// check has its place, and the app is not minimised.
+    pub(crate) fn is_in_view(&self) -> bool {
+        self.is_wanted && self.card.is_none_or(|card| WindowPlace::has_room(&card))
     }
 
     /// The viewer is to see the window as soon as it has a page.
@@ -78,20 +70,11 @@ impl CheckStage {
         self.takes_keyboard |= takes_keyboard;
     }
 
-    /// Opens the window for a page that is loaded: before the viewer's eyes when it is wanted
-    /// there, else out of sight.
+    /// Opens the window before the viewer's eyes for a page that is there or about to start.
     pub(crate) fn open(&mut self) {
-        if self.is_attached() {
-            self.put_in_place();
-        } else {
-            self.is_shown = true;
-        }
-        if !std::mem::replace(&mut self.is_open, true) {
-            #[cfg(windows)]
-            crate::windows_presentation::show(&self.window);
-            #[cfg(not(windows))]
-            self.window.set_visible(true);
-        }
+        self.put_in_place();
+        self.is_shown |= !self.is_attached();
+        self.unhide();
         if self.is_shown && std::mem::take(&mut self.takes_keyboard) {
             #[cfg(windows)]
             crate::windows_presentation::activate(&self.window);
@@ -100,15 +83,19 @@ impl CheckStage {
         }
     }
 
-    /// Takes the window's place for a page that is on its way, or whose answer is. The window itself
-    /// closes meanwhile: without a page it is a black hole in the app's card, which has something to
-    /// say. It is in its place before the page starts, and the page takes that in.
-    pub(crate) fn await_page(&mut self) {
-        if !self.is_attached() {
-            return self.open();
+    fn unhide(&mut self) {
+        if !std::mem::replace(&mut self.is_open, true) {
+            #[cfg(windows)]
+            crate::windows_presentation::show(&self.window);
+            #[cfg(not(windows))]
+            self.window.set_visible(true);
         }
-        self.put_in_place();
-        if self.is_shown {
+    }
+
+    /// Keeps the card for a page that is on its way, or whose answer is. The window itself closes
+    /// meanwhile: without a page it is a black hole in the card, which has something to say.
+    pub(crate) fn await_page(&mut self) {
+        if self.is_attached() {
             self.hide();
         }
     }
@@ -118,27 +105,13 @@ impl CheckStage {
     pub(crate) fn follow(&mut self, card: &CardPlacement) {
         if let Some(known) = self.card.as_mut() {
             *known = *card;
-            if self.is_open || self.is_shown {
+            if self.is_shown {
                 self.put_in_place();
             }
         }
     }
 
-    /// The viewer no longer has to see the window. False when it closed, because its page cannot
-    /// run out of sight.
-    pub(crate) fn leave_card(&mut self) -> bool {
-        self.is_wanted = false;
-        self.takes_keyboard = false;
-        if self.is_attached() {
-            self.is_shown = false;
-            self.put_in_place();
-            return true;
-        }
-        let was_shown = self.is_shown;
-        self.close();
-        !was_shown
-    }
-
+    /// The viewer no longer has to see the window.
     pub(crate) fn close(&mut self) {
         self.is_wanted = false;
         self.takes_keyboard = false;
@@ -155,19 +128,23 @@ impl CheckStage {
     }
 
     fn put_in_place(&mut self) {
-        let Some(card) = self.card else {
+        let Some(card) = self.card.filter(|_| self.is_wanted) else {
             return;
         };
-        if self.is_wanted {
-            // While the app is minimised its windows are hidden with it, wherever they are.
-            let moved = self.place.put_on_card(&self.window, &card);
-            self.is_shown |= moved.is_some();
-            if moved == Some(true) {
-                self.moved_at = Some(Instant::now());
-            }
+        // While the app is minimised its windows are hidden with it, wherever they are.
+        let moved = self.place.put_on_card(&self.window, &card);
+        self.is_shown |= moved.is_some();
+        if moved == Some(true) {
+            self.moved_at = Some(Instant::now());
         }
-        if !self.is_shown {
+    }
+
+    /// The version `quiet` of the check lab: the window opens where no screen is.
+    #[cfg(all(windows, feature = "check-lab"))]
+    pub(crate) fn open_out_of_sight(&mut self) {
+        if let Some(card) = self.card {
             self.place.put_out_of_sight(&self.window, &card);
+            self.unhide();
         }
     }
 }

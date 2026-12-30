@@ -1,5 +1,5 @@
-//! Decides which site's check is on the card. Checks run out of sight until they need the viewer;
-//! then one at a time is shown, and the next one follows by itself.
+//! Decides which site's check is on the card. One at a time is there, from its first challenge page
+//! until the site has answered; the next one follows by itself.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -25,15 +25,15 @@ struct Candidate<'a> {
 /// What the viewer asked to see.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Wish {
-    /// To see the check even though it does not need them.
+    /// To see it now, whatever is on the card.
     pub(crate) look: bool,
     /// The check may take the keyboard when it is shown.
     pub(crate) activate: bool,
 }
 
 /// The check that belongs on the card: the one the viewer asks to see, then the one already there
-/// until its page is answered, then one they approved, then the oldest that needs them. A check that
-/// needs nobody runs out of sight.
+/// until its page is answered, then one they approved, then the oldest with a page for them. A check
+/// the site has not sent one for goes on without the viewer.
 fn pick<'a>(
     candidates: &[Candidate<'a>],
     current: Option<&str>,
@@ -46,15 +46,14 @@ fn pick<'a>(
     };
     let looks = preferred.is_some_and(|(_, wish)| wish.look);
     let asked_for = preferred.and_then(|(key, _)| {
-        candidates.iter().find(|check| {
-            let is_wanted = check.standing.needs_viewer || (looks && check.standing.has_page);
-            check.key == key && is_wanted
-        })
+        candidates
+            .iter()
+            .find(|check| check.key == key && check.standing.has_page)
     });
     let waiting = || {
         candidates
             .iter()
-            .filter(|check| check.standing.needs_viewer)
+            .filter(|check| check.standing.has_page)
             .min_by_key(|check| (check.opened, check.key))
     };
     asked_for
@@ -80,14 +79,8 @@ impl CardDesk {
     }
 
     /// The app moved, resized, opened or closed the card.
-    pub(crate) fn place(
-        &mut self,
-        placement: CardPlacement,
-        sites: &mut HashMap<String, SiteWindow>,
-        out: &Outbox,
-    ) {
+    pub(crate) fn place(&mut self, placement: CardPlacement) {
         self.placement = Some(placement);
-        self.serve(sites, out);
     }
 
     /// The viewer asked for the check `key`: it goes on the card next.
@@ -121,7 +114,7 @@ impl CardDesk {
         let previous = std::mem::replace(&mut self.current, next);
         if let Some(key) = previous.filter(|key| self.current.as_ref() != Some(key)) {
             if let Some(site) = sites.get_mut(&key) {
-                site.take_off_card();
+                site.take_off_card(out);
             }
         }
         for site in sites.values_mut() {
@@ -175,21 +168,15 @@ mod tests {
 
     const LOADING: Standing = Standing {
         has_page: false,
-        needs_viewer: false,
         keeps_card: false,
     };
     const ANSWERED: Standing = Standing {
         keeps_card: true,
         ..LOADING
     };
-    const RUNNING: Standing = Standing {
-        has_page: true,
-        needs_viewer: false,
-        keeps_card: true,
-    };
     const WAITING: Standing = Standing {
-        needs_viewer: true,
-        ..RUNNING
+        has_page: true,
+        keeps_card: true,
     };
     const LOOK: Wish = Wish {
         look: true,
@@ -207,24 +194,20 @@ mod tests {
     }
 
     #[test]
-    fn a_check_that_needs_nobody_is_not_shown() {
-        let checks = [check("a", RUNNING, 9), check("b", LOADING, 5)];
+    fn a_check_without_a_page_for_the_viewer_is_not_shown() {
+        let checks = [check("a", LOADING, 9)];
         assert_eq!(pick(&checks, None, None), None);
-        let approved = Some(("a", Wish::default()));
-        assert_eq!(
-            pick(&checks, None, approved),
-            None,
-            "not even when approved"
-        );
-        assert_eq!(pick(&checks, None, Some(("a", LOOK))), Some("a"));
-        assert_eq!(pick(&checks, None, Some(("b", LOOK))), None, "no page yet");
+        for wish in [Wish::default(), LOOK] {
+            let asked = Some(("a", wish));
+            assert_eq!(pick(&checks, None, asked), None, "not even when asked for");
+        }
     }
 
     #[test]
-    fn the_oldest_that_needs_the_viewer_goes_first() {
+    fn the_oldest_with_a_page_goes_first() {
         let checks = [
             check("new", WAITING, 1),
-            check("running", RUNNING, 9),
+            check("loading", LOADING, 9),
             check("old", WAITING, 5),
         ];
         assert_eq!(pick(&checks, None, None), Some("old"));
@@ -242,7 +225,7 @@ mod tests {
         assert_eq!(pick(&ticked, None, None), Some("b"), "it was not there");
         let unanswered = [check("a", LOADING, 1), check("b", WAITING, 5)];
         assert_eq!(pick(&unanswered, Some("a"), None), Some("b"));
-        let alone = [check("a", LOADING, 1), check("b", RUNNING, 5)];
+        let alone = [check("a", LOADING, 1), check("b", LOADING, 5)];
         assert_eq!(pick(&alone, Some("a"), None), None);
         assert_eq!(pick(&both, Some("gone"), None), Some("b"));
     }
@@ -263,8 +246,8 @@ mod tests {
         let checks = [check("old", WAITING, 5), check("asked", WAITING, 1)];
         let asked = Some(("asked", Wish::default()));
         assert_eq!(pick(&checks, None, asked), Some("asked"));
-        let running = [check("old", WAITING, 5), check("asked", RUNNING, 1)];
-        assert_eq!(pick(&running, None, asked), Some("old"));
+        let loading = [check("old", WAITING, 5), check("asked", LOADING, 1)];
+        assert_eq!(pick(&loading, None, asked), Some("old"));
     }
 
     #[test]

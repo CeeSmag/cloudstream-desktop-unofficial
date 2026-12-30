@@ -10,7 +10,7 @@ name = "cloudstream-verify"
 path = "src/main.rs"
 
 [features]
-# For scripts/check_lab.py alone: the environment can leave out parts of what a check adds to a page.
+# For scripts/check_lab.py alone: the environment can choose a check that differs in one point.
 check-lab = []
 
 [dependencies]

@@ -3,21 +3,21 @@
 //! A page's first script runs 1 to 4 ms after the page arrived. Showing the page only then was a race
 //! that pages the app itself had asked for lost: they began as hidden ones. So the response waits
 //! here until the check has judged it and, if its page may be seen, shown it (`Observer::admit`).
+//!
+//! The page itself is left to the browser and the viewer: no script of ours runs in it and nothing is
+//! listened to that it could say. In the viewer's own test, checks with a script in the page were
+//! refused and the same checks without one passed (`tests/check_pages_are_left_alone.rs`).
 
 #[path = "webview2_reports.rs"]
 mod reports;
 #[path = "webview2_response.rs"]
 mod response;
 
-use cloudflare_window::check_box::{box_word, report_script, widget_report, BoxWord, WATCH_SCRIPT};
 use serde_json::{json, Value};
-use windows_webview::ScriptId;
 
 use super::*;
-use crate::additions::{self, Addition};
 use crate::page_notes::PageNote;
 use crate::verification::{should_read_cookies, MainResponse, ObservedResponse};
-use crate::viewer_need::ViewerSign;
 use response::PausedResponse;
 
 pub(super) struct Observer {
@@ -33,8 +33,6 @@ pub(super) struct Observer {
     next: Cell<Option<DocumentId>>,
     /// The window has moved to the site's small page, whose contents are our own.
     pub(super) is_small_page: Cell<bool>,
-    /// This check has shown a box. What follows an answer is looked at closer: did a pass come of it?
-    had_box: Cell<bool>,
 }
 
 struct MainLoader {
@@ -60,69 +58,18 @@ impl Observer {
             held: RefCell::default(),
             next: Cell::new(None),
             is_small_page: Cell::new(false),
-            had_box: Cell::new(false),
         }
     }
 
     pub(super) fn initialize(self: &Rc<Self>) {
-        if !additions::has(Addition::Script) {
-            self.enable_page();
-            return;
-        }
-        let Some(host) = self.host.upgrade() else {
-            return;
-        };
-        let observer = Rc::clone(self);
-        let watching = move |result: windows_webview::Result<ScriptId>| {
-            if let Err(error) = result {
-                tracing::warn!(%error, "the check's box will not be heard of");
-            }
-            observer.enable_page();
-        };
-        let webview = host.webview();
-        if self.source.is_detailed {
-            let added = webview.add_script_to_execute_on_document_created(
-                &report_script(),
-                |_: windows_webview::Result<ScriptId>| {},
-            );
-            if let Err(error) = added {
-                tracing::debug!(%error, "the detailed log lacks the widget's reports");
-            }
-        }
-        if let Err(error) =
-            webview.add_script_to_execute_on_document_created(WATCH_SCRIPT, watching)
-        {
-            self.source
-                .unavailable("interactive verification is unavailable", error);
-        }
-    }
-
-    fn enable_page(self: &Rc<Self>) {
         let observer = Rc::clone(self);
         self.call("Page.enable", "{}", move |_| observer.identify_frame());
-    }
-
-    /// The page on show says something; all that is listened for is its box.
-    fn heard(&self, message: &str) {
-        if let Some(report) = widget_report(message).filter(|_| self.source.is_detailed) {
-            self.source
-                .send(BrowserEvent::Note(PageNote::Widget(report)));
-        }
-        let (Some(document), Some(word)) = (self.committed.get(), box_word(message)) else {
-            return;
-        };
-        self.had_box.set(true);
-        self.source.send(match word {
-            BoxWord::Appeared => BrowserEvent::BoxAppeared(document),
-            BoxWord::Answered => BrowserEvent::ViewerSeen(document, ViewerSign::Tick),
-        });
     }
 
     /// The page got the keyboard: the viewer pressed in it.
     fn focused(&self) {
         if let Some(document) = self.committed.get() {
-            self.source
-                .send(BrowserEvent::ViewerSeen(document, ViewerSign::Press));
+            self.source.send(BrowserEvent::Pressed(document));
         }
     }
 
@@ -228,9 +175,9 @@ impl Observer {
             self.resume(&paused.request_id, true);
             return;
         };
-        let is_wanted = should_read_cookies(&self.source.target, &response)
-            || (self.had_box.get() && response.is_interstitial());
-        if !is_wanted {
+        if should_read_cookies(&self.source.target, &response) {
+            self.observe_cookies(document, paused.request_id, response);
+        } else {
             self.release(
                 &paused.request_id,
                 ObservedResponse {
@@ -239,8 +186,6 @@ impl Observer {
                     cookies: Vec::new(),
                 },
             );
-        } else {
-            self.observe_cookies(document, paused.request_id, response);
         }
     }
 
@@ -284,7 +229,7 @@ impl Observer {
         };
         let observer = Rc::clone(self);
         let on_error = request.clone();
-        if let Err(error) = read_cookies(&host, &self.source.target, move |result| {
+        if let Err(error) = read_cookies(host.webview(), &self.source.target, move |result| {
             let cookies = result.unwrap_or_else(|error| {
                 tracing::warn!(%error, "WebView2 could not read scoped verification cookies");
                 Vec::new()
@@ -308,11 +253,6 @@ impl Observer {
         let refuse =
             observed.response.attachment || observed.response.leaves_origin(&self.source.target);
         if self.document.get() != Some(observed.document) {
-            self.resume(request, refuse);
-            return;
-        }
-        if !additions::has(Addition::ShownFirst) {
-            self.source.send(BrowserEvent::Response(observed));
             self.resume(request, refuse);
             return;
         }
@@ -406,13 +346,6 @@ pub(super) fn subscribe(
 ) -> windows_webview::Result<()> {
     if observer.source.is_detailed {
         reports::listen(native, observer);
-    }
-    if additions::has(Addition::Script) {
-        let page = Rc::clone(observer);
-        let heard = native
-            .webview()
-            .on_web_message_received(move |args| page.heard(&args.web_message_as_json()))?;
-        native.retain_all([heard]);
     }
     let request = Rc::clone(observer);
     let commit = Rc::clone(observer);

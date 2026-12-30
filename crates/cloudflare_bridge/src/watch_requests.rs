@@ -27,8 +27,6 @@ pub(super) struct PendingRequest {
     pub(super) request: VerifyRequest,
     pub(super) stage: RequestStage,
     pub(super) expires: Instant,
-    /// The site's challenge page is loaded, so the check may well pass by itself.
-    pub(super) is_running: bool,
     /// True when the check was shown to the viewer or waits for them.
     pub(super) interactive: bool,
     /// The provider gave up while the check went on: nobody reads its answer file any more.
@@ -42,7 +40,6 @@ impl PendingRequest {
             request,
             stage,
             expires: Instant::now() + REQUEST_TIME,
-            is_running: false,
             interactive: false,
             too_late: false,
             times: CheckTimes::starting(Instant::now()),
@@ -57,8 +54,7 @@ impl PendingRequest {
     /// Lets a check that is under way go on after the provider gave up; false when there is
     /// nothing to go on with.
     pub(super) fn outlive_provider(&mut self) -> bool {
-        let is_under_way = self.is_running || self.interactive;
-        if !is_under_way || Instant::now() >= self.expires {
+        if !self.interactive || Instant::now() >= self.expires {
             return false;
         }
         self.request.standalone = true;
@@ -169,6 +165,7 @@ impl Watcher<'_> {
             ViewerAction::Verify(id) => self.verify(&id),
             ViewerAction::Retry { failed, attempt } => self.retry(&failed, attempt),
             ViewerAction::Show(id) => self.show(&id),
+            ViewerAction::LoadAgain(id) => self.load_again(id),
             ViewerAction::Dismiss(id) => self.dismiss(&id),
             ViewerAction::SetPlaybackQuiet(quiet) => self.set_playback_quiet(quiet),
             ViewerAction::ParkHelper => self.request_park_helper(),
@@ -246,6 +243,21 @@ impl Watcher<'_> {
                     tracing::warn!(%id, %error, "could not present the verification window");
                 }
             }
+        }
+    }
+
+    /// Loads the page on the card once more, if its check is still there.
+    fn load_again(&mut self, id: String) {
+        let Some(entry) = self.requests.get_mut(&id) else {
+            return;
+        };
+        entry.times.app_buttons += 1;
+        if let Some(Err(error)) = self
+            .helper
+            .as_mut()
+            .map(|helper| helper.load_again_if_running(id))
+        {
+            tracing::warn!(%error, "could not load the check's page again");
         }
     }
 

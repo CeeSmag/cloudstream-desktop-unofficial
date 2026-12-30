@@ -22,7 +22,7 @@ pub enum CloudflareEvent {
         /// The site.
         host: String,
     },
-    /// The check runs out of sight; nothing is asked of the viewer (any more).
+    /// The page of the check went, after the viewer's answer as a rule; nothing is asked of them now.
     Checking {
         /// The pending request.
         id: String,
@@ -36,12 +36,19 @@ pub enum CloudflareEvent {
         /// The site.
         host: String,
     },
-    /// The box of the check appeared, or it takes too long: it needs the viewer.
+    /// The site sent a challenge page, which is for the viewer.
     NeedsInput {
         /// The pending request.
         id: String,
         /// The site.
         host: String,
+    },
+    /// Whether nothing has happened for a while in the page on the card.
+    StandsStill {
+        /// The pending request.
+        id: String,
+        /// False when something happened after all.
+        is_still: bool,
     },
     /// The request was verified.
     Passed {
@@ -86,6 +93,7 @@ impl CloudflareEvent {
             | Self::Checking { id, .. }
             | Self::Shown { id, .. }
             | Self::NeedsInput { id, .. }
+            | Self::StandsStill { id, .. }
             | Self::Passed { id, .. }
             | Self::Failed { id, .. }
             | Self::Dismissed { id }

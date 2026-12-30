@@ -9,10 +9,11 @@
 #![deny(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod additions;
 mod browser_cookies;
 mod browser_view;
 mod card_desk;
+#[cfg(all(windows, feature = "check-lab"))]
+mod check_lab;
 mod check_log;
 mod check_stage;
 mod check_story;
@@ -51,8 +52,8 @@ fn main() -> ExitCode {
     let Some(log) = log_switch::LogSwitch::install(is_debug) else {
         return ExitCode::FAILURE;
     };
-    #[cfg(feature = "check-lab")]
-    if !additions::announce() {
+    #[cfg(all(windows, feature = "check-lab"))]
+    if !check_lab::announce() {
         return ExitCode::FAILURE;
     }
     #[cfg(windows)]

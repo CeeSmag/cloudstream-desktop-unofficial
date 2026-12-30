@@ -115,11 +115,18 @@ fn handle_watch_verify(dir: &Path, host: &str, id: &str) -> Option<ExitCode> {
         other if other.starts_with("app-retry-") || other.starts_with("hold-") => {}
         // On the card until the app closes it (`run_watch`).
         other if other.starts_with("seen-") => send_line(&format!("shown\t{host}\t{id}\n")),
-        // Out of sight until the app closes the card, which passes them too; opening it brings
-        // up the box of the `box-` ones.
-        other if other.starts_with("run-") || other.starts_with("box-") => {
+        // On the card, but nothing happens in it until it is loaded again.
+        other if other.starts_with("still-") => {
+            send_line(&format!("shown\t{host}\t{id}\n"));
+            send_line(&format!("stands-still\t{host}\t{id}\t1\n"));
+        }
+        // The viewer has answered and the site works on it, until the app closes the card.
+        other if other.starts_with("run-") => {
+            send_line(&format!("needs-input\t{host}\t{id}\n"));
             send_line(&format!("checking\t{host}\t{id}\n"));
         }
+        // Opening the card brings up their pages, and closing it passes them.
+        other if other.starts_with("box-") => {}
         "second" => {
             finish_watch(dir, host, id);
             finish_watch(dir, host, "first");
@@ -188,6 +195,7 @@ fn run_watch(dir: &Path) -> ExitCode {
             "activate" | "show" => {}
             "card" => handle_watch_card(dir, &line, &mut seen),
             "log" => note_command(dir, &line),
+            "load-again" => send_line(&format!("stands-still\tsite.test\t{id}\t0\n")),
             "cancel" => {
                 let _ = fs::write(dir.join(format!("cancel-{id}.received")), "\n");
                 let held = seen.iter().position(|(_, held)| held == id);

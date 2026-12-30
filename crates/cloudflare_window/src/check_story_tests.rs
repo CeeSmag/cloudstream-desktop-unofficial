@@ -64,7 +64,7 @@ const CARD: Sight = Sight {
     is_hidden: false,
 };
 
-/// A check whose first answer the site refuses, and whose second page never shows a box.
+/// A check whose first answer the site refuses, and in whose second page nothing happens.
 fn refused_check(story: &mut CheckStory, start: Instant) {
     let at = |tenths: u64| start + Duration::from_millis(tenths * 100);
     story.held_before(&vec![secret_pass("SECRET-OLD")], at(1));
@@ -72,14 +72,7 @@ fn refused_check(story: &mut CheckStory, start: Instant) {
     story.note(PageNote::AskedWith(vec![seen("SECRET-OLD")]), at(3));
     story.note(gate("AMS"), at(4));
     story.answered(&answer(403, true), at(4));
-    story.started(
-        Sight {
-            place: Place::OutOfSight,
-            is_hidden: false,
-        },
-        (420, 320),
-        at(5),
-    );
+    story.started(CARD, (420, 320), at(5));
     story.note(
         PageNote::NotLoaded {
             what: Part::Widget,
@@ -88,11 +81,14 @@ fn refused_check(story: &mut CheckStory, start: Instant) {
         },
         at(6),
     );
-    story.box_appeared(at(25));
-    story.is_at(CARD, at(26));
+    let hidden = Sight {
+        place: Place::OutOfSight,
+        is_hidden: true,
+    };
+    story.is_at(hidden, at(26));
     story.is_at(CARD, at(27));
-    story.viewer_seen(ViewerSign::Press, at(45));
-    story.viewer_seen(ViewerSign::Tick, at(45));
+    story.is_at(CARD, at(28));
+    story.pressed(at(45));
     story.note(PageNote::PassCame(seen("SECRET-NEW")), at(60));
     story.loading(at(61));
     story.note(
@@ -102,13 +98,12 @@ fn refused_check(story: &mut CheckStory, start: Instant) {
     story.note(gate("FRA"), at(63));
     let refusal = Refusal {
         count: 1,
-        after_box: Some(Duration::from_secs(3)),
-        after_tick: Some(Duration::from_secs(1)),
-        after_press: None,
+        after_press: Duration::from_secs(1),
     };
     story.answered(&answer(403, true), at(63));
-    story.asked_again(&refusal, Some(true), at(63));
+    story.asked_again(&refusal, true, at(63));
     story.started(CARD, (420, 320), at(64));
+    story.stands_still(at(85));
     story.ended(&Outcome::Waiting(CHECK_REFUSED.to_owned()), at(90));
 }
 
@@ -129,17 +124,17 @@ fn a_check_can_be_followed_from_its_lines_alone() {
         "began; passes in the browser: pass 1 (from before), whole domain, path /, secure",
         "the page is asked for: the check begins",
         "answered: 403 a challenge page, server cloudflare, cf-mitigated challenge, reference 8f1a2b3c4d5e6f70, data centre AMS; asked for with: pass 1 (from before)",
-        "the page starts visible out of the viewer's sight, 420 x 320",
+        "the page starts visible on the card, 420 x 320",
         "a file of Cloudflare's widget did not load (Script): net::ERR_FAILED",
-        "its box waits for a tick, 2.0 s after the page started",
+        "the page is now hidden out of the viewer's sight",
         "the page is now visible on the card",
-        "the viewer pressed in the page after 2.0 s",
-        "the viewer ticked the box after 2.0 s",
+        "the viewer pressed in the page, 4.0 s after it started",
         "pass 2 (new) came: whole domain",
-        "the page loads itself after the viewer's answer",
+        "the page loads itself after a press",
         "data centre FRA (the page before came from AMS: the connection has changed); asked for with: pass 1 (from before), whole domain, path /, secure; pass 2 (new)",
-        "the site did not accept the answer, although the browser holds a new pass; refusals so far: 1",
+        "the site did not accept the answer, although a new pass had come of it; refusals so far: 1",
         "the page starts visible on the card",
+        "nothing happens in the page; the viewer may load it again",
         "ended: refused, ",
     ];
     assert_eq!(lines.len(), expected.len(), "{}", log.text);
@@ -149,7 +144,7 @@ fn a_check_can_be_followed_from_its_lines_alone() {
     let last = lines.last().expect("a line");
     for part in [
         "after=9.0 s",
-        "Pages 2, boxes 1, ticks 1, presses 1, refusals 1, loaded again 0, files lost 1",
+        "Pages 2, presses 1, refusals 1, loaded again 0, files lost 1",
         "Passes that came: pass 2 (new). Last answer: 403 a challenge page from FRA",
     ] {
         assert!(last.contains(part), "{part:?} is not in {last:?}");
@@ -183,7 +178,7 @@ fn no_line_holds_a_secret_and_none_is_for_the_ordinary_log() {
                 status: 302,
                 location: "https://next.test/SECRET-PATH".into(),
             },
-            Outcome::Declined(CHECK_STOOD_STILL.into()),
+            Outcome::Declined("the viewer closed the window".into()),
         ] {
             story.ended(&outcome, start);
         }
@@ -232,19 +227,19 @@ fn a_page_that_is_loaded_again_says_why() {
     let ((), log) = captured(|| {
         let mut story = CheckStory::begin(true, "r7", now).expect("story");
         story.loading(now);
-        for why in [Why::WhereSeen, Why::StoodStill] {
+        for why in [Why::ViewerAsked, Why::WaitedTooLong] {
             story.asks(why);
             story.loading(now);
         }
         story.loading(now);
-        story.ended(&Outcome::Waiting(CHECK_STOOD_STILL.into()), now);
+        story.ended(&Outcome::Waiting("the app closed".into()), now);
     });
     for part in [
-        "where the viewer sees it",
-        "nothing had come of the last one, so it is loaded again, time 1",
-        "loads itself; nobody had answered it",
-        "ended: no box",
-        "loaded again 1",
+        "the viewer wants it loaded again",
+        "it had waited too long for its turn on the card",
+        "loads itself; nobody had pressed in it",
+        "ended: not passed, the app closed",
+        "loaded again 2",
     ] {
         assert!(log.text.contains(part), "{part:?} in {}", log.text);
     }

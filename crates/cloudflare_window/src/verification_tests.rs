@@ -580,13 +580,16 @@ fn follow_same_origin_hop_ignores_challenged_non_redirect_and_unrelated_response
 }
 
 #[test]
-fn should_read_cookies_only_for_same_origin_non_challenge_responses() {
+fn should_read_cookies_only_for_answers_of_the_same_origin() {
     let target = Url::parse(TARGET).unwrap();
     assert!(should_read_cookies(
         &target,
         &response("https://source.test/other/path", 200, false)
     ));
-    assert!(!should_read_cookies(&target, &response(TARGET, 403, true)));
+    assert!(
+        should_read_cookies(&target, &response(TARGET, 403, true)),
+        "which passes did it not take?"
+    );
     assert!(!should_read_cookies(
         &target,
         &response("https://other.test/watch/title?ticket=one", 200, false)
@@ -658,6 +661,43 @@ fn a_passed_challenge_followed_by_the_sites_own_refusal_is_passed() {
         "a cookie the browser already held proves nothing after a challenge"
     );
     assert_eq!(verdict(Vec::new(), Vec::new()), Decision::Unconfirmed);
+}
+
+/// An old pass can lie beside the new one. Only the one the site took is of use to the plugin.
+#[test]
+fn passes_from_before_the_check_are_not_handed_over_with_the_new_one() {
+    let mut check = Verification::new(Url::parse(TARGET).unwrap(), clearance("stale"));
+    let (challenge, answer) = (DocumentId(1), DocumentId(2));
+    check.start(challenge);
+    let page = response(TARGET, 403, true);
+    check.response(challenge, &page, clearance("stale"));
+    check.start(answer);
+    let both = [clearance("stale"), clearance("fresh")].concat();
+    let verdict = check.response(answer, &response(TARGET, 200, false), both);
+    assert_eq!(verdict, Decision::Passed(clearance("fresh")));
+}
+
+/// A check's own first try brings a pass that the site may not take. It is no sign that the viewer's
+/// answer, which came later, brought one.
+#[test]
+fn a_pass_counts_as_untried_only_until_the_site_challenges_it() {
+    let mut check = Verification::new(Url::parse(TARGET).unwrap(), clearance("stale"));
+    let page = response(TARGET, 403, true);
+    check.start(DocumentId(1));
+    check.response(DocumentId(1), &page, clearance("stale"));
+    assert!(!check.has_untried_pass(&clearance("stale")));
+    let early = [clearance("stale"), clearance("early")].concat();
+    assert!(check.has_untried_pass(&early), "it came with this page");
+    check.start(DocumentId(2));
+    check.response(DocumentId(2), &page, early.clone());
+    assert!(!check.has_untried_pass(&early), "nothing new since");
+    let later = [early, clearance("late")].concat();
+    assert!(check.has_untried_pass(&later));
+    check.start(DocumentId(3));
+    let site = response(TARGET, 200, false);
+    let verdict = check.response(DocumentId(3), &site, later);
+    let brought = [clearance("early"), clearance("late")].concat();
+    assert_eq!(verdict, Decision::Passed(brought));
 }
 
 #[test]

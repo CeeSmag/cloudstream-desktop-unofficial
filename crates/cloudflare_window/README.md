@@ -9,54 +9,44 @@ and talks to it over stdin and stdout.
   `cancel` retires one request and leaves the check running for the others; a viewer's retry asks for a
   check of its own. Without a card the window starts concealed and may be shown only while the owner has a confirmed
   top-level challenge (Windows: the app's foreground grant is used at most once per presentation action).
-- **Out of sight first** (Windows; `check_stage.rs`, `window_place.rs`): the viewer sees a check only when there
-  is something for them to do. A browser runs a page it does not show at almost a standstill (over 6 s: 1 frame
-  against 991), so until then the window is open but lies just outside every screen, where the page runs at full
-  speed. It lies next to the screen the app is on, so nothing changes size when it comes on the card.
-- **A page that only waits rests** (`SiteWindow::rest_or_wake`): once its box is there, a page has nothing to do
-  until the viewer sees it, but would go on drawing. While another site is on the card, the card is closed or the
-  app is minimised, the browser is told that nobody sees the page, and pauses it.
-- **When the viewer is needed** (`viewer_need.rs`, `check_box.rs`): Cloudflare's widget tells the page around it
-  `interactiveBegin` when it wants a click; a script passes that on and scrolls the page to the box, which would
-  else often lie below the small card. Should that word ever
-  change, a page that has run for 12 s without an answer is shown as well.
-- **A page starts visible** (`webview2_protocol.rs`, `Observer::admit`): every navigation hides the browser, so its
-  response is held until the check has judged it and, if the viewer may see its page, shown the browser again. Shown
-  only after the page had arrived, it lost a race of 1 to 4 ms with the page's first script now and then.
-- **After a tick the card stays with its site** (`ViewerNeed::awaits_answer`) until that passed, failed or asks once
-  more, whose page then starts on the card; at most 10 s (`cloudflare_bridge::ANSWER_TIME`), then the next site has
-  its turn. The window is closed meanwhile (`CheckStage::await_page`): without a page it is a black hole.
-- **A page that stands still is loaded again** (`ViewerNeed::take_standstill`, Windows): 12 s before the viewer's eyes
-  with neither its box nor an answer, twice, then the check ends with `CHECK_STOOD_STILL`. Never while a box waits or
-  within 12 s of a press; time on a closed card, in a minimised app or behind another site does not count. On Linux
-  boxes are not heard of, so nothing is loaded again there.
-- **A box that appeared out of sight is not the one the viewer gets** (`ViewerNeed::take_fresh_start`): when they
-  come to it, the page is loaded once more on the card. A page takes in where its window is as it starts, and
-  outside every screen is a place no browser of a visitor has. In the logs one site of fourteen showed a box
-  there, every time, and refused every answer to it; with its page on the card from the start the same site had
-  passed by itself.
+- **A check's page is left alone** (`webview2_protocol.rs`; `tests/check_pages_are_left_alone.rs` keeps it so): no
+  script of ours runs in it, nothing in it is listened to, it is not scrolled, and it is not loaded again while the
+  viewer has it. The app once put a script into every page (it told of the box and scrolled to it) and ran the page
+  outside every screen until its box appeared. A person then met the same two sites in several versions: with the
+  script none of 4 visits got in, without it all 5 in which the page was on the card did. What a site minds in it was
+  not looked for; the place out of sight, once blamed for it, was not the reason for those refusals.
+- **The page starts on the card** (`SiteWindow::let_in`): its response is held until the check has judged it and its
+  window is open, uncovered and told to the browser, so its first script finds it visible and in its place. One site
+  at a time: another site's page has not run a line until its turn, and one that waited over 30 s is asked for anew.
+- **A page nobody sees knows it** (`SiteWindow::rest_or_wake`): while the card is closed or the app minimised the
+  browser is told that the page is hidden, and pauses it. Nothing is loaded again when it comes back.
+- **What is known comes from outside the page** (`viewer_need.rs`): presses (on Windows the keyboard going to the
+  page, which the card never does by itself; on Linux the press), new documents, and passes.
+- **After a press the card stays with its site** (`ViewerNeed::awaits_answer`) until that passed, failed or asks once
+  more; at most 10 s (`cloudflare_bridge::ANSWER_TIME`), then the next site has its turn. The window is closed while
+  there is no page (`CheckStage::await_page`): it would be a black hole.
+- **Nothing happens** (`ViewerNeed::offer_change`): after 20 s before the viewer's eyes without a new page or a press the
+  app is told (`stands-still`), and the card offers "Load again". Only the viewer's word (`load-again`) loads a page.
 - **A site that refuses answers is not asked for ever** (`Refusal`): after the second refused answer the check ends
-  with `CHECK_REFUSED`. Only a page the viewer answered counts (`ViewerSign`): its box reported a tick
-  (`interactiveEnd`), or they pressed in the page after its box appeared, heard of on Windows by the keyboard
-  going to the page (the card never takes it by itself), on Linux as the press itself. Each refusal leaves one
-  `info` line, "the site did not accept the answer to its check": `new_pass=Some(false)` means that the helper
-  finds no new pass in the browser, `Some(true)` that there is one and it was not taken, `after_tick` and `after_press` how long after each
-  sign (None: not heard of). A page nobody answered leaves "the check loaded itself anew" with the same facts.
-- **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2
-  does not notice by itself, and its page then reports the place out of sight while the press is on the card.
-  Telling it was not enough for the site above: it refused ticks on pages that knew their place too.
+  with `CHECK_REFUSED`. Only a page with a press in it counts. Each refusal leaves one `info` line, "the site did not
+  accept the answer to its check": `has_new_pass` says whether the browser holds a pass that came since the last
+  page, `after_press` how long after the press the next page came.
+- **Passes from before** are known from the start (`webview2_cookies.rs`): DevTools lists them all, WebView2's own list
+  leaves out those bound to a site (partitioned) while the window is still on an empty page.
+- **The browser is told of every move** of its window (`BrowserView::moved`, also for plugins' pages): WebView2 does not
+  notice by itself, and its page would report a place it is not in.
 - **The card** (`card_desk.rs`): one check at a time: the one the viewer just asked to see, else the one on the card
-  while it has a page or an answer to come, then the one they chose, then the oldest that needs them. The window has no border, belongs to the app's window (above it,
+  while it has a page or an answer to come, then the one they chose, then the oldest that waits. It is large enough for
+  the box below Cloudflare's longest text (`ui_slint::check_card_layout::USUAL`); the viewer can scroll and enlarge it. The window has no border, belongs to the app's window (above it,
   never above other programs, hidden with it when minimised), follows it, and never takes the keyboard by itself.
-- **Linux** has no place out of sight: Wayland does not let a program place its windows. A check is a small
-  ordinary window there, shown as soon as its challenge has loaded.
+- **Linux**: Wayland does not let a program place its windows, so a check is a small ordinary window there, shown as
+  soon as its challenge has loaded.
 - **Dark** (`webview2_environment.rs::prefer_dark`, on Linux GTK's dark setting): pages are asked for their dark
   version, as the app around them is dark; the pages in plugins' settings too. A page that has none stays light.
 - Nothing in the page is clicked, typed or answered for the viewer: the tick is theirs.
-- **What a check adds to a page** is listed in `additions.rs`: our script, dark, the start out of sight, and that a page
-  starts only once it is shown. The program always has all of it. A build with `--features check-lab` leaves out what
-  `CS_CHECK_LAB_WITHOUT` names, for `scripts/check_lab.py`: a window in which a person ticks the same real sites in several
-  versions, the one from before checks ran out of sight among them, to find out which part a site minds.
+- **The check lab** (`check_lab.rs`, only with `--features check-lab`, never in the program people get): `CS_CHECK_LAB`
+  = `quiet` starts a page out of sight and moves its window onto the card after 6 s, `no-dark` does not ask for dark.
+  `scripts/check_lab.py` is a window in which a person meets the same real sites in several versions and ticks them.
 - Navigation hides the previous document first; downloads and popups are refused. TLS uses the browser's
   default validation.
 - The helper reads the challenge origin's own response and takes a scoped cookie snapshot (domain, path,
@@ -70,8 +60,8 @@ and talks to it over stdin and stdout.
   become it (see `CloudflareSolver`).
 - **The detailed log** (Settings > Updates & logs) tells each check in lines that begin with `check:` and carry its
   id, summed up in the last, `check: ended:` (`check_story.rs`): why each page was loaded, where it was and whether
-  it was visible, the widget's reports by name and its error number, files that did not load, passes that came and
-  went out ("pass 1", "pass 2"), Cloudflare's reference and data centre. `page_notes.rs` (pure) reduces the
+  it was visible, presses, files that did not load, passes that came and went out ("pass 1", "pass 2"), Cloudflare's
+  reference and data centre. `page_notes.rs` (pure) reduces the
   browser's reports to that; addresses, cookies and answers never get further. Nothing of it is listened to while
   the log is off (`BrowserSource::is_detailed`). The helper follows the switch with its next check (`log_switch.rs`).
 - Both platforms share **one** browser context across checks and resolves (`webview2_environment.rs` on
@@ -110,7 +100,7 @@ lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the
 
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
 <helper>` (Linux: X11 + `xdotool` + WM);
-`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window); `scripts/check_verify_log.py
+`scripts/check_verify_card.py <helper>` (Windows: the card on a stand-in app window, and that pages are left alone); `scripts/check_verify_log.py
 <helper>` (Windows: the detailed log, with marked secrets); `scripts/check_lab_try.py <helpers>`
 (Windows: the test window with made-up sites); `scripts/measure_site_checks.py`
 (Windows: processor time, memory and waiting time of checks) and `scripts/measure_verify_window.py` for memory.

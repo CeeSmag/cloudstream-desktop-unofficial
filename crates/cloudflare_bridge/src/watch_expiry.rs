@@ -18,7 +18,7 @@ impl Watcher<'_> {
                 self.finish_resolve(id, gone, reason);
             }
             HelperStatus::Checking { host, id } => {
-                if let Some(id) = self.note(&host, &id, |entry| entry.is_running = true) {
+                if let Some(id) = self.note(&host, &id, |_| {}) {
                     self.emit(CloudflareEvent::Checking { host, id });
                 }
             }
@@ -27,7 +27,16 @@ impl Watcher<'_> {
                     self.emit(CloudflareEvent::Shown { host, id });
                 }
             }
-            HelperStatus::NeedsInput { host, id } => self.needs_viewer(host, &id),
+            HelperStatus::NeedsInput { host, id } => {
+                if let Some(id) = self.note(&host, &id, PendingRequest::needed_viewer) {
+                    self.emit(CloudflareEvent::NeedsInput { host, id });
+                }
+            }
+            HelperStatus::StandsStill { host, id, is_still } => {
+                if let Some(id) = self.note(&host, &id, |_| {}) {
+                    self.emit(CloudflareEvent::StandsStill { id, is_still });
+                }
+            }
             status @ (HelperStatus::Passed { .. } | HelperStatus::Failed { .. }) => {
                 self.finish_helper_status(status);
             }
@@ -124,52 +133,6 @@ impl Watcher<'_> {
             let answer = self.dir.join(format!("result-{}.txt", request.id));
             if let Err(error) = std::fs::remove_file(answer) {
                 tracing::debug!(%error, id = %request.id, "no unread answer to remove");
-            }
-        }
-    }
-
-    /// The check `id` belongs to cannot go on without the viewer. They are asked only while
-    /// something still waits for the site, or when they had been asked before.
-    fn needs_viewer(&mut self, host: String, id: &str) {
-        if self.is_forsaken(id) {
-            tracing::debug!(%host, %id, "nobody waits for this check any more; the viewer is not asked");
-            self.withdraw_checks_like(id);
-        } else if let Some(id) = self.note(&host, id, PendingRequest::needed_viewer) {
-            self.emit(CloudflareEvent::NeedsInput { host, id });
-        }
-    }
-
-    /// The requests of the helper for the site that `id` asks for.
-    fn checks_like<'a>(
-        &'a self,
-        id: &str,
-    ) -> impl Iterator<Item = (&'a String, &'a PendingRequest)> {
-        let origin = self
-            .requests
-            .get(id)
-            .and_then(|entry| entry.request.origin_key());
-        self.requests.iter().filter(move |(_, entry)| {
-            matches!(entry.stage, RequestStage::Helper(_)) && entry.request.origin_key() == origin
-        })
-    }
-
-    /// True when every search that waited for this site gave up before the viewer was needed.
-    fn is_forsaken(&self, id: &str) -> bool {
-        self.requests.contains_key(id)
-            && self
-                .checks_like(id)
-                .all(|(_, entry)| entry.too_late && !entry.interactive)
-    }
-
-    fn withdraw_checks_like(&mut self, id: &str) {
-        let ids: Vec<String> = self.checks_like(id).map(|(id, _)| id.clone()).collect();
-        for id in ids {
-            let Some(entry) = self.requests.get_mut(&id) else {
-                continue;
-            };
-            if let RequestStage::Helper(pid) = entry.stage {
-                entry.stage = RequestStage::Withdrawing(pid);
-                self.cancel(id, pid);
             }
         }
     }

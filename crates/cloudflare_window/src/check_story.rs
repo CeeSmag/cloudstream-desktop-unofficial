@@ -1,5 +1,6 @@
-//! The course of one check for the detailed log: what each page did, what the viewer did, which
-//! passes came and went, and one line at the end that sums it up.
+//! The course of one check for the detailed log: which pages came, when the viewer pressed, which
+//! passes came and went, and one line at the end that sums it up. All of it shows from outside the
+//! page, so nothing is said of the box in it.
 //!
 //! A check only has a story when it began with the detailed log on, so nothing here costs anything
 //! else. Every line carries the check's id. Passes are named by the order they were met in; their
@@ -9,13 +10,12 @@ use std::fmt;
 use std::time::{Duration, Instant, SystemTime};
 
 use cloudflare_bridge::{
-    CookieExpiry, CookieValue, Outcome, PassCookie, CHECK_REFUSED, CHECK_STOOD_STILL,
-    CLEARANCE_COOKIE,
+    CookieExpiry, CookieValue, Outcome, PassCookie, CHECK_REFUSED, CLEARANCE_COOKIE,
 };
 
 use crate::page_notes::{secs_until, Gate, PageNote, PassSeen, Reach};
 use crate::verification::{Cookies, MainResponse, ObservedResponse};
-use crate::viewer_need::{Refusal, ViewerSign};
+use crate::viewer_need::Refusal;
 
 /// Most files that did not load named for one page.
 const MAX_LOST_FILES: u32 = 8;
@@ -26,18 +26,18 @@ const MAX_PASSES: usize = 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Why {
     First,
-    /// It had started where the viewer did not see it.
-    WhereSeen,
-    /// Nothing had come of it before the viewer's eyes.
-    StoodStill,
+    /// Nothing had happened in the last one for a while, and the viewer took up the offer.
+    ViewerAsked,
+    /// Its answer lay too long until the card was free.
+    WaitedTooLong,
 }
 
 impl fmt::Display for Why {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::First => "the check begins",
-            Self::WhereSeen => "it starts again where the viewer sees it",
-            Self::StoodStill => "nothing had come of the last one, so it is loaded again",
+            Self::ViewerAsked => "the viewer wants it loaded again",
+            Self::WaitedTooLong => "it had waited too long for its turn on the card",
         })
     }
 }
@@ -79,8 +79,7 @@ struct KnownPass {
 struct Page {
     number: u32,
     started: Option<Instant>,
-    box_since: Option<Instant>,
-    was_answered: bool,
+    was_pressed: bool,
     asked_with: Option<String>,
     gate: Option<Gate>,
     lost_files: u32,
@@ -88,8 +87,6 @@ struct Page {
 
 #[derive(Default)]
 struct Totals {
-    boxes: u32,
-    ticks: u32,
     presses: u32,
     refusals: u8,
     reloads: u32,
@@ -189,49 +186,30 @@ impl CheckStory {
     /// The app asks for a page, for the reason `why`.
     pub(crate) fn asks(&mut self, why: Why) {
         self.why = Some(why);
-        self.totals.reloads += u32::from(why == Why::StoodStill);
+        self.totals.reloads += u32::from(why != Why::First);
     }
 
     /// A page is on its way, asked for by the app or by the page before it.
     pub(crate) fn loading(&mut self, now: Instant) {
-        let was_answered = self.page.was_answered;
+        let was_pressed = self.page.was_pressed;
         self.page = Page {
             number: self.page.number + 1,
             ..Page::default()
         };
         match self.why.take() {
-            Some(Why::StoodStill) => {
-                let (why, tries) = (Why::StoodStill, self.totals.reloads);
-                self.tell(
-                    now,
-                    format_args!("the page is asked for: {why}, time {tries}"),
-                );
-            }
             Some(why) => self.tell(now, format_args!("the page is asked for: {why}")),
-            None if was_answered => {
-                self.tell(
-                    now,
-                    format_args!("the page loads itself after the viewer's answer"),
-                );
+            None if was_pressed => {
+                self.tell(now, format_args!("the page loads itself after a press"));
             }
             None => self.tell(
                 now,
-                format_args!("the page loads itself; nobody had answered it"),
+                format_args!("the page loads itself; nobody had pressed in it"),
             ),
         }
     }
 
     pub(crate) fn note(&mut self, note: PageNote, now: Instant) {
         match note {
-            PageNote::Widget(report) => match report.code {
-                Some(code) => {
-                    self.tell(
-                        now,
-                        format_args!("the widget reports: {} {code}", report.event),
-                    );
-                }
-                None => self.tell(now, format_args!("the widget reports: {}", report.event)),
-            },
             PageNote::NotLoaded { what, kind, why } => {
                 self.lost_file(now, format_args!("{what} did not load ({kind}): {why}"));
             }
@@ -330,55 +308,38 @@ impl CheckStory {
         }
     }
 
-    pub(crate) fn box_appeared(&mut self, now: Instant) {
-        self.totals.boxes += 1;
-        self.page.box_since = Some(now);
-        let after = self.since(self.page.started, now);
+    /// The viewer pressed in the page: on its box, as a rule.
+    pub(crate) fn pressed(&mut self, now: Instant) {
+        self.page.was_pressed = true;
+        self.totals.presses += 1;
+        let start = self.page.started.unwrap_or(self.began);
+        let after = seconds(now.saturating_duration_since(start));
         self.tell(
             now,
-            format_args!("its box waits for a tick, {after} after the page started"),
+            format_args!("the viewer pressed in the page, {after} after it started"),
         );
     }
 
-    fn since(&self, start: Option<Instant>, now: Instant) -> String {
-        let start = start.unwrap_or(self.began);
-        seconds(now.saturating_duration_since(start))
-    }
-
-    pub(crate) fn viewer_seen(&mut self, sign: ViewerSign, now: Instant) {
-        let after = self.since(self.page.box_since.or(self.page.started), now);
-        match sign {
-            ViewerSign::Tick => {
-                self.page.was_answered = true;
-                self.totals.ticks += 1;
-                self.tell(now, format_args!("the viewer ticked the box after {after}"));
-            }
-            ViewerSign::Press => {
-                self.totals.presses += 1;
-                self.tell(
-                    now,
-                    format_args!("the viewer pressed in the page after {after}"),
-                );
-            }
-        }
-    }
-
-    /// The site sent one more challenge after a page the viewer had seen.
-    pub(crate) fn asked_again(&mut self, refusal: &Refusal, new_pass: Option<bool>, now: Instant) {
-        self.totals.refusals = refusal.count;
-        let pass = match new_pass {
-            Some(true) => "although the browser holds a new pass",
-            Some(false) => "and the helper finds no new pass in the browser",
-            None => "and nobody looked for a new pass",
-        };
-        let what = if refusal.is_of_an_answer() {
-            "the site did not accept the answer"
-        } else {
-            "the site asks again, nobody had answered"
-        };
+    /// Nothing has happened in the page for a while.
+    pub(crate) fn stands_still(&mut self, now: Instant) {
         self.tell(
             now,
-            format_args!("{what}, {pass}; refusals so far: {}", refusal.count),
+            format_args!("nothing happens in the page; the viewer may load it again"),
+        );
+    }
+
+    /// The site sent one more challenge after a page the viewer had pressed in.
+    pub(crate) fn asked_again(&mut self, refusal: &Refusal, has_new_pass: bool, now: Instant) {
+        self.totals.refusals = refusal.count;
+        let pass = if has_new_pass {
+            "although a new pass had come of it"
+        } else {
+            "and no new pass had come of it"
+        };
+        let count = refusal.count;
+        self.tell(
+            now,
+            format_args!("the site did not accept the answer, {pass}; refusals so far: {count}"),
         );
     }
 
@@ -392,8 +353,6 @@ impl CheckStory {
     pub(crate) fn ended(&mut self, outcome: &Outcome, now: Instant) {
         let (how, why) = ending(outcome);
         let Totals {
-            boxes,
-            ticks,
             presses,
             refusals,
             reloads,
@@ -405,8 +364,8 @@ impl CheckStory {
         let passes = or_none(&self.totals.passes);
         let last = self.totals.last_answer.as_deref().unwrap_or("none");
         self.tell(now, format_args!(
-            "ended: {how}, {why}. Pages {pages}, boxes {boxes}, ticks {ticks}, presses {presses}, \
-             refusals {refusals}, loaded again {reloads}, files lost {lost_files}, \
+            "ended: {how}, {why}. Pages {pages}, presses {presses}, refusals {refusals}, \
+             loaded again {reloads}, files lost {lost_files}, \
              browser processes ended {ended_processes}. Passes that came: {passes}. Last answer: {last}"
         ));
     }
@@ -441,7 +400,6 @@ fn ending(outcome: &Outcome) -> (&'static str, &str) {
         Outcome::Redirect { .. } => ("passed", "the address leads to another site"),
         Outcome::Declined(reason) | Outcome::Waiting(reason) => match reason.as_str() {
             CHECK_REFUSED => ("refused", reason),
-            CHECK_STOOD_STILL => ("no box", reason),
             _ => ("not passed", reason),
         },
     }

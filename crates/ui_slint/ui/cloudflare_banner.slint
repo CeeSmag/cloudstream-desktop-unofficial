@@ -23,8 +23,10 @@ export global CloudflareBannerState {
     in-out property <bool> can-retry: false;
     /// How many more sites wait for their turn behind the displayed check.
     in-out property <int> waiting-count: 0;
-    /// The check in front of the viewer did not pass by itself.
+    /// There is a page of the check in front of the viewer.
     in-out property <bool> needs-input: false;
+    /// Nothing happens in it, so the card offers to load it again.
+    in-out property <bool> can-load-again: false;
     /// Checks have windows of their own here, not a card on the app's window (Linux).
     in-out property <bool> in-window: false;
     /// Sites that wait for the viewer while a video plays.
