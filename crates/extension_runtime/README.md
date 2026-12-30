@@ -68,6 +68,14 @@ plugin. The policy is read back before the JVM resumes and logged (a warning if 
 Live proof: `sidecar_app_container_launch_tests.rs` (`--ignored`; a JVM closing sockets mid-connect inside
 the AppContainer survives, and crashed with `0xc0000008` before).
 
+**An untrusted plugin cannot start a program** (Windows, `sidecar_child_programs.rs`): its JVM is created with
+the child process policy, read back before it resumes, and is alone in its job (active process limit 1; trusted
+plugins and tests keep 16). If Windows takes the policy but does not show it on the process, the start fails.
+A Windows that does not know the policy leaves the job's limit, with a warning. The policy also refuses the
+console host, so the JVM starts without a console (`DETACHED_PROCESS`; with `CREATE_NO_WINDOW` a console
+program then ends with `0xc0000142`). Proof: `a_sandboxed_program_cannot_start_another` runs the test program
+itself in the AppContainer, without Java, in the normal gates.
+
 **A crashing plugin JVM** (`jvm_crash_report.rs`): HotSpot prints its fatal-error header on stdout, the
 reply channel, and no JVM option moves it. The stdout reader logs it once as the plugin's crash (problem,
 faulting frame, report path) instead of passing it to a waiting call, and `-XX:ErrorFile` puts the full

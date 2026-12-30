@@ -1,16 +1,20 @@
 //! Live tests of the AppContainer launcher: real CreateProcess, real sandbox, real JVM.
 //!
-//! Ignored in normal gates: they need a built sidecar install and a JDK 21 (the second test runs a Java
+//! The tests that put this test program itself into the sandbox need nothing else and run in the normal
+//! gates. The others are ignored there: they need a built sidecar install and a JDK 21 (some run a Java
 //! source file, which needs the JDK's compiler, so `CS_SIDECAR_JAVA_HOME` must point at a JDK, not a JRE).
 //! Run: `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... cargo test -p extension_runtime --lib -- --ignored`
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::sidecar_app_container_launch::{
-    start_in_app_container, start_java_in_app_container, strict_handle_checks,
+    mitigation_flags, start_in_app_container, start_java_in_app_container,
+    start_program_in_app_container, strict_handle_checks,
 };
+use crate::sidecar_child_programs::PROCESS_CHILD_PROCESS_POLICY;
 use crate::sidecar_process_mitigation::StrictHandleChecks;
 use crate::SidecarLaunchConfig;
 
@@ -94,9 +98,16 @@ fn config(data: &Path) -> SidecarLaunchConfig {
     SidecarLaunchConfig::for_install(&sidecar_home(), Some(&java_home())).with_data_dir(data)
 }
 
+/// Removes a test's folder. A program that ran from it can hold its file for a moment after its end.
 fn remove(data: &Path) {
-    if let Some(root) = data.parent() {
-        let _ = std::fs::remove_dir_all(root);
+    let Some(root) = data.parent() else {
+        return;
+    };
+    for _ in 0..100 {
+        if std::fs::remove_dir_all(root).is_ok() || !root.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -197,4 +208,94 @@ fn a_sandboxed_plugin_loader_can_stamp_its_converted_jar() {
         output.contains("stamped=true"),
         "the converted jar's stamp could not be written inside the sandbox:\n{output}"
     );
+}
+
+/// A harmless program every Windows has, readable from inside an AppContainer.
+fn hostname_exe() -> PathBuf {
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(windows).join("System32").join("hostname.exe")
+}
+
+/// The part of the test below that runs inside the sandbox: starts `hostname.exe` and says how it went.
+#[test]
+#[ignore = "run inside the sandbox by the next test; alone it only starts hostname.exe"]
+fn starting_hostname_as_a_plugin_would() {
+    let outcome = Command::new(hostname_exe())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .and_then(std::process::Child::wait_with_output);
+    let said = match outcome {
+        Ok(output) => format!("hostname ran: {}\n", output.status),
+        Err(error) => format!("hostname refused: {error}\n"),
+    };
+    std::io::stdout()
+        .write_all(said.as_bytes())
+        .expect("the pipe to the test");
+}
+
+/// Runs one ignored test of this very program inside the sandbox and returns what it printed.
+fn run_own_test_in_the_sandbox(folder: &str, test: &str) -> String {
+    let data = data_dir(folder);
+    std::fs::create_dir_all(&data).expect("data dir");
+    let program = data.join("this_test_program.exe");
+    std::fs::copy(std::env::current_exe().expect("own path"), &program).expect("own copy");
+    let name = format!("sidecar_app_container_launch_tests::{test}");
+    let arguments = [name.as_str(), "--exact", "--ignored", "--nocapture"];
+    let mut started =
+        start_program_in_app_container(&data, &program, &arguments).expect("sandboxed program");
+    let mut output = String::new();
+    started
+        .stdout
+        .read_to_string(&mut output)
+        .expect("its output");
+    drop(started);
+    remove(&data);
+    output
+}
+
+#[test]
+fn a_sandboxed_program_cannot_start_another() {
+    let output = run_own_test_in_the_sandbox("own", "starting_hostname_as_a_plugin_would");
+    assert!(
+        output.contains("hostname refused"),
+        "a program was started from inside the sandbox, or the sandboxed test did not run:\n{output}"
+    );
+}
+
+/// Asks the JVM for a program the plain way; the refusal comes from Windows, not from the JVM.
+const PROGRAM_FROM_JAVA: &str = r#"
+public class ProgramFromJava {
+    public static void main(String[] args) throws Exception {
+        try {
+            Process process = new ProcessBuilder(args[0]).start();
+            System.out.println("hostname ran: " + process.waitFor());
+        } catch (java.io.IOException refused) {
+            System.out.println("hostname refused: " + refused.getMessage());
+        }
+    }
+}
+"#;
+
+#[test]
+#[ignore = "needs CS_SIDECAR_HOME and a JDK 21 home"]
+fn a_sandboxed_jvm_cannot_start_a_program() {
+    let data = data_dir("java_program");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let source = data.join("ProgramFromJava.java");
+    std::fs::write(&source, PROGRAM_FROM_JAVA).expect("program");
+    let hostname = hostname_exe();
+    let arguments = [&*source.to_string_lossy(), &*hostname.to_string_lossy()];
+    let mut started =
+        start_java_in_app_container(&config(&data), &arguments).expect("sandboxed java");
+    let flags = mitigation_flags(
+        started.process.as_raw_handle(),
+        PROCESS_CHILD_PROCESS_POLICY,
+    );
+    let mut output = String::new();
+    let _ = started.stdout.read_to_string(&mut output);
+    drop(started);
+    remove(&data);
+    assert_eq!(flags, Ok(1), "the policy as Windows shows it");
+    assert!(output.contains("hostname refused"), "{output}");
 }
