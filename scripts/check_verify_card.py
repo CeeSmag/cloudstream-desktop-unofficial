@@ -48,6 +48,7 @@ verifies you are not a bot.</p>"""
 # says them; one that is back, or any other that scrolls or writes into the page, shows here.
 WATCH = """<script>
 const known = {bornAs: document.visibilityState, place: [screenX, screenY].map(side => side * devicePixelRatio)};
+var isFramed = false;
 const touched = [], turns = [], own = document.documentElement;
 addEventListener('scroll', () => touched.push('scrolled'), true);
 addEventListener('visibilitychange', () => turns.push(document.visibilityState), true);
@@ -67,7 +68,7 @@ for (const event of ['init', 'interactiveBegin'])
 setInterval(async () => {
     const {left, top, bottom} = document.getElementById('box').getBoundingClientRect();
     fetch('/looks/PAGE', {method: 'POST', body: JSON.stringify({
-        visibility: document.visibilityState, inView: top >= 0 && bottom <= innerHeight, height: innerHeight, touched,
+        visibility: document.visibilityState, inView: top >= 0 && bottom <= innerHeight, height: innerHeight, touched, isFramed,
         place: [screenX, screenY].map(side => side * devicePixelRatio),
         box: [screenX + left + 40, screenY + (top + bottom) / 2].map(side => side * devicePixelRatio),
         dark: matchMedia('(prefers-color-scheme: dark)').matches})});
@@ -109,7 +110,7 @@ class MeasuredPage(Page):
     def html(self, body, status=200, headers=None):
         if status == 403:
             name = self.path.partition("?")[0].rsplit("/", 1)[-1]
-            frame = f'<iframe src="http://{WIDGET}:{self.server.server_port}/frame/{name}"></iframe>'
+            frame = f'<iframe onload="isFramed = true" src="http://{WIDGET}:{self.server.server_port}/frame/{name}"></iframe>'
             report = REPORT.replace("PAGE", name).replace("MEASURE", str(MEASURE_SECS * 1000))
             body = f'<!doctype html>{WATCH}{body}{LOOK}{TEXT}<div id="box"><input type="hidden" name="cf-turnstile-response">{frame}</div></main><footer></footer>{report}'
         super().html(body, status, headers)
@@ -242,7 +243,7 @@ def press_box(helper, app, card, name):
 
     USER32.EnumChildWindows(card, find, 0)
     server.looks.pop(name, None)
-    app.until("the box in view", lambda: server.looks.get(name, {}).get("inView"), 2)
+    app.until("the box in view", lambda: server.looks.get(name, {}).get("inView") and server.looks[name]["isFramed"], 4)
     spot = wintypes.POINT(*(round(side) for side in server.looks[name]["box"]))
     USER32.ScreenToClient(browser[0], ctypes.byref(spot))
     server.pressed.pop(name, None)
