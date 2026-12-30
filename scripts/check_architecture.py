@@ -37,6 +37,7 @@ LEAF_CRATES = {
     "subtitle_store",
     "subtitle_sync",
     "skip_times",
+    "online_subtitles",
     "stream_proxy",
     "title_cache",
     "page_cache",

@@ -27,6 +27,13 @@ pub enum FetchError {
         /// What the network layer said.
         reason: String,
     },
+    /// The host was not asked: it wants to be left alone for a while, or the address is not one that
+    /// may be asked.
+    #[error("not asked: {reason}")]
+    NotAsked {
+        /// Why not.
+        reason: String,
+    },
     /// The answer was bigger than any subtitle should be.
     #[error("the file is larger than {MAX_BYTES} bytes")]
     TooLarge,
@@ -39,7 +46,7 @@ impl FetchError {
         match self {
             Self::Network { .. } => true,
             Self::Status { status } => *status == 408 || *status == 429 || *status >= 500,
-            Self::TooLarge => false,
+            Self::TooLarge | Self::NotAsked { .. } => false,
         }
     }
 }
@@ -48,6 +55,13 @@ impl FetchError {
 pub trait SubtitleFetcher: Send + Sync {
     /// Fetches `url`, sending `headers`, and returns the body.
     fn fetch(&self, url: &str, headers: &[(String, String)]) -> Result<Vec<u8>, FetchError>;
+
+    /// Whether the file at `url` may be a playlist that names further addresses to fetch. A
+    /// provider's may; a file somebody uploaded to a subtitle site must not send the app anywhere.
+    fn may_name_addresses(&self, url: &str) -> bool {
+        let _ = url;
+        true
+    }
 }
 
 /// [`SubtitleFetcher`] backed by `ureq`.
@@ -128,6 +142,10 @@ mod tests {
         );
         assert!(!status(404).is_transient() && !status(403).is_transient());
         assert!(!FetchError::TooLarge.is_transient());
+        let not_asked = FetchError::NotAsked {
+            reason: "wait".into(),
+        };
+        assert!(!not_asked.is_transient());
     }
 
     /// Answers one request on a local socket with a body of `length` bytes.

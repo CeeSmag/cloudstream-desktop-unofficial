@@ -180,6 +180,16 @@ impl ExternalTracks {
             .flatten()
     }
 
+    /// The menu ID of the external subtitle at `url` in `generation`.
+    pub(crate) fn subtitle_id(&self, generation: u64, url: &str) -> Option<i64> {
+        let cat = self.lock();
+        if cat.generation != generation {
+            return None;
+        }
+        let index = cat.subtitles.iter().position(|known| known.url == url)?;
+        Some(virtual_id(index))
+    }
+
     /// Records the active external subtitle index for `generation`; returns false if stale.
     pub(crate) fn set_active_subtitle(&self, generation: u64, index: Option<usize>) -> bool {
         let mut cat = self.lock();

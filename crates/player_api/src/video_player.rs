@@ -67,6 +67,16 @@ pub trait VideoPlayer: Send + Sync {
         let _ = subtitles;
     }
 
+    /// Shows the separate subtitle file `file` of the stream that plays, taking it into the track
+    /// list first when it is not there yet. It is the viewer's own choice, as with
+    /// [`VideoPlayer::select_track`]: no other subtitle turns on by itself afterwards.
+    fn show_subtitle_file(&self, file: &SubtitleSource) -> Result<(), PlayerError> {
+        let _ = file;
+        Err(PlayerError::Unavailable(
+            "this player cannot show a subtitle file".to_owned(),
+        ))
+    }
+
     /// The separate subtitle file that shows now; `None` for one inside the stream, or for none.
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         None

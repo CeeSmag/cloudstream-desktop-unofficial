@@ -162,6 +162,9 @@ export component SubtitleTimingPanel inherits Rectangle {
     callback close();
     /// The panel has done with the keyboard: it goes back to the player.
     callback release-keyboard();
+    /// Whether other files can be looked for; offered when a sync left the subtitle as it is.
+    in property <bool> can-find-online: false;
+    callback find-online();
 
     width: 320px;
     height: body.preferred-height;
@@ -240,19 +243,30 @@ export component SubtitleTimingPanel inherits Rectangle {
                     accessible-label: self.text;
                 }
 
-                TvButton {
-                    text: SubtitleTiming.sync-goes-on ? "Stop syncing" : "Automatic sync";
-                    icon: SubtitleTiming.sync-goes-on ? Icons.close : Icons.sparkles;
-                    kind: "tonal";
-                    compact: true;
-                    enabled: SubtitleTiming.can-sync || SubtitleTiming.sync-goes-on;
-                    clicked => {
-                        if SubtitleTiming.sync-goes-on {
-                            SubtitleTiming.cancel-sync();
-                        } else {
-                            SubtitleTiming.sync();
+                HorizontalLayout {
+                    spacing: 8px;
+                    TvButton {
+                        text: SubtitleTiming.sync-goes-on ? "Stop syncing" : "Automatic sync";
+                        icon: SubtitleTiming.sync-goes-on ? Icons.close : Icons.sparkles;
+                        kind: "tonal";
+                        compact: true;
+                        horizontal-stretch: 1;
+                        enabled: SubtitleTiming.can-sync || SubtitleTiming.sync-goes-on;
+                        clicked => {
+                            if SubtitleTiming.sync-goes-on {
+                                SubtitleTiming.cancel-sync();
+                            } else {
+                                SubtitleTiming.sync();
+                            }
+                            root.release-keyboard();
                         }
-                        root.release-keyboard();
+                    }
+                    if SubtitleTiming.sync-refused && root.can-find-online: TvButton {
+                        text: "Find another";
+                        icon: Icons.globe;
+                        compact: true;
+                        horizontal-stretch: 1;
+                        clicked => { root.find-online(); }
                     }
                 }
 

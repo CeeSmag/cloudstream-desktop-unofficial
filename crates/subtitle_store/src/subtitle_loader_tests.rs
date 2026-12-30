@@ -281,3 +281,36 @@ fn a_retried_download_logs_the_host_not_the_address() {
         "{logged:?}"
     );
 }
+
+/// Files somebody uploaded to a site: they may say anything, but not send the app to an address.
+struct UploadedFiles(Mutex<Vec<String>>, Vec<u8>);
+
+impl SubtitleFetcher for UploadedFiles {
+    fn fetch(&self, url: &str, _headers: &[(String, String)]) -> Result<Vec<u8>, FetchError> {
+        self.0.lock().expect("asked").push(url.to_owned());
+        Ok(self.1.clone())
+    }
+
+    fn may_name_addresses(&self, _url: &str) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_playlist_from_an_upload_site_is_refused_without_asking_what_it_names() {
+    let scratch = Scratch::new();
+    let playlist = b"#EXTM3U\n#EXTINF:10,\nhttp://192.168.1.1/reboot\n#EXT-X-ENDLIST\n".to_vec();
+    let host = Arc::new(UploadedFiles(Mutex::default(), playlist));
+    let cache = Arc::new(SubtitleCache::new(
+        scratch.0.clone(),
+        Duration::from_secs(3600),
+    ));
+    let as_fetcher: Arc<dyn SubtitleFetcher> = host.clone();
+    let loader = SubtitleLoader::new(cache, as_fetcher, LoadOptions::default());
+    let refused = loader.load(&track(URL), &always);
+    assert!(
+        matches!(refused, Err(LoadError::ForbiddenPlaylist)),
+        "{refused:?}"
+    );
+    assert_eq!(*host.0.lock().expect("asked"), [URL]);
+}

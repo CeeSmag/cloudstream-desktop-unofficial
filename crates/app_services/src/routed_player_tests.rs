@@ -105,6 +105,10 @@ impl VideoPlayer for ScriptedPlayer {
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, &format!("add_subtitles {}", subtitles.len()));
     }
+    fn show_subtitle_file(&self, file: &SubtitleSource) -> Result<(), PlayerError> {
+        note(&self.log, &format!("show_subtitle_file {}", file.url));
+        Ok(())
+    }
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         Some(SubtitleSource {
             url: "/saved/en.srt".to_owned(),
@@ -303,6 +307,12 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
         .set_subtitle_delay(SubtitleDelay::from_ms(-300))
         .expect("delay");
     player.add_subtitles(&[SubtitleSource::default()]);
+    player
+        .show_subtitle_file(&SubtitleSource {
+            url: "/saved/ar.srt".to_owned(),
+            ..SubtitleSource::default()
+        })
+        .expect("shown");
     player.set_preferred_audio(Some(ENGLISH));
     player.set_verbose_log(true);
     player.set_preferred_subtitles(&[ENGLISH, ENGLISH]);
@@ -322,6 +332,7 @@ fn every_other_method_reaches_the_player_and_its_answer_comes_back() {
             "select_track Subtitle Some(3)",
             "set_subtitle_delay -300",
             "add_subtitles 1",
+            "show_subtitle_file /saved/ar.srt",
             "set_preferred_audio true",
             "set_verbose_log true",
             "set_preferred_subtitles 2",

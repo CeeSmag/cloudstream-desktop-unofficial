@@ -22,6 +22,9 @@ pub const MAX_RESERVE_PER_LANGUAGE: usize = 40;
 /// Working ready subtitles required per preferred language before automatic post-Play-now subtitle
 /// priority yields back to stream checking.
 pub const PREFERRED_READY_PER_LANGUAGE: usize = 2;
+/// Slots a language without any file keeps while the others share the leftovers, so that files found
+/// for it elsewhere still fit ([`QueueBudget::keep_room_for_missing`]).
+pub const ROOM_FOR_MISSING_LANGUAGE: usize = 3;
 
 /// Tracks accepted subtitle tracks, refunds failed downloads, promotes reserve backups from healthy
 /// hosts, shares unused slots once discovery ends, and reports when preferred subtitle languages
@@ -35,6 +38,8 @@ pub struct QueueBudget {
     reserved_by_slot: Vec<usize>,
     preferred_ready_by_slot: Vec<usize>,
     leftovers_open: bool,
+    /// Slots kept for each language that has no file.
+    room_for_missing: usize,
     failed_hosts: HashSet<String>,
     reserve: Vec<SubtitleTrack>,
 }
@@ -52,9 +57,16 @@ impl QueueBudget {
             reserved_by_slot: vec![0; slot_count],
             preferred_ready_by_slot: vec![0; slot_count],
             leftovers_open: false,
+            room_for_missing: 0,
             failed_hosts: HashSet::new(),
             reserve: Vec::new(),
         }
+    }
+
+    /// From now on a preferred language without any file keeps [`ROOM_FOR_MISSING_LANGUAGE`] slots,
+    /// because files for it may be found elsewhere once the provider has none.
+    pub fn keep_room_for_missing(&mut self) {
+        self.room_for_missing = ROOM_FOR_MISSING_LANGUAGE;
     }
 
     /// Accepts a cached ready subtitle into the budget and counts it as already ready.
@@ -93,6 +105,30 @@ impl QueueBudget {
             }
         }
         accepted
+    }
+
+    /// Takes a file the viewer chose themselves, also when the budget is spent or the file failed
+    /// before; it is counted like the others. `false` when it is on its way or ready already, or in
+    /// a language that is not preferred.
+    pub fn accept_chosen(&mut self, track: &SubtitleTrack) -> bool {
+        let slot = self.slot_of(&track.lang);
+        let Some(active) = slot.and_then(|slot| self.active_by_slot.get_mut(slot)) else {
+            return false;
+        };
+        if track.url.trim().is_empty() || !self.active_urls.insert(track.url.clone()) {
+            return false;
+        }
+        *active += 1;
+        self.seen_urls.insert(track.url.clone());
+        true
+    }
+
+    /// Files of `language` in flight or ready.
+    pub fn files_of(&self, language: &Language) -> usize {
+        let slot = self.slot_of(language.name);
+        slot.and_then(|slot| self.active_by_slot.get(slot))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Every subtitle of this open is known: slots a language could not fill go to the others.
@@ -172,7 +208,19 @@ impl QueueBudget {
     fn can_claim_slot(&self, slot: usize) -> bool {
         let active = self.active_by_slot.get(slot).copied().unwrap_or(usize::MAX);
         let share = self.shares.get(slot).copied().unwrap_or(0);
-        self.active_total() < MAX_SUBTITLE_DOWNLOADS && (active < share || self.leftovers_open)
+        let spoken_for = self.active_total() + self.room_for_others(slot);
+        spoken_for < MAX_SUBTITLE_DOWNLOADS && (active < share || self.leftovers_open)
+    }
+
+    /// Slots that wait for files of the other languages that have none.
+    fn room_for_others(&self, slot: usize) -> usize {
+        let empty = self
+            .active_by_slot
+            .iter()
+            .enumerate()
+            .filter(|(other, active)| *other != slot && **active == 0)
+            .count();
+        empty * self.room_for_missing
     }
 
     fn try_claim_slot(&mut self, slot: usize) -> bool {

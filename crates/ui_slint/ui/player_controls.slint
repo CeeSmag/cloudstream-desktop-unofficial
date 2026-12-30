@@ -437,6 +437,9 @@ export component ChoicePanel inherits Rectangle {
     /// A row above that one that does something at once ("Automatic sync"); none when empty.
     in property <string> quick-label: "";
     callback quick();
+    /// A row below those that opens another list ("Find subtitles online"); none when empty.
+    in property <string> find-label: "";
+    callback find();
     callback picked(int);
     callback toggle-focus();
     callback settings();
@@ -455,7 +458,8 @@ export component ChoicePanel inherits Rectangle {
     width: 320px;
     height: min(
         max(132px, root.choices.length * 46px + 88px + (root.loading ? 36px : 0px) + (root.notice != "" ? 56px : 0px)
-            + (root.more-label != "" ? 52px : 0px) + (root.quick-label != "" ? 52px : 0px)),
+            + (root.more-label != "" ? 52px : 0px) + (root.quick-label != "" ? 52px : 0px)
+            + (root.find-label != "" ? 52px : 0px)),
         root.room);
     background: #0b101cd0;
     border-radius: Theme.radius-lg;
@@ -620,6 +624,13 @@ export component ChoicePanel inherits Rectangle {
             value: root.more-value;
             opens-more: true;
             clicked => { root.more(); }
+        }
+
+        if root.find-label != "": PanelRow {
+            icon: Icons.globe;
+            label: root.find-label;
+            opens-more: true;
+            clicked => { root.find(); }
         }
 
         if root.choices.length == 0 && !root.loading: Text {

@@ -107,6 +107,10 @@ impl VideoPlayer for RecordingPlayer {
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {
         note(&self.log, format!("subtitles {}", subtitles.len()));
     }
+    fn show_subtitle_file(&self, file: &SubtitleSource) -> Result<(), PlayerError> {
+        note(&self.log, format!("show_subtitle_file {}", file.url));
+        Ok(())
+    }
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         Some(SubtitleSource {
             url: "/saved/en.srt".to_owned(),
@@ -347,8 +351,19 @@ fn a_subtitle_delay_reaches_the_running_player_and_the_one_built_after_a_release
 fn the_shown_subtitle_file_is_known_once_there_is_a_player() {
     let rig = rig(0);
     assert_eq!(rig.player.shown_subtitle_file(), None);
+    assert!(rig
+        .player
+        .show_subtitle_file(&SubtitleSource::default())
+        .is_err());
     rig.player.play(&request("u")).expect("play");
     assert!(rig.player.shown_subtitle_file().is_some());
+    let file = SubtitleSource {
+        url: "/saved/ar.srt".to_owned(),
+        ..SubtitleSource::default()
+    };
+    rig.player.show_subtitle_file(&file).expect("shown");
+    let shown = "show_subtitle_file /saved/ar.srt".to_owned();
+    assert!(entries(&rig.log).contains(&shown));
 }
 
 #[test]

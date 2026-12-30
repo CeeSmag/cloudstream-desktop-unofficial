@@ -11,6 +11,7 @@ members = [
     "crates/subtitle_store",
     "crates/subtitle_sync",
     "crates/skip_times",
+    "crates/online_subtitles",
     "crates/stream_proxy",
     "crates/title_cache",
     "crates/page_cache",

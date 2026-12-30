@@ -29,6 +29,7 @@ mod library_service;
 mod link_search;
 mod live_content;
 mod matroska_head;
+mod online_subtitle_setting;
 mod performance_settings;
 mod playback_hooks_state;
 mod playback_resume;

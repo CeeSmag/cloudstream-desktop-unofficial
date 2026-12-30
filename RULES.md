@@ -29,6 +29,7 @@ crates/
   player_mpv/        # libmpv wrapper (dynamic load + localized FFI/GL unsafe; see §8)
   storage/           # settings, library, history (SQLite)
   subtitle_store/    # subtitle download, cleaning, and disk cache
+  online_subtitles/  # finds subtitles online (TheSubtitleDB), ranks them; no player, no disk
   title_cache/       # saved stream links per title
   page_cache/        # session-scoped Layer 2 page snapshots on disk
   skip_times/        # intro/recap/credits times from online databases

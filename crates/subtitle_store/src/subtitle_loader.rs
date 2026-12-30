@@ -46,6 +46,9 @@ pub enum LoadError {
     /// A subtitle playlist without any cue.
     #[error("the subtitle playlist has no cues")]
     EmptyPlaylist,
+    /// A playlist from a source that must not name further addresses.
+    #[error("a subtitle playlist is not allowed from this source")]
+    ForbiddenPlaylist,
     /// The cleaned-up file could not be saved.
     #[error(transparent)]
     Save(#[from] CacheError),
@@ -117,6 +120,9 @@ impl SubtitleLoader {
         let body = self.download(track, keep_going)?;
         let normalized = normalize_subtitle(&body, &track.lang)?;
         let (text, extension) = if normalized.extension == "m3u8" {
+            if !self.fetcher.may_name_addresses(&track.url) {
+                return Err(LoadError::ForbiddenPlaylist);
+            }
             let flat = flatten_playlist(&normalized.text, &track.url, &*self.fetcher);
             (flat.ok_or(LoadError::EmptyPlaylist)?, "vtt")
         } else {

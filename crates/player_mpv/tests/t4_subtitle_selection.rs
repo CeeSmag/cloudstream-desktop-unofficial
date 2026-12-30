@@ -186,3 +186,56 @@ fn a_preferred_subtitle_that_arrives_after_the_viewer_chose_is_not_forced_on() {
     );
     let _ = (std::fs::remove_file(english), std::fs::remove_file(arabic));
 }
+
+#[test]
+#[ignore = "needs libmpv (set CS_LIBMPV_PATH)"]
+fn a_file_the_viewer_chose_shows_at_once_and_nothing_takes_its_place() {
+    let (english, arabic) = (subtitle_file("chosen_en"), subtitle_file("chosen_ar"));
+    let player = headless_player();
+    player.set_preferred_subtitles(&[ENGLISH, find_language("ara").expect("Arabic")]);
+    player.play(&request(&[])).expect("plays");
+    wait_until("the video to play", || player.status().duration_ms > 0);
+
+    // A file the track list does not have yet, as one found online.
+    let file = |language: &str, path: &std::path::Path| SubtitleSource {
+        url: path.to_string_lossy().into_owned(),
+        language: language.to_owned(),
+    };
+    let chosen = file("Arabic (online)", &arabic);
+    player.show_subtitle_file(&chosen).expect("shows");
+    wait_until("the chosen file to show", || showing(&player, "Arabic"));
+    assert_eq!(player.shown_subtitle_file(), Some(chosen.clone()));
+
+    // The language liked better comes late; the viewer's choice stays.
+    player.add_subtitles(&[file("English", &english)]);
+    std::thread::sleep(Duration::from_millis(2_500));
+    assert_eq!(player.shown_subtitle_file(), Some(chosen.clone()));
+    player.show_subtitle_file(&chosen).expect("shows again");
+    assert_eq!(
+        subtitles(&player).len(),
+        2,
+        "known files are not added twice"
+    );
+    let _ = (std::fs::remove_file(english), std::fs::remove_file(arabic));
+}
+
+/// A file found online comes after everything else; its label still tells its language.
+#[test]
+#[ignore = "needs libmpv (set CS_LIBMPV_PATH)"]
+fn a_late_online_file_in_the_language_liked_best_turns_on() {
+    let (english, arabic) = (subtitle_file("late_en"), subtitle_file("late_ar"));
+    let file = |language: &str, path: &std::path::Path| SubtitleSource {
+        url: path.to_string_lossy().into_owned(),
+        language: language.to_owned(),
+    };
+    let player = headless_player();
+    player.set_preferred_subtitles(&[find_language("ara").expect("Arabic"), ENGLISH]);
+    player.play(&request(&[])).expect("plays");
+    player.add_subtitles(&[file("English", &english)]);
+    wait_until("English to show", || showing(&player, "English"));
+    let online = file("Arabic (online, machine-made)", &arabic);
+    player.add_subtitles(std::slice::from_ref(&online));
+    wait_until("Arabic to show", || showing(&player, "Arabic"));
+    assert_eq!(player.shown_subtitle_file(), Some(online));
+    let _ = (std::fs::remove_file(english), std::fs::remove_file(arabic));
+}

@@ -54,6 +54,8 @@ mod layer_suspend;
 mod library_actions;
 mod live_guide;
 mod live_guide_callbacks;
+mod online_subtitle_panel;
+mod online_subtitle_search;
 mod performance_callbacks;
 mod playback_reactions;
 mod player_callbacks;
@@ -93,6 +95,7 @@ mod subtitle_delivery;
 mod subtitle_language_change;
 mod subtitle_languages;
 mod subtitle_line_match;
+mod subtitle_online_setting;
 mod subtitle_timing;
 mod surface_reconcile;
 mod surface_registry;
@@ -106,7 +109,13 @@ mod viewport_pitches;
 mod webview_dialog;
 
 #[cfg(test)]
+mod online_subtitle_rig;
+#[cfg(test)]
+mod online_subtitle_shelf;
+#[cfg(test)]
 mod test_bridge;
+#[cfg(test)]
+mod test_speech;
 
 pub use app_extras::{AppExtras, DebugLogSwitch, KeepAwakeSwitch, WipeRequest};
 pub use app_start::run_desktop_app_with;
@@ -116,6 +125,7 @@ pub(crate) use home_loading::{HomeContent, HomeShelf};
 pub(crate) use home_preview::HomePreviewBatch;
 pub(crate) use layer_preload::PreloadedMainTab;
 pub(crate) use layer_snapshots::HomePageSnapshot;
+pub(crate) use online_subtitle_search::OnlineAnswer;
 pub(crate) use plugin_settings_dialog::ListedSettings;
 pub(crate) use subtitle_delivery::SubtitleLoadSnapshot;
 pub(crate) use title_search::SearchSummary;

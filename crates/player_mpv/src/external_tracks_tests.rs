@@ -117,6 +117,9 @@ fn stale_generation_cannot_read_or_activate_newer_streams_tracks() {
     assert!(!tracks.set_active_subtitle(old, Some(0)));
     assert!(!tracks.set_active_audio(old, Some(0)));
     assert!(tracks.subtitle_at(old, 0).is_none());
+    assert_eq!(tracks.subtitle_id(old, "/tmp/new.vtt"), None);
+    assert_eq!(tracks.subtitle_id(new, "/tmp/old.vtt"), None);
+    assert_eq!(tracks.subtitle_id(new, "/tmp/new.vtt"), Some(virtual_id(0)));
     assert!(tracks.audio_at(old, 0).is_none());
     assert!(tracks.merged_tracks(old, &[]).is_empty());
     assert_eq!(

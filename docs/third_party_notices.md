@@ -27,6 +27,12 @@
 - [earshot](https://github.com/pykeio/earshot) 2.0.0, Copyright Carson M: MIT or Apache License 2.0. The voice
   detector, with its trained network, built into the app.
 
+## Online subtitles
+
+- [TheSubtitleDB](https://thesubtitledb.org) (TSDB) answers which subtitles there are for a video and serves the
+  files (`crates/online_subtitles`). This product uses the TSDB API but is not endorsed by or affiliated with TSDB.
+  Settings > Audio & subtitles says so too, with the link. Nothing of it is part of the packages.
+
 ## Twemoji flags
 
 - Flag font (`crates/ui_slint/fonts/TwemojiFlags.ttf`, built into the app for plugin language

@@ -35,6 +35,7 @@ poster_artwork = { path = "../poster_artwork" }
 player_api = { path = "../player_api" }
 plugin_pages = { path = "../plugin_pages" }
 serde.workspace = true
+online_subtitles = { path = "../online_subtitles" }
 skip_times = { path = "../skip_times" }
 subtitle_store = { path = "../subtitle_store" }
 title_cache = { path = "../title_cache" }

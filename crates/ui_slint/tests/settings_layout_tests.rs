@@ -347,6 +347,12 @@ fn search_hides_what_does_not_fit(screen: &Screen) {
     let one = screen.settled();
     one.save("search_trailer");
     assert!(nothing != one, "a setting that fits is shown");
+    for query in ["missing subtitles online", "thesubtitledb"] {
+        screen.view().set_query(query.into());
+        let online = screen.settled();
+        online.save("search_subtitles_online");
+        assert!(online != nothing && online != one, "{query} is found");
+    }
     screen.show(SettingsSection::Playback);
     screen.view().set_query("zzzz".into());
     assert!(

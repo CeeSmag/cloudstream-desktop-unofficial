@@ -9,6 +9,7 @@ use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::check_text::subtitles_loading_text;
 use crate::feedback_text::{audio_only, waiting_text};
+use crate::online_subtitle_text::FINDING_ONLINE_TEXT;
 use crate::seek_bar::format_time;
 use crate::track_menu::{track_rows, TrackRow};
 use crate::{CloudStream, TrackChoice};
@@ -16,6 +17,8 @@ use crate::{CloudStream, TrackChoice};
 use super::bridge_context::BridgeContext;
 use super::direct_video::{hide_direct_video, show_direct_video};
 use super::keep_awake_sync::sync_keep_awake;
+use super::online_subtitle_panel::show_online_list;
+use super::online_subtitle_search::find_missing_subtitles;
 use super::playback_reactions::react_to_status;
 use super::player_callbacks::flush_single_click;
 use super::player_feedback::show_notices;
@@ -48,7 +51,10 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     ui.set_player_waiting(waiting_text(&status).into());
     ui.set_player_audio_only(audio_only(&status));
     ui.set_fullscreen(ui.window().is_fullscreen());
-    show_tracks_if_changed(ctx, ui, &playback.tracks());
+    let tracks = playback.tracks();
+    show_tracks_if_changed(ctx, ui, &tracks);
+    find_missing_subtitles(ctx, &status, &tracks);
+    show_online_list(ctx, ui);
     sync_subtitles_indicator(ctx, ui);
     sync_subtitle_timing(ctx, ui);
     show_notices(ctx, ui, &playback.take_notices());
@@ -67,7 +73,7 @@ pub(crate) fn reset_tracks_ui(ctx: &BridgeContext, ui: &CloudStream) {
 
 /// Updates the player's Subtitles loading indicator from search, downloads, and mpv attachment.
 pub(crate) fn sync_subtitles_indicator(ctx: &BridgeContext, ui: &CloudStream) {
-    let (searching, downloads) = {
+    let (searching, downloads, is_finding_online) = {
         let session = ctx.session.borrow();
         let snapshot = session
             .subtitle_delivery
@@ -76,7 +82,7 @@ pub(crate) fn sync_subtitles_indicator(ctx: &BridgeContext, ui: &CloudStream) {
             .unwrap_or_default();
         // Without a delivery (no preferred language) nothing is searched for or downloaded.
         let searching = session.sources_searching && session.subtitle_delivery.is_some();
-        (searching, snapshot)
+        (searching, snapshot, session.online.is_finding_missing())
     };
     let mpv_pending = ctx
         .services
@@ -89,11 +95,17 @@ pub(crate) fn sync_subtitles_indicator(ctx: &BridgeContext, ui: &CloudStream) {
             ui.set_subtitles_status(text.into());
         }
         None => {
+            // The provider is done, which is what the focus was for.
             if ctx.session.borrow_mut().on_subtitles_finished_focus() {
                 ui.set_focus_subtitles(false);
             }
-            ui.set_subtitles_loading(false);
-            ui.set_subtitles_status("".into());
+            let status = if is_finding_online {
+                FINDING_ONLINE_TEXT
+            } else {
+                ""
+            };
+            ui.set_subtitles_loading(is_finding_online);
+            ui.set_subtitles_status(status.into());
         }
     }
 }

@@ -232,6 +232,13 @@ impl VideoPlayer for DeferredPlayer {
         }
     }
 
+    fn show_subtitle_file(&self, file: &SubtitleSource) -> Result<(), PlayerError> {
+        let player = self
+            .ready()
+            .ok_or_else(|| PlayerError::Unavailable("nothing plays".to_owned()))?;
+        player.show_subtitle_file(file)
+    }
+
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         self.ready().and_then(|player| player.shown_subtitle_file())
     }

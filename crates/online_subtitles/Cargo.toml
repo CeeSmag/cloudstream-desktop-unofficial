@@ -1,0 +1,20 @@
+[package]
+name = "online_subtitles"
+description = "Finds subtitles for a film or episode online (TheSubtitleDB), in one language at a time, and puts the files that suit the playing video first."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ureq = "3"
+
+[dev-dependencies]
+log_capture = { path = "../log_capture" }
+proptest = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,410 @@
+// Subtitles from the internet: the switch and the credit in Settings, and the player's list to
+// choose from.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons, TvIcon } from "icons.slint";
+import { TvButton, TvProgressBar } from "controls.slint";
+import { PanelIconButton } from "player_controls.slint";
+import { SubtitleTiming } from "subtitle_timing.slint";
+
+/// Settings > Audio & subtitles > "Find missing subtitles online" (wired in
+/// `bridge/subtitle_online_setting.rs`).
+export global OnlineSubtitleSetting {
+    in-out property <bool> enabled: true;
+    callback changed(bool);
+    /// Opens the site's page in the browser.
+    callback open-site();
+}
+
+/// One line of the list: a language with how its search went, or a file.
+export struct OnlineSubtitleItem {
+    is-language: bool,
+    /// The language's name, or the release the file was made for.
+    text: string,
+    /// How the search went ("3 found"), or what to know about the file.
+    note: string,
+    /// Whether the note speaks against the file.
+    is-doubtful: bool,
+    /// Names the file for `pick`.
+    address: string,
+    /// "Added", "On", "Adding…"; empty for a file that was not touched.
+    state: string,
+    is-showing: bool,
+    is-loading: bool,
+    /// The nearest file above and below this line, for the arrow keys; -1 for none.
+    file-above: int,
+    file-below: int,
+}
+
+/// The player's list of subtitles found online (wired in `bridge/online_subtitle_panel.rs`).
+export global OnlineSubtitleList {
+    /// Whether a film or episode is open; there is nothing to find for a channel or a trailer.
+    in property <bool> available;
+    in property <bool> searching;
+    in property <[OnlineSubtitleItem]> rows;
+    /// A question or a problem above the list; empty for none.
+    in property <string> message;
+    in property <bool> can-retry;
+    /// The message asks for a subtitle language.
+    in property <bool> no-language;
+    /// The titles that could be meant.
+    in property <[string]> titles;
+    /// The one the viewer chose; empty when it was clear.
+    in property <string> chosen-title;
+    /// The list was opened.
+    callback opened();
+    /// Turns the file at this address on, downloading it first if need be.
+    callback pick(string);
+    callback pick-title(int);
+    callback other-title();
+    callback retry();
+}
+
+/// A file: the release it was made for, what to know about it, and whether it is added.
+component FileRow inherits Rectangle {
+    in property <OnlineSubtitleItem> item;
+    in property <bool> current;
+    callback chosen();
+    callback pointed-at();
+
+    border-radius: 10px;
+    background: root.item.is-showing ? Theme.accent-soft : root.current ? #ffffff14 : #ffffff05;
+    border-width: 1px;
+    border-color: root.current ? Theme.accent-hi : root.item.is-showing ? Theme.accent-border : #ffffff0c;
+    animate background, border-color { duration: 110ms; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.item.text + ", " + root.item.note + (root.item.state == "" ? "" : ", " + root.item.state);
+    accessible-checked: root.item.is-showing;
+    accessible-action-default => { root.chosen(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => {
+            if self.has-hover { root.pointed-at(); }
+        }
+        clicked => { root.chosen(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.text;
+                color: root.item.is-showing ? Theme.accent-hi : Theme.text;
+                font-size: 12px;
+                font-weight: root.item.is-showing ? 700 : 500;
+                // The end of a release's name tells the versions apart, so it has room for two lines.
+                wrap: char-wrap;
+                overflow: elide;
+                height: min(self.preferred-height, 32px);
+            }
+            if root.item.note != "": Text {
+                text: root.item.note;
+                color: root.item.is-doubtful ? Theme.warn : Theme.muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+        if root.item.state != "": HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 5px;
+            cross-axis-alignment: center;
+            if root.item.is-showing || root.item.state == "Added": TvIcon {
+                commands: Icons.check;
+                size: 13px;
+                color: root.item.is-showing ? Theme.accent-hi : Theme.muted;
+            }
+            Text {
+                text: root.item.state;
+                color: root.item.is-showing || root.item.is-loading ? Theme.accent-hi : Theme.muted;
+                font-size: 11.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+        }
+    }
+}
+
+/// A language above its files.
+component LanguageRow inherits HorizontalLayout {
+    in property <OnlineSubtitleItem> item;
+
+    padding-left: 4px;
+    padding-right: 14px;
+    padding-bottom: 6px;
+    spacing: 8px;
+    Text {
+        text: root.item.text;
+        color: Theme.text;
+        font-size: 13.5px;
+        font-weight: 700;
+        vertical-alignment: bottom;
+        horizontal-stretch: 1;
+    }
+    Text {
+        text: root.item.note;
+        color: Theme.muted;
+        font-size: 12px;
+        vertical-alignment: bottom;
+    }
+}
+
+/// One of the titles that could be meant.
+component TitleRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    callback chosen();
+    callback pointed-at();
+
+    height: 38px;
+    border-radius: 10px;
+    background: root.current ? #ffffff1c : #ffffff0b;
+    border-width: 1px;
+    border-color: root.current ? Theme.accent-hi : #ffffff0c;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-action-default => { root.chosen(); }
+    TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => {
+            if self.has-hover { root.pointed-at(); }
+        }
+        clicked => { root.chosen(); }
+    }
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        text: root.text;
+        color: Theme.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// "Find subtitles online", opened from the Subtitles panel or with the O key. It takes the
+/// keyboard: up and down choose a file, Enter turns it on, Left goes back, Escape closes.
+export component OnlineSubtitlePanel inherits Rectangle {
+    /// The room above the seek bar.
+    in property <length> room: 520px;
+    callback back();
+    callback close();
+    callback languages();
+    callback sync();
+
+    property <length> row-height: 60px;
+    /// The empty upper part of a language's line, which the first one does without.
+    property <length> language-gap: 26px;
+    property <length> rows-height: max(0px, OnlineSubtitleList.rows.length * root.row-height - root.language-gap);
+    property <bool> asks-title: OnlineSubtitleList.titles.length > 0;
+    /// The file or title the arrow keys are at; -1 for none yet.
+    property <int> current: -1;
+    property <int> first-file: OnlineSubtitleList.rows.length > 0 ? OnlineSubtitleList.rows[0].file-below : -1;
+
+    width: 400px;
+    height: min(root.room, body.preferred-height);
+    background: #0b101ce0;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: #ffffff22;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000099;
+
+    init => {
+        OnlineSubtitleList.opened();
+        keys.focus();
+        root.move-to(root.asks-title ? 0 : root.first-file);
+    }
+    changed asks-title => { root.current = root.asks-title ? 0 : root.first-file; }
+    changed first-file => {
+        if root.current < 0 || root.first-file < 0 { root.current = root.first-file; }
+    }
+
+    /// Marks line `at` and brings it into view, with its language when that is right above it.
+    function move-to(at: int) {
+        if at < 0 { return; }
+        root.current = at;
+        if root.asks-title { return; }
+        list.content-y = clamp(list.content-y,
+            list.visible-height - (at + 1) * root.row-height,
+            -max(0, at - 1) * root.row-height);
+    }
+
+    function step(down: bool) {
+        if root.asks-title {
+            root.current = clamp(root.current + (down ? 1 : -1), 0, OnlineSubtitleList.titles.length - 1);
+            return;
+        }
+        if root.current < 0 || root.current >= OnlineSubtitleList.rows.length {
+            root.move-to(root.first-file);
+            return;
+        }
+        root.move-to(down ? OnlineSubtitleList.rows[root.current].file-below : OnlineSubtitleList.rows[root.current].file-above);
+    }
+
+    function choose(at: int) {
+        if root.asks-title {
+            OnlineSubtitleList.pick-title(at);
+        } else if at >= 0 && at < OnlineSubtitleList.rows.length && !OnlineSubtitleList.rows[at].is-language {
+            OnlineSubtitleList.pick(OnlineSubtitleList.rows[at].address);
+        }
+        keys.focus();
+    }
+
+    // Blocks clicks and wheel events from leaking through to the video surface underneath.
+    TouchArea {
+        clicked => { keys.focus(); }
+        scroll-event(event) => { return accept; }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.DownArrow { root.step(true); return accept; }
+            if event.text == Key.UpArrow { root.step(false); return accept; }
+            if event.text == Key.Return || event.text == " " {
+                if root.current >= 0 {
+                    root.choose(root.current);
+                } else if OnlineSubtitleList.can-retry {
+                    OnlineSubtitleList.retry();
+                } else if OnlineSubtitleList.no-language {
+                    root.languages();
+                }
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.Backspace { root.back(); return accept; }
+            if event.text == Key.Escape || event.text == "o" { root.close(); return accept; }
+            if event.text == "y" && !event.modifiers.control && SubtitleTiming.available { root.sync(); return accept; }
+            return SubtitleTiming.key(event.text, event.modifiers.shift, event.modifiers.control) ? accept : reject;
+        }
+
+        body := VerticalLayout {
+            padding: 15px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                vertical-stretch: 0;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                PanelIconButton {
+                    icon: Icons.chevron-left;
+                    label: "Back to Subtitles";
+                    icon-size: 16px;
+                    clicked => { root.back(); }
+                }
+                Text {
+                    text: "Find subtitles online";
+                    color: Theme.text;
+                    font-size: 15.5px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                PanelIconButton {
+                    icon: Icons.close;
+                    label: "Close online subtitles";
+                    clicked => { root.close(); }
+                }
+            }
+
+            if !OnlineSubtitleList.searching: Rectangle { height: 1px; background: Theme.divider; }
+            if OnlineSubtitleList.searching: TvProgressBar {
+                bar-height: 3px;
+                indeterminate: true;
+                fill: Theme.accent;
+            }
+
+            if OnlineSubtitleList.chosen-title != "": HorizontalLayout {
+                vertical-stretch: 0;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "For \{OnlineSubtitleList.chosen-title}";
+                    color: Theme.text-secondary;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                TvButton {
+                    text: "Other title";
+                    compact: true;
+                    kind: "ghost";
+                    clicked => { OnlineSubtitleList.other-title(); keys.focus(); }
+                }
+            }
+
+            if OnlineSubtitleList.message != "": Text {
+                text: OnlineSubtitleList.message;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+                vertical-stretch: 0;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            if OnlineSubtitleList.can-retry: TvButton {
+                text: "Try again";
+                icon: Icons.refresh;
+                kind: "tonal";
+                compact: true;
+                clicked => { OnlineSubtitleList.retry(); keys.focus(); }
+            }
+            if OnlineSubtitleList.no-language: TvButton {
+                text: "Languages";
+                icon: Icons.globe;
+                kind: "tonal";
+                compact: true;
+                clicked => { root.languages(); }
+            }
+
+            for name[index] in OnlineSubtitleList.titles: TitleRow {
+                text: name;
+                current: index == root.current;
+                chosen => { root.choose(index); }
+                pointed-at => { root.current = index; }
+            }
+
+            Rectangle {
+                clip: true;
+                preferred-height: root.rows-height;
+                min-height: min(root.rows-height, 2 * root.row-height);
+                max-height: root.rows-height;
+                vertical-stretch: 1;
+                list := ListView {
+                    y: -root.language-gap;
+                    height: parent.height + root.language-gap;
+                    visible: OnlineSubtitleList.rows.length > 0;
+                    for row[index] in OnlineSubtitleList.rows: Rectangle {
+                        height: root.row-height;
+                        if row.is-language: LanguageRow { item: row; }
+                        if !row.is-language: FileRow {
+                            x: 0px;
+                            width: parent.width - 10px;
+                            height: parent.height - 4px;
+                            item: row;
+                            current: index == root.current;
+                            chosen => { root.choose(index); }
+                            pointed-at => { root.current = index; }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "From thesubtitledb.org";
+                color: Theme.muted;
+                font-size: 11px;
+                vertical-stretch: 0;
+            }
+        }
+    }
+}

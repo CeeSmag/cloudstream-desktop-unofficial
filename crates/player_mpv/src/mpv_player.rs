@@ -287,6 +287,16 @@ impl VideoPlayer for MpvPlayer {
         self.external_tracks.add_subtitles(subtitles);
     }
 
+    fn show_subtitle_file(&self, file: &SubtitleSource) -> Result<(), PlayerError> {
+        let generation = self.stream_generation.load(Ordering::SeqCst);
+        self.external_tracks
+            .add_subtitles(std::slice::from_ref(file));
+        let id = self.external_tracks.subtitle_id(generation, &file.url);
+        // Another stream began in between: what was chosen for the one before is over.
+        let id = id.ok_or_else(|| PlayerError::Unavailable("the stream has changed".to_owned()))?;
+        self.select_subtitle_track(generation, Some(id))
+    }
+
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         let tracks = self.tracker.tracks();
         let shown = tracks

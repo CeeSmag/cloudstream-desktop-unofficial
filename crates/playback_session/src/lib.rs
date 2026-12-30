@@ -30,6 +30,6 @@ pub use session::{
 };
 pub use subtitle_budget::{
     language_shares, matches_subtitle_label, subtitle_rank, QueueBudget, MAX_RESERVE_PER_LANGUAGE,
-    MAX_SUBTITLE_DOWNLOADS, PREFERRED_READY_PER_LANGUAGE,
+    MAX_SUBTITLE_DOWNLOADS, PREFERRED_READY_PER_LANGUAGE, ROOM_FOR_MISSING_LANGUAGE,
 };
 pub use subtitle_priority::{CheckPriority, SUBTITLE_PRIORITY_GRACE};

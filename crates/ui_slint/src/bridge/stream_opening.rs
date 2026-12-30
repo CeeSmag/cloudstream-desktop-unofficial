@@ -26,6 +26,7 @@ use super::seek_source_preference::seek_policy;
 use super::smoother_switch::withdraw_offer;
 use super::source_picker::show_sources;
 use super::subtitle_delivery::{DeliveryRequest, SubtitleDeliveryHandle};
+use super::subtitle_online_setting::finds_by_itself;
 
 /// The stream playing when its sources are refreshed, and whether it can skip ahead.
 pub(crate) struct PlayingNow {
@@ -95,6 +96,8 @@ pub(crate) fn open_session_ui(
     let opened = prepare_open_session(ctx, item, data, preferred_resolution);
     if let Some(ui) = ctx.window() {
         clear_video_frame(ctx, &ui);
+        // The menus of the video before would stay until the new one has tracks.
+        reset_tracks_ui(ctx, &ui);
         withdraw_offer(&ui);
         show_opening_started(&ui, shown_title);
         sync_subtitles_indicator(ctx, &ui);
@@ -158,14 +161,18 @@ pub(crate) fn start_subtitle_delivery(
         return None;
     }
     tracing::debug!(provider = %item.provider, languages = preferred.len(), "starting subtitle downloads");
-    Some(SubtitleDeliveryHandle::start(DeliveryRequest {
+    let delivery = SubtitleDeliveryHandle::start(DeliveryRequest {
         loader: Arc::clone(&ctx.services.subtitle_loader),
         title_key: title_key(&item.provider, &item.media_key),
         preferred,
         already_delivered,
         ticket,
         sender: ctx.sender(),
-    }))
+    });
+    if finds_by_itself(ctx) {
+        delivery.keep_room_for_missing();
+    }
+    Some(delivery)
 }
 
 /// The opening panel starts empty: nothing found, nothing to play yet.
@@ -247,6 +254,7 @@ pub(crate) fn build_refresh_job(ctx: &BridgeContext) -> (OpenJob, Option<Playing
         delivery.submit(&session.provider_subtitles);
     }
     session.subtitle_delivery = delivery;
+    session.look_for_subtitles_again();
     let job = OpenJob {
         ticket,
         services: ctx.owned_services(),
@@ -307,7 +315,9 @@ fn play_stream(ctx: &BridgeContext, index: usize, plan: StartPlan) -> Result<(),
     };
     playback
         .start_at(item, &stream)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    ctx.session.borrow_mut().look_for_subtitles_of_new_stream();
+    Ok(())
 }
 
 /// Logs the chosen stream's metadata and redacted URL when starting or switching playback.

@@ -74,6 +74,7 @@ pub(crate) fn restart_delivery(
         }
     }
     session.subtitle_delivery = delivery;
+    session.look_for_subtitles_again();
     Some(old)
 }
 

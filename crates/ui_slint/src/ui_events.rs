@@ -46,6 +46,10 @@ pub(crate) enum UiEvent {
     OpenFailed(Ticket, String),
     /// A downloaded, normalized local subtitle file ready for the player.
     SubtitleReady(Ticket, ReadySubtitleEvent),
+    /// The subtitle file at this address, found online, could not be made ready.
+    OnlineSubtitleFailed(Ticket, String),
+    /// What the search for online subtitles in one language came to.
+    OnlineSubtitlesFound(Ticket, Box<crate::bridge::OnlineAnswer>),
     /// Online skip times for the stream the ticket was issued for.
     SkipTimesFound(Ticket, Vec<crate::skip_segments::Segment>),
     Notice(String),
@@ -117,6 +121,8 @@ impl UiEvent {
             | Self::OpenFinished(ticket)
             | Self::OpenFailed(ticket, _)
             | Self::SubtitleReady(ticket, _)
+            | Self::OnlineSubtitleFailed(ticket, _)
+            | Self::OnlineSubtitlesFound(ticket, _)
             | Self::SkipTimesFound(ticket, _)
             | Self::PluginSettingsListed(ticket, _)
             | Self::PluginSettingsSaved(ticket, _)
