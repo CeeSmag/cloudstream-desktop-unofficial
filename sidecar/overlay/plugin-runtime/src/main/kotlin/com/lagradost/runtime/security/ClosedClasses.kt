@@ -16,7 +16,13 @@ internal object ClosedClasses {
     /** They rebuild objects from bytes, or load further scripts from files and addresses. */
     private val SCRIPT_SOURCES = listOf("serialize.", "commonjs.").map { SCRIPTS + it }
 
-    private val PREFIXES = CLASS_DEFINERS + SCRIPT_SOURCES
+    /** It has the system open an address, with whatever program belongs to it. */
+    private const val ADDRESS_OPENER = "androidx.compose.ui.platform.DesktopUriHandler"
+
+    /** They open files by path, past the check of the plugin's folder. */
+    private val FILE_SYSTEMS = listOf("okio.internal.ResourceFileSystem")
+
+    private val PREFIXES = CLASS_DEFINERS + SCRIPT_SOURCES + ADDRESS_OPENER + FILE_SYSTEMS
 
     fun isClosed(className: String): Boolean = PREFIXES.any { className.startsWith(it) }
 }

@@ -59,6 +59,7 @@ class CompiledPlugins(private val folder: File) : AutoCloseable {
     private fun handIn(plugin: Class<*>) {
         for (field in plugin.declaredFields.filter { Modifier.isPublic(it.modifiers) }) when (field.name) {
             "closedType" -> field.set(null, ClosedBean::class.java)
+            "closedFile" -> field.set(null, Class.forName(ClosedBean::class.java.name + "Kt"))
             "closedObject" -> field.set(null, ClosedBean("made up"))
             "outsideFile" -> field.set(null, File(folder, "outside.json").apply { writeText("{\"n\":1}") }.toURI().toString())
         }

@@ -26,7 +26,7 @@ internal object LibraryWeaver {
         val reader = ClassReader(bytes)
         val type = ClassNode().also { reader.accept(it, 0) }
         for (entry in plan.entries) guardEntry(type, entry)
-        val guardedCalls = if (plan.isGuardedByCall) type.methods.sumOf(::guardCalls) else 0
+        val guardedCalls = if (plan.isGuardedByCall) type.methods.filter { it.name != plan.ownCalls }.sumOf(::guardCalls) else 0
         check(guardedCalls > 0 || !plan.isGuardedByCall) { "${type.name} no longer has a call to guard" }
         return ClassWriter(reader, ClassWriter.COMPUTE_MAXS).also { type.accept(it) }.toByteArray()
     }

@@ -8,9 +8,15 @@ internal class EntryGuard(val method: String, val argument: Int, val guard: Stri
 
 /**
  * A library class that gets guards: at the start of methods ([entries]), and before each reflective
- * call in it unless [isGuardedByCall] is `false`.
+ * call in it unless [isGuardedByCall] is `false`. A method named [ownCalls] calls only what the library
+ * itself has chosen, and is left alone.
  */
-internal class GuardedClass(val name: String, vararg val entries: EntryGuard, val isGuardedByCall: Boolean = true)
+internal class GuardedClass(
+    val name: String,
+    vararg val entries: EntryGuard,
+    val isGuardedByCall: Boolean = true,
+    val ownCalls: String? = null,
+)
 
 internal class GuardedPackage(val name: String, val classes: List<GuardedClass>)
 
@@ -90,14 +96,39 @@ private val KOTLIN_REFLECTION = listOf(
         "kotlin.reflect.jvm.internal.calls",
         guarded(
             "CallerImpl\$AccessorForHiddenBoundConstructor", "CallerImpl\$AccessorForHiddenConstructor", "CallerImpl\$BoundConstructor",
-            "CallerImpl\$Constructor", "CallerImpl\$FieldGetter", "CallerImpl\$FieldSetter", "CallerImpl\$FieldSetter\$BoundInstance",
-            "CallerImpl\$FieldSetter\$BoundJvmStaticInObject", "CallerImpl\$Method", "InternalUnderlyingValOfInlineClass", "ValueClassAwareCaller",
+            "CallerImpl\$Constructor", "CallerImpl\$FieldGetter", "CallerImpl\$FieldGetter\$BoundInstance", "CallerImpl\$FieldSetter",
+            "CallerImpl\$FieldSetter\$BoundInstance", "CallerImpl\$FieldSetter\$BoundJvmStaticInObject", "CallerImpl\$Method", "InternalUnderlyingValOfInlineClass", "ValueClassAwareCaller",
         ),
     ),
+)
+
+/** Gson. Objects without a constructor of their own come out of `UnsafeAllocator`, all others are built and filled here. */
+private val GSON = listOf(
+    GuardedPackage(
+        "com.google.gson.internal",
+        guarded("ConstructorConstructor\$9") + listOf("UnsafeAllocator\$1", "UnsafeAllocator\$2", "UnsafeAllocator\$3").map {
+            GuardedClass(it, EntryGuard("newInstance(Ljava/lang/Class;)Ljava/lang/Object;", 0, "check"), isGuardedByCall = false)
+        },
+    ),
+    GuardedPackage(
+        "com.google.gson.internal.bind",
+        guarded("ReflectiveTypeAdapterFactory\$2", "ReflectiveTypeAdapterFactory\$RecordAdapter", "TypeAdapters\$23"),
+    ),
+)
+
+/** Single helpers of other libraries that call, read, open or look up what they are given. */
+private val HELPERS = listOf(
+    GuardedPackage("org.json", listOf(GuardedClass("JSONObject", ownCalls = "isRecordType"))),
+    GuardedPackage("okhttp3.internal", guarded("_UtilJvmKt")),
+    GuardedPackage("kotlin.io", guarded("TextStreamsKt")),
+    GuardedPackage("io.ktor.http.content", guarded("URIFileContent")),
+    GuardedPackage("io.ktor.util.network", guarded("NetworkAddressJvmKt")),
+    GuardedPackage("androidx.lifecycle.viewmodel.internal", guarded("JvmViewModelProviders")),
+    GuardedPackage("androidx.compose.ui.text.platform", guarded("ReflectionUtil")),
 )
 
 /**
  * Every library class that calls members by reflection for whoever asks. `GuardedLibrariesTest` looks
  * through the class path of the sidecar and fails when one is neither here nor reviewed there.
  */
-internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS) + JACKSON + KOTLIN_REFLECTION
+internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS) + JACKSON + KOTLIN_REFLECTION + GSON + HELPERS

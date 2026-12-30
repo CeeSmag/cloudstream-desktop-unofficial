@@ -35,6 +35,23 @@ class JsonGuardTest {
     }
 
     @Test
+    fun `neither do Gson, org-json and other helpers`() {
+        assertTrue(world.plugins("names", tempDir, REFUSED_GSON, "RefusedGson").size >= 15)
+
+        assertEquals(emptyList(), world.plugins("waysLeftOpen", tempDir, REFUSED_GSON, "RefusedGson"))
+        assertEquals(emptyList(), world.plugins("waysLeftOpenUntransformed", tempDir, REFUSED_GSON, "RefusedGson"))
+        assertEquals(emptyList(), world.plugins("closedToTrusted", tempDir, REFUSED_GSON, "RefusedGson"))
+    }
+
+    @Test
+    fun `ordinary Gson and org-json work`() {
+        assertTrue(world.plugins("names", tempDir, ORDINARY_GSON, "OrdinaryGson").size >= 14)
+
+        assertEquals(emptyList(), world.plugins("failures", tempDir, ORDINARY_GSON, "OrdinaryGson"))
+        assertEquals(emptyList(), world.plugins("failuresWhenTrusted", tempDir, ORDINARY_GSON, "OrdinaryGson"))
+    }
+
+    @Test
     fun `trusted and untrusted plugins read at the same time`() =
         assertEquals(emptyList(), world.plugins("askedTogether", tempDir, REFUSED, "RefusedJson", "byTypeInProperty").take(3))
 
@@ -52,6 +69,8 @@ class JsonGuardTest {
     private companion object {
         const val REFUSED = "com.example.json.refused"
         const val ORDINARY = "com.example.json.ordinary"
+        const val REFUSED_GSON = "com.example.gson.refused"
+        const val ORDINARY_GSON = "com.example.gson.ordinary"
         val world get() = GuardedWorld.shared
     }
 }
