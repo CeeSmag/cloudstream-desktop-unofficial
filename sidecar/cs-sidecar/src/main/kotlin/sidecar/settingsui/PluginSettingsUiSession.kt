@@ -94,6 +94,12 @@ class PluginSettingsUiSession(
     /** The one that is open. Read by any thread, changed only on the main thread or by [open]. */
     private val active = AtomicReference<Session?>(null)
 
+    /**
+     * The one whose windows, handlers and settings are in use. Main thread only. Not always [active]: openings
+     * can reach the main thread in another order than they were made.
+     */
+    private var onScreen: Session? = null
+
     /** [showsPages]: the app has a browser for the pages of web views. */
     fun open(
         plugin: Plugin,
@@ -106,9 +112,9 @@ class PluginSettingsUiSession(
         val opener = plugin.openSettings ?: return SettingsUiUpdate("", "none", open = false)
         val pages = if (showsPages) PluginPages(onMissing = ::openOutside) else null
         val session = Session("ui-${UUID.randomUUID()}", internalName, ScreenSize.fitting(width, height, scale), pages)
-        val replaced = active.getAndSet(session)
+        active.set(session)
         postOpening {
-            replaced?.end()
+            onScreen?.takeIf { it !== active.get() }?.end()
             session.start(opener)
         }
         return firstPicture(session)
@@ -185,8 +191,13 @@ class PluginSettingsUiSession(
         private var ended = false
 
         fun start(opener: (Context) -> Unit) {
-            // One that was opened right after this one may have taken its place already.
-            if (ended) return
+            // One that was opened right after this one, or a close, may have been quicker. Starting now
+            // would take the screen from the newest.
+            if (active.get() !== this) {
+                ended = true
+                return
+            }
+            onScreen = this
             try {
                 begin(opener)
             } catch (mistake: Throwable) {
@@ -335,6 +346,9 @@ class PluginSettingsUiSession(
             if (ended) return false
             ended = true
             active.compareAndSet(this, null)
+            // What follows belongs to the one on the screen; this one never got there.
+            if (onScreen !== this) return false
+            onScreen = null
             runCatching { ShadowUi.closeAll() }.onFailure(DesktopMainThread::log)
             runCatching { screen?.close() }.onFailure(DesktopMainThread::log)
             screen = null

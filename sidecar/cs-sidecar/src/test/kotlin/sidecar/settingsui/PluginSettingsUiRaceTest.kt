@@ -133,6 +133,50 @@ class PluginSettingsUiRaceTest {
         }
     }
 
+    /** One is on the screen and three more are opened; whichever way these reach the main thread, the last one is left. */
+    @Test
+    fun raceOpeningsInAnyOrderLeaveTheNewestOnTheScreen() =
+        listOf("123", "132", "213", "231", "312", "321").forEach(::openingsArriveAs)
+
+    private fun openingsArriveAs(order: String) {
+        val gates = List(4) { CountDownLatch(1) }.onEachIndexed { number, gate -> if (number == 0) gate.countDown() }
+        val opened = AtomicInteger()
+        val posted = AtomicInteger()
+        val store = MemoryPrefStore()
+        val shown = Collections.synchronizedList(ArrayList<String>())
+        val session = PluginSettingsUiSession(prefStore = store, postOpening = { opening ->
+            gates[opened.getAndIncrement()].await(5, TimeUnit.SECONDS)
+            DesktopMainThread.post(opening)
+            posted.incrementAndGet()
+        })
+        fun open(number: Int): String {
+            val key = "ExampleTube_${order}_$number"
+            val plugin = pluginWith { shown += key; DesktopDataStore.rawKeyCache[key] = "1"; composeWindow(it) }
+            return session.open(plugin, "ExampleTube", 240, 200, 1f).sessionId
+        }
+        fun reach(counter: AtomicInteger, count: Int) {
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (counter.get() < count && System.nanoTime() < until) Thread.sleep(1)
+            assertEquals(count, counter.get(), "order $order")
+        }
+        try {
+            open(0)
+            val newest = AtomicReference("")
+            val callers = (1..3).map { number ->
+                thread(isDaemon = true) { open(number).let { if (number == 3) newest.set(it) } }.also { reach(opened, number + 1) }
+            }
+            order.forEachIndexed { at, number -> gates[number.digitToInt()].countDown(); reach(posted, at + 2) }
+            callers.forEach { it.join(5_000) }
+            assertTrue(session.poll(newest.get()).open, "the newest is open, order $order")
+            assertEquals(1, ShadowUi.dialogs.value.size, "windows left, order $order")
+            session.close(newest.get())
+            assertEquals(shown.sorted(), store.writes.keys.sorted(), "saved, order $order")
+        } finally {
+            session.shutdown()
+            shown.forEach(DesktopDataStore.rawKeyCache::remove)
+        }
+    }
+
     /** Settings opened at the same moment: one is left, and each of the others that was shown is saved. */
     @Test
     fun raceOpeningsLeaveOneOpenAndSaveTheOthers() = repeat(15) { round ->
