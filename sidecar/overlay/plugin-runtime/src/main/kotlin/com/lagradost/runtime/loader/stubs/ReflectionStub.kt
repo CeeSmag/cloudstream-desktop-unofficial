@@ -6,6 +6,7 @@ import com.lagradost.runtime.loader.PluginTrust
 import com.lagradost.runtime.loader.SafePluginClassLoader
 import com.lagradost.runtime.security.GuardedMemberPolicy
 import com.lagradost.runtime.security.KotlinReflectionPolicy
+import com.lagradost.runtime.security.PluginSecurityPolicy
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
@@ -168,15 +169,17 @@ object ReflectionStub {
         "java.lang.Math",
     )
 
-    /** What the rule says about a whole class; [byMember] when it depends on the member as well. */
-    private class ClassRule(val isOpen: Boolean, val byMember: Boolean)
+    /**
+     * What the rule says about a whole class: [isClosed] when only trusted plugins may have it, and
+     * [byMember] when the answer depends on the member as well.
+     */
+    private class ClassRule(val isOpen: Boolean, val isClosed: Boolean, val byMember: Boolean)
 
     /** The answer for a class never changes, and Kotlin's callables ask for the same few again and again. */
     private val classRules = object : ClassValue<ClassRule>() {
         override fun computeValue(type: Class<*>): ClassRule {
-            val byMember = type.name == "java.net.URL" || KotlinReflectionPolicy.isClosedClass(type.name) ||
-                KotlinReflectionPolicy.isGuardedOwner(type.name.replace('.', '/'))
-            return ClassRule(isOpenClass(type), byMember)
+            val byMember = type.name == "java.net.URL" || KotlinReflectionPolicy.isGuardedOwner(type.name.replace('.', '/'))
+            return ClassRule(isOpenClass(type), isClosedClass(type), byMember)
         }
     }
 
@@ -186,8 +189,13 @@ object ReflectionStub {
             rootClass = rootClass.componentType ?: break
         }
         val rule = classRules.get(rootClass)
-        return rule.isOpen && (!rule.byMember || isOpenMember(rootClass.name, memberName))
+        return rule.isOpen && (!rule.isClosed || PluginTrust.callerIsTrusted()) &&
+            (!rule.byMember || isOpenMember(rootClass.name, memberName))
     }
+
+    /** What a plugin may not name it may not reflect on either; its own classes are its own affair. */
+    private fun isClosedClass(rootClass: Class<*>): Boolean =
+        !rootClass.isPrimitive && rootClass.classLoader !is CompatPluginClassLoader && !PluginSecurityPolicy.isClassAllowed(rootClass.name)
 
     private fun isOpenClass(rootClass: Class<*>): Boolean {
         if (rootClass.isPrimitive) return true
@@ -212,8 +220,7 @@ object ReflectionStub {
     private fun isOpenMember(className: String, memberName: String?): Boolean {
         if (className == "java.net.URL") return memberName !in BLOCKED_URL_MEMBERS
         val owner = className.replace('.', '/')
-        val isClosed = KotlinReflectionPolicy.isClosedClass(className) ||
-            (memberName != null && KotlinReflectionPolicy.isGuardedOwner(owner) && !KotlinReflectionPolicy.isOpen(owner, memberName))
+        val isClosed = memberName != null && !KotlinReflectionPolicy.isOpen(owner, memberName)
         // Trusted plugins may do with Kotlin's reflection what they like.
         return !isClosed || PluginTrust.callerIsTrusted()
     }

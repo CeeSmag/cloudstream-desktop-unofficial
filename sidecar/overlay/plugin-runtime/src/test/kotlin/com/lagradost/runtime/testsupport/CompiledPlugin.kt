@@ -83,9 +83,9 @@ fun Class<*>.failures(): List<String> = functions().mapNotNull { use ->
     if (answer.getOrNull() == true) null else "${use.name}: ${answer.exceptionOrNull()?.cause ?: answer.getOrNull()}"
 }
 
-/** Refused by a guard, or because the member or class is not to be found. */
+/** Refused by a guard, or because the member or class is not to be found; a script says so in its own words. */
 fun isRefusal(error: Throwable?): Boolean = generateSequence(error) { it.cause }.take(MAX_CAUSES).any {
-    it is SecurityException || it is ClassNotFoundException || it is NoSuchElementException
+    it is SecurityException || it is ClassNotFoundException || it is NoSuchElementException || it.javaClass.name.startsWith("org.mozilla.javascript.")
 }
 
 /** Each function that was not refused, with what it gave or how else it failed. */

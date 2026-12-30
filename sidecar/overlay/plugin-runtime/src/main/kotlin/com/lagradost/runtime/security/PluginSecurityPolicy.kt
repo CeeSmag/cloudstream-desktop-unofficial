@@ -161,7 +161,7 @@ object PluginSecurityPolicy {
         if (className.startsWith("com.lagradost.runtime.loader.stubs.")) return true
         if (BLOCKED_PREFIXES.any { className.startsWith(it) }) return false
         if (isTrusted) return true
-        if (className in OBJECT_READERS || KotlinReflectionPolicy.isClosedClass(className)) return false
+        if (className in OBJECT_READERS || KotlinReflectionPolicy.isClosedClass(className) || ClosedClasses.isClosed(className)) return false
         // Loading the class is fine; its members are enforced per member (verifier + call rewrites).
         if (className in GuardedMemberPolicy.GUARDED_CLASS_NAMES) return true
         if (RAW_SOCKET_CLASSES.contains(className)) return hasSocketPermission

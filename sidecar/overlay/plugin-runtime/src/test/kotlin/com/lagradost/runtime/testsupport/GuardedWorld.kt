@@ -1,0 +1,90 @@
+package com.lagradost.runtime.testsupport
+
+import com.lagradost.runtime.library.GuardedLibraryLoader
+import java.io.File
+import java.lang.reflect.InvocationTargetException
+
+/**
+ * The program's classes once more, in a class loader of their own, with the guards inside the
+ * libraries set first, as at the start of the sidecar. (The test's own copies of the libraries are
+ * in use long before any test runs.) Only types of the JDK can be handed in and out.
+ */
+class GuardedWorld : AutoCloseable {
+
+    val loader = GuardedLibraryLoader.ofThisProgram()
+
+    /** Calls a function of an `object` by name. */
+    fun call(owner: String, function: String, vararg arguments: Any?): Any? {
+        val type = loader.loadClass(owner)
+        val method = type.methods.single { it.name == function && it.parameterCount == arguments.size }
+        return try {
+            method.invoke(type.getField("INSTANCE").get(null), *arguments)
+        } catch (failure: InvocationTargetException) {
+            throw failure.targetException
+        }
+    }
+
+    /** What a function of [PluginRuns] says, one line per function of the made-up plugin. */
+    @Suppress("UNCHECKED_CAST")
+    fun plugins(function: String, vararg arguments: Any?): List<String> = call(PluginRuns::class.java.name, function, *arguments) as List<String>
+
+    override fun close() = loader.close()
+
+    companion object {
+        /** One for all tests that only need the guards to be there; it lasts as long as the test process. */
+        val shared: GuardedWorld by lazy { GuardedWorld() }
+    }
+}
+
+/** What tests have made-up plugins do inside a [GuardedWorld]. */
+object PluginRuns {
+
+    /** Functions of an untrusted plugin that got through; empty when each was refused. */
+    fun waysLeftOpen(folder: File, packageName: String, file: String): List<String> =
+        CompiledPlugins(folder).use { it.install(packageName, file).waysLeftOpen() }
+
+    /** The same for a JAR nobody transformed. */
+    fun waysLeftOpenUntransformed(folder: File, packageName: String, file: String): List<String> =
+        CompiledPlugins(folder).use { it.load(it.jarOf(packageName), "$packageName.$file").waysLeftOpen() }
+
+    /** Functions that failed or did not answer `true`. */
+    fun failures(folder: File, packageName: String, file: String): List<String> =
+        CompiledPlugins(folder).use { it.install(packageName, file).failures() }
+
+    fun failuresWhenTrusted(folder: File, packageName: String, file: String): List<String> =
+        CompiledPlugins(folder).use { it.load(it.transformed(it.jarOf(packageName)), "$packageName.$file", isTrusted = true).failures() }
+
+    /** Functions of a trusted plugin that failed: what is refused above must work there. */
+    fun closedToTrusted(folder: File, packageName: String, file: String): List<String> = CompiledPlugins(folder).use { plugins ->
+        val plugin = plugins.load(plugins.transformed(plugins.jarOf(packageName)), "$packageName.$file", isTrusted = true)
+        plugin.functions().mapNotNull { way ->
+            val answer = runCatching { way.invoke(null) }
+            if (answer.isSuccess && answer.getOrNull() != null) null else "${way.name}: ${answer.exceptionOrNull()?.cause}"
+        }
+    }
+
+    fun names(folder: File, packageName: String, file: String): List<String> =
+        CompiledPlugins(folder).use { plugins -> plugins.load(plugins.jarOf(packageName), "$packageName.$file").functions().map { it.name } }
+
+    /** Several threads ask an untrusted and a trusted plugin the same at the same time; gives the wrong answers. */
+    fun askedTogether(folder: File, packageName: String, file: String, function: String): List<String> = CompiledPlugins(folder).use { plugins ->
+        val jar = plugins.transformed(plugins.jarOf(packageName))
+        val ways = listOf(true, false).map { it to plugins.load(jar, "$packageName.$file", isTrusted = it).getMethod(function) }
+        val start = java.util.concurrent.CountDownLatch(1)
+        val wrong = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val threads = (0 until 8).map { number ->
+            val (isTrusted, way) = ways[number % 2]
+            Thread {
+                start.await()
+                repeat(200) {
+                    val answer = runCatching { way.invoke(null) }
+                    val expected = if (isTrusted) answer.getOrNull() != null else isRefusal(answer.exceptionOrNull())
+                    if (!expected) wrong += "trusted=$isTrusted: ${answer.exceptionOrNull()?.cause ?: answer.getOrNull()}"
+                }
+            }.apply { start() }
+        }
+        start.countDown()
+        threads.forEach { it.join() }
+        wrong.toList()
+    }
+}

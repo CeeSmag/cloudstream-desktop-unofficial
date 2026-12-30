@@ -19,6 +19,11 @@ internal object PluginTrust {
         untrustedPluginSeen = true
     }
 
+    /** Whether any plugin's code is on the stack of this thread. */
+    fun isPluginRunning(): Boolean = walker.walk { frames ->
+        frames.anyMatch { it.declaringClass.classLoader is CompatPluginClassLoader }
+    }
+
     /**
      * The plugin whose code is nearest on the stack decides. With none there (a library runs what a
      * plugin gave it on another thread) only a process without any untrusted plugin is trusted.

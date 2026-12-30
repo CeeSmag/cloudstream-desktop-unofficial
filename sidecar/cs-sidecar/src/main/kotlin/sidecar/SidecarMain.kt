@@ -4,6 +4,7 @@ import android.webkit.CookieManager
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.lagradost.runtime.library.GuardedLibraryLoader
 import com.lagradost.runtime.loader.PluginSecurityDeniedException
 import com.lagradost.runtime.loader.stubs.URLStub
 import com.lagradost.runtime.security.PluginSecurityBlockedException
@@ -15,16 +16,30 @@ import java.io.PrintStream
 import kotlin.system.exitProcess
 
 /** Reads requests and writes every reply; tests use it to pin the reply shapes the app reads. */
-internal val replyMapper: ObjectMapper = jacksonObjectMapper()
+internal val replyMapper: ObjectMapper by lazy { jacksonObjectMapper() }
 
 /** Longest part of a request's parameters written to the log. */
 private const val MAX_LOGGED_PARAMS = 300
 
 /**
+ * Starts [serve] in a class loader that puts guards into the libraries. Without them only trusted
+ * plugins load ([ProviderService.loadExtension]).
+ */
+fun main() {
+    val guarded = try {
+        GuardedLibraryLoader.ofThisProgram()
+    } catch (failure: Exception) {
+        SidecarLog.error("the shared libraries could not be guarded; untrusted plugins will not load", failure)
+        return serve()
+    }
+    guarded.run("sidecar.SidecarMainKt", "serve")
+}
+
+/**
  * Protocol: one JSON object per line on stdin, one JSON reply per line on stdout, in the order calls
  * finish (matched by id; see [CallRunner]). Logs go to stderr.
  */
-fun main() {
+fun serve() {
     val protocolOut = PrintStream(System.out, true, "UTF-8")
     // Debug output of plugins is dropped here unless the app switched debug logging on.
     System.setErr(PrintStream(DebugLineFilter(System.err), true, "UTF-8"))
