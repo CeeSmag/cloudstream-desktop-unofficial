@@ -20,6 +20,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.FileReader
 import java.io.FileWriter
+import java.io.IOException
 import java.io.PrintStream
 import java.util.Formatter
 import java.util.Properties
@@ -165,6 +166,21 @@ fun temporary(): Boolean {
     val made = listOf(file, inFolder, folder, byKotlin)
     return made.all { it.exists() } && folder.isDirectory && byKotlin.name.endsWith(".x") && made.all { it.deleteRecursively() }
 }
+
+/** Names as the JDK makes them: only the last part of the prefix, and cut where a system has no room for more. */
+fun temporaryNames(): Boolean {
+    val folder = folder("t16")
+    val plain = File.createTempFile("some/where/made", null, folder)
+    val long = File.createTempFile("n".repeat(300), ".tail", folder)
+    return Regex("made\\d+\\.tmp").matches(plain.name) && Regex("n{200,}\\d+\\.tail").matches(long.name) &&
+        folder.list()!!.size == 2 && folder.deleteRecursively()
+}
+
+/** The errors of the JDK, which a plugin may count on. */
+fun temporaryNamesThatDoNotDo(): Boolean =
+    runCatching { File.createTempFile("ab", ".up") }.exceptionOrNull() is IllegalArgumentException &&
+        runCatching { File.createTempFile("made", "/up") }.exceptionOrNull() is IOException &&
+        runCatching { File.createTempFile("made", ".up", File("not", "there")) }.exceptionOrNull() is IOException
 
 /** Only talks about places; none is looked at. */
 fun paths(): Boolean {

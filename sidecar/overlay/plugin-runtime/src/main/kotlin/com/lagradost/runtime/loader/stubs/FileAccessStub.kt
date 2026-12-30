@@ -9,6 +9,7 @@ import java.io.FileFilter
 import java.io.FilenameFilter
 import java.io.IOException
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -27,6 +28,11 @@ object FileAccessStub {
     private const val DEFAULT_PREFIX = 1
     private const val DEFAULT_SUFFIX = 2
     private const val DEFAULT_FOLDER = 4
+
+    /** Of a temporary file's name: the least the JDK takes, the most Windows and Linux take, and the most the random part needs. */
+    private const val MIN_PREFIX = 3
+    private const val MAX_NAME = 255
+    private const val RANDOM_DIGITS = 20
 
     /** Where a context keeps files that was made without a plugin's folder. */
     private val folderOfNobody: File by lazy { Context.getDefaultBaseDir().normalize() }
@@ -189,7 +195,22 @@ object FileAccessStub {
 
     @JvmStatic
     fun createTempFile(prefix: String, suffix: String?, folder: File?): File =
-        File.createTempFile(prefix, suffix, guardFile(folder) ?: ownTempFolder())
+        newTempFile(prefix, suffix ?: ".tmp", guardFile(folder) ?: ownTempFolder())
+
+    /**
+     * What `File.createTempFile` does, whose names and errors these are, but through `java.nio`. The
+     * JDK's own first asks Windows how long a name may be on the drive the folder is on, and the plugin
+     * sandbox (AppContainer) answers "Access is denied": no plugin could make a temporary file there.
+     */
+    private fun newTempFile(prefix: String, suffix: String, folder: File?): File {
+        require(prefix.length >= MIN_PREFIX) { "Prefix string \"$prefix\" too short: length must be at least $MIN_PREFIX" }
+        val start = File(prefix).name.take((MAX_NAME - RANDOM_DIGITS - suffix.length).coerceAtLeast(MIN_PREFIX))
+        return try {
+            if (folder == null) Files.createTempFile(start, suffix).toFile() else Files.createTempFile(folder.toPath(), start, suffix).toFile()
+        } catch (noName: IllegalArgumentException) {
+            throw IOException("Unable to create temporary file, $start...$suffix", noName)
+        }
+    }
 
     @JvmStatic
     fun createTempDir(prefix: String, suffix: String?, folder: File?): File {
