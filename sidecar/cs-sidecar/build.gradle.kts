@@ -24,6 +24,15 @@ tasks.test {
     testLogging { events("failed", "skipped", "passed") }
 }
 
+// What the app keeps in the user's own folders goes into the build folder while tests run, new each time.
+tasks.withType<Test>().configureEach {
+    val home = temporaryDir.resolve("home")
+    environment("APPDATA", home.absolutePath)
+    systemProperty("user.home", home.absolutePath)
+    systemProperty("tests.home", home.absolutePath)
+    doFirst { home.deleteRecursively() }
+}
+
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)

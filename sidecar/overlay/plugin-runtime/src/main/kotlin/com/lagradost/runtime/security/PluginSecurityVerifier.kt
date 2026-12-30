@@ -132,9 +132,11 @@ object PluginSecurityVerifier {
         /** The first permission the JAR needs, reported only when [violations] stays empty. */
         var permissionNeeded: RequiresPermissionException? = null
             private set
+        private var className = ""
         private var where = ""
 
         fun scanClass(classNode: ClassNode) {
+            className = classNode.name
             for (method in classNode.methods) {
                 where = "${dotted(classNode.name)}.${method.name}()"
                 scanMethod(method)
@@ -172,6 +174,8 @@ object PluginSecurityVerifier {
             }
             if (!ownerAllowed(owner)) {
                 violations += "Disallowed $label '${dotted(owner)}' referenced in $where"
+            } else if (targets.handlesClosedType(ref) && targets.isLoadedFromPlugin(className)) {
+                violations += "Disallowed type in '${dotted(owner)}.$name$desc' referenced in $where"
             }
         }
 

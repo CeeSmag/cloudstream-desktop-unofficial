@@ -10,6 +10,7 @@ import com.lagradost.runtime.security.PluginSecurityVerifier
 import com.lagradost.runtime.security.RequiresPermissionException
 import sidecar.settingsui.PluginCookies
 import sidecar.settingsui.PluginSettingsUiHost
+import java.io.InputStream
 import java.io.PrintStream
 import kotlin.system.exitProcess
 
@@ -39,13 +40,16 @@ fun serve() {
     // Debug output of plugins is dropped here unless the app switched debug logging on.
     System.setErr(PrintStream(DebugLineFilter(System.err), true, "UTF-8"))
     System.setOut(System.err) // plugins may println; keep stdout clean for the protocol
+    // Nobody else reads the app's requests, or puts a stream with requests of their own in their place.
+    val requests = System.`in`.bufferedReader()
+    System.setIn(InputStream.nullInputStream())
     installRuntime()
     val service = ProviderService()
     val settings = PluginSettingsHost()
     val settingsUi = PluginSettingsUiHost()
     val calls = CallRunner(SidecarRequests(service, settings, settingsUi), protocolOut::println)
     SidecarLog.info("ready")
-    generateSequence(::readLine).forEach(calls::accept)
+    generateSequence(requests::readLine).forEach(calls::accept)
     // The app closed our input: it is gone. Plugin threads would keep this process alive for ever,
     // holding the plugin files open, so end it here.
     settingsUi.shutdown()

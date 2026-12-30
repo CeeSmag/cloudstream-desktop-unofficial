@@ -71,11 +71,15 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
         }
     }
 
+    /**
+     * Only an entry of exactly that name counts, as for the verifier. Asked for `A.class`, a zip also gives
+     * the folder `A.class/`, whose bytes nobody has looked at, and a jar one of another Java version.
+     */
     private fun readClassBytes(name: String): ByteArray {
         val path = name.replace('.', '/') + ".class"
         val zip = jarZip
-        val entry = zip?.getEntry(path)
-        return if (zip != null && entry != null) {
+        return if (zip != null) {
+            val entry = zip.getEntry(path)?.takeIf { it.name == path } ?: throw ClassNotFoundException(name)
             zip.getInputStream(entry).use { it.readBytes() }
         } else {
             val url = findResource(path) ?: throw ClassNotFoundException(name)

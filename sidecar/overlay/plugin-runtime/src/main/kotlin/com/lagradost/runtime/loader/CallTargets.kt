@@ -1,6 +1,7 @@
 package com.lagradost.runtime.loader
 
 import com.lagradost.runtime.security.CallRewrites
+import com.lagradost.runtime.security.ClosedClasses
 import com.lagradost.runtime.security.GuardedMemberPolicy
 import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRef
 import com.lagradost.runtime.security.PluginSecurityPolicy
@@ -40,6 +41,18 @@ internal class CallTargets(private val library: ClassLoader, private val pluginC
             .firstOrNull { ref.name + ref.descriptor in it.members }
         return declaring != null
     }
+
+    /**
+     * Whether a call of [ref], or a use of that field, gives a library or gets from it an object of a class
+     * closed to plugins. The JVM lets a plugin pass one on without its name, to where it acts.
+     */
+    fun handlesClosedType(ref: MemberRef): Boolean {
+        if (!ClosedClasses.isNamedIn(ref.descriptor)) return false
+        return if (ref.descriptor.startsWith("(")) !isOwnMember(ref) else !isLoadedFromPlugin(ref.owner)
+    }
+
+    /** `false` for a copy of a library that a plugin brings along: the program's is used instead. */
+    fun isLoadedFromPlugin(className: String): Boolean = shapeOf(className)?.isOfPlugin == true
 
     private fun guardedAncestor(ref: MemberRef, owners: Set<String>): String? {
         val member = ref.name + ref.descriptor

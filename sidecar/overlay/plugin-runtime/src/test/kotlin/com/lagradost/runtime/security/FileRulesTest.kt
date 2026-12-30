@@ -12,6 +12,7 @@ import com.lagradost.runtime.testsupport.SyntheticJar
 import com.lagradost.runtime.testsupport.ask
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
@@ -65,6 +66,18 @@ class FileRulesTest {
         assertEquals(emptyList(), world.plugins("failures", tempDir, ORDINARY, "OrdinaryFiles"))
         val outside = tempDir.walk().filter { it.isFile && !it.startsWith(File(tempDir, "app/Extensions/UnknownPlugin/storage")) && it.extension != "jar" }
         assertEquals(emptyList(), outside.toList())
+    }
+
+    /** Only the plugin sandbox of Windows refuses it, which no test here runs in: see `FileAccessStub.newTempFile`. */
+    @Test
+    fun `temporary files are not made the way the sandbox refuses`() {
+        val stub = ClassNode().also { type ->
+            checkNotNull(FileAccessStub::class.java.getResourceAsStream("FileAccessStub.class")).use { ClassReader(it).accept(type, 0) }
+        }
+        val calls = stub.methods.flatMap { method -> method.instructions.filterIsInstance<MethodInsnNode>().map { "${it.owner}.${it.name}" } }
+
+        assertTrue("java/nio/file/Files.createTempFile" in calls)
+        assertFalse("java/io/File.createTempFile" in calls)
     }
 
     @Test

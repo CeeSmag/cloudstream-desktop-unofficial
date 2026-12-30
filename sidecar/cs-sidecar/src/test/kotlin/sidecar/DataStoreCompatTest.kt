@@ -19,6 +19,7 @@ import com.lagradost.cloudstream3.utils.PREFERENCES_NAME
 import com.lagradost.cloudstream3.utils.PreferenceDelegate
 import com.lagradost.cloudstream3.utils.RESULT_RESUME_WATCHING
 import com.lagradost.cloudstream3.utils.UserPreferenceDelegate
+import com.lagradost.common.platform.PlatformPaths
 import com.lagradost.common.storage.DesktopDataStore
 import java.util.Calendar
 import java.util.concurrent.CountDownLatch
@@ -47,6 +48,13 @@ class DataStoreCompatTest {
         DesktopDataStore.getAllKeysWithPrefix("")
             .filter { cleanupPrefix in it }
             .forEach { SidecarPrefStore.remove(it) }
+    }
+
+    /** They convert plugins and store settings, and used to leave both in the folders of whoever ran them. */
+    @Test
+    fun `tests keep their data in a folder of their own`() {
+        val home = checkNotNull(System.getProperty("tests.home")) { "the build file sets it, with the folders that follow from it" }
+        assertTrue(PlatformPaths.appDataDir.startsWith(home), "${PlatformPaths.appDataDir}")
     }
 
     @Test

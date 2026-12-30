@@ -1,5 +1,7 @@
 package com.lagradost.runtime.loader.stubs
 
+import com.lagradost.runtime.library.LibraryGuards
+import com.lagradost.runtime.loader.PluginTrust
 import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -27,17 +29,28 @@ object URLStub {
 
     /** OkHttp's resolver for plugin clients: the shared [GuardedResolver]. */
     private object SafeDns : Dns {
-        override fun lookup(hostname: String): List<InetAddress> = GuardedResolver.SYSTEM.resolve(hostname)
+        override fun lookup(hostname: String): List<InetAddress> = refusedAsFailure { GuardedResolver.SYSTEM.resolve(hostname) }
     }
 
     private object SafeInterceptor : Interceptor {
-        override fun intercept(chain: Interceptor.Chain): Response {
+        override fun intercept(chain: Interceptor.Chain): Response = refusedAsFailure {
             val request = chain.request()
             val url = request.url
             validateScheme(url.scheme)
             validateHost(url.host)
-            return chain.proceed(request)
+            chain.proceed(request)
         }
+    }
+
+    /**
+     * Gives a refusal to OkHttp as the failed connection it stands for. Anything but an [IOException] on
+     * its threads makes it cancel the call, and of a cancelled call the library behind `app.get` never
+     * tells the one who waits: the plugin's function hung until the app gave the plugin up.
+     */
+    internal inline fun <T> refusedAsFailure(act: () -> T): T = try {
+        act()
+    } catch (refused: SecurityException) {
+        throw IOException(refused.message, refused)
     }
 
     @JvmStatic
@@ -46,7 +59,7 @@ object URLStub {
         val delegate = ProxySelector.getDefault()
         ProxySelector.setDefault(object : ProxySelector() {
             override fun select(uri: URI?): List<Proxy> {
-                if (uri != null) {
+                if (uri != null && !isJudgedAtTheConnection()) {
                     validateUri(uri)
                 }
                 return delegate?.select(uri) ?: listOf(Proxy.NO_PROXY)
@@ -57,6 +70,17 @@ object URLStub {
             }
         })
     }
+
+    /**
+     * OkHttp chooses the proxy in the middle of a call, where no refusal does: see [refusedAsFailure] for a
+     * [SecurityException], and after an [IOException] here it chooses again, without end and until the
+     * memory is full. Where it connects to is judged by `LibraryCallGuard.checkConnection`, which leaves
+     * trusted plugins alone; they, and the JDK's own client, are still refused here.
+     */
+    private fun isJudgedAtTheConnection(): Boolean = LibraryGuards.isInstalled() && !PluginTrust.callerIsTrusted() &&
+        StackWalker.getInstance().walk { frames -> frames.anyMatch { it.className == OKHTTP_ROUTES } }
+
+    private const val OKHTTP_ROUTES = "okhttp3.internal.connection.RouteSelector"
 
     @JvmStatic
     fun buildSafeOkHttpClient(builder: OkHttpClient.Builder): OkHttpClient {
@@ -121,13 +145,16 @@ object URLStub {
         } catch (_: Throwable) {
             return
         }
-        for (addr in addresses) {
-            if (isPrivateOrLocalAddress(addr)) {
-                throw SecurityException(
-                    "Plugin Security: Private/local network address '${addr.hostAddress}' for '$host' is blocked!",
-                )
-            }
-        }
+        requirePublic(host, addresses.asList())
+    }
+
+    /** Refuses when one of the [addresses] of [host] is not on the internet. */
+    internal fun requirePublic(host: String, addresses: List<InetAddress>) {
+        val local = addresses.firstOrNull(::isPrivateOrLocalAddress) ?: return
+        val refusal = "Plugin Security: Private/local network address '${local.hostAddress}' for '$host' is blocked!"
+        // The one case ordinary users meet: say so, or it reads like a fault of the plugin.
+        val isBlockedName = IpLiteral.parse(host) == null && (local.isAnyLocalAddress || local.isLoopbackAddress)
+        throw SecurityException(if (isBlockedName) "$refusal A DNS blocker or the hosts file sends the site's name to this computer." else refusal)
     }
 
     /**

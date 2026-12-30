@@ -11,13 +11,15 @@ private const val THIS = LibraryWeaver.THIS
 /**
  * A library class that gets guards: at the start of methods ([entries]), and before each reflective
  * call in it unless [isGuardedByCall] is `false`. A method named [ownCalls] calls only what the library
- * itself has chosen, and is left alone.
+ * itself has chosen, and is left alone. For a class that has a [rule] of its own the guards of its calls
+ * are `LibraryCallGuard.check` + [rule] and `checkName` + [rule].
  */
 internal class GuardedClass(
     val name: String,
     vararg val entries: EntryGuard,
     val isGuardedByCall: Boolean = true,
     val ownCalls: String? = null,
+    val rule: String = "",
 )
 
 internal class GuardedPackage(val name: String, val classes: List<GuardedClass>)
@@ -29,8 +31,9 @@ private fun guarded(vararg names: String) = names.map { GuardedClass(it) }
  * goes through `MemberBox`; both ask the common rule, so a script may use what the plugin handed it
  * (its own objects, texts, lists, maps) but not what the plugin itself could not.
  *
- * `Kit` is left alone: it makes only Rhino's own parts, and when the compiler among them is refused
- * Rhino interprets every script instead, at half the speed and without a word.
+ * `Kit` and `TypeInfo` find classes by name, for scripts and for Rhino itself, whose compiler is closed
+ * to plugins; so they ask by a rule that knows the two apart. The compiler makes a class of any bytes it
+ * is given, by way of an interface that is open, and asks who gives them.
  */
 private val SCRIPTS = GuardedPackage(
     "org.mozilla.javascript",
@@ -46,8 +49,30 @@ private val SCRIPTS = GuardedPackage(
             EntryGuard(ADAPTER, 2, "checkParents"),
             isGuardedByCall = false,
         ),
+        GuardedClass("Kit", rule = OF_SCRIPTS),
     ),
 )
+
+private const val OF_SCRIPTS = "OfScripts"
+
+private val SCRIPT_COMPILER = listOf(
+    GuardedPackage("org.mozilla.classfile", listOf(GuardedClass("TypeInfo", rule = OF_SCRIPTS))),
+    GuardedPackage(
+        "org.mozilla.javascript.optimizer",
+        listOf(
+            GuardedClass(
+                "Codegen",
+                EntryGuard("createScriptObject(Ljava/lang/Object;Ljava/lang/Object;)Lorg/mozilla/javascript/Script;", 0, "checkCompiled"),
+                EntryGuard(COMPILED_FUNCTION, 2, "checkCompiled"),
+                isGuardedByCall = false,
+            ),
+        ),
+    ),
+)
+
+private const val COMPILED_FUNCTION =
+    "createFunctionObject(Lorg/mozilla/javascript/Context;Lorg/mozilla/javascript/Scriptable;Ljava/lang/Object;Ljava/lang/Object;)" +
+        "Lorg/mozilla/javascript/Function;"
 
 private const val ADAPTER =
     "getAdapterClass(Lorg/mozilla/javascript/Scriptable;Ljava/lang/Class;[Ljava/lang/Class;Lorg/mozilla/javascript/Scriptable;)Ljava/lang/Class;"
@@ -68,7 +93,7 @@ private val JACKSON = listOf(
     ),
     GuardedPackage(
         "com.fasterxml.jackson.databind.type",
-        listOf(GuardedClass("TypeFactory", EntryGuard("findClass(Ljava/lang/String;)Ljava/lang/Class;", 0, "checkName"), isGuardedByCall = false)),
+        listOf(GuardedClass("TypeFactory", EntryGuard("findClass(Ljava/lang/String;)Ljava/lang/Class;", 0, "checkName"))),
     ),
     GuardedPackage("com.fasterxml.jackson.databind.introspect", guarded("AnnotatedConstructor", "AnnotatedMethod", "AnnotatedField")),
     GuardedPackage("com.fasterxml.jackson.databind.ser", guarded("BeanPropertyWriter")),
@@ -130,7 +155,10 @@ private val CONNECTIONS = GuardedPackage(
     listOf(GuardedClass("ConnectPlan", EntryGuard("connectSocket()V", THIS, "checkConnection"), isGuardedByCall = false)),
 )
 
-/** Single helpers of other libraries that call, read, open or look up what they are given. */
+/**
+ * Single helpers of other libraries that call, read, open or look up what they are given. Several are
+ * private: a plugin's reflection reaches these too.
+ */
 private val HELPERS = listOf(
     GuardedPackage("org.json", listOf(GuardedClass("JSONObject", ownCalls = "isRecordType"))),
     GuardedPackage("okhttp3.internal", guarded("_UtilJvmKt")),
@@ -139,10 +167,20 @@ private val HELPERS = listOf(
     GuardedPackage("io.ktor.util.network", guarded("NetworkAddressJvmKt")),
     GuardedPackage("androidx.lifecycle.viewmodel.internal", guarded("JvmViewModelProviders")),
     GuardedPackage("androidx.compose.ui.text.platform", guarded("ReflectionUtil")),
+    GuardedPackage("androidx.compose.runtime.reflect", guarded("ComposableMethod")),
+    GuardedPackage(
+        "androidx.compose.ui.platform",
+        listOf(GuardedClass("DesktopUriHandler", EntryGuard("openUri(Ljava/lang/String;)V", 0, "checkOpened"), isGuardedByCall = false)),
+    ),
+    GuardedPackage("androidx.lifecycle", guarded("ClassesInfoCache\$MethodReference", "Lifecycling")),
+    GuardedPackage("com.lagradost.cloudstream3.utils", guarded("JsUnpacker\$Companion")),
+    GuardedPackage("kotlinx.coroutines.internal", listOf(GuardedClass("ExceptionsConstructorKt", rule = "OfCopies"))),
+    GuardedPackage("kotlinx.serialization.internal", guarded("PlatformKt")),
+    GuardedPackage("okhttp3.internal.platform", guarded("Jdk8WithJettyBootPlatform")),
 )
 
 /**
  * Every library class that calls members by reflection for whoever asks. `GuardedLibrariesTest` looks
  * through the class path of the sidecar and fails when one is neither here nor reviewed there.
  */
-internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS) + JACKSON + KOTLIN_REFLECTION + GSON + HELPERS + CONNECTIONS
+internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS) + SCRIPT_COMPILER + JACKSON + KOTLIN_REFLECTION + GSON + HELPERS + CONNECTIONS

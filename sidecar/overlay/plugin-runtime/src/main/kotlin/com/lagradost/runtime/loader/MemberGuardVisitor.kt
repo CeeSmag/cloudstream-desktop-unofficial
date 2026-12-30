@@ -50,6 +50,7 @@ internal class MemberGuardVisitor(next: ClassVisitor, private val targets: CallT
 
         private fun requireOpen(owner: String, name: String, descriptor: String) {
             val ref = targets.of(MemberRef(owner, name, descriptor))
+            if (targets.handlesClosedType(ref)) refuse(owner, name)
             if (!GuardedMemberPolicy.isGuardedOwner(ref.owner)) return
             if (GuardedMemberPolicy.ruleFor(ref) != MemberRule.Allow) refuse(owner, name)
         }

@@ -11,6 +11,7 @@ import com.lagradost.runtime.security.KotlinReflectionPolicy
 import com.lagradost.runtime.security.PluginSecurityPolicy
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Constructor
+import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Member
@@ -188,23 +189,40 @@ object ReflectionStub {
     }
 
     fun isReflectionAllowed(targetClass: Class<*>, memberName: String? = null): Boolean {
-        var rootClass = targetClass
-        while (rootClass.isArray) {
-            rootClass = rootClass.componentType ?: break
-        }
+        val rootClass = rootOf(targetClass)
         val rule = classRules.get(rootClass)
         return rule.isOpen && (!rule.isClosed || PluginTrust.callerIsTrusted()) &&
             (!rule.byMember || isOpenMember(rootClass.name, memberName))
     }
 
     /**
-     * The same for a member itself. One that is handed a file is closed as well: a call of the plugin's
-     * own has the file checked first, which nobody does here.
+     * The same for a member itself, private ones included. Closed as well is one of the program that is
+     * handed a file, which a call of the plugin's own has checked first, and one with a type a call could
+     * not name ([hasClosedType]).
      */
     fun isReflectionAllowed(member: Member): Boolean {
         val name = if (member is Constructor<*>) "<init>" else member.name
-        return isReflectionAllowed(member.declaringClass, name) && (!FileRules.isHandedAFile(member) || PluginTrust.callerIsTrusted())
+        if (!isReflectionAllowed(member.declaringClass, name)) return false
+        return isOwnClass(member.declaringClass) || !(hasClosedType(member) || FileRules.isHandedAFile(member)) || PluginTrust.callerIsTrusted()
     }
+
+    /**
+     * Whether a member takes, gives or keeps something closed to plugins, such as a class loader, a socket
+     * or a file system, or is handed a method or field: libraries have private helpers that call whatever
+     * they are given. The verifier judges a plugin's own calls (`CallTargets.handlesClosedType`).
+     */
+    private fun hasClosedType(member: Member): Boolean = when (member) {
+        is Field -> isClosedType(member.type) || isMemberType(member.type)
+        is Executable -> member is Method && isClosedType(member.returnType) ||
+            member.parameterCount > 0 && member.parameterTypes.any { isClosedType(it) || isMemberType(it) }
+        else -> false
+    }
+
+    private fun isClosedType(type: Class<*>) = !type.isPrimitive && classRules.get(rootOf(type)).isClosed
+
+    private fun isMemberType(type: Class<*>) = rootOf(type).let { AccessibleObject::class.java.isAssignableFrom(it) || it == Member::class.java }
+
+    private tailrec fun rootOf(type: Class<*>): Class<*> = if (type.isArray) rootOf(type.componentType) else type
 
     /** What a plugin may not name it may not reflect on either; its own classes are its own affair. */
     private fun isClosedClass(rootClass: Class<*>): Boolean =
@@ -231,7 +249,7 @@ object ReflectionStub {
     }
 
     private fun isOpenMember(className: String, memberName: String?): Boolean {
-        if (className == "java.net.URL") return memberName !in BLOCKED_URL_MEMBERS
+        if (className == "java.net.URL" && memberName in BLOCKED_URL_MEMBERS) return false
         val owner = className.replace('.', '/')
         val isClosed = memberName != null && (
             CallRewrites.isReplaced(owner, memberName) ||

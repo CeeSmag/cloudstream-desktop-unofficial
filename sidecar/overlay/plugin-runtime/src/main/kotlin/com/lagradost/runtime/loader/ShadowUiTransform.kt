@@ -16,9 +16,10 @@ package com.lagradost.runtime.loader
  * neutralised before are kept, and Compose key events are bridged ([ComposeKeyCalls]);
  * 12 = Kotlin reflection is guarded like `java.lang.reflect` (`KotlinReflectionPolicy`,
  * [CheckedReferenceVisitor]); method handles get the stand-ins of calls ([HandleBridges]); files are
- * checked where they are used ([FileCallRewriter]).
+ * checked where they are used ([FileCallRewriter]);
+ * 13 = changes of security providers, defaults, streams and foreign loggers go to stand-ins.
  */
 object ShadowUiTransform {
     /** Keep in sync with what [PluginBytecodeTransformer] writes after a successful transform. */
-    const val VERSION: String = "12"
+    const val VERSION: String = "13"
 }

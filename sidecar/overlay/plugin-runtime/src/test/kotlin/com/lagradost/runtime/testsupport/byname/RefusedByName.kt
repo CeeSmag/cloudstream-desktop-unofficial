@@ -6,11 +6,15 @@ import okhttp3.OkHttpClient
 import org.mozilla.javascript.Context
 import java.io.Reader
 import java.net.URI
+import java.net.URL
 import java.security.Provider
 import java.security.Security
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import java.util.logging.Logger
+import javax.net.ssl.SSLContext
 import kotlin.reflect.KFunction0
+import kotlin.reflect.KFunction1
 
 /** A made-up plugin that has the JDK make objects by name, or reaches by reflection what a call of its own would not get. */
 
@@ -71,6 +75,22 @@ fun reflectedPool(): Any? = Executors::class.java.getMethod("newCachedThreadPool
 fun reflectedClient(): Any? = OkHttpClient.Builder::class.java.getMethod("build").invoke(OkHttpClient.Builder())
 
 fun referredZone(): Any? = (TimeZone::getDefault as KFunction0<*>).call()
+
+/** What a plugin's own call would leave out, its reflection does not get either. */
+fun reflectedProviderForAll(): Any? = try {
+    Security::class.java.getMethod("addProvider", Provider::class.java).invoke(null, OwnProvider())
+} finally {
+    Security.removeProvider("MadeUp")
+}
+
+fun reflectedTlsDefault(): Any? =
+    SSLContext::class.java.getMethod("setDefault", SSLContext::class.java).invoke(null, SSLContext.getDefault()) ?: "done"
+
+fun reflectedAddressFactory(): Any? = URL::class.java.methods.single { it.name == "setURLStreamHandlerFactory" }.invoke(null, null) ?: "done"
+
+fun reflectedRootLogger(): Any? = Logger::class.java.getMethod("getHandlers").invoke(Logger.getLogger(""))
+
+fun referredZoneForAll(): Any? = (TimeZone::setDefault as KFunction1<TimeZone, Unit>).call(TimeZone.getTimeZone("UTC")).also { TimeZone.setDefault(null) }
 
 fun zoneOfScript(): Any? {
     val context = Context.enter()

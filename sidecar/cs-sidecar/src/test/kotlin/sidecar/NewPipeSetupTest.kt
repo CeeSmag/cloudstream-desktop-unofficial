@@ -61,10 +61,10 @@ class NewPipeSetupTest {
         val client = DownloaderTestImpl.getInstance().client
         assertFalse(client.fastFallback, "fastFallback must stay off for AppContainer safety")
         assertTrue(client.interceptors.contains(CloudflareSolver.interceptor))
-        assertFailsWith<SecurityException>("loopback must be refused") {
+        assertRefused("loopback must be refused") {
             DownloaderTestImpl.getInstance().execute(Request.newBuilder().get("http://127.0.0.1:9/x").build())
         }
-        assertFailsWith<SecurityException>("a private LAN address must be refused") {
+        assertRefused("a private LAN address must be refused") {
             DownloaderTestImpl.getInstance().execute(Request.newBuilder().get("http://10.0.0.1/x").build())
         }
     }
@@ -185,4 +185,8 @@ class NewPipeSetupTest {
         server.start()
         return LocalServer(server)
     }
+
+    /** As an `IOException`: whoever waits for a call hears of no other kind. */
+    private fun assertRefused(why: String, call: () -> Unit) =
+        assertTrue(assertFailsWith<IOException>(why, call).message.orEmpty().endsWith("is blocked!"), why)
 }

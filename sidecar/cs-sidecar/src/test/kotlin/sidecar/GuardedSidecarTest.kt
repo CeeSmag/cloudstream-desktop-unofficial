@@ -24,6 +24,7 @@ import kotlin.test.assertTrue
 class GuardedSidecarTest {
     private val appData = createTempDirectory("guarded-sidecar").toFile()
     private val data = File(appData, "sidecar").apply { mkdirs() }
+    private val hosts = File(appData, "hosts.txt")
     private val plugin = File(appData, "extensions").apply { mkdirs() }.resolve("Probe.cs3").also(::writePlugin)
 
     @AfterTest
@@ -33,11 +34,11 @@ class GuardedSidecarTest {
 
     @Test
     fun `an untrusted plugin gets no further through a script than by itself`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: refused"), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
+        assertEquals(listOf("ordinary: 1+2", "closed: refused", NO_REQUESTS, "members handed to libraries: refused"), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
 
     @Test
     fun `a trusted plugin has scripts as before`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: true"), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
 
     /** `serve` without the guarded loader is what is left when the guards cannot be set. */
     @Test
@@ -46,23 +47,50 @@ class GuardedSidecarTest {
 
         assertEquals("SecurityException", refusal["error"]["type"].asText())
         assertTrue(refusal["error"]["message"].asText().contains("guards inside the shared libraries are not in place"))
-        assertEquals(listOf("ordinary: 1+2", "closed: true"), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
     }
 
-    /** The server is a real one on this computer; no client of the plugin may reach it. */
+    /**
+     * The server is a real one on this computer; no client of the plugin may reach it. Each must hear of
+     * the refusal: `app.get` used to wait for ever, and answers "no answer" here when it does so again.
+     */
     @Test
     fun `no client of an untrusted plugin reaches this computer`() = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
         val calls = AtomicInteger()
         thread(isDaemon = true) {
             while (!server.isClosed) runCatching { server.accept().use { calls.incrementAndGet() } }
         }
-        val search = call("search", "provider" to "ordinary: 1+2", "query" to "http://127.0.0.1:${server.localPort}/", "page" to 1)
 
-        val found = ask("sidecar.SidecarMainKt", call("load_extension", "path" to plugin.absolutePath, "trusted" to false), search).last()
-
-        val outcomes = checkNotNull(found["result"]) { "no answer but $found" }.findValuesAsText("name")
-        assertEquals(listOf("jsoup: refused", "own client: refused", "client without proxy: refused", "app client: no answer"), outcomes)
+        assertEquals(CLIENTS.map { "$it: refused" }, outcomesOf("http://127.0.0.1:${server.localPort}/", isTrusted = false))
         assertEquals(0, calls.get(), "somebody called")
+    }
+
+    /**
+     * Many networks answer for unwanted sites with 0.0.0.0. The sidecar finds it in a hosts file of the
+     * test's own; the refusal must reach the plugin at once, and the app in words that name the reason.
+     */
+    @Test
+    fun `a site that a DNS blocker answers for is refused at once and by name`() {
+        hosts.writeText("0.0.0.0 blocked.example.test\n")
+        val address = "http://blocked.example.test/"
+        assertEquals(CLIENTS.map { "$it: refused" }, outcomesOf(address, isTrusted = false))
+
+        val load = call("load", "provider" to "ordinary: 1+2", "url" to address)
+        val said = ask("sidecar.SidecarMainKt", call("load_extension", "path" to plugin.absolutePath, "trusted" to false), load).last()["error"]["message"].asText()
+        assertTrue("address '0.0.0.0' for 'blocked.example.test' is blocked!" in said && "DNS blocker" in said, said)
+    }
+
+    /** A client without the app's interceptors is refused in the choice of its proxy, where nobody can tell the library. */
+    @Test
+    fun `the app's clients tell a trusted plugin of a refusal as well`() {
+        val outcomes = outcomesOf("http://127.0.0.1:9/", isTrusted = true)
+        assertEquals(listOf("app client: refused", "app client renewed: refused"), outcomes.filter { it.startsWith("app client") })
+    }
+
+    private fun outcomesOf(address: String, isTrusted: Boolean): List<String> {
+        val search = call("search", "provider" to "ordinary: 1+2", "query" to address, "page" to 1)
+        val found = ask("sidecar.SidecarMainKt", call("load_extension", "path" to plugin.absolutePath, "trusted" to isTrusted), search).last()
+        return checkNotNull(found["result"]) { "no answer but $found" }.findValuesAsText("name")
     }
 
     @Test
@@ -87,8 +115,9 @@ class GuardedSidecarTest {
     /** Starts the sidecar and gives its answers to [calls], made one after the other. */
     private fun ask(mainClass: String, vararg calls: Map<String, Any>): List<JsonNode> {
         val java = File(System.getProperty("java.home"), "bin/java").path
+        val names = if (hosts.exists()) arrayOf("-Djdk.net.hosts.file=${hosts.absolutePath}") else emptyArray()
         val process = ProcessBuilder(
-            java, "-Xmx512m", "-Djava.awt.headless=true", "-Dcloudstream.data.dir=${data.absolutePath}",
+            java, *names, "-Xmx512m", "-Djava.awt.headless=true", "-Dcloudstream.data.dir=${data.absolutePath}",
             "-Djava.util.prefs.PreferencesFactory=sidecar.NoOpPreferencesFactory",
             "-cp", System.getProperty("java.class.path"), mainClass,
         ).redirectError(File(appData, "log.txt")).start()
@@ -119,6 +148,11 @@ class GuardedSidecarTest {
     }
 
     private companion object {
+        /** Every client the made-up plugin calls with. */
+        val CLIENTS = listOf("jsoup", "own client", "client without proxy", "app client", "app client renewed", "own client in the library")
+
+        /** Read from the standard input, a plugin could take the app's requests, or feed it its own with another stream. */
+        const val NO_REQUESTS = "requests of the app: none"
         const val EXIT_SECONDS = 20L
         const val LOG_TAIL = 2000
     }
