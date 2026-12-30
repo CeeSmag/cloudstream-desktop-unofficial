@@ -22,7 +22,7 @@ internal object ClosedClasses {
     /** They open files by path, past the check of the plugin's folder. */
     private val FILE_SYSTEMS = listOf(
         "okio.FileSystem", "okio.ForwardingFileSystem", "okio.ZipFileSystem", "okio.SystemFileSystem", "okio.JvmSystemFileSystem", "okio.NioSystemFileSystem", "okio.NioFileSystemWrappingFileSystem",
-        "okio.internal.ResourceFileSystem", "kotlin.io.path.", "kotlinx.io.files.",
+        "okio.internal.ResourceFileSystem", "okhttp3.internal.cache.DiskLruCache\$fileSystem\$1", "kotlin.io.path.", "kotlinx.io.files.",
         "com.android.dex.", "com.android.dx.", "com.android.multidex.",
     )
 

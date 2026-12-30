@@ -42,7 +42,7 @@ class GuardedLibrariesTest {
     @Test
     fun `every closed class that acts and has an open parent is guarded or reviewed`() {
         val guarded = LibraryGuards.weavers().keys
-        val found = libraryClasses.values.filter { type -> isActing(type) && !isOpen(type.name) && parentsOf(type).any(::isOpenLibraryClass) }
+        val found = libraryClasses.values.filter { type -> isActing(type) && !isOpen(type.name) && parentsOf(type).any { it !in MARKERS && isOpen(it) } }
             .map { it.name.replace('/', '.') }.toSortedSet()
 
         assertEquals(HANDED_OUT.keys.toSortedSet(), found.filterNot { it in guarded }.toSortedSet())
@@ -119,9 +119,6 @@ class GuardedLibrariesTest {
 
     private fun isOpen(name: String) = PluginSecurityPolicy.isClassAllowed(name.replace('/', '.'))
 
-    /** The JDK's and Kotlin's own interfaces have no members that act. */
-    private fun isOpenLibraryClass(name: String) = name in libraryClasses && isOpen(name) && NO_ACT.none(name::startsWith)
-
     private fun parentsOf(type: ClassNode): Set<String> {
         val parents = LinkedHashSet<String>()
         fun add(child: ClassNode) {
@@ -153,10 +150,14 @@ class GuardedLibrariesTest {
         name.startsWith("define") && ("[B" in descriptor || "java/nio/ByteBuffer" in descriptor)
 
     private companion object {
-        /** The app's own code answers for itself. */
-        val OWN = listOf("sidecar.", "com.lagradost.runtime.", "android.", "androidx.preference.")
+        /** The app's own code answers for itself, and what only the tests have is not shipped. */
+        val OWN = listOf("sidecar.", "com.lagradost.runtime.", "android.", "androidx.preference.", "kotlin.test.")
 
-        val NO_ACT = listOf("java/", "kotlin/")
+        /** Parents by which nothing can be called that acts. */
+        val MARKERS = setOf(
+            "java/lang/Object", "java/lang/Cloneable", "java/lang/Comparable", "java/lang/AutoCloseable", "java/lang/Enum", "java/lang/Record",
+            "java/lang/Throwable", "java/lang/Exception", "java/lang/RuntimeException", "java/lang/Error", "java/io/Serializable", "java/io/Closeable",
+        )
         const val COMPILER = "org.mozilla.javascript.optimizer.Codegen"
 
         /** Members that act, by their class. */
@@ -191,10 +192,24 @@ class GuardedLibrariesTest {
         val FILE_USES = java.nio.file.Files::class.java.methods.map { it.name }.toSet() -
             setOf("exists", "notExists", "isDirectory", "isRegularFile", "isSymbolicLink", "isReadable", "isWritable", "isExecutable", "isHidden", "size")
 
+        private const val USED_AT_ONCE = "an action that the closed method making it runs and lets go"
+        private const val NEEDS_A_STREAM = "acts only in `readObject`, with an `ObjectInputStream`, which plugins do not get"
+
         /** Closed classes with an open parent, and what that parent lets a plugin have them do. */
         val HANDED_OUT = mapOf(
+            "com.google.protobuf.UnsafeUtil\$1" to USED_AT_ONCE,
             "kotlin.reflect.jvm.internal.KDeclarationContainerImpl" to "finds a marker class of Kotlin by its fixed name",
             "org.conscrypt.DuckTypedPSKKeyManager" to "calls three members of the key manager it was made for; not used here",
+            "org.antlr.runtime.debug.RemoteDebugEventSocketListener" to "only a parser built for debugging makes one, and none here is",
+            "org.conscrypt.NativeLibraryLoader\$1" to USED_AT_ONCE,
+            "org.conscrypt.NativeLibraryLoader\$2" to USED_AT_ONCE,
+            "org.conscrypt.OpenSSLECPrivateKey" to NEEDS_A_STREAM,
+            "org.conscrypt.OpenSSLECPublicKey" to NEEDS_A_STREAM,
+            "org.conscrypt.OpenSSLRSAPrivateCrtKey" to NEEDS_A_STREAM,
+            "org.conscrypt.OpenSSLRSAPrivateKey" to NEEDS_A_STREAM,
+            "org.conscrypt.OpenSSLRSAPublicKey" to NEEDS_A_STREAM,
+            "org.mozilla.javascript.PolicySecurityController\$3" to USED_AT_ONCE,
+            "org.mozilla.javascript.SecureCaller\$2" to USED_AT_ONCE,
             "org.conscrypt.OpenSSLAeadCipher" to "makes an exception of the JDK by its fixed name",
             "org.conscrypt.TrustManagerImpl" to "reads two values of a TLS session by their fixed names",
         )
@@ -223,8 +238,9 @@ class GuardedLibrariesTest {
 
         /** `readObject` and its like, which need an `ObjectInputStream`; plugins get none, and no open class makes one. */
         val READ_AS_OBJECTS = listOf(
-            "com.fasterxml.jackson.core.io.SerializedString", "okio.ByteString", "org.mozilla.javascript.IdScriptableObject",
-            "org.mozilla.javascript.NativeCollectionIterator",
+            "okio.ByteString", "org.mozilla.javascript.IdScriptableObject",
+            "org.mozilla.javascript.NativeCollectionIterator", "org.mozilla.javascript.NativeJavaPackage", "org.mozilla.javascript.NativeWeakMap",
+            "org.mozilla.javascript.NativeWeakSet", "org.mozilla.javascript.Slot",
         )
 
         /** They are handed a `Path`, which is checked at the plugin's call; the subtitles go to a new file in one folder of their own. */
@@ -282,7 +298,7 @@ class GuardedLibrariesTest {
             "com.fasterxml.jackson.databind.deser.std.FromStringDeserializer\$Std._deserialize",
             "com.fasterxml.jackson.databind.ext.NioPathDeserializer.deserialize",
             "com.lagradost.cloudstream3.plugins.PluginData.toSitePlugin", "com.lagradost.cloudstream3.plugins.PluginManager.getPluginPath",
-            "kotlin.io.FilePathComponents.subPath", "okio.Path.toFile", "okio.Path.toNioPath",
+            "com.lagradost.cloudstream3.subtitles.SubtitleResource.tempRoot", "kotlin.io.FilePathComponents.subPath", "okio.Path.toFile", "okio.Path.toNioPath",
         )
 
         val REVIEWED = FIXED_TARGETS + OWN_SERVICES + READ_AS_OBJECTS + HANDED_A_PATH + COPIED_OR_OWN + ASKS_LATER + REPLACED +

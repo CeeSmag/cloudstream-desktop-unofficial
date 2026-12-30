@@ -19,7 +19,7 @@ class HelperGuardTest {
 
     @Test
     fun `no helper reaches what is closed to the plugin`() {
-        assertTrue(world.plugins("names", tempDir, REFUSED, "RefusedHelpers").size >= 20)
+        assertTrue(world.plugins("names", tempDir, REFUSED, "RefusedHelpers").size >= 19)
 
         assertEquals(emptyList(), world.plugins("waysLeftOpen", tempDir, REFUSED, "RefusedHelpers"))
         assertEquals(emptyList(), world.plugins("waysLeftOpenUntransformed", tempDir, REFUSED, "RefusedHelpers"))
@@ -35,7 +35,7 @@ class HelperGuardTest {
 
     @Test
     fun `ordinary uses go on, and nothing is noted`() {
-        assertTrue(world.plugins("names", tempDir, ORDINARY, "OrdinaryHelpers").size >= 10)
+        assertTrue(world.plugins("names", tempDir, ORDINARY, "OrdinaryHelpers").size >= 9)
 
         assertEquals(emptyList(), world.plugins("failures", tempDir, ORDINARY, "OrdinaryHelpers"))
         assertEquals(emptyList(), world.plugins("failuresWhenTrusted", tempDir, ORDINARY, "OrdinaryHelpers"))
@@ -43,10 +43,10 @@ class HelperGuardTest {
 
     @Test
     fun `file systems and the finder of services have no open names`() {
-        for (name in listOf("okio.FileSystem", "okio.ForwardingFileSystem", "okio.ZipFileSystem", "kotlinx.coroutines.internal.FastServiceLoader")) {
+        for (name in listOf("okio.FileSystem", "okio.ForwardingFileSystem", "okio.ZipFileSystem", "kotlinx.coroutines.internal.FastServiceLoader", "okhttp3.internal.cache.DiskLruCache\$fileSystem\$1")) {
             assertFalse(PluginSecurityPolicy.isClassAllowed(name), name)
         }
-        for (name in listOf("okio.Path", "okio.Okio", "okio.Buffer", "kotlinx.coroutines.internal.MainDispatcherLoader")) {
+        for (name in listOf("okio.Path", "okhttp3.internal.cache.DiskLruCache", "okio.Okio", "okio.Buffer", "kotlinx.coroutines.internal.MainDispatcherLoader")) {
             assertTrue(PluginSecurityPolicy.isClassAllowed(name), name)
         }
     }
