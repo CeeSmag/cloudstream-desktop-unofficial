@@ -19,6 +19,12 @@
 - glutin 0.32.3 (`vendor/glutin`, changed; the changes are marked `CloudStream change`): Apache License 2.0
   (`vendor/glutin/LICENSE`).
 
+## dex2jar
+
+- One step of [dex2jar](https://github.com/ThexXTURBOXx/dex2jar) 2.4.38, rewritten to take linear time
+  (`LinearRemoveLocal.java` in `sidecar/overlay/plugin-runtime`; what was changed stands in its header): Copyright
+  Panxiaobo and the dex2jar contributors, Apache License 2.0.
+
 ## Automatic subtitle sync
 
 - [lapse](https://github.com/Schwponaco-org/lapse) (GPL-3.0): the method of `crates/subtitle_sync` (comparing "somebody
