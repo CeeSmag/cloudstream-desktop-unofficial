@@ -25,7 +25,7 @@ const FILES: &str = r#"{
     "nonsense"]}}"#;
 
 #[test]
-fn read_files_the_useful_ones_come_out_and_odd_ones_are_left_out() {
+fn read_files_the_title_comes_with_its_other_names() {
     let answer = read_files(FILES.as_bytes(), arabic()).expect("readable");
     let title = answer.title.expect("a title");
     assert_eq!(
@@ -34,6 +34,11 @@ fn read_files_the_useful_ones_come_out_and_odd_ones_are_left_out() {
     );
     assert_eq!(title.other_names, ["Örnek Film", "فيلم المثال", "Ejemplo"]);
     assert_eq!(title.kind, TitleKind::Film);
+}
+
+#[test]
+fn read_files_the_useful_ones_come_out_and_odd_ones_are_left_out() {
+    let answer = read_files(FILES.as_bytes(), arabic()).expect("readable");
     let [first, second] = answer.files.as_slice() else {
         panic!("two files: {:?}", answer.files);
     };
@@ -48,7 +53,7 @@ fn read_files_the_useful_ones_come_out_and_odd_ones_are_left_out() {
     );
     assert!(!first.machine_made && !first.hearing_impaired);
     assert!(
-        second.address.ends_with("?format=vtt"),
+        second.is_converted && second.address.ends_with("?format=vtt"),
         "the site turns it into a form we read"
     );
     assert_eq!((second.length_s, second.fps_milli), (None, None));

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::request_spacing::RequestSpacing;
 use crate::site_fetcher::{SiteFetcher, SiteReply};
 use crate::site_pauses::{Purpose, SitePauses};
 use crate::subtitle_site::{FileAnswer, FileRequest, SiteError, SiteTitle, SubtitleSite};
@@ -15,25 +16,37 @@ use super::tsdb_answer::{is_only_the_episode_missing, read_files, read_titles};
 const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
 /// The largest subtitle file read, as for those of a provider.
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// The least time between two requests. The site is free and asks for no key, and a file that comes
+/// a second later is still there long before the first words of most videos.
+const REQUEST_GAP: Duration = Duration::from_secs(1);
 
 /// TheSubtitleDB as a [`SubtitleSite`].
 pub struct Tsdb {
     fetcher: Arc<dyn SiteFetcher>,
     pauses: SitePauses,
+    spacing: RequestSpacing,
 }
 
 impl Tsdb {
     /// The site, asked through `fetcher`.
     pub fn new(fetcher: Arc<dyn SiteFetcher>) -> Self {
+        Self::with_gap(fetcher, REQUEST_GAP)
+    }
+
+    fn with_gap(fetcher: Arc<dyn SiteFetcher>, gap: Duration) -> Self {
         Self {
             fetcher,
             pauses: SitePauses::default(),
+            spacing: RequestSpacing::new(gap),
         }
     }
 
     /// One request, unless the site is to be left alone. A refusal comes back as an answer, except
     /// "too many requests" and "overloaded", which become a waiting time.
     fn ask(&self, purpose: Purpose, address: &str, most: u64) -> Result<SiteReply, SiteError> {
+        self.check_pause(purpose)?;
+        std::thread::sleep(self.spacing.take_turn(Instant::now()));
+        // Another request may have been told to wait meanwhile.
         self.check_pause(purpose)?;
         let started = Instant::now();
         let reply = match self.fetcher.get(address, most) {

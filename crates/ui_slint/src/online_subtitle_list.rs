@@ -106,7 +106,9 @@ pub(crate) fn list_view(facts: &ListFacts<'_>) -> ListView {
     if known().any(|search| *search == LanguageSearch::UnsureTitle) {
         return only(match facts.titles {
             [] => Message::UnknownTitle,
-            titles => Message::WhichTitle(titles.iter().map(title_text).collect()),
+            titles => {
+                Message::WhichTitle(titles.iter().map(|one| title_text(one, titles)).collect())
+            }
         });
     }
     let mut rows = Vec::new();
@@ -170,15 +172,22 @@ pub(crate) fn try_again_text(wait: Duration) -> String {
     }
 }
 
-/// "Sample Film (2010, film)".
-fn title_text(title: &SiteTitle) -> String {
+/// "Sample Film (2010, film)"; with its name in its own language when another of `all` reads the same.
+fn title_text(title: &SiteTitle, all: &[SiteTitle]) -> String {
     let kind = match title.kind {
         TitleKind::Film => "film",
         TitleKind::Series => "series",
     };
+    let reads = |one: &SiteTitle| (one.name.clone(), one.year, one.kind);
+    let is_double = all.iter().filter(|one| reads(one) == reads(title)).count() > 1;
+    let mut other_names = title.other_names.iter();
+    let name = match other_names.find(|other| **other != title.name) {
+        Some(other) if is_double => format!("{} / {other}", title.name),
+        _ => title.name.clone(),
+    };
     match title.year {
-        Some(year) => format!("{} ({year}, {kind})", title.name),
-        None => format!("{} ({kind})", title.name),
+        Some(year) => format!("{name} ({year}, {kind})"),
+        None => format!("{name} ({kind})"),
     }
 }
 

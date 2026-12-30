@@ -13,6 +13,7 @@ fn found(region: Option<&'static str>, marks: FileMarks) -> RankedFile {
             fps_milli: None,
             hearing_impaired: false,
             machine_made: false,
+            is_converted: false,
             region,
         },
         marks,

@@ -43,7 +43,7 @@ fn site(replies: Vec<SiteReply>) -> (Tsdb, Arc<ListFetcher>) {
         ..ListFetcher::default()
     });
     (
-        Tsdb::new(Arc::clone(&fetcher) as Arc<dyn SiteFetcher>),
+        Tsdb::with_gap(Arc::clone(&fetcher) as Arc<dyn SiteFetcher>, Duration::ZERO),
         fetcher,
     )
 }
@@ -98,6 +98,7 @@ fn ask_after_too_many_requests_the_site_is_not_asked_again() {
     }
     assert_eq!(asked(&fetcher), 1);
     assert!(site.find_files(&film()).is_ok(), "files are counted apart");
+    assert_eq!(site.download_wait(), None, "and so are downloads");
 }
 
 #[test]
@@ -114,6 +115,7 @@ fn ask_three_failures_in_a_row_stop_every_request() {
         Err(SiteError::Wait { .. })
     ));
     assert!(matches!(site.download(FILE), Err(SiteError::Wait { .. })));
+    assert!(site.download_wait().is_some_and(|wait| !wait.is_zero()));
     assert_eq!(asked(&fetcher), 3);
 }
 

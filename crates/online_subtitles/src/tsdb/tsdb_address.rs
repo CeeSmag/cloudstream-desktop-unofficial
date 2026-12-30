@@ -117,6 +117,11 @@ pub(crate) fn file_address(answered: &str, format: &str) -> Option<String> {
     }
 }
 
+/// Whether the file at `address` has another form at the site.
+pub(crate) fn is_converted(address: &str) -> bool {
+    address.ends_with(AS_VTT)
+}
+
 /// Whether `address` is on the site's computer, whatever it asks for there.
 pub(crate) fn is_on_site(address: &str) -> bool {
     let address = address.trim().to_ascii_lowercase();

@@ -8,6 +8,7 @@ use subtitle_sync::Span;
 
 use super::*;
 use crate::bridge::online_subtitle_rig::{provided, text_of, OnlineRig, VIDEO_MS};
+use crate::bridge::player_exit::exit_player;
 use crate::bridge::stream_opening::switch_source;
 use crate::bridge::test_speech::{dialogue, srt};
 use crate::SubtitleTiming;
@@ -125,8 +126,8 @@ fn a_file_that_does_not_load_says_so_and_can_be_tried_again() {
 }
 
 #[test]
-fn a_limit_is_told_with_its_time_and_a_failure_can_be_retried() {
-    let (rig, group, _) = rig("panel_limit");
+fn a_limit_is_told_with_its_time_and_the_site_is_left_alone() {
+    let (rig, ..) = rig("panel_limit");
     rig.site.shelf().error = Some(SiteError::Wait {
         wait: Duration::from_secs(700),
     });
@@ -140,8 +141,11 @@ fn a_limit_is_told_with_its_time_and_a_failure_can_be_retried() {
     let asked = rig.site.shelf().questions.len();
     rig.open_list();
     assert_eq!(rig.site.shelf().questions.len(), asked, "it is left alone");
+}
 
-    let (rig, ..) = (self::rig("panel_retry").0, ());
+#[test]
+fn a_search_that_failed_can_be_tried_again() {
+    let (rig, ..) = rig("panel_retry");
     rig.site.shelf().error = Some(SiteError::Status { status: 500 });
     rig.open_list();
     let message = String::from(rig.list().get_message());
@@ -151,7 +155,6 @@ fn a_limit_is_told_with_its_time_and_a_failure_can_be_retried() {
     rig.list().invoke_retry();
     rig.wait_until("the files", |rig| rig.rows().len() == 4);
     assert_eq!(rig.list().get_message().as_str(), "");
-    drop(group);
 }
 
 #[test]
@@ -202,12 +205,9 @@ fn the_viewer_says_which_title_it_is_and_that_holds_for_the_next_episode() {
     assert_eq!(rig.online_labels(), 0, "nothing was guessed");
 
     rig.list().invoke_pick_title(1);
-    rig.wait_until("its files", |rig| rig.rows().len() == 2);
+    let added = "Without a name: Fits this video's length [On]".to_owned();
+    rig.wait_until("its file", |rig| rig.row_texts().last() == Some(&added));
     assert_eq!(rig.list().get_chosen_title().as_str(), "Sample Show Abroad");
-    assert_eq!(
-        rig.row_texts()[1],
-        "Without a name: Fits this video's length [On]"
-    );
     let last_asked = || {
         rig.site
             .shelf()
@@ -274,23 +274,19 @@ fn the_delay_works_on_a_chosen_file_and_ends_with_it() {
     timing.invoke_reset();
     assert_eq!(delay(), SubtitleDelay::NONE);
 
-    // Another source of the video is the same film, so a file keeps its delay by the usual rule.
+    // The usual rule: a shift stays for another source and another file, and ends with the video.
     timing.invoke_move(-200);
     switch_source(rig.ctx(), 1);
     rig.settle();
-    let kept = rig.ctx().services.playback.as_ref().expect("a player");
-    let after_switch = kept.subtitle_delay();
-    rig.list().invoke_opened();
-    rig.wait_until("the list", |rig| {
-        !rig.state_of(&other).is_empty() || rig.rows().len() == 4
-    });
+    let playback = rig.ctx().services.playback.as_ref().expect("a player");
+    assert_eq!(playback.subtitle_delay().ms(), -200);
+    rig.wait_until("the list", |rig| rig.rows().len() == 4);
     rig.list().invoke_pick(other.as_str().into());
     rig.wait_until("the other file", |rig| rig.state_of(&other) == "On");
-    assert_eq!(
-        kept.subtitle_delay(),
-        SubtitleDelay::NONE,
-        "another file starts at its own time ({after_switch:?} before)"
-    );
+    assert_eq!(playback.subtitle_delay().ms(), -200);
+    exit_player(rig.ctx(), &rig.bridge.ui, None);
+    rig.play_film(&[]);
+    assert_eq!(playback.subtitle_delay(), SubtitleDelay::NONE);
 }
 
 /// People talk; the best file was made for a film that ran at 25 pictures a second and starts late,
@@ -343,10 +339,26 @@ fn the_automatic_sync_works_on_a_chosen_file_and_a_refusal_leads_to_the_next() {
 
 /// The same bytes from the site and from the provider become the same saved text, whatever the
 /// encoding and format.
+fn reads_like_a_providers(kind: &str, body: &[u8]) {
+    let rig = OnlineRig::new(&format!("panel_arabic_{kind}"), &["ara"]);
+    rig.site.offer("ar", GROUP, END_S, Some(body));
+    rig.play_film(&[]);
+    rig.wait_until(kind, |rig| rig.shown() == "Arabic (online)");
+    let shown = rig.player.shown_subtitle_file().expect("on").url;
+    let text = std::fs::read_to_string(&shown).expect("UTF-8");
+    assert!(text.contains(GREETING), "{kind}: {text}");
+    let ending = std::path::Path::new(&shown).extension();
+    assert!(ending.is_some_and(|ending| ending == kind), "{shown}");
+    let same = subtitle_store::normalize_subtitle(body, "Arabic").expect("readable");
+    assert_eq!(same.text, text, "{kind}: as from a provider");
+}
+
+/// "Hello" in Arabic.
+const GREETING: &str = "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}";
+
 #[test]
-fn arabic_files_of_every_kind_read_like_a_providers() {
-    let greeting = "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}";
-    // "مرحبا" in Windows-1256.
+fn an_arabic_file_in_an_old_encoding_reads_like_a_providers() {
+    // The greeting in Windows-1256.
     let old: &[u8] = &[0xE3, 0xD1, 0xCD, 0xC8, 0xC7];
     let mut srt = Vec::new();
     for n in 1..=9 {
@@ -354,29 +366,20 @@ fn arabic_files_of_every_kind_read_like_a_providers() {
         srt.extend(old);
         srt.extend(b"\r\n\r\n");
     }
-    let vtt = format!("WEBVTT\n\n00:01.000 --> 00:04.000\n{greeting}\n");
+    reads_like_a_providers("srt", &srt);
+}
+
+#[test]
+fn an_arabic_vtt_file_reads_like_a_providers() {
+    let vtt = format!("WEBVTT\n\n00:01.000 --> 00:04.000\n{GREETING}\n");
+    reads_like_a_providers("vtt", vtt.as_bytes());
+}
+
+#[test]
+fn an_arabic_ass_file_reads_like_a_providers() {
     let ass = format!(
         "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, \
-         MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{greeting}\n"
+         MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{GREETING}\n"
     );
-    let kinds: [(&str, Vec<u8>); 3] = [
-        ("srt", srt),
-        ("vtt", vtt.into_bytes()),
-        ("ass", ass.into_bytes()),
-    ];
-    for (kind, body) in kinds {
-        let rig = OnlineRig::new(&format!("panel_arabic_{kind}"), &["ara"]);
-        rig.site.offer("ar", GROUP, END_S, Some(&body));
-        rig.play_film(&[]);
-        rig.wait_until(kind, |rig| rig.shown() == "Arabic (online)");
-        let shown = rig.player.shown_subtitle_file().expect("on").url;
-        let text = std::fs::read_to_string(&shown).expect("UTF-8");
-        assert!(text.contains(greeting), "{kind}: {text}");
-        let is_ass = std::path::Path::new(&shown)
-            .extension()
-            .is_some_and(|ending| ending == "ass");
-        assert_eq!(is_ass, kind == "ass", "{shown}");
-        let same = subtitle_store::normalize_subtitle(&body, "Arabic").expect("readable");
-        assert_eq!(same.text, text, "{kind}: as from a provider");
-    }
+    reads_like_a_providers("ass", ass.as_bytes());
 }

@@ -111,6 +111,8 @@ mod webview_dialog;
 #[cfg(test)]
 mod online_subtitle_rig;
 #[cfg(test)]
+mod online_subtitle_shelf;
+#[cfg(test)]
 mod test_bridge;
 #[cfg(test)]
 mod test_speech;

@@ -403,8 +403,8 @@ fn an_answer_for_a_video_that_was_left_goes_nowhere() {
 fn a_download_for_a_video_that_was_left_goes_nowhere() {
     let rig = OnlineRig::new("online_left_download", &["ara"]);
     with_arabic(&rig);
+    rig.site.hold_up_downloads();
     rig.play_film(&[]);
-    rig.site.hold_up();
     rig.wait_until("a download", |rig| !rig.site.shelf().downloads.is_empty());
     rig.show_title("https://p.test/other", "Movie", None);
     let ticket = rig.open(&rig.item(None));

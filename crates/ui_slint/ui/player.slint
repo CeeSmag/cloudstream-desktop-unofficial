@@ -690,7 +690,7 @@ export component PlayerOverlay inherits Rectangle {
     if root.open-panel == 5: OnlineSubtitlePanel {
         x: parent.width - self.width - 32px;
         y: 72px;
-        room: min(560px, parent.height - 170px);
+        room: min(560px, parent.height - 176px);
         back => { root.open-panel = 2; keys.focus(); }
         close => { root.open-panel = 0; keys.focus(); }
         languages => { root.open-panel = 3; keys.focus(); }

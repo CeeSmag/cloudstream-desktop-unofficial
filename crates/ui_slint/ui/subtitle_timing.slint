@@ -243,19 +243,30 @@ export component SubtitleTimingPanel inherits Rectangle {
                     accessible-label: self.text;
                 }
 
-                TvButton {
-                    text: SubtitleTiming.sync-goes-on ? "Stop syncing" : "Automatic sync";
-                    icon: SubtitleTiming.sync-goes-on ? Icons.close : Icons.sparkles;
-                    kind: "tonal";
-                    compact: true;
-                    enabled: SubtitleTiming.can-sync || SubtitleTiming.sync-goes-on;
-                    clicked => {
-                        if SubtitleTiming.sync-goes-on {
-                            SubtitleTiming.cancel-sync();
-                        } else {
-                            SubtitleTiming.sync();
+                HorizontalLayout {
+                    spacing: 8px;
+                    TvButton {
+                        text: SubtitleTiming.sync-goes-on ? "Stop syncing" : "Automatic sync";
+                        icon: SubtitleTiming.sync-goes-on ? Icons.close : Icons.sparkles;
+                        kind: "tonal";
+                        compact: true;
+                        horizontal-stretch: 1;
+                        enabled: SubtitleTiming.can-sync || SubtitleTiming.sync-goes-on;
+                        clicked => {
+                            if SubtitleTiming.sync-goes-on {
+                                SubtitleTiming.cancel-sync();
+                            } else {
+                                SubtitleTiming.sync();
+                            }
+                            root.release-keyboard();
                         }
-                        root.release-keyboard();
+                    }
+                    if SubtitleTiming.sync-refused && root.can-find-online: TvButton {
+                        text: "Find another";
+                        icon: Icons.globe;
+                        compact: true;
+                        horizontal-stretch: 1;
+                        clicked => { root.find-online(); }
                     }
                 }
 
@@ -267,13 +278,6 @@ export component SubtitleTimingPanel inherits Rectangle {
                     wrap: word-wrap;
                     accessible-role: text;
                     accessible-label: self.text;
-                }
-
-                if SubtitleTiming.sync-refused && root.can-find-online: TvButton {
-                    text: "Find another one online";
-                    icon: Icons.globe;
-                    compact: true;
-                    clicked => { root.find-online(); }
                 }
 
                 HorizontalLayout {

@@ -96,6 +96,8 @@ pub(crate) fn open_session_ui(
     let opened = prepare_open_session(ctx, item, data, preferred_resolution);
     if let Some(ui) = ctx.window() {
         clear_video_frame(ctx, &ui);
+        // The menus of the video before would stay until the new one has tracks.
+        reset_tracks_ui(ctx, &ui);
         withdraw_offer(&ui);
         show_opening_started(&ui, shown_title);
         sync_subtitles_indicator(ctx, &ui);

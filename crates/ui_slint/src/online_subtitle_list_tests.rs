@@ -17,6 +17,7 @@ fn file(address: &str, marks: FileMarks) -> RankedFile {
             fps_milli: None,
             hearing_impaired: marks.hearing_impaired,
             machine_made: marks.machine_made,
+            is_converted: false,
             region: None,
         },
         marks,
@@ -157,6 +158,20 @@ fn list_view_an_unsure_title_is_a_question() {
         Message::WhichTitle(vec![
             "Sample Kitchen (2023, film)".to_owned(),
             "Sample Kitchen (series)".to_owned()
+        ])
+    );
+
+    // Two that read the same are told apart by their names in their own languages.
+    let abroad = SiteTitle {
+        other_names: vec!["Sample Kitchen".to_owned(), "Cocina".to_owned()],
+        ..title(Some(2023), TitleKind::Film)
+    };
+    let twins = [title(Some(2023), TitleKind::Film), abroad];
+    assert_eq!(
+        view(&searches, &twins).message,
+        Message::WhichTitle(vec![
+            "Sample Kitchen (2023, film)".to_owned(),
+            "Sample Kitchen / Cocina (2023, film)".to_owned()
         ])
     );
 }

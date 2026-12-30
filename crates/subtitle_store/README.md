@@ -1,12 +1,13 @@
 # subtitle_store
 
 Downloads the subtitle files a provider offers, cleans them up (unpacks, decodes, detects the
-kind) and keeps them on disk, so the player only ever opens local files. No subtitles come from
-anywhere but the provider.
+kind) and keeps them on disk, so the player only ever opens local files. Files found online
+(`online_subtitles`) take the same way; which address goes through whom is decided by the
+`SubtitleFetcher` the app wires (`app_shell::online_subtitle_files`).
 
 | Part | Responsibility |
 |---|---|
-| `SubtitleFetcher` / `UreqSubtitleFetcher` | one HTTP download: 5 s timeout (3 s connect), 8 MB cap, the provider's headers |
+| `SubtitleFetcher` / `UreqSubtitleFetcher` | one HTTP download: 5 s timeout (3 s connect), 8 MB cap, the provider's headers. A fetcher may refuse to ask (`FetchError::NotAsked`: no second try) and may keep an answer from naming more addresses (`may_name_addresses`) |
 | `normalize_subtitle` | unzip or gunzip, decode (`text_encoding`: UTF-8, UTF-16 with or without its mark, Windows-1252; `arabic_code_pages`: Windows-1256 and ISO-8859-6, known by their whole words of Arabic letters, with the provider's language label as a hint), refuse web pages, detect the format |
 | `hls_subtitles` | flatten a segmented M3U8 subtitle playlist into one WebVTT file |
 | `host_circuit` | per-session host circuit breaker (`HostCircuit`): trips after 3 consecutive failures so remaining URLs on a blocked host skip immediately |

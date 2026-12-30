@@ -21,6 +21,7 @@ player or the disk: found files are downloaded and cleaned by `subtitle_store`, 
 | `automatic_picks` | the three files loaded without asking |
 | `Tsdb` | the site: its documented addresses only (`/v1`, `/get`), answers read leniently |
 | `UreqSiteFetcher` | one request: 8 s, size cap, redirects followed one by one, HTTPS and public computers only |
+| `RequestSpacing` | at least a second between two requests, whoever asks |
 | `SitePauses` | leaves the site alone after "too many requests", as long as it asks, or after three failures (5 min) |
 | `AnswerMemory`, `DownloadMemory` | nothing known is asked again in one run (24 answers, 1 MB of files) |
 

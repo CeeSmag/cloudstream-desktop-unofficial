@@ -109,9 +109,12 @@ pub fn rank_files(files: &[OnlineFile], place: Place, video: &PlayingVideo) -> V
         })
         .collect();
     judged.sort_by_cached_key(|one| order_key(one, &playing, video.length_s));
+    let suitable = judged.len();
     let kept = without_copies(judged);
     tracing::debug!(
         offered,
+        // Copies of another one, and what a list of this length has no room for.
+        not_listed = suitable - kept.len(),
         kept = kept.len(),
         ?usual_end,
         "online subtitles put in order"
@@ -199,9 +202,10 @@ fn fit_of(
     let covered = u64::from(end_s) * 100 / u64::from(video_s.max(1));
     if release.is_half_a_film() || covered < u64::from(HALF_COVERED_PERCENT) {
         Fit::HalfAFilm
-    } else if end_s > video_s.saturating_add(MAX_AFTER_END_S) || !covers(end_s, video_s) {
-        Fit::OtherVersion
-    } else if is_for_faster_video(file, release, end_s, usual_end) {
+    } else if end_s > video_s.saturating_add(MAX_AFTER_END_S)
+        || !covers(end_s, video_s)
+        || is_for_faster_video(file, release, end_s, usual_end)
+    {
         Fit::OtherVersion
     } else {
         Fit::Suits
@@ -226,7 +230,18 @@ fn is_for_faster_video(
 }
 
 /// Smaller is better, field by field.
-type OrderKey = (bool, Fit, bool, u8, u32, bool, Reverse<u32>, String, String);
+type OrderKey = (
+    bool,
+    Fit,
+    bool,
+    u8,
+    bool,
+    u32,
+    bool,
+    Reverse<u32>,
+    String,
+    String,
+);
 
 fn order_key(one: &Judged, playing: &ReleaseName, video_s: Option<u32>) -> OrderKey {
     let is_other_group = !playing
@@ -249,6 +264,7 @@ fn order_key(one: &Judged, playing: &ReleaseName, video_s: Option<u32>) -> Order
         one.fit,
         is_other_group,
         source,
+        one.file.is_converted,
         distance,
         one.file.hearing_impaired,
         Reverse(one.file.lines),

@@ -9,7 +9,7 @@ use crate::subtitle_site::{FileAnswer, SiteError, SiteTitle};
 use crate::title_id::TitleId;
 use crate::video_query::{LanguageCode, TitleKind};
 
-use super::tsdb_address::{file_address, region_of};
+use super::tsdb_address::{file_address, is_converted, region_of};
 
 /// The most characters kept of a name; a release or title has far fewer.
 const MAX_TEXT_CHARS: usize = 200;
@@ -156,6 +156,7 @@ impl FileItem {
         let region = region_of(&self.language, language)?;
         let address = file_address(&self.download_url, self.format.as_deref().unwrap_or("srt"))?;
         Some(OnlineFile {
+            is_converted: is_converted(&address),
             address,
             release: short(self.release_name.unwrap_or_default()),
             length_s: self

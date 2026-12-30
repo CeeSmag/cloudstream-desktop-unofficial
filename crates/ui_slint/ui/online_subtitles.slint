@@ -101,7 +101,7 @@ component FileRow inherits Rectangle {
                 // The end of a release's name tells the versions apart, so it has room for two lines.
                 wrap: char-wrap;
                 overflow: elide;
-                max-height: 32px;
+                height: min(self.preferred-height, 32px);
             }
             if root.item.note != "": Text {
                 text: root.item.note;
@@ -111,6 +111,7 @@ component FileRow inherits Rectangle {
             }
         }
         if root.item.state != "": HorizontalLayout {
+            horizontal-stretch: 0;
             spacing: 5px;
             cross-axis-alignment: center;
             if root.item.is-showing || root.item.state == "Added": TvIcon {
@@ -124,6 +125,7 @@ component FileRow inherits Rectangle {
                 font-size: 11.5px;
                 font-weight: 600;
                 vertical-alignment: center;
+                horizontal-stretch: 0;
             }
         }
     }
@@ -134,7 +136,7 @@ component LanguageRow inherits HorizontalLayout {
     in property <OnlineSubtitleItem> item;
 
     padding-left: 4px;
-    padding-right: 4px;
+    padding-right: 14px;
     padding-bottom: 6px;
     spacing: 8px;
     Text {
@@ -197,6 +199,9 @@ export component OnlineSubtitlePanel inherits Rectangle {
     callback sync();
 
     property <length> row-height: 60px;
+    /// The empty upper part of a language's line, which the first one does without.
+    property <length> language-gap: 26px;
+    property <length> rows-height: max(0px, OnlineSubtitleList.rows.length * root.row-height - root.language-gap);
     property <bool> asks-title: OnlineSubtitleList.titles.length > 0;
     /// The file or title the arrow keys are at; -1 for none yet.
     property <int> current: -1;
@@ -368,21 +373,28 @@ export component OnlineSubtitlePanel inherits Rectangle {
                 pointed-at => { root.current = index; }
             }
 
-            list := ListView {
-                visible: OnlineSubtitleList.rows.length > 0;
-                preferred-height: OnlineSubtitleList.rows.length * root.row-height;
-                min-height: min(self.preferred-height, 2.5 * root.row-height);
-                max-height: self.preferred-height;
+            Rectangle {
+                clip: true;
+                preferred-height: root.rows-height;
+                min-height: min(root.rows-height, 2 * root.row-height);
+                max-height: root.rows-height;
                 vertical-stretch: 1;
-                for row[index] in OnlineSubtitleList.rows: Rectangle {
-                    height: root.row-height;
-                    if row.is-language: LanguageRow { item: row; }
-                    if !row.is-language: FileRow {
-                        height: parent.height - 4px;
-                        item: row;
-                        current: index == root.current;
-                        chosen => { root.choose(index); }
-                        pointed-at => { root.current = index; }
+                list := ListView {
+                    y: -root.language-gap;
+                    height: parent.height + root.language-gap;
+                    visible: OnlineSubtitleList.rows.length > 0;
+                    for row[index] in OnlineSubtitleList.rows: Rectangle {
+                        height: root.row-height;
+                        if row.is-language: LanguageRow { item: row; }
+                        if !row.is-language: FileRow {
+                            x: 0px;
+                            width: parent.width - 10px;
+                            height: parent.height - 4px;
+                            item: row;
+                            current: index == root.current;
+                            chosen => { root.choose(index); }
+                            pointed-at => { root.current = index; }
+                        }
                     }
                 }
             }

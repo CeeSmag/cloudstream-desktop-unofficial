@@ -133,9 +133,14 @@ impl SubtitleDeliveryHandle {
             &self.budget,
             OfferedBy::OnlineSite,
         );
-        batch.submit(tracks);
-        batch.finish();
-        self.lock_online().push(batch);
+        // Noted before anything is queued: a `stop` from here on either finds it or is seen below.
+        self.lock_online().push(Arc::clone(&batch));
+        if self.active.load(Ordering::SeqCst) {
+            batch.submit(tracks);
+            batch.finish();
+        } else {
+            batch.stop();
+        }
     }
 
     fn lock_budget(&self) -> MutexGuard<'_, QueueBudget> {

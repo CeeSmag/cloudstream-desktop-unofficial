@@ -474,3 +474,82 @@ race-{round}"
         assert!(!ready.iter().any(|(lang, _)| lang == "French"));
     }
 }
+
+/// Files found online come after the provider's downloads ended: the best first, one at a time,
+/// counted with the others, and one that does not load is named.
+#[test]
+fn online_files_come_in_order_are_counted_and_failures_are_named() {
+    let scratch = Scratch::new();
+    let loader = routing_loader(&scratch, "dead.test");
+    let pump = EventPump::new(|| false);
+    let handle = start_with(&loader, "prov\nonline", vec![arabic()], &pump);
+    handle.keep_room_for_missing();
+    handle.finish_discovery();
+    assert!(!handle.has_files_of(&arabic()));
+    let online = |url: &str| sub("Arabic (online)", url);
+    handle.submit_online(&[
+        online("https://ok.test/get/1"),
+        online("https://dead.test/get/2"),
+        online("https://ok.test/get/3"),
+    ]);
+    assert!(handle.has_files_of(&arabic()));
+    wait_until("the batch", || !handle.snapshot().busy);
+    let snapshot = handle.snapshot();
+    let counts = (snapshot.submitted, snapshot.ready, snapshot.failed);
+    assert_eq!(counts, (3, 2, 1));
+    let told: Vec<String> = pump
+        .drain()
+        .into_iter()
+        .filter_map(|event| match event {
+            UiEvent::SubtitleReady(_, ready) => Some(ready.remote_url),
+            UiEvent::OnlineSubtitleFailed(_, address) => Some(format!("failed {address}")),
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        "https://ok.test/get/1",
+        "failed https://dead.test/get/2",
+        "https://ok.test/get/3",
+    ];
+    assert_eq!(told, expected);
+
+    // Chosen by the viewer: once, and again after it failed.
+    handle.submit_chosen(&online("https://ok.test/get/1"));
+    handle.submit_chosen(&online("https://dead.test/get/2"));
+    wait_until("the second try", || !handle.snapshot().busy);
+    assert_eq!(handle.snapshot().submitted, 4);
+}
+
+/// Race test: online files are submitted from two threads while a third leaves the video. Whatever
+/// the order, no worker goes on afterwards and nothing comes after the leaving was noticed.
+#[test]
+fn online_files_racing_with_leaving_the_video_stop_with_it() {
+    let scratch = Scratch::new();
+    let (loader, fetcher) = loader_in(&scratch, Duration::from_millis(1));
+    for round in 0..60 {
+        let pump = EventPump::new(|| false);
+        let key = format!("prov\nleave-{round}");
+        let handle = start_with(&loader, &key, vec![arabic()], &pump);
+        handle.finish_discovery();
+        let url = |n: usize| format!("https://s/{round}/{n}.vtt");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let tracks: Vec<_> = (0..3).map(|n| sub("Arabic", &url(n))).collect();
+                handle.submit_online(&tracks);
+            });
+            scope.spawn(|| handle.submit_chosen(&sub("Arabic", &url(9))));
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_micros(round * 40));
+                handle.stop();
+            });
+        });
+        wait_until("no worker is busy", || !handle.snapshot().busy);
+        let _ = pump.drain();
+        let calls = fetcher.calls.load(Ordering::SeqCst);
+        handle.submit_online(&[sub("Arabic", &url(20))]);
+        handle.submit_chosen(&sub("Arabic", &url(21)));
+        std::thread::sleep(Duration::from_millis(3));
+        assert_eq!(fetcher.calls.load(Ordering::SeqCst), calls, "round {round}");
+        assert_eq!(pump.drain().len(), 0, "round {round}");
+    }
+}

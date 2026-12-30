@@ -20,6 +20,7 @@ fn file(release: &str, length_s: u32, lines: u32) -> OnlineFile {
         fps_milli: None,
         hearing_impaired: false,
         machine_made: false,
+        is_converted: false,
         region: None,
     }
 }
@@ -182,6 +183,18 @@ fn rank_files_the_same_text_is_offered_once_and_the_list_is_short() {
     assert_eq!(
         names(&rank_files(&copies, FILM, &video(FILM_S, ""))),
         ["Sample.A"]
+    );
+    let first_is_converted = [
+        OnlineFile {
+            is_converted: true,
+            ..file("Sample.A", 8_690, 1_000)
+        },
+        file("Sample.B", 8_690, 1_000),
+    ];
+    assert_eq!(
+        names(&rank_files(&first_is_converted, FILM, &video(FILM_S, ""))),
+        ["Sample.B"],
+        "the one that need not be converted, which may fail"
     );
     let many: Vec<OnlineFile> = (0..90)
         .map(|n| file("Sample", 8_600 + n, 1_000 + n))

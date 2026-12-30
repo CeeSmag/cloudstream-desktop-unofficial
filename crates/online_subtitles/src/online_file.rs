@@ -18,6 +18,8 @@ pub struct OnlineFile {
     pub hearing_impaired: bool,
     /// Written or translated by a program, as far as the site knows.
     pub machine_made: bool,
+    /// The site has to turn it into a form the app reads, which does not work for every file.
+    pub is_converted: bool,
     /// Where its form of the language is spoken, when the site keeps several ("Brazil").
     pub region: Option<&'static str>,
 }

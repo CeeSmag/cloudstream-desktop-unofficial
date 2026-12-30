@@ -120,6 +120,7 @@ pub(crate) fn file(release: &str, length_s: u32) -> OnlineFile {
         fps_milli: None,
         hearing_impaired: false,
         machine_made: false,
+        is_converted: false,
         region: None,
     }
 }

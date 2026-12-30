@@ -2,6 +2,7 @@
 //! `cargo test -p online_subtitles --test live_lookup -- --ignored --test-threads=1`
 //!
 //! The titles are public facts (ids and names); nothing of a file's text is printed.
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)] // test code: failing fast is the point
 
 use std::sync::Arc;
 use std::time::Duration;
