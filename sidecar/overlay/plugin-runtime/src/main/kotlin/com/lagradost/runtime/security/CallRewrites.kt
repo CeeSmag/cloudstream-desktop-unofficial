@@ -39,6 +39,7 @@ object CallRewrites {
         onInstance("java/security/Provider", "configure", "($STRING)Ljava/security/Provider;", STUBS + "ProviderStub")
         processSettings()
         loggers()
+        classesByName()
         for (method in ExecutorsStub.INTERCEPTED_METHODS) {
             onClass("java/util/concurrent/Executors", method.substringBefore(':'), method.substringAfter(':'), STUBS + "ExecutorsStub")
         }
@@ -99,6 +100,11 @@ object CallRewrites {
         onClass(URL, "setURLStreamHandlerFactory", "(Ljava/net/URLStreamHandlerFactory;)V", stub)
         onClass(SYSTEM, "setIn", "(Ljava/io/InputStream;)V", stub)
         for (name in listOf("setOut", "setErr")) onClass(SYSTEM, name, "(Ljava/io/PrintStream;)V", stub)
+    }
+
+    /** Kotlin's own check whether a class is there also starts it, whatever its name. */
+    private fun MutableMap<MemberRef, Redirect>.classesByName() {
+        for (rest in listOf("", STRING)) onClass("kotlin/jvm/internal/Intrinsics", "checkHasClass", "($STRING$rest)V", STUBS + "ClassSearchStub")
     }
 
     private fun MutableMap<MemberRef, Redirect>.loggers() {

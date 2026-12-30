@@ -120,7 +120,7 @@ internal object FileRules {
 
     /** Reflection has no such check, so a member of the program that is handed a file or a path is closed there. */
     fun isHandedAFile(member: Member): Boolean {
-        if (member !is Executable || member.declaringClass.classLoader is CompatPluginClassLoader) return false
+        if (member !is Executable || member.parameterCount == 0 || member.declaringClass.classLoader is CompatPluginClassLoader) return false
         val descriptor = member.parameterTypes.joinToString("", "(", ")V") { Type.getDescriptor(it) }
         val name = if (member is Constructor<*>) "<init>" else member.name
         return checksFor(MemberRef(Type.getInternalName(member.declaringClass), name, descriptor)).isNotEmpty()

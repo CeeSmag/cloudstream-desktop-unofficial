@@ -34,6 +34,18 @@ object LibraryCallGuard {
         if (!ReflectionStub.isReflectionAllowed(member)) requireNoPlugin(member.declaringClass, if (member is Constructor<*>) CONSTRUCTOR else member.name)
     }
 
+    /** The same for Rhino's helper that makes objects: the parts of the engine are its own affair. */
+    @JvmStatic
+    fun checkOfScripts(member: Member) {
+        if (!member.declaringClass.name.startsWith("org.mozilla.")) check(member)
+    }
+
+    /** The same for exceptions, which coroutines make a copy of to add where it was waited for. */
+    @JvmStatic
+    fun checkOfCopies(member: Member) {
+        if (!Throwable::class.java.isAssignableFrom(member.declaringClass)) check(member)
+    }
+
     /** Before an object of [type] is made. */
     @JvmStatic
     fun check(type: Class<*>) = require(type, CONSTRUCTOR)
@@ -58,6 +70,32 @@ object LibraryCallGuard {
         throw ClassNotFoundException("Plugin Security: '$plain' is closed to plugins, also through a library.")
     }
 
+    /**
+     * The same for Rhino, which also looks for its own parts by name. When its compiler is refused it
+     * interprets every script instead, at half the speed and without a word.
+     */
+    @JvmStatic
+    fun checkNameOfScripts(name: String) {
+        if (!PluginSecurityPolicy.isClassAllowed(name) && callerOfLibrary() !in SCRIPT_ENGINE) checkName(name)
+    }
+
+    /**
+     * Before the script compiler makes a class of bytes, which no verifier has seen: they must come from
+     * where it has just been told to compile a script.
+     */
+    @JvmStatic
+    fun checkCompiled(@Suppress("UNUSED_PARAMETER") bytes: Any?) {
+        if (callerOfLibrary() == SCRIPT_CONTEXT || PluginTrust.callerIsTrusted()) return
+        AppLogger.w("Plugin Security: Blocked a class made of bytes by way of the script compiler")
+        throw SecurityException("Plugin Security: the script compiler is closed to plugins.")
+    }
+
+    /** The program's class that called the library method which asks here, or `null` for one of a plugin. */
+    private fun callerOfLibrary(): String? = STACK.walk { frames ->
+        val caller = frames.map { it.declaringClass }.dropWhile { it == LibraryCallGuard::class.java }.skip(1).findFirst().orElse(null)
+        caller?.takeIf { it.classLoader === LibraryCallGuard::class.java.classLoader }?.name
+    }
+
     private fun isOfTheProgram(name: String): Boolean = try {
         Class.forName(name, false, LibraryCallGuard::class.java.classLoader)
         true
@@ -70,6 +108,14 @@ object LibraryCallGuard {
     fun checkAddress(address: URL) {
         if (address.protocol in WEB || PluginTrust.callerIsTrusted()) return
         throw SecurityException("Plugin Security: '${address.protocol}:' addresses are closed to plugins, also through a library.")
+    }
+
+    /** Before a library has the system open an address, with whatever program belongs to it. */
+    @JvmStatic
+    fun checkOpened(address: String) {
+        if (PluginTrust.callerIsTrusted()) return
+        AppLogger.w("Plugin Security: Blocked a library that would have the system open an address")
+        throw SecurityException("Plugin Security: having the system open '${address.substringBefore(':')}:' addresses is closed to plugins.")
     }
 
     /** Before a library looks a host up: refuses the names the plugin's own lookup refuses. */
@@ -123,4 +169,14 @@ object LibraryCallGuard {
 
     private const val CONSTRUCTOR = "<init>"
     private val WEB = setOf("http", "https")
+
+    private const val SCRIPT_CONTEXT = "org.mozilla.javascript.Context"
+
+    /** Those that look for a class by a name of their own. Others do it by a name that a script or a plugin gave them. */
+    private val SCRIPT_ENGINE = setOf(
+        SCRIPT_CONTEXT, "org.mozilla.javascript.ContextFactory", "org.mozilla.javascript.Kit", "org.mozilla.javascript.NativeJavaObject",
+        "org.mozilla.javascript.ScriptRuntime", "org.mozilla.javascript.VMBridge", "org.mozilla.classfile.TypeInfo",
+    )
+
+    private val STACK = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
 }

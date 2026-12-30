@@ -21,10 +21,13 @@ internal object ClosedClasses {
 
     /** They open files by path, past the check of the plugin's folder. */
     private val FILE_SYSTEMS = listOf(
-        "okio.FileSystem", "okio.JvmSystemFileSystem", "okio.NioSystemFileSystem", "okio.NioFileSystemWrappingFileSystem",
+        "okio.FileSystem", "okio.ForwardingFileSystem", "okio.ZipFileSystem", "okio.JvmSystemFileSystem", "okio.NioSystemFileSystem", "okio.NioFileSystemWrappingFileSystem",
         "okio.internal.ResourceFileSystem", "kotlin.io.path.", "kotlinx.io.files.",
         "com.android.dex.", "com.android.dx.", "com.android.multidex.",
     )
+
+    /** It makes objects of the classes that a file names, with whatever class loader it is given. */
+    private const val SERVICE_FINDER = "kotlinx.coroutines.internal.FastServiceLoader"
 
     /**
      * Of the JDK: a class loader, the tools (`jar` and others), log handlers that write files, connect
@@ -36,7 +39,7 @@ internal object ClosedClasses {
         "java.security.DomainLoadStoreParameter", "java.security.Policy", "java.security.URIParameter", "java.security.cert.LDAPCertStoreParameters",
     )
 
-    private val PREFIXES = CLASS_DEFINERS + SCRIPT_SOURCES + ADDRESS_OPENER + FILE_SYSTEMS + JDK
+    private val PREFIXES = CLASS_DEFINERS + SCRIPT_SOURCES + ADDRESS_OPENER + SERVICE_FINDER + FILE_SYSTEMS + JDK
 
     fun isClosed(className: String): Boolean = PREFIXES.any { className.startsWith(it) }
 }

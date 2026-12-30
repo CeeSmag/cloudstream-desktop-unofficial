@@ -23,13 +23,14 @@ internal object LibraryWeaver {
     private val GUARD = Type.getInternalName(LibraryCallGuard::class.java)
     private const val REFLECT = "java/lang/reflect/"
     private val MEMBER_CHECK = Check("check", "Ljava/lang/reflect/Member;")
+    private val NAME_CHECK = Check("checkName", "Ljava/lang/String;", isOfArgument = true)
 
     /** @throws IllegalStateException when the class is not what was reviewed: a newer library, say */
     fun weave(bytes: ByteArray, plan: GuardedClass): ByteArray {
         val reader = ClassReader(bytes)
         val type = ClassNode().also { reader.accept(it, 0) }
         for (entry in plan.entries) guardEntry(type, entry)
-        val guardedCalls = if (plan.isGuardedByCall) type.methods.filter { it.name != plan.ownCalls }.sumOf(::guardCalls) else 0
+        val guardedCalls = if (plan.isGuardedByCall) type.methods.filter { it.name != plan.ownCalls }.sumOf { guardCalls(it, plan.rule) } else 0
         check(guardedCalls > 0 || !plan.isGuardedByCall) { "${type.name} no longer has a call to guard" }
         return ClassWriter(reader, ClassWriter.COMPUTE_MAXS).also { type.accept(it) }.toByteArray()
     }
@@ -48,12 +49,15 @@ internal object LibraryWeaver {
         method.instructions.insert(guard)
     }
 
-    /** Puts a check in front of each reflective call and has addresses opened by the guard. */
-    private fun guardCalls(method: MethodNode): Int {
+    /**
+     * Puts a check in front of each reflective call and each search for a class by name, and has addresses
+     * opened by the guard. [rule] is added to the names of the checks.
+     */
+    private fun guardCalls(method: MethodNode, rule: String): Int {
         val calls = method.instructions.filterIsInstance<MethodInsnNode>()
         return calls.count { call ->
             val check = checkFor(call)
-            if (check == null) replace(method, call) else true.also { insertBefore(method, call, check) }
+            if (check == null) replace(method, call) else true.also { insertBefore(method, call, check, rule) }
         }
     }
 
@@ -65,6 +69,7 @@ internal object LibraryWeaver {
         call.owner == REFLECT + "Constructor" && call.name == "newInstance" -> MEMBER_CHECK
         call.owner == REFLECT + "Field" && isAccess(call) -> MEMBER_CHECK
         call.owner == "java/lang/Class" && call.name == "newInstance" -> Check("check", "Ljava/lang/Class;")
+        call.owner == "java/lang/Class" && call.name == "forName" || call.owner == "java/lang/ClassLoader" && call.name == "loadClass" -> NAME_CHECK
         // It looks the host up.
         call.owner == "java/net/InetSocketAddress" && call.desc == "(Ljava/lang/String;I)V" ->
             Check("checkHost", "Ljava/lang/String;", isOfArgument = true)
@@ -76,13 +81,13 @@ internal object LibraryWeaver {
         (call.name.startsWith("get") || call.name.startsWith("set")) && call.desc.startsWith("(Ljava/lang/Object;")
 
     /** What is judged lies below the arguments, so these move to variables of their own for a moment. */
-    private fun insertBefore(method: MethodNode, call: MethodInsnNode, check: Check) {
+    private fun insertBefore(method: MethodNode, call: MethodInsnNode, check: Check, rule: String) {
         var slot = method.maxLocals
         val arguments = Type.getArgumentTypes(call.desc).map { type -> (type to slot).also { slot += type.size } }
         val added = InsnList().apply {
             for ((type, variable) in arguments.reversed()) add(VarInsnNode(type.getOpcode(Opcodes.ISTORE), variable))
             add(if (check.isOfArgument) VarInsnNode(Opcodes.ALOAD, method.maxLocals) else InsnNode(Opcodes.DUP))
-            add(guardCall(check.guard, "(${check.type})V"))
+            add(guardCall(check.guard + rule, "(${check.type})V"))
             for ((type, variable) in arguments) add(VarInsnNode(type.getOpcode(Opcodes.ILOAD), variable))
         }
         method.maxLocals = slot
