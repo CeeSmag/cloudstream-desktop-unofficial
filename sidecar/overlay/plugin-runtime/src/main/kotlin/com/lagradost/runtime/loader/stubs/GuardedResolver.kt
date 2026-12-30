@@ -22,13 +22,7 @@ class GuardedResolver(private val dns: Dns) {
         if (resolved.isEmpty()) {
             throw UnknownHostException("No address for '$hostname'")
         }
-        for (addr in resolved) {
-            if (URLStub.isPrivateOrLocalAddress(addr)) {
-                throw SecurityException(
-                    "Plugin Security: Private/local network address '${addr.hostAddress}' for '$hostname' is blocked!",
-                )
-            }
-        }
+        URLStub.requirePublic(hostname, resolved)
         return resolved
     }
 

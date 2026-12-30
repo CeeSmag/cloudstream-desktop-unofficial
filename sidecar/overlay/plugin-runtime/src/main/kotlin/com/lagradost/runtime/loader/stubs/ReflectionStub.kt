@@ -2,11 +2,19 @@ package com.lagradost.runtime.loader.stubs
 
 import com.lagradost.common.logging.AppLogger
 import com.lagradost.runtime.loader.CompatPluginClassLoader
+import com.lagradost.runtime.loader.PluginTrust
 import com.lagradost.runtime.loader.SafePluginClassLoader
+import com.lagradost.runtime.security.CallRewrites
+import com.lagradost.runtime.security.FileRules
 import com.lagradost.runtime.security.GuardedMemberPolicy
+import com.lagradost.runtime.security.KotlinReflectionPolicy
+import com.lagradost.runtime.security.PluginSecurityPolicy
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Constructor
+import java.lang.reflect.Executable
 import java.lang.reflect.Field
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Member
 import java.lang.reflect.Method
 
 /**
@@ -14,6 +22,10 @@ import java.lang.reflect.Method
  * [GuardedMemberPolicy.GUARDED_CLASS_NAMES] (`URLConnection`/`HttpURLConnection`/
  * `HttpsURLConnection`, `InetAddress`, `Proxy`), `java.net.URLClassLoader`, `javax.net.ssl.SSL*Socket*`,
  * and reflective `URL.openConnection`/`openStream`/`getContent`.
+ *
+ * [isReflectionAllowed] is the one rule for reflection of either kind: [KotlinReflectionStub] asks it
+ * about the Java members behind Kotlin's callables. Kotlin's reflection types themselves are open to
+ * reflection as far as they are to a direct call ([KotlinReflectionPolicy.isOpen]).
  */
 object ReflectionStub {
 
@@ -161,23 +173,67 @@ object ReflectionStub {
         "java.lang.Math",
     )
 
-    fun isReflectionAllowed(targetClass: Class<*>, memberName: String? = null): Boolean {
-        var rootClass = targetClass
-        while (rootClass.isArray) {
-            rootClass = rootClass.componentType ?: break
-        }
-        if (rootClass.isPrimitive) return true
+    /**
+     * What the rule says about a whole class: [isClosed] when only trusted plugins may have it, and
+     * [byMember] when the answer depends on the member as well.
+     */
+    private class ClassRule(val isOpen: Boolean, val isClosed: Boolean, val byMember: Boolean)
 
+    /** The answer for a class never changes, and Kotlin's callables ask for the same few again and again. */
+    private val classRules = object : ClassValue<ClassRule>() {
+        override fun computeValue(type: Class<*>): ClassRule {
+            val owner = type.name.replace('.', '/')
+            val byMember = type.name == "java.net.URL" || CallRewrites.isOwner(owner) || KotlinReflectionPolicy.isGuardedOwner(owner)
+            return ClassRule(isOpenClass(type), isClosedClass(type), byMember)
+        }
+    }
+
+    fun isReflectionAllowed(targetClass: Class<*>, memberName: String? = null): Boolean {
+        val rootClass = rootOf(targetClass)
+        val rule = classRules.get(rootClass)
+        return rule.isOpen && (!rule.isClosed || PluginTrust.callerIsTrusted()) &&
+            (!rule.byMember || isOpenMember(rootClass.name, memberName))
+    }
+
+    /**
+     * The same for a member itself, private ones included. Closed as well is one of the program that is
+     * handed a file, which a call of the plugin's own has checked first, and one with a type a call could
+     * not name ([hasClosedType]).
+     */
+    fun isReflectionAllowed(member: Member): Boolean {
+        val name = if (member is Constructor<*>) "<init>" else member.name
+        if (!isReflectionAllowed(member.declaringClass, name)) return false
+        return isOwnClass(member.declaringClass) || !(hasClosedType(member) || FileRules.isHandedAFile(member)) || PluginTrust.callerIsTrusted()
+    }
+
+    /**
+     * Whether a member takes, gives or keeps something closed to plugins, such as a class loader, a socket
+     * or a file system, or is handed a method or field: libraries have private helpers that call whatever
+     * they are given. The verifier judges a plugin's own calls (`CallTargets.handlesClosedType`).
+     */
+    private fun hasClosedType(member: Member): Boolean = when (member) {
+        is Field -> isClosedType(member.type) || isMemberType(member.type)
+        is Executable -> member is Method && isClosedType(member.returnType) ||
+            member.parameterCount > 0 && member.parameterTypes.any { isClosedType(it) || isMemberType(it) }
+        else -> false
+    }
+
+    private fun isClosedType(type: Class<*>) = !type.isPrimitive && classRules.get(rootOf(type)).isClosed
+
+    private fun isMemberType(type: Class<*>) = rootOf(type).let { AccessibleObject::class.java.isAssignableFrom(it) || it == Member::class.java }
+
+    private tailrec fun rootOf(type: Class<*>): Class<*> = if (type.isArray) rootOf(type.componentType) else type
+
+    /** What a plugin may not name it may not reflect on either; its own classes are its own affair. */
+    private fun isClosedClass(rootClass: Class<*>): Boolean =
+        !rootClass.isPrimitive && rootClass.classLoader !is CompatPluginClassLoader && !PluginSecurityPolicy.isClassAllowed(rootClass.name)
+
+    private fun isOpenClass(rootClass: Class<*>): Boolean {
+        if (rootClass.isPrimitive) return true
         val className = rootClass.name
 
         // 1. Explicit Deny & member-guarded JDK types (must stay out of reflection).
-        if (className in GuardedMemberPolicy.GUARDED_CLASS_NAMES) {
-            return false
-        }
-        if (EXPLICIT_DENY_PREFIXES.any { className.startsWith(it) }) {
-            return false
-        }
-        if (className == "java.net.URL" && memberName in BLOCKED_URL_MEMBERS) {
+        if (className in GuardedMemberPolicy.GUARDED_CLASS_NAMES || EXPLICIT_DENY_PREFIXES.any { className.startsWith(it) }) {
             return false
         }
 
@@ -187,72 +243,154 @@ object ReflectionStub {
             return true
         }
 
-        // 3. Safe java.lang and exact java.net value types
-        if (className in SAFE_JAVA_LANG_CLASSES || className in WHITELIST_EXACT) {
-            return true
-        }
+        // 3. Safe java.lang and exact java.net value types, then whitelisted prefixes (Collections,
+        // JSON libraries, CloudStream models, OkHttp). Anything else is denied by default.
+        return className in SAFE_JAVA_LANG_CLASSES || className in WHITELIST_EXACT || WHITELIST_PREFIXES.any { className.startsWith(it) }
+    }
 
-        // 4. Whitelisted prefixes (Collections, JSON libraries, CloudStream models, OkHttp)
-        if (WHITELIST_PREFIXES.any { className.startsWith(it) }) {
-            return true
-        }
-
-        // 5. Default Deny
-        return false
+    private fun isOpenMember(className: String, memberName: String?): Boolean {
+        if (className == "java.net.URL" && memberName in BLOCKED_URL_MEMBERS) return false
+        val owner = className.replace('.', '/')
+        val isClosed = memberName != null && (
+            CallRewrites.isReplaced(owner, memberName) ||
+                (KotlinReflectionPolicy.isGuardedOwner(owner) && !KotlinReflectionPolicy.isOpen(owner, memberName))
+            )
+        // Trusted plugins may do with these by reflection what they like.
+        return !isClosed || PluginTrust.callerIsTrusted()
     }
 
     @JvmStatic
     fun invoke(method: Method, obj: Any?, args: Array<Any?>?): Any? {
-        val declaringClass = method.declaringClass
-        if (!isReflectionAllowed(declaringClass, method.name)) {
-            AppLogger.w("Plugin Security: Blocked reflection invoke on ${declaringClass.name}.${method.name}")
-            throw SecurityException("Plugin Security: Reflection invoke on ${declaringClass.name}.${method.name} is blocked by Default Deny policy.")
-        }
+        requireAllowed(method, "invoke")
         return method.invoke(obj, *(args ?: emptyArray()))
     }
 
     @JvmStatic
     fun get(field: Field, obj: Any?): Any? {
-        val declaringClass = field.declaringClass
-        if (!isReflectionAllowed(declaringClass, field.name)) {
-            AppLogger.w("Plugin Security: Blocked reflection get on ${declaringClass.name}.${field.name}")
-            throw SecurityException("Plugin Security: Reflection get on ${declaringClass.name}.${field.name} is blocked by Default Deny policy.")
-        }
+        requireAllowed(field, "get")
         return field.get(obj)
     }
 
     @JvmStatic
+    fun getBoolean(field: Field, obj: Any?): Boolean = primitive(field).getBoolean(obj)
+
+    @JvmStatic
+    fun getByte(field: Field, obj: Any?): Byte = primitive(field).getByte(obj)
+
+    @JvmStatic
+    fun getChar(field: Field, obj: Any?): Char = primitive(field).getChar(obj)
+
+    @JvmStatic
+    fun getShort(field: Field, obj: Any?): Short = primitive(field).getShort(obj)
+
+    @JvmStatic
+    fun getInt(field: Field, obj: Any?): Int = primitive(field).getInt(obj)
+
+    @JvmStatic
+    fun getLong(field: Field, obj: Any?): Long = primitive(field).getLong(obj)
+
+    @JvmStatic
+    fun getFloat(field: Field, obj: Any?): Float = primitive(field).getFloat(obj)
+
+    @JvmStatic
+    fun getDouble(field: Field, obj: Any?): Double = primitive(field).getDouble(obj)
+
+    @JvmStatic
     fun set(field: Field, obj: Any?, value: Any?) {
-        val declaringClass = field.declaringClass
-        if (!isReflectionAllowed(declaringClass, field.name)) {
-            AppLogger.w("Plugin Security: Blocked reflection set on ${declaringClass.name}.${field.name}")
-            throw SecurityException("Plugin Security: Reflection set on ${declaringClass.name}.${field.name} is blocked by Default Deny policy.")
-        }
+        requireAllowed(field, "set")
         field.set(obj, value)
     }
 
     @JvmStatic
+    fun setBoolean(field: Field, obj: Any?, value: Boolean) = primitive(field).setBoolean(obj, value)
+
+    @JvmStatic
+    fun setByte(field: Field, obj: Any?, value: Byte) = primitive(field).setByte(obj, value)
+
+    @JvmStatic
+    fun setChar(field: Field, obj: Any?, value: Char) = primitive(field).setChar(obj, value)
+
+    @JvmStatic
+    fun setShort(field: Field, obj: Any?, value: Short) = primitive(field).setShort(obj, value)
+
+    @JvmStatic
+    fun setInt(field: Field, obj: Any?, value: Int) = primitive(field).setInt(obj, value)
+
+    @JvmStatic
+    fun setLong(field: Field, obj: Any?, value: Long) = primitive(field).setLong(obj, value)
+
+    @JvmStatic
+    fun setFloat(field: Field, obj: Any?, value: Float) = primitive(field).setFloat(obj, value)
+
+    @JvmStatic
+    fun setDouble(field: Field, obj: Any?, value: Double) = primitive(field).setDouble(obj, value)
+
+    private fun primitive(field: Field): Field {
+        requireAllowed(field, "field access", unlessTrusted = true)
+        // The JVM would judge this class as the caller, not the plugin's, whose own fields are at stake.
+        if (isOwnClass(field.declaringClass)) field.trySetAccessible()
+        return field
+    }
+
+    private fun isOwnClass(target: Class<*>) = target.classLoader is CompatPluginClassLoader
+
+    @JvmStatic
     fun newInstance(constructor: Constructor<*>, args: Array<Any?>?): Any {
-        val declaringClass = constructor.declaringClass
-        if (!isReflectionAllowed(declaringClass, "<init>")) {
-            AppLogger.w("Plugin Security: Blocked reflection newInstance on ${declaringClass.name}")
-            throw SecurityException("Plugin Security: Reflection newInstance on ${declaringClass.name} is blocked by Default Deny policy.")
-        }
+        requireAllowed(constructor, "newInstance")
         return constructor.newInstance(*(args ?: emptyArray()))
+    }
+
+    /** `Class.newInstance()`, which Android code still uses. */
+    @JvmStatic
+    fun newInstance(target: Class<*>): Any {
+        if (!isReflectionAllowed(target, "<init>") && !PluginTrust.callerIsTrusted()) refuse(target, "<init>", "newInstance")
+        @Suppress("DEPRECATION")
+        return if (isOwnClass(target)) newOwnInstance(target) else target.newInstance()
+    }
+
+    /** A plugin may make its own classes that nobody else sees; the errors are those of [Class.newInstance]. */
+    private fun newOwnInstance(target: Class<*>): Any = try {
+        target.getDeclaredConstructor().apply { trySetAccessible() }.newInstance()
+    } catch (missing: NoSuchMethodException) {
+        throw InstantiationException(target.name).initCause(missing)
+    } catch (failure: InvocationTargetException) {
+        throw failure.targetException
     }
 
     @JvmStatic
     fun setAccessible(accessibleObject: AccessibleObject, flag: Boolean) {
-        val (declaringClass, memberName) = when (accessibleObject) {
-            is Method -> accessibleObject.declaringClass to accessibleObject.name
-            is Field -> accessibleObject.declaringClass to accessibleObject.name
-            is Constructor<*> -> accessibleObject.declaringClass to "<init>"
-            else -> null to null
-        }
-        if (declaringClass != null && !isReflectionAllowed(declaringClass, memberName)) {
-            AppLogger.w("Plugin Security: Blocked setAccessible on ${declaringClass.name}")
-            throw SecurityException("Plugin Security: Reflection setAccessible on ${declaringClass.name} is blocked by Default Deny policy.")
-        }
+        requireOpenable(accessibleObject)
         accessibleObject.isAccessible = flag
+    }
+
+    @JvmStatic
+    fun setAccessible(accessibleObjects: Array<AccessibleObject>, flag: Boolean) {
+        // The library's own copy is judged and opened, so that the array cannot change in between.
+        val judged = accessibleObjects.copyOf()
+        judged.forEach { requireOpenable(it, unlessTrusted = true) }
+        AccessibleObject.setAccessible(judged, flag)
+    }
+
+    @JvmStatic
+    fun trySetAccessible(accessibleObject: AccessibleObject): Boolean {
+        requireOpenable(accessibleObject, unlessTrusted = true)
+        return accessibleObject.trySetAccessible()
+    }
+
+    private fun requireOpenable(accessibleObject: AccessibleObject, unlessTrusted: Boolean = false) {
+        if (accessibleObject is Member) requireAllowed(accessibleObject, "setAccessible", unlessTrusted)
+    }
+
+    /** [unlessTrusted]: trusted plugins always had this one unguarded; the others hold for them too. */
+    private fun requireAllowed(member: Member, action: String, unlessTrusted: Boolean = false) {
+        if (isReflectionAllowed(member) || (unlessTrusted && PluginTrust.callerIsTrusted())) return
+        refuse(member.declaringClass, if (member is Constructor<*>) "<init>" else member.name, action)
+    }
+
+    private fun refuse(declaringClass: Class<*>, memberName: String, action: String): Nothing {
+        AppLogger.w("Plugin Security: Blocked reflection $action on ${declaringClass.name}.$memberName")
+        throw SecurityException(
+            "Plugin Security: Reflection $action on ${declaringClass.name}.$memberName is blocked by Default Deny policy.",
+        )
     }
 }

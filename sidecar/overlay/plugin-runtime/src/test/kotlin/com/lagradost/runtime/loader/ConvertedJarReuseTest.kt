@@ -1,5 +1,6 @@
 package com.lagradost.runtime.loader
 
+import com.lagradost.common.platform.PlatformPaths
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.objectweb.asm.ClassWriter
@@ -41,6 +42,13 @@ class ConvertedJarReuseTest {
         writePlugin(plugin, name, "v1")
         plugin.setLastModified(oldTime)
         assertEquals("v1", loadedVersion(plugin, name), "the restored version's own bytes are loaded")
+    }
+
+    /** They convert plugins and store settings, and used to leave both in the folders of whoever ran them. */
+    @Test
+    fun `tests keep their data in a folder of their own`() {
+        val home = checkNotNull(System.getProperty("tests.home")) { "the build file sets it, with the folders that follow from it" }
+        assertTrue(PlatformPaths.appDataDir.startsWith(home), "${PlatformPaths.appDataDir}")
     }
 
     @Test

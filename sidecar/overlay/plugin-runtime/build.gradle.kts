@@ -43,6 +43,9 @@ dependencies {
     // JSON for manifest parsing
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3")
 
+    // Kotlin reflection, to guard it for plugins. The library ships this version already.
+    implementation(libs.kotlin.reflect)
+
     // ASM Bytecode Manipulation for Static Verification + raw-socket remapping
     implementation("org.ow2.asm:asm:9.6")
     implementation("org.ow2.asm:asm-tree:9.6")
@@ -56,6 +59,8 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
+    // Comes with dex-tools; tests make plugins with it.
+    testImplementation("de.femtopedia.dex2jar:dex-writer:2.4.38")
 
     pitestRuntime("org.pitest:pitest-command-line:1.30.2")
     pitestRuntime("org.pitest:pitest-junit5-plugin:1.2.3")
@@ -63,6 +68,15 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+// What the app keeps in the user's own folders goes into the build folder while tests run, new each time.
+tasks.withType<Test>().configureEach {
+    val home = temporaryDir.resolve("home")
+    environment("APPDATA", home.absolutePath)
+    systemProperty("user.home", home.absolutePath)
+    systemProperty("tests.home", home.absolutePath)
+    doFirst { home.deleteRecursively() }
 }
 
 tasks.register<JavaExec>("pitest") {

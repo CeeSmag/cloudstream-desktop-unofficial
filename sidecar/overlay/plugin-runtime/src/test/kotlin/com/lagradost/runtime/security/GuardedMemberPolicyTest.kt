@@ -237,6 +237,48 @@ class GuardedMemberPolicyTest {
         }
     }
 
+    /** Members of `java.lang.reflect` that only describe, and what else [java.lang.Class] offers. */
+    private val reviewedOpenOnReflection: Map<Class<*>, Set<String>> = run {
+        val any = setOf("equals", "hashCode", "toString", "getClass", "notify", "notifyAll", "wait")
+        val annotated = setOf("getAnnotation", "getAnnotations", "getAnnotationsByType", "getDeclaredAnnotation", "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "isAnnotationPresent")
+        val accessible = any + annotated + setOf("isAccessible", "canAccess", "<init>")
+        val member = accessible + setOf("getName", "getModifiers", "getDeclaringClass", "isSynthetic", "toGenericString", "accessFlags")
+        val executable = member + setOf(
+            "getParameterTypes", "getParameterCount", "getGenericParameterTypes", "getParameters", "getExceptionTypes", "getGenericExceptionTypes",
+            "getParameterAnnotations", "getTypeParameters", "isVarArgs", "getAnnotatedReturnType", "getAnnotatedReceiverType", "getAnnotatedParameterTypes", "getAnnotatedExceptionTypes",
+        )
+        mapOf(
+            java.lang.reflect.AccessibleObject::class.java to accessible,
+            java.lang.reflect.Method::class.java to executable + setOf("getReturnType", "getGenericReturnType", "isBridge", "isDefault", "getDefaultValue"),
+            java.lang.reflect.Constructor::class.java to executable,
+            java.lang.reflect.Field::class.java to member + setOf("getType", "getGenericType", "getAnnotatedType", "isEnumConstant"),
+        )
+    }
+
+    @Test
+    fun `every member of java lang reflect is redirected or reviewed`() {
+        for ((type, open) in reviewedOpenOnReflection) {
+            val owner = Type.getInternalName(type)
+            val members = type.methods.map { it.name to Type.getMethodDescriptor(it) } + type.constructors.map { "<init>" to Type.getConstructorDescriptor(it) }
+            val unreviewed = members.filter { (name, descriptor) ->
+                val rule = GuardedMemberPolicy.ruleFor(MemberRef(owner, name, descriptor))
+                rule !is MemberRule.Redirect && name !in open
+            }
+            assertEquals(emptyList(), unreviewed, "guard these of ${type.name} in JavaReflectionPolicy or add them to the open ones")
+        }
+    }
+
+    @Test
+    fun `every redirect of java lang reflect exists and leads to a method of the stub`() {
+        val stub = ReflectionStub::class.java.methods.filter { Modifier.isStatic(it.modifiers) }.map { it.name to Type.getMethodDescriptor(it) }.toSet()
+        for ((ref, rule) in JavaReflectionPolicy.allRedirects()) {
+            val owner = Class.forName(ref.owner.replace('/', '.'))
+            assertTrue(owner.methods.any { it.name == ref.name && Type.getMethodDescriptor(it) == ref.descriptor }, "$ref")
+            assertTrue(rule.name to rule.descriptor in stub, "ReflectionStub lacks ${rule.name}${rule.descriptor}")
+        }
+        assertNull(GuardedMemberPolicy.ruleFor(MemberRef("java/lang/reflect/Method", "invoke", "()V")), "an unknown signature of a guarded name")
+    }
+
     @Test
     fun `reflection cannot reach guarded members`() {
         // Member rules are enforced on bytecode; reflection would bypass them, so it stays default-denied.

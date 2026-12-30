@@ -7,6 +7,7 @@ import java.net.UnknownHostException
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** A resolver double that answers from a table and counts every lookup. */
@@ -30,6 +31,7 @@ class GuardedResolverTest {
             "mixed.example" to listOf("93.184.216.34", "192.168.1.1"),
             "ula.example" to listOf("fd00::1"),
             "empty.example" to emptyList(),
+            "blocked.example" to listOf("0.0.0.0"),
         ),
     )
     private val resolver = GuardedResolver(dns)
@@ -45,6 +47,18 @@ class GuardedResolverTest {
         for (host in listOf("internal.example", "metadata.example", "mixed.example", "ula.example")) {
             assertFailsWith<SecurityException>(host) { resolver.resolve(host) }
         }
+    }
+
+    /** The one refusal ordinary users meet; for the others there is no blocker to name. */
+    @Test
+    fun `the answer of a DNS blocker is named for what it is`() {
+        val said = assertFailsWith<SecurityException> { resolver.resolve("blocked.example") }.message
+        assertEquals(
+            "Plugin Security: Private/local network address '0.0.0.0' for 'blocked.example' is blocked! " +
+                "A DNS blocker or the hosts file sends the site's name to this computer.",
+            said,
+        )
+        assertFalse(assertFailsWith<SecurityException> { resolver.resolve("internal.example") }.message.orEmpty().contains("blocker"))
     }
 
     @Test

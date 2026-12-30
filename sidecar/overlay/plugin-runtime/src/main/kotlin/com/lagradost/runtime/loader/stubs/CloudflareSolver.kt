@@ -156,8 +156,11 @@ object CloudflareSolver {
      */
     private val refusalLock = Any()
 
-    /** The interceptor to add to every HTTP client plugins use. */
-    val interceptor: Interceptor = Interceptor { chain -> intercept(chain) }
+    /**
+     * The interceptor to add to every HTTP client plugins use. On the shared clients it is the outermost of
+     * the app's own, so it also turns a refusal from further in into a failed call ([URLStub.refusedAsFailure]).
+     */
+    val interceptor: Interceptor = Interceptor { chain -> URLStub.refusedAsFailure { intercept(chain) } }
 
     /**
      * Attaches an origin's clearance to the outbound request for that origin, on every hop. It is looked

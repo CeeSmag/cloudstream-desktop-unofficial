@@ -10,6 +10,7 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.metaproviders.SyncRedirector
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.runtime.library.LibraryGuards
 import com.lagradost.runtime.loader.ExtensionLoader
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -47,8 +48,13 @@ private const val BLOCKING_POLL_MS = 1000L
 /** Longest part of a request payload written to the log. */
 private const val MAX_LOGGED_DATA = 200
 
-/** Thin, protocol-agnostic facade over the loaded CloudStream providers. */
-class ProviderService {
+/**
+ * Thin, protocol-agnostic facade over the loaded CloudStream providers.
+ *
+ * [requireGuards] throws unless the guards inside the shared libraries are in place; asked before
+ * every untrusted plugin.
+ */
+class ProviderService(private val requireGuards: () -> Unit = LibraryGuards::requireInstalled) {
     private val linkSearches = LinkSearches(findSource = { name -> findProvider(name).asLinkSource() })
     private val videoInterception = VideoInterception(
         findProvider = { name -> APIHolder.allProviders.firstOrNull { it.name == name } },
@@ -60,6 +66,7 @@ class ProviderService {
         if (trusted) {
             ExtensionLoader.addTrusted(file)
         } else {
+            requireGuards()
             // Clear a prior trust so untrust + reload does not keep the wide classloader.
             ExtensionLoader.removeTrusted(file)
         }

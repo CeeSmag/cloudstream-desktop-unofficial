@@ -22,6 +22,7 @@ import com.lagradost.cloudstream3.PROVIDER_STATUS_OK
 import com.lagradost.cloudstream3.actions.VideoClickActionHolder
 import com.lagradost.cloudstream3.plugins.RepositoryManager.ONLINE_PLUGINS_FOLDER
 import com.lagradost.cloudstream3.utils.extractorApis
+import com.lagradost.runtime.loader.stubs.FileAccessStub
 import kotlinx.coroutines.sync.Mutex
 import sidecar.SidecarLog
 import java.io.File
@@ -43,7 +44,8 @@ data class PluginData(
 ) {
     fun toSitePlugin(): SitePlugin {
         val file = File(this.filePath)
-        val size = if (file.exists()) file.length() else 0L
+        // The path is whatever the plugin wrote into it, so this asks as the plugin itself would.
+        val size = FileAccessStub.length(file)
         return SitePlugin(
             url = this.filePath,
             status = PROVIDER_STATUS_OK,

@@ -1,5 +1,6 @@
 package com.lagradost.runtime.loader.stubs
 
+import java.io.Closeable
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -15,9 +16,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * `new ServerSocket()` is unbound, as in the JDK; [bind] then puts it on loopback (a wildcard or
  * missing address means loopback here, a LAN address is refused). One bind per socket: the claim
- * is atomic, so concurrent binds cannot both succeed.
+ * is atomic, so concurrent binds cannot both succeed. It is [Closeable] as the JDK's is, which `use`
+ * and try-with-resources rely on.
  */
-class ServerSocketStub {
+class ServerSocketStub : Closeable {
     private val server: ServerSocket
     private val bindClaimed: AtomicBoolean
 
@@ -83,7 +85,7 @@ class ServerSocketStub {
 
     fun accept(): SocketStub = SocketStub.wrapAccepted(server.accept())
 
-    fun close() {
+    override fun close() {
         server.close()
     }
 

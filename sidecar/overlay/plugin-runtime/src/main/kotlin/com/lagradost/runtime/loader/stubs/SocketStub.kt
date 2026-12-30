@@ -1,5 +1,6 @@
 package com.lagradost.runtime.loader.stubs
 
+import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
@@ -14,7 +15,7 @@ import java.net.SocketException
  * Accepted connections from [ServerSocketStub] are wrapped and usable.
  * Outbound constructors and [connect] throw — plugins must use NiceHttp/OkHttp (SSRF-guarded).
  */
-class SocketStub {
+class SocketStub : Closeable {
     private var delegate: Socket? = null
 
     /** Outbound connect — always refused. */
@@ -86,7 +87,7 @@ class SocketStub {
 
     fun getOutputStream(): OutputStream = requireDelegate().getOutputStream()
 
-    fun close() {
+    override fun close() {
         delegate?.close()
     }
 

@@ -21,7 +21,8 @@ use crate::sidecar_app_container_ffi::{
 };
 use crate::sidecar_app_container_mirror::ensure_readable;
 use crate::sidecar_app_container_profile::{get_or_create_sidecar_container, AppContainerSid};
-use crate::sidecar_job_object::SidecarJobObject;
+use crate::sidecar_child_programs::{judge, PolicyRequest, PROCESS_CHILD_PROCESS_POLICY};
+use crate::sidecar_job_object::{ProcessLimit, SidecarJobObject};
 use crate::sidecar_process_mitigation::{
     report, StrictHandleChecks, PROCESS_STRICT_HANDLE_CHECK_POLICY,
 };
@@ -29,7 +30,9 @@ use crate::SidecarLaunchConfig;
 
 const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
 const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// No console, so no window and no console host: with the child process policy a console program that is
+/// given a console cannot start its host and ends at once (`sidecar_child_programs.rs`).
+const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_SUSPENDED: u32 = 0x0000_0004;
 const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
 const STARTF_USESHOWWINDOW: u32 = 0x0000_0001;
@@ -152,12 +155,25 @@ unsafe fn launch_with_sids(
         stderr_write,
     });
     let info = create_suspended(command_line, working_dir, &mut startup);
+    let child_programs = attrs.child_programs();
     drop(attrs);
     let info = info?;
     CloseHandle(stdin_read);
     CloseHandle(stdout_write);
     CloseHandle(stderr_write);
-    finish_launch(info, stdin_write, stdout_read, stderr_read)
+    let pipes = ParentPipes {
+        stdin: File::from_raw_handle(stdin_write as RawHandle),
+        stdout: File::from_raw_handle(stdout_read as RawHandle),
+        stderr: File::from_raw_handle(stderr_read as RawHandle),
+    };
+    finish_launch(info, pipes, child_programs)
+}
+
+/// Our ends of the sidecar's pipes, closed on every path that gives up on it.
+struct ParentPipes {
+    stdin: File,
+    stdout: File,
+    stderr: File,
 }
 
 struct StartupHandles {
@@ -209,7 +225,7 @@ unsafe fn create_suspended(
         1,
         EXTENDED_STARTUPINFO_PRESENT
             | CREATE_UNICODE_ENVIRONMENT
-            | CREATE_NO_WINDOW
+            | DETACHED_PROCESS
             | CREATE_SUSPENDED,
         ptr::null_mut(),
         cwd.as_ref().map_or(ptr::null(), Vec::as_ptr),
@@ -227,21 +243,19 @@ unsafe fn create_suspended(
 
 unsafe fn finish_launch(
     info: ProcessInformation,
-    stdin_write: *mut std::ffi::c_void,
-    stdout_read: *mut std::ffi::c_void,
-    stderr_read: *mut std::ffi::c_void,
+    pipes: ParentPipes,
+    child_programs: PolicyRequest,
 ) -> Result<AppContainerProcess, GatewayError> {
     let process = OwnedHandle::from_raw_handle(info.process as RawHandle);
     let thread = OwnedHandle::from_raw_handle(info.thread as RawHandle);
-    let job = match SidecarJobObject::constrain_raw_handle(process.as_raw_handle()) {
+    let constrained = constrain_suspended(info.process_id, process.as_raw_handle(), child_programs);
+    let job = match constrained {
         Ok(job) => job,
         Err(error) => {
             TerminateProcess(info.process, 1);
             return Err(error);
         }
     };
-    // Still suspended: no plugin code has run when the policy it got is read back.
-    log_strict_handle_checks(info.process_id, process.as_raw_handle());
     if ResumeThread(info.thread) == u32::MAX {
         return Err(launch_error("ResumeThread"));
     }
@@ -250,11 +264,30 @@ unsafe fn finish_launch(
     Ok(AppContainerProcess {
         pid: info.process_id,
         process,
-        stdin: File::from_raw_handle(stdin_write as RawHandle),
-        stdout: File::from_raw_handle(stdout_read as RawHandle),
-        stderr: File::from_raw_handle(stderr_read as RawHandle),
+        stdin: pipes.stdin,
+        stdout: pipes.stdout,
+        stderr: pipes.stderr,
         job,
     })
+}
+
+/// Puts the suspended process in its job and reads back the policies it got. No plugin code has run yet;
+/// on an error it never does.
+fn constrain_suspended(
+    pid: u32,
+    process: RawHandle,
+    child_programs: PolicyRequest,
+) -> Result<SidecarJobObject, GatewayError> {
+    let job = SidecarJobObject::constrain_raw_handle(process, ProcessLimit::Alone)?;
+    log_strict_handle_checks(pid, process);
+    let read_back = mitigation_flags(process, PROCESS_CHILD_PROCESS_POLICY);
+    let refused_by = judge(child_programs, read_back).map_err(|reason| {
+        GatewayError::Unavailable(format!(
+            "cannot start the sidecar inside an AppContainer ({reason})"
+        ))
+    })?;
+    crate::sidecar_child_programs::report(pid, refused_by);
+    Ok(job)
 }
 
 fn log_strict_handle_checks(pid: u32, process: RawHandle) {
@@ -268,23 +301,28 @@ fn log_strict_handle_checks(pid: u32, process: RawHandle) {
 
 /// Whether `process` dies on the use of a closed handle (`sidecar_process_mitigation.rs`).
 pub(crate) fn strict_handle_checks(process: RawHandle) -> Result<StrictHandleChecks, GatewayError> {
+    mitigation_flags(process, PROCESS_STRICT_HANDLE_CHECK_POLICY)
+        .map(StrictHandleChecks::from_flags)
+        .map_err(|code| failed_call("GetProcessMitigationPolicy(strict handle checks)", code))
+}
+
+/// The flags `process` got for one mitigation `policy`, or the Win32 error of asking.
+pub(crate) fn mitigation_flags(process: RawHandle, policy: i32) -> Result<u32, u32> {
     let mut flags = 0u32;
     // SAFETY: `process` is a live process handle with query rights (from CreateProcess), and `flags` is a
-    // writable 4-byte buffer, the size of PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY.
-    let read = unsafe {
-        GetProcessMitigationPolicy(
+    // writable 4-byte buffer, the size of every PROCESS_MITIGATION_*_POLICY structure asked for here.
+    unsafe {
+        let read = GetProcessMitigationPolicy(
             process.cast(),
-            PROCESS_STRICT_HANDLE_CHECK_POLICY,
+            policy,
             std::ptr::addr_of_mut!(flags).cast(),
             std::mem::size_of::<u32>(),
-        )
-    };
-    if read == 0 {
-        return Err(launch_error(
-            "GetProcessMitigationPolicy(strict handle checks)",
-        ));
+        );
+        if read == 0 {
+            return Err(GetLastError());
+        }
     }
-    Ok(StrictHandleChecks::from_flags(flags))
+    Ok(flags)
 }
 
 /// Starts `java.exe <arguments>` in the sidecar's AppContainer with the same preparation and launch
@@ -298,11 +336,24 @@ pub(crate) fn start_java_in_app_container(
     let data_dir = data_dir_from_config(config)?;
     grant_sidecar_paths(&data_dir, &sid)?;
     let paths = prepare_readable_paths(config, &sid, &data_dir)?;
-    let mut command_line = format!("\"{}\"", paths.java.display());
+    start_program_in_app_container(&data_dir, &paths.java, arguments)
+}
+
+/// Starts any `program` the container may read, the way a plugin JVM is started, with `data_dir` as the
+/// sidecar's folder. Needs no Java, so the tests that use it run everywhere.
+#[cfg(test)]
+pub(crate) fn start_program_in_app_container(
+    data_dir: &std::path::Path,
+    program: &std::path::Path,
+    arguments: &[&str],
+) -> Result<AppContainerProcess, GatewayError> {
+    let sid = get_or_create_sidecar_container()?;
+    grant_sidecar_paths(data_dir, &sid)?;
+    let mut command_line = format!("\"{}\"", program.display());
     for argument in arguments {
         command_line.push_str(&format!(" \"{argument}\""));
     }
-    launch_command_line(&command_line, &sid, Some(&data_dir))
+    launch_command_line(&command_line, &sid, Some(data_dir))
 }
 
 fn create_pipe(
@@ -340,7 +391,10 @@ fn wide(text: &str) -> Vec<u16> {
 
 fn launch_error(api: &str) -> GatewayError {
     // SAFETY: `GetLastError` reads the calling thread's last Win32 error code with no side effects.
-    let code = unsafe { GetLastError() };
+    failed_call(api, unsafe { GetLastError() })
+}
+
+fn failed_call(api: &str, code: u32) -> GatewayError {
     GatewayError::Unavailable(format!(
         "cannot start the sidecar inside an AppContainer ({api} failed, Win32 {code})"
     ))
