@@ -2,8 +2,6 @@ package sidecar
 
 import android.webkit.CookieManager
 import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.runtime.library.GuardedLibraryLoader
 import com.lagradost.runtime.loader.PluginSecurityDeniedException
 import com.lagradost.runtime.loader.stubs.URLStub
@@ -14,9 +12,6 @@ import sidecar.settingsui.PluginCookies
 import sidecar.settingsui.PluginSettingsUiHost
 import java.io.PrintStream
 import kotlin.system.exitProcess
-
-/** Reads requests and writes every reply; tests use it to pin the reply shapes the app reads. */
-internal val replyMapper: ObjectMapper by lazy { jacksonObjectMapper() }
 
 /** Longest part of a request's parameters written to the log. */
 private const val MAX_LOGGED_PARAMS = 300
