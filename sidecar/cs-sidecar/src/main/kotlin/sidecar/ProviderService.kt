@@ -63,15 +63,9 @@ class ProviderService(private val requireGuards: () -> Unit = LibraryGuards::req
     fun loadExtension(path: String, trusted: Boolean): List<ProviderInfo> {
         SidecarLog.debug { "loadExtension path=$path trusted=$trusted" }
         val file = ExtensionPathJail.requireInsideExtensions(path)
-        if (trusted) {
-            ExtensionLoader.addTrusted(file)
-        } else {
-            requireGuards()
-            // Clear a prior trust so untrust + reload does not keep the wide classloader.
-            ExtensionLoader.removeTrusted(file)
-        }
+        if (!trusted) requireGuards()
         val before = APIHolder.allProviders.toSet()
-        ExtensionLoader.loadAndInit(file)
+        ExtensionLoader.loadAndInit(file, forceBypassSecurity = trusted)
         val added = APIHolder.allProviders.filter { it !in before }.map(::describe)
         // Reusing an already-loaded instance adds nothing; still return that plugin's providers
         // so a reinstall after a failed unload does not look empty to the app.

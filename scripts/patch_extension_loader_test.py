@@ -4,7 +4,7 @@ import pathlib
 import tempfile
 import unittest
 
-from patch_extension_loader import EXTRACTOR_DEDUPE_UPSTREAM, LOADER, PATCHES, apply, patch
+from patch_extension_loader import EXTRACTOR_DEDUPE_UPSTREAM, LOADER, PATCHES, TRUST_UPSTREAM, apply, patch
 
 # The converted-jar lines of transpileOrVerify / clearFailedMarker, as upstream has them.
 TRANSPILE_UPSTREAM = """\
@@ -37,7 +37,7 @@ UPSTREAM = TRANSPILE_UPSTREAM + """
         }
             synchronized(com.lagradost.cloudstream3.utils.extractorApis) {
 """ + EXTRACTOR_DEDUPE_UPSTREAM + """            }
-"""
+""" + TRUST_UPSTREAM
 
 
 class ApplyTest(unittest.TestCase):
@@ -65,6 +65,12 @@ class ApplyTest(unittest.TestCase):
         self.assertNotIn("val uniqueKey = ext.name", text)
         self.assertIn("ExtractorDedupe.dropRepeated(com.lagradost.cloudstream3.utils.extractorApis)", text)
         self.assertIn("synchronized(com.lagradost.cloudstream3.utils.extractorApis) {", text)
+
+    def test_no_list_says_which_plugin_is_trusted(self):
+        text, _ = apply(UPSTREAM)
+        self.assertNotIn("isTrusted(", text)
+        self.assertNotIn("addTrusted(", text)
+        self.assertIn("val isPluginTrusted = forceBypassSecurity", text)
 
     def test_a_changed_dedupe_block_stops_the_build(self):
         with self.assertRaises(SystemExit) as raised:

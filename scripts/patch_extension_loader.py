@@ -20,6 +20,9 @@ the build.
    previous plugin back with its old modification time, so the refused version's jar (or marker)
    was used for it: the fallback failed at once and on every launch, and a manual revert ran the
    newer version. ``PluginJarStamp`` ties both to the SHA-256 of the plugin bytes being loaded.
+5. Trust: upstream looks a plugin up in a list of trusted ones it keeps in the data folder, which
+   plugins may write to. The app says with every load whether the plugin is trusted; only that
+   counts, and no list is read or written (which took longer than the rest of a small plugin's load).
 """
 from __future__ import annotations
 
@@ -40,6 +43,13 @@ EXTRACTOR_DEDUPE_UPSTREAM = """\
                 }
                 com.lagradost.cloudstream3.utils.extractorApis.clear()
                 com.lagradost.cloudstream3.utils.extractorApis.addAll(extsToKeep.reversed())
+"""
+
+TRUST_UPSTREAM = """\
+        val isPluginTrusted = forceBypassSecurity || isTrusted(jarToLoad, finalInternalName, pluginClassName, nameFromManifest)
+        if (forceBypassSecurity) {
+            addTrusted(jarToLoad, finalInternalName, pluginClassName, nameFromManifest)
+        }
 """
 
 # (what it is, upstream text, our text)
@@ -147,6 +157,7 @@ PATCHES = [
         "failedMarker.createNewFile()",
         "PluginJarStamp.recordFailure(failedMarker, sourceDigest)",
     ),
+    ("trust", TRUST_UPSTREAM, "        val isPluginTrusted = forceBypassSecurity // the app's answer for this load\n"),
 ]
 
 # Upstream text that appears more than once and is patched everywhere (default: exactly once).
