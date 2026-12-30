@@ -40,6 +40,14 @@ class ScriptGuardTest {
         assertEquals(emptyList(), world.plugins("failuresWhenTrusted", tempDir, ORDINARY, "OrdinaryScripts"))
     }
 
+    /** The guard hides a proxy's members each time a script function is called back; that may not fill the log. */
+    @Test
+    fun `a function called often is noted once`() {
+        val noted = world.plugins("blockedDuring", tempDir, ORDINARY, "OrdinaryScripts", "scriptFunctionCalledOften")
+
+        assertTrue(noted.size <= 2, "${noted.size}: ${noted.take(3)}")
+    }
+
     /** The extractor library runs the video site's own functions on threads of the app. */
     @Test
     fun `the extractor library runs its scripts`() {

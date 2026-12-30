@@ -40,6 +40,15 @@ fun textBack(): Boolean = script { context, scope -> Context.toString(context.ru
 
 fun numbersBack(): Boolean = script { context, scope -> (context.run(scope, "0.5 + 41.5") as Number).toInt() == 42 && context.run(scope, "1 < 2") == true }
 
+/** Compiled scripts run several times as fast as interpreted ones, and Rhino does not say when it cannot. */
+fun compiledWhenAsked(): Boolean = listOf(-1, 0, 9).all { level ->
+    script(level) { context, scope ->
+        val script = context.compileString("var sum = 0; for (var i = 0; i < 10; i++) sum += i; sum", "made-up", 1, null)
+        val isInterpreted = script.javaClass.simpleName == "InterpretedFunction"
+        isInterpreted == (level < 0) && (script.exec(context, scope) as Number).toInt() == 45
+    }
+}
+
 fun packedScript(): Boolean = listOf(-1, 0, 9).all { level ->
     script(level) { context, scope ->
         context.run(scope, PACKED)
@@ -115,6 +124,12 @@ class Sorter { fun sort(by: Comparator<String>): String = listOf("bb", "a", "ccc
 fun scriptFunctionAsInterface(): Boolean = script { context, scope ->
     scope.give("sorter", Sorter())
     Context.toString(context.run(scope, "sorter.sort(function (one, other) { return other.length - one.length })")) == "cccbba"
+}
+
+fun scriptFunctionCalledOften(): Boolean = script { context, scope ->
+    scope.give("sorter", Sorter())
+    val code = "var asked = 0; for (var i = 0; i < 200; i++) sorter.sort(function (one, other) { asked++; return other.length - one.length }); asked"
+    (context.run(scope, code) as Number).toInt() >= 400
 }
 
 fun javaTypesFromScript(): Boolean = script { context, scope ->

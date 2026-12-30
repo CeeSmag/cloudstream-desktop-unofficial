@@ -1,5 +1,6 @@
 package com.lagradost.runtime.testsupport
 
+import com.lagradost.common.logging.LogBuffer
 import com.lagradost.runtime.library.GuardedLibraryLoader
 import com.lagradost.runtime.loader.ExtensionLoader
 import com.lagradost.runtime.loader.stubs.PluginFileSecurityStub
@@ -52,6 +53,13 @@ object PluginRuns {
     /** Functions that failed or did not answer `true`. */
     fun failures(folder: File, packageName: String, file: String): List<String> =
         CompiledPlugins(folder).use { it.install(packageName, file).failures() }
+
+    /** What the guards wrote to the log while the function [use] ran. */
+    fun blockedDuring(folder: File, packageName: String, file: String, use: String): List<String> = CompiledPlugins(folder).use { plugins ->
+        val before = LogBuffer.getSnapshot().toSet()
+        plugins.install(packageName, file).getMethod(use).invoke(null)
+        (LogBuffer.getSnapshot() - before).map { it.message }.filter { "Plugin Security: Blocked" in it }
+    }
 
     fun failuresWhenTrusted(folder: File, packageName: String, file: String): List<String> =
         CompiledPlugins(folder).use { it.load(it.transformed(it.jarOf(packageName)), "$packageName.$file", isTrusted = true).failures() }

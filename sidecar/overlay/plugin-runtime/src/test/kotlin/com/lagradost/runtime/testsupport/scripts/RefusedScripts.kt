@@ -22,10 +22,16 @@ private val RUNTIME = listOf("java", "lang", "Runtime").joinToString(".")
 
 private const val ASK = "getRuntime().availableProcessors()"
 
+/** Interpreted and compiled scripts reach Java in ways of their own; what either gets counts. */
 private fun script(code: String, factory: ContextFactory = ContextFactory(), prepare: (Context, Scriptable) -> Unit = { _, _ -> }): Any? {
+    val answers = listOf(-1, 9).map { level -> runCatching { script(level, code, factory, prepare) } }
+    return answers.firstNotNullOfOrNull { it.getOrNull() } ?: answers.first().getOrThrow()
+}
+
+private fun script(level: Int, code: String, factory: ContextFactory, prepare: (Context, Scriptable) -> Unit): Any? {
     val context = factory.enterContext()
     try {
-        context.optimizationLevel = -1
+        context.optimizationLevel = level
         val scope = context.initStandardObjects()
         prepare(context, scope)
         return Context.jsToJava(context.evaluateString(scope, code, "made-up", 1, null), String::class.java)
@@ -40,7 +46,11 @@ fun byPackages(): Any? = script("Packages.$RUNTIME.$ASK")
 
 fun byImporter(): Any? = script("var found = new JavaImporter(java.lang); with (found) { Runtime.$ASK }")
 
-fun compiled(): Any? = script("$RUNTIME.$ASK") { context, _ -> context.optimizationLevel = 9 }
+fun compiled(): Any? = script("$RUNTIME.$ASK") { context, _ ->
+    context.optimizationLevel = 9
+    val kind = context.compileString("1", "made-up", 1, null).javaClass.simpleName
+    check(kind != "InterpretedFunction") { "it was not compiled" }
+}
 
 fun ownFactory(): Any? = script("$RUNTIME.$ASK", object : ContextFactory() {
     override fun hasFeature(context: Context?, feature: Int) = feature == Context.FEATURE_LOCATION_INFORMATION_IN_ERROR || super.hasFeature(context, feature)

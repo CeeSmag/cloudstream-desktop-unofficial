@@ -1,5 +1,6 @@
 package com.lagradost.runtime.testsupport
 
+import com.lagradost.common.logging.LogBuffer
 import com.lagradost.runtime.loader.CompatPluginClassLoader
 import com.lagradost.runtime.loader.ExtensionLoader
 import com.lagradost.runtime.loader.PluginBytecodeTransformer
@@ -119,9 +120,21 @@ fun Class<*>.ask(function: String): Any? = try {
 
 /** Each function that did not answer `true`, with what it did instead. */
 fun Class<*>.failures(): List<String> = functions().mapNotNull { use ->
+    val blockedBefore = blocked().toSet()
     val answer = runCatching { use.invoke(null) }
-    if (answer.getOrNull() == true) null else "${use.name}: ${answer.exceptionOrNull()?.cause ?: answer.getOrNull()}"
+    val newlyBlocked = blocked() - blockedBefore
+    when {
+        answer.getOrNull() != true -> "${use.name}: ${answer.exceptionOrNull()?.cause ?: answer.getOrNull()}"
+        // A library may take a refusal for "not there" and do without: it works, only worse.
+        newlyBlocked.isNotEmpty() -> "${use.name}: ${newlyBlocked.map { it.message }}"
+        else -> null
+    }
 }
+
+private fun blocked() = LogBuffer.getSnapshot().filter { entry -> "Plugin Security: Blocked" in entry.message && PROXIES.none { it in entry.message } }
+
+/** What a script function called through an interface sees as `this`: it works, but shows none of its members. */
+private val PROXIES = listOf("java.lang.reflect.Proxy", "jdk.proxy")
 
 /** Refused by a guard, or because the member or class is not to be found; a script says so in its own words. */
 fun isRefusal(error: Throwable?): Boolean = generateSequence(error) { it.cause }.take(MAX_CAUSES).any {

@@ -121,7 +121,8 @@ class GuardedLibrariesTest {
             "kotlin.reflect.jvm.internal.impl.", "kotlinx.coroutines.debug.internal.DebugProbesImpl", "kotlinx.coroutines.internal.ConcurrentKt",
             "kotlinx.coroutines.internal.FastServiceLoader", "okhttp3.internal.platform.Jdk8WithJettyBootPlatform", "okio.ByteString",
             "org.jsoup.helper.AuthenticationHandler", "org.jsoup.helper.Regex", "org.jsoup.helper.RequestDispatch",
-            "org.mozilla.javascript.ImplementationVersion", "org.mozilla.javascript.JavaMembers_jdk11", "org.mozilla.javascript.ScriptRuntime",
+            "org.mozilla.javascript.ImplementationVersion", "org.mozilla.javascript.JavaMembers_jdk11", "org.mozilla.javascript.Kit",
+            "org.mozilla.javascript.ScriptRuntime",
         )
 
         /** Members of annotations, constants of enums, wrappers of value classes, copies of exceptions. */

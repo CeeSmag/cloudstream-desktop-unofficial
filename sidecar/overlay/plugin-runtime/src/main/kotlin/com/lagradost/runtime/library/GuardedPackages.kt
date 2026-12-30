@@ -28,12 +28,15 @@ private fun guarded(vararg names: String) = names.map { GuardedClass(it) }
  * Rhino, the script engine. Scripts see Java objects through `JavaMembers`, and everything they call
  * goes through `MemberBox`; both ask the common rule, so a script may use what the plugin handed it
  * (its own objects, texts, lists, maps) but not what the plugin itself could not.
+ *
+ * `Kit` is left alone: it makes only Rhino's own parts, and when the compiler among them is refused
+ * Rhino interprets every script instead, at half the speed and without a word.
  */
 private val SCRIPTS = GuardedPackage(
     "org.mozilla.javascript",
     guarded(
         "MemberBox", "ScriptableObject", "FunctionObject", "Delegator", "FieldAndMethods", "NativeJavaObject",
-        "Kit", "Context", "JavaToJSONConverters",
+        "Context", "JavaToJSONConverters",
     ) + listOf(
         GuardedClass("JavaMembers", EntryGuard("<init>(Lorg/mozilla/javascript/Scriptable;Ljava/lang/Class;Z)V", 1, "checkMembers")),
         // Makes its adapter by reflection too; what matters is what the adapter is built on.
