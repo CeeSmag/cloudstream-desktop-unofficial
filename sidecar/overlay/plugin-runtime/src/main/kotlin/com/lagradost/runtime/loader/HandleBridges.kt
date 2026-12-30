@@ -103,6 +103,7 @@ internal class HandleBridges(next: ClassVisitor, private val rewriter: (ClassVis
          */
         fun mayStay(handle: Handle, targets: CallTargets): Boolean {
             val ref = targets.of(MemberRef(handle.owner, handle.name, handle.desc))
+            if (targets.handlesClosedType(ref)) return false
             if (GuardedMemberPolicy.isGuardedOwner(ref.owner)) return GuardedMemberPolicy.ruleFor(ref) == MemberRule.Allow
             return !isReplacedCall(handle) { PluginCallRewriter(it, targets) }
         }

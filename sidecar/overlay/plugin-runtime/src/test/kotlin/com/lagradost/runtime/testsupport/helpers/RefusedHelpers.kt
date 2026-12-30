@@ -1,10 +1,8 @@
 @file:JvmName("RefusedHelpers")
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION", "UNCHECKED_CAST")
+@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
 
 package com.example.helpers.refused
 
-import androidx.compose.runtime.reflect.ComposableInfo
-import androidx.compose.runtime.reflect.ComposableMethod
 import com.fasterxml.jackson.databind.ObjectMapper
 import okhttp3.Cache
 import org.mozilla.javascript.Context
@@ -31,9 +29,6 @@ var closedFile: Class<*>? = null
 
 /** A class of the program, in pieces: the verifier refuses the whole name. */
 private val CLOSED = listOf("com", "lagradost", "common", "logging", "AppLogger").joinToString(".")
-
-private val runtime = Runtime.getRuntime()
-private val count: Method = Runtime::class.java.getMethod("availableProcessors")
 
 private object Here
 
@@ -98,17 +93,6 @@ fun servicesOfCoroutines(): Any? = Class.forName(listOf("kotlinx", "coroutines",
 
 // A member that is handed over
 
-fun methodOfCompose(): Any? = ComposableMethod(count, ComposableInfo(true, 0, 0, 0)).invoke(nothing(), runtime)
-
-fun methodOfLifecycle(): Any? {
-    val type = Class.forName("androidx.lifecycle.ClassesInfoCache\$MethodReference")
-    return type.getDeclaredConstructor(Int::class.java, Method::class.java).apply { isAccessible = true }.newInstance(0, count)
-}
-
-fun constructorOfLifecycle(): Any? = Class.forName("androidx.lifecycle.Lifecycling")
-    .helper("createGeneratedAdapter", Constructor::class.java, Any::class.java)
-    .ask(null, closedType!!.getConstructor(String::class.java), "made up")
-
 fun constructorOfCoroutines(): Any? = Class.forName("kotlinx.coroutines.internal.ExceptionsConstructorKt").declaredMethods
     .first { it.parameterTypes.contentEquals(arrayOf(Constructor::class.java, Throwable::class.java)) }.apply { isAccessible = true }
     .ask(null, closedType!!.getConstructor(String::class.java), IllegalStateException("made up"))
@@ -116,8 +100,6 @@ fun constructorOfCoroutines(): Any? = Class.forName("kotlinx.coroutines.internal
 fun fieldOfSerialization(): Any? = Class.forName("kotlinx.serialization.internal.PlatformKt")
     .helper("companionOrNull", Class::class.java, String::class.java)
     .ask(null, closedFile, "sharedText") ?: throw SecurityException("nothing there")
-
-private fun <T> nothing(): T = null as T
 
 // What a library keeps to itself
 

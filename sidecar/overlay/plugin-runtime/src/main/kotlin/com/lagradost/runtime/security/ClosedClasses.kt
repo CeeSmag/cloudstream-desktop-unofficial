@@ -21,7 +21,7 @@ internal object ClosedClasses {
 
     /** They open files by path, past the check of the plugin's folder. */
     private val FILE_SYSTEMS = listOf(
-        "okio.FileSystem", "okio.ForwardingFileSystem", "okio.ZipFileSystem", "okio.JvmSystemFileSystem", "okio.NioSystemFileSystem", "okio.NioFileSystemWrappingFileSystem",
+        "okio.FileSystem", "okio.ForwardingFileSystem", "okio.ZipFileSystem", "okio.SystemFileSystem", "okio.JvmSystemFileSystem", "okio.NioSystemFileSystem", "okio.NioFileSystemWrappingFileSystem",
         "okio.internal.ResourceFileSystem", "kotlin.io.path.", "kotlinx.io.files.",
         "com.android.dex.", "com.android.dx.", "com.android.multidex.",
     )
@@ -41,5 +41,18 @@ internal object ClosedClasses {
 
     private val PREFIXES = CLASS_DEFINERS + SCRIPT_SOURCES + ADDRESS_OPENER + SERVICE_FINDER + FILE_SYSTEMS + JDK
 
+    private val INTERNAL_PREFIXES = PREFIXES.map { it.replace('.', '/') }
+
     fun isClosed(className: String): Boolean = PREFIXES.any { className.startsWith(it) }
+
+    /** Whether one of them is among the types of a method's or field's [descriptor]. */
+    fun isNamedIn(descriptor: String): Boolean {
+        var type = descriptor.indexOf('L')
+        while (type >= 0) {
+            if (INTERNAL_PREFIXES.any { descriptor.startsWith(it, type + 1) }) return true
+            val end = descriptor.indexOf(';', type)
+            type = if (end < 0) -1 else descriptor.indexOf('L', end)
+        }
+        return false
+    }
 }

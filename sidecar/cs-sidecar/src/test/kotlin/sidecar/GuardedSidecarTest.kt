@@ -34,11 +34,11 @@ class GuardedSidecarTest {
 
     @Test
     fun `an untrusted plugin gets no further through a script than by itself`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: refused", NO_REQUESTS), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
+        assertEquals(listOf("ordinary: 1+2", "closed: refused", NO_REQUESTS, "members handed to libraries: refused"), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
 
     @Test
     fun `a trusted plugin has scripts as before`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
 
     /** `serve` without the guarded loader is what is left when the guards cannot be set. */
     @Test
@@ -47,7 +47,7 @@ class GuardedSidecarTest {
 
         assertEquals("SecurityException", refusal["error"]["type"].asText())
         assertTrue(refusal["error"]["message"].asText().contains("guards inside the shared libraries are not in place"))
-        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
     }
 
     /**

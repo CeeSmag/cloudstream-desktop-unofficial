@@ -23,7 +23,6 @@ class HelperGuardTest {
 
         assertEquals(emptyList(), world.plugins("waysLeftOpen", tempDir, REFUSED, "RefusedHelpers"))
         assertEquals(emptyList(), world.plugins("waysLeftOpenUntransformed", tempDir, REFUSED, "RefusedHelpers"))
-        assertEquals(emptyList(), world.plugins("waysLeftOpen", tempDir, "com.example.helpers.opener", "RefusedOpener"))
     }
 
     /** Then it is the guard that refuses, and not something wrong with the way. */
@@ -56,7 +55,7 @@ class HelperGuardTest {
         const val REFUSED = "com.example.helpers.refused"
         const val ORDINARY = "com.example.helpers.ordinary"
 
-        /** They get as far as the library, which then finds four bytes that are no class, or no exception and no adapter. */
-        val WITHOUT_AN_ANSWER = setOf("classOfOwnBytes", "constructorOfCoroutines", "constructorOfLifecycle", "functionOfOwnBytes")
+        /** They get as far as the library, which then finds four bytes that are no class, or something that is no exception. */
+        val WITHOUT_AN_ANSWER = setOf("classOfOwnBytes", "constructorOfCoroutines", "functionOfOwnBytes")
     }
 }

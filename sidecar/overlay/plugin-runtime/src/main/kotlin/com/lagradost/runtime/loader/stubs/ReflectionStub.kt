@@ -208,8 +208,8 @@ object ReflectionStub {
 
     /**
      * Whether a member takes, gives or keeps something closed to plugins, such as a class loader, a socket
-     * or a file system; the verifier refuses a call of it. The same goes for what is handed methods or
-     * fields: libraries have private helpers that call whatever method they are given.
+     * or a file system, or is handed a method or field: libraries have private helpers that call whatever
+     * they are given. The verifier judges a plugin's own calls (`CallTargets.handlesClosedType`).
      */
     private fun hasClosedType(member: Member): Boolean = when (member) {
         is Field -> isClosedType(member.type) || isMemberType(member.type)

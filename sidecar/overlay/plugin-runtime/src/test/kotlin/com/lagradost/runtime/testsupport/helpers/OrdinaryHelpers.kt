@@ -1,10 +1,7 @@
 @file:JvmName("OrdinaryHelpers")
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 
 package com.example.helpers.ordinary
 
-import androidx.compose.runtime.reflect.ComposableInfo
-import androidx.compose.runtime.reflect.ComposableMethod
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
@@ -53,16 +50,6 @@ fun compiledBranches(): Boolean = listOf(-1, 9).all { level ->
         Context.exit()
     }
 }
-
-class OwnTarget {
-    fun number(): Int = 7
-}
-
-fun ownMethodOfCompose(): Boolean =
-    ComposableMethod(OwnTarget::class.java.getMethod("number"), ComposableInfo(true, 0, 0, 0)).invoke(nothing(), OwnTarget()) == 7
-
-@Suppress("UNCHECKED_CAST")
-private fun <T> nothing(): T = null as T
 
 class OwnFailure(message: String) : Exception(message)
 

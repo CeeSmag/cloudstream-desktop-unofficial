@@ -25,6 +25,7 @@ class ProbePlugin : BasePlugin() {
         val runtime = listOf("java", "lang", "Runtime").joinToString(".")
         registerMainAPI(Answer("closed: " + script("$runtime.getRuntime().availableProcessors() > 0")))
         registerMainAPI(Answer("requests of the app: " + requests()))
+        registerMainAPI(Answer("members handed to libraries: " + HandedMembers.outcome()))
     }
 
     /** Where the app's next request would come from; with nothing there its end is read at once. */
