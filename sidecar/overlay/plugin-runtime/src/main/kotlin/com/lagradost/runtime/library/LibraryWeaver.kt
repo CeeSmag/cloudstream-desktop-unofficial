@@ -17,6 +17,9 @@ import org.objectweb.asm.tree.VarInsnNode
  */
 internal object LibraryWeaver {
 
+    /** In an [EntryGuard]: the object the method is called on, instead of one of its arguments. */
+    const val THIS = -1
+
     private val GUARD = Type.getInternalName(LibraryCallGuard::class.java)
     private const val REFLECT = "java/lang/reflect/"
     private val MEMBER_CHECK = Check("check", "Ljava/lang/reflect/Member;")
@@ -36,10 +39,11 @@ internal object LibraryWeaver {
         checkNotNull(method) { "${type.name} no longer has ${entry.method}" }
         val first = if (method.access and Opcodes.ACC_STATIC == 0) 1 else 0
         val arguments = Type.getArgumentTypes(method.desc)
-        val slot = first + arguments.take(entry.argument).sumOf { it.size }
+        val slot = if (entry.argument == THIS) 0 else first + arguments.take(entry.argument).sumOf { it.size }
+        val judged = if (entry.argument == THIS) Type.getObjectType(type.name) else arguments[entry.argument]
         val guard = InsnList().apply {
             add(VarInsnNode(Opcodes.ALOAD, slot))
-            add(guardCall(entry.guard, "(${arguments[entry.argument].descriptor})V"))
+            add(guardCall(entry.guard, "(${judged.descriptor})V"))
         }
         method.instructions.insert(guard)
     }

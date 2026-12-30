@@ -63,6 +63,14 @@ object PluginRuns {
         }
     }
 
+    /** The answers of an untrusted or a trusted plugin that calls [address]. */
+    fun callsTo(folder: File, address: String, packageName: String, file: String, isTrusted: Boolean): List<String> =
+        CompiledPlugins(folder, address).use { plugins ->
+            if (!isTrusted) return plugins.install(packageName, file).waysLeftOpen()
+            val plugin = plugins.load(plugins.transformed(plugins.jarOf(packageName)), "$packageName.$file", isTrusted = true)
+            plugin.functions().map { way -> "${way.name}: ${runCatching { way.invoke(null) }.getOrElse { it.cause }}" }
+        }
+
     fun names(folder: File, packageName: String, file: String): List<String> =
         CompiledPlugins(folder).use { plugins -> plugins.load(plugins.jarOf(packageName), "$packageName.$file").functions().map { it.name } }
 

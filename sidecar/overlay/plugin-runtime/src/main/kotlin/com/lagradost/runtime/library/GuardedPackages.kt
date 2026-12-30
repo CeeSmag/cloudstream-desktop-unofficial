@@ -1,10 +1,12 @@
 package com.lagradost.runtime.library
 
 /**
- * A guard at the start of a method: `LibraryCallGuard.[guard]` gets the argument numbered [argument].
- * [method] is its name and descriptor.
+ * A guard at the start of a method: `LibraryCallGuard.[guard]` gets the argument numbered [argument],
+ * or the object itself for [THIS]. [method] is its name and descriptor.
  */
 internal class EntryGuard(val method: String, val argument: Int, val guard: String)
+
+private const val THIS = LibraryWeaver.THIS
 
 /**
  * A library class that gets guards: at the start of methods ([entries]), and before each reflective
@@ -116,6 +118,15 @@ private val GSON = listOf(
     ),
 )
 
+/**
+ * Every connection of OkHttp is opened here: that of a client made by hand, by a subclass or by another
+ * library, with whatever resolver or proxy choice, and those of web sockets and redirects.
+ */
+private val CONNECTIONS = GuardedPackage(
+    "okhttp3.internal.connection",
+    listOf(GuardedClass("ConnectPlan", EntryGuard("connectSocket()V", THIS, "checkConnection"), isGuardedByCall = false)),
+)
+
 /** Single helpers of other libraries that call, read, open or look up what they are given. */
 private val HELPERS = listOf(
     GuardedPackage("org.json", listOf(GuardedClass("JSONObject", ownCalls = "isRecordType"))),
@@ -131,4 +142,4 @@ private val HELPERS = listOf(
  * Every library class that calls members by reflection for whoever asks. `GuardedLibrariesTest` looks
  * through the class path of the sidecar and fails when one is neither here nor reviewed there.
  */
-internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS) + JACKSON + KOTLIN_REFLECTION + GSON + HELPERS
+internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS) + JACKSON + KOTLIN_REFLECTION + GSON + HELPERS + CONNECTIONS

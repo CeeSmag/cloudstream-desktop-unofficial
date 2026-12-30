@@ -1,11 +1,15 @@
 package sidecar
 
-import com.example.guards.Answer
 import com.example.guards.ProbePlugin
+import com.fasterxml.jackson.databind.JsonNode
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -45,6 +49,22 @@ class GuardedSidecarTest {
         assertEquals(listOf("ordinary: 1+2", "closed: true"), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
     }
 
+    /** The server is a real one on this computer; no client of the plugin may reach it. */
+    @Test
+    fun `no client of an untrusted plugin reaches this computer`() = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
+        val calls = AtomicInteger()
+        thread(isDaemon = true) {
+            while (!server.isClosed) runCatching { server.accept().use { calls.incrementAndGet() } }
+        }
+        val search = call("search", "provider" to "ordinary: 1+2", "query" to "http://127.0.0.1:${server.localPort}/", "page" to 1)
+
+        val found = ask("sidecar.SidecarMainKt", call("load_extension", "path" to plugin.absolutePath, "trusted" to false), search).last()
+
+        val outcomes = checkNotNull(found["result"]) { "no answer but $found" }.findValuesAsText("name")
+        assertEquals(listOf("jsoup: refused", "own client: refused", "client without proxy: refused", "app client: no answer"), outcomes)
+        assertEquals(0, calls.get(), "somebody called")
+    }
+
     @Test
     fun `the service asks for the guards before it touches an untrusted plugin`() {
         val before = System.getProperty("cloudstream.data.dir")
@@ -56,10 +76,16 @@ class GuardedSidecarTest {
         }
     }
 
-    private fun providersOf(reply: com.fasterxml.jackson.databind.JsonNode): List<String> =
+    private fun providersOf(reply: JsonNode): List<String> =
         checkNotNull(reply["result"]) { "no answer but $reply" }.map { it["name"].asText() }
 
-    private fun load(mainClass: String, isTrusted: Boolean): com.fasterxml.jackson.databind.JsonNode {
+    private fun load(mainClass: String, isTrusted: Boolean): JsonNode =
+        ask(mainClass, call("load_extension", "path" to plugin.absolutePath, "trusted" to isTrusted)).single()
+
+    private fun call(method: String, vararg parameters: Pair<String, Any>) = mapOf("id" to 1, "method" to method, "params" to mapOf(*parameters))
+
+    /** Starts the sidecar and gives its answers to [calls], made one after the other. */
+    private fun ask(mainClass: String, vararg calls: Map<String, Any>): List<JsonNode> {
         val java = File(System.getProperty("java.home"), "bin/java").path
         val process = ProcessBuilder(
             java, "-Xmx512m", "-Djava.awt.headless=true", "-Dcloudstream.data.dir=${data.absolutePath}",
@@ -67,13 +93,13 @@ class GuardedSidecarTest {
             "-cp", System.getProperty("java.class.path"), mainClass,
         ).redirectError(File(appData, "log.txt")).start()
         try {
-            val request = mapOf("id" to 1, "method" to "load_extension", "params" to mapOf("path" to plugin.absolutePath, "trusted" to isTrusted))
-            process.outputStream.bufferedWriter().run {
-                write(replyMapper.writeValueAsString(request) + "\n")
-                flush()
+            val requests = process.outputStream.bufferedWriter()
+            val replies = process.inputStream.bufferedReader()
+            return calls.map { call ->
+                requests.write(replyMapper.writeValueAsString(call) + "\n")
+                requests.flush()
+                replyMapper.readTree(replies.readLine() ?: error(File(appData, "log.txt").readText().takeLast(LOG_TAIL)))
             }
-            val reply = process.inputStream.bufferedReader().readLine() ?: error(File(appData, "log.txt").readText().takeLast(LOG_TAIL))
-            return replyMapper.readTree(reply)
         } finally {
             process.outputStream.close() // The sidecar ends with its input.
             if (!process.waitFor(EXIT_SECONDS, TimeUnit.SECONDS)) process.destroyForcibly().waitFor()
@@ -87,10 +113,9 @@ class GuardedSidecarTest {
             zip.closeEntry()
         }
         add("manifest.json", """{"name":"Probe","internalName":"Probe","version":1,"pluginClassName":"${ProbePlugin::class.java.name}"}""".toByteArray())
-        for (type in listOf(ProbePlugin::class.java, Answer::class.java)) {
-            val path = type.name.replace('.', '/') + ".class"
-            add(path, checkNotNull(type.classLoader.getResourceAsStream(path)).use { it.readBytes() })
-        }
+        val folder = ProbePlugin::class.java.packageName.replace('.', '/')
+        val classes = File(ProbePlugin::class.java.protectionDomain.codeSource.location.toURI()).resolve(folder).listFiles().orEmpty()
+        for (type in classes) add("$folder/${type.name}", type.readBytes())
     }
 
     private companion object {

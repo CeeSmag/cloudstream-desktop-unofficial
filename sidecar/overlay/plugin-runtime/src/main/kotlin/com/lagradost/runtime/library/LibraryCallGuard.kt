@@ -6,10 +6,14 @@ import com.lagradost.runtime.loader.stubs.InetAddressStub
 import com.lagradost.runtime.loader.stubs.ReflectionStub
 import com.lagradost.runtime.loader.stubs.URLStub
 import com.lagradost.runtime.security.PluginSecurityPolicy
+import okhttp3.Route
+import okhttp3.internal.connection.ConnectPlan
+import java.io.IOException
 import java.io.InputStream
 import java.lang.reflect.Constructor
 import java.lang.reflect.Member
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.URL
 
 /**
@@ -70,6 +74,31 @@ object LibraryCallGuard {
     @JvmStatic
     fun checkHost(host: String?) {
         if (!PluginTrust.callerIsTrusted()) InetAddressStub.getByName(host)
+    }
+
+    /**
+     * Before OkHttp connects: nothing goes to this computer or the home network. Judged by the address
+     * itself, so it does not matter who resolved it. Behind the system's proxy the address is that of the
+     * proxy, which no plugin can choose; then the host's name is judged.
+     *
+     * @throws IOException the way OkHttp expects a failed connection: anything else would end the thread
+     *   that connects, and the call would wait for it for ever
+     */
+    @JvmStatic
+    fun checkConnection(plan: ConnectPlan) {
+        if (PluginTrust.callerIsTrusted()) return
+        try {
+            requirePublic(plan.route)
+        } catch (refused: SecurityException) {
+            throw IOException(refused.message, refused)
+        }
+    }
+
+    private fun requirePublic(route: Route) {
+        if (route.proxy.type() != Proxy.Type.DIRECT) return URLStub.validateHost(route.address.url.host)
+        val target = route.socketAddress.address
+        if (target != null && !URLStub.isPrivateOrLocalAddress(target)) return
+        throw SecurityException("Plugin Security: Private/local network address '${route.socketAddress}' is blocked!")
     }
 
     /** Opens an address as the plugin's own call would: over the guarded HTTP client, and no files. */

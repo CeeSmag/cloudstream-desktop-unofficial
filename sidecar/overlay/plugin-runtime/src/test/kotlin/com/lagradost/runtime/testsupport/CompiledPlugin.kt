@@ -16,7 +16,7 @@ import java.util.zip.ZipOutputStream
  * Made-up plugins (packages below `com.example.`, compiled with the tests) that go through the real
  * way in: transformer, verifier, class loaders. [close] closes the loaders.
  */
-class CompiledPlugins(private val folder: File) : AutoCloseable {
+class CompiledPlugins(private val folder: File, private val address: String = "") : AutoCloseable {
 
     private val loaders = mutableListOf<CompatPluginClassLoader>()
 
@@ -61,6 +61,7 @@ class CompiledPlugins(private val folder: File) : AutoCloseable {
             "closedType" -> field.set(null, ClosedBean::class.java)
             "closedFile" -> field.set(null, Class.forName(ClosedBean::class.java.name + "Kt"))
             "closedObject" -> field.set(null, ClosedBean("made up"))
+            "closedAddress" -> field.set(null, address)
             "outsideFile" -> field.set(null, File(folder, "outside.json").apply { writeText("{\"n\":1}") }.toURI().toString())
         }
     }
