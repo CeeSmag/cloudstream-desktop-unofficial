@@ -1,6 +1,6 @@
 package com.lagradost.runtime.loader
 
-class SafePluginClassLoader(parent: ClassLoader, private val isTrusted: Boolean = false) : ClassLoader(parent) {
+class SafePluginClassLoader(parent: ClassLoader, internal val isTrusted: Boolean = false) : ClassLoader(parent) {
     private val ghostCache = java.util.concurrent.ConcurrentHashMap<String, Class<*>>()
 
     companion object {

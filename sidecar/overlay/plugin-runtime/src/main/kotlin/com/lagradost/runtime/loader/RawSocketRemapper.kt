@@ -16,7 +16,8 @@ import org.objectweb.asm.commons.Remapper
  *   name lookup; the socket stubs above decide what an address may be used for)
  *
  * Runs before static security verification so MultiSource/FlixProxy can load without
- * granting unrestricted NETWORK_SOCKETS or Trust.
+ * granting unrestricted NETWORK_SOCKETS or Trust. The same pass puts [CheckedReferenceVisitor] in
+ * front, so classes are read and written once.
  */
 object RawSocketRemapper {
     private val MAP = mapOf(
@@ -35,7 +36,7 @@ object RawSocketRemapper {
     fun remap(bytes: ByteArray): ByteArray {
         val reader = ClassReader(bytes)
         val writer = ClassWriter(reader, 0)
-        reader.accept(ClassRemapper(writer, remapper), 0)
+        reader.accept(CheckedReferenceVisitor(ClassRemapper(writer, remapper)), 0)
         return writer.toByteArray()
     }
 }

@@ -43,6 +43,9 @@ dependencies {
     // JSON for manifest parsing
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3")
 
+    // Kotlin reflection, to guard it for plugins. The library ships this version already.
+    implementation(libs.kotlin.reflect)
+
     // ASM Bytecode Manipulation for Static Verification + raw-socket remapping
     implementation("org.ow2.asm:asm:9.6")
     implementation("org.ow2.asm:asm-tree:9.6")

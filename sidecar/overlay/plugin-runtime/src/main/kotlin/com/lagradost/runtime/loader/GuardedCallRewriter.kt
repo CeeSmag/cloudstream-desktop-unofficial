@@ -9,7 +9,8 @@ import org.objectweb.asm.Opcodes
 /**
  * Rewrites plugin call sites of [GuardedMemberPolicy] `Redirect` members to their static guard,
  * e.g. `invokestatic InetAddress.getByName` -> `invokestatic InetAddressStub.getByName` and
- * `invokevirtual Inet4Address.getHostName()` -> `invokestatic InetAddressStub.getHostName(InetAddress)`.
+ * `invokevirtual Inet4Address.getHostName()` -> `invokestatic InetAddressStub.getHostName(InetAddress)`, or
+ * `invokeinterface KClass.getMembers()` -> `invokestatic KotlinReflectionStub.getMembers(KDeclarationContainer)`.
  *
  * Used by [PluginBytecodeTransformer] (the JAR that [com.lagradost.runtime.security.PluginSecurityVerifier]
  * checks) and by [CompatPluginClassLoader] (every class as it loads), so a JAR from an older cache
@@ -28,7 +29,11 @@ object GuardedCallRewriter {
         val rule = GuardedMemberPolicy.ruleFor(MemberRef(owner, name, descriptor))
         if (rule !is MemberRule.Redirect) return false
         // A site whose opcode does not match the member kind is left alone; the verifier refuses it.
-        val expected = if (rule.instance) Opcodes.INVOKEVIRTUAL else Opcodes.INVOKESTATIC
+        val expected = when {
+            rule.onInterface -> Opcodes.INVOKEINTERFACE
+            rule.instance -> Opcodes.INVOKEVIRTUAL
+            else -> Opcodes.INVOKESTATIC
+        }
         if (opcode != expected) return false
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, rule.owner, rule.name, rule.descriptor, false)
         return true

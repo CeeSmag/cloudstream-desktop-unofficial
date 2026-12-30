@@ -109,7 +109,7 @@ object PluginBytecodeTransformer {
                                                 return
                                             }
 
-                                            // InetAddress & co.: member-level policy (GuardedMemberPolicy).
+                                            // InetAddress & co. and reflection: member-level policy (GuardedMemberPolicy).
                                             if (GuardedCallRewriter.tryRewrite(mv, opcode, owner, methodName, descriptor)) {
                                                 return
                                             }
@@ -132,26 +132,6 @@ object PluginBytecodeTransformer {
                                                 newDesc = "(Ljava/lang/Runtime;)J"
                                             } else if (owner == "java/lang/System" && (methodName == "exit" || methodName == "loadLibrary" || methodName == "load" || methodName == "setSecurityManager" || methodName == "getProperty" || methodName == "getProperties" || methodName == "getenv")) {
                                                 newOwner = "com/lagradost/runtime/loader/stubs/SystemStub"
-                                            } else if (owner == "java/lang/reflect/Method" && methodName == "invoke" && descriptor == "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/ReflectionStub"
-                                                newDesc = "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"
-                                            } else if (owner == "java/lang/reflect/Field" && methodName == "get" && descriptor == "(Ljava/lang/Object;)Ljava/lang/Object;") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/ReflectionStub"
-                                                newDesc = "(Ljava/lang/reflect/Field;Ljava/lang/Object;)Ljava/lang/Object;"
-                                            } else if (owner == "java/lang/reflect/Field" && methodName == "set" && descriptor == "(Ljava/lang/Object;Ljava/lang/Object;)V") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/ReflectionStub"
-                                                newDesc = "(Ljava/lang/reflect/Field;Ljava/lang/Object;Ljava/lang/Object;)V"
-                                            } else if (owner == "java/lang/reflect/Constructor" && methodName == "newInstance" && descriptor == "([Ljava/lang/Object;)Ljava/lang/Object;") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/ReflectionStub"
-                                                newDesc = "(Ljava/lang/reflect/Constructor;[Ljava/lang/Object;)Ljava/lang/Object;"
-                                            } else if ((owner == "java/lang/reflect/AccessibleObject" || owner == "java/lang/reflect/Method" || owner == "java/lang/reflect/Field" || owner == "java/lang/reflect/Constructor") && methodName == "setAccessible" && descriptor == "(Z)V") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/ReflectionStub"
-                                                newDesc = "(Ljava/lang/reflect/AccessibleObject;Z)V"
                                             } else if (owner == "java/net/URL" && methodName == "openConnection") {
                                                 newOpcode = Opcodes.INVOKESTATIC
                                                 newOwner = "com/lagradost/runtime/loader/stubs/URLStub"

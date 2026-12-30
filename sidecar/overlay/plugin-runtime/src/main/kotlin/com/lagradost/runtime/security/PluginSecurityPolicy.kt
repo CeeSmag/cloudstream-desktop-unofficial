@@ -130,6 +130,9 @@ object PluginSecurityPolicy {
      */
     private val DENIED_AS_ABSENT = setOf("java.io.ObjectInputStream", "java.io.ObjectOutputStream")
 
+    /** Rebuild any object from bytes, as [DENIED_AS_ABSENT] would, although their package is open. */
+    private val OBJECT_READERS = setOf("javax.crypto.SealedObject", "java.security.SignedObject")
+
     private val RAW_SOCKET_CLASSES = setOf(
         "java.net.Socket", "java.net.ServerSocket", "java.net.DatagramSocket",
         // SSL sockets were reachable via LANGUAGE_CORE `javax.net.ssl.` without NETWORK_SOCKETS.
@@ -158,6 +161,7 @@ object PluginSecurityPolicy {
         if (className.startsWith("com.lagradost.runtime.loader.stubs.")) return true
         if (BLOCKED_PREFIXES.any { className.startsWith(it) }) return false
         if (isTrusted) return true
+        if (className in OBJECT_READERS || KotlinReflectionPolicy.isClosedClass(className)) return false
         // Loading the class is fine; its members are enforced per member (verifier + call rewrites).
         if (className in GuardedMemberPolicy.GUARDED_CLASS_NAMES) return true
         if (RAW_SOCKET_CLASSES.contains(className)) return hasSocketPermission
@@ -189,7 +193,7 @@ object PluginSecurityPolicy {
      */
     fun isDeniedAsAbsent(className: String): Boolean = className in DENIED_AS_ABSENT
 
-    /** True for JDK types whose members are classified one by one in [GuardedMemberPolicy]. */
+    /** True for the JDK's and Kotlin's types whose members are classified one by one in [GuardedMemberPolicy]. */
     fun isMemberGuarded(internalName: String): Boolean = GuardedMemberPolicy.isGuardedOwner(internalName)
 
     /**

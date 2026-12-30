@@ -18,8 +18,8 @@ import java.util.zip.ZipFile
 
 /**
  * Static bytecode gate for untrusted plugins: a default-deny allowlist of the JDK and ecosystem
- * classes plugin code may touch ([PluginSecurityPolicy]), refined per member for partly safe JDK
- * types ([GuardedMemberPolicy]), plus targeted blocks (Runtime/System calls, raw URL connections,
+ * classes plugin code may touch ([PluginSecurityPolicy]), refined per member for partly safe
+ * types and for reflection ([GuardedMemberPolicy]), plus targeted blocks (Runtime/System calls, raw URL connections,
  * ClassLoader injection, reflection by name on system internals).
  *
  * Overlay of the pinned reference file. Differences: member-level checks for guarded owners, and
@@ -151,9 +151,10 @@ object PluginSecurityVerifier {
         /**
          * Field/method access: for guarded owners the member must be `Allow` (a `Redirect` member
          * still called directly was missed by the rewriter); otherwise the owner must be allowed.
+         * A class of a guarded owner's name in the JAR changes nothing: the loader takes the real one.
          */
         private fun checkMember(owner: String, name: String, desc: String, label: String) {
-            if (isForeign(owner) && PluginSecurityPolicy.isMemberGuarded(owner)) {
+            if (PluginSecurityPolicy.isMemberGuarded(owner)) {
                 val rule = GuardedMemberPolicy.ruleFor(MemberRef(owner, name, desc))
                 if (rule != MemberRule.Allow) {
                     violations += "Disallowed member '${dotted(owner)}.$name$desc' referenced in $where"
@@ -227,8 +228,8 @@ object PluginSecurityVerifier {
                 violations += "Disallowed invokedynamic bootstrap method owner '${dotted(insn.bsm.owner)}' in $where"
             }
             for (arg in insn.bsmArgs) {
+                GuardedMemberPolicy.handlesIn(arg).forEach { checkHandle(it, "in invokedynamic arguments") }
                 when {
-                    arg is Handle -> checkHandle(arg, "in invokedynamic arguments")
                     arg is Type && arg.sort == Type.OBJECT && !ownerAllowed(arg.internalName) ->
                         violations += "Disallowed Type '${dotted(arg.internalName)}' in invokedynamic arguments in $where"
                 }
@@ -237,14 +238,13 @@ object PluginSecurityVerifier {
 
         /**
          * A method handle to a guarded member is refused unless the member is `Allow`: handles
-         * (`InetAddress::getByName`) are not rewritten, so a `Redirect` member must not escape that way.
+         * (`InetAddress::getByName`) are not rewritten, so a `Redirect` member must not escape that way,
+         * nor one of the calls that are replaced by name.
          */
         private fun checkHandle(handle: Handle, context: String) {
             val owner = handle.owner
-            if (isForeign(owner) && PluginSecurityPolicy.isMemberGuarded(owner)) {
-                if (GuardedMemberPolicy.ruleFor(MemberRef(owner, handle.name, handle.desc)) != MemberRule.Allow) {
-                    violations += "Disallowed MethodHandle '${dotted(owner)}.${handle.name}${handle.desc}' $context in $where"
-                }
+            if (!GuardedMemberPolicy.mayBeHandle(MemberRef(owner, handle.name, handle.desc))) {
+                violations += "Disallowed MethodHandle '${dotted(owner)}.${handle.name}${handle.desc}' $context in $where"
                 return
             }
             if (!ownerAllowed(owner)) {
@@ -252,10 +252,10 @@ object PluginSecurityVerifier {
             }
         }
 
-        /** Constant pool loads: MethodHandle, Type, or String reflection targets. */
+        /** Constant pool loads: MethodHandle (also inside a dynamic constant), Type, or String reflection targets. */
         private fun checkLdc(insn: LdcInsnNode) {
+            GuardedMemberPolicy.handlesIn(insn.cst).forEach { checkHandle(it, "loaded via LDC") }
             when (val cst = insn.cst) {
-                is Handle -> checkHandle(cst, "loaded via LDC")
                 is Type -> if (cst.sort == Type.OBJECT && !ownerAllowed(cst.internalName)) {
                     violations += "Disallowed Type '${dotted(cst.internalName)}' loaded via LDC in $where"
                 }

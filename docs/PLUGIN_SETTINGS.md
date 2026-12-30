@@ -148,7 +148,7 @@ Try it with `scripts/check_plugin_pages.py <cloudstream-verify.exe>` (Windows, a
   window before it opens the next (1 s): the visit goes on. The last picture stays for that moment.
 - **Busy plugins.** A call from the app waits at most 0.4 s for the main thread. Clicks are not lost,
   and an answer that was ready too late is given to the next call.
-- **Converted jars.** `ShadowUiTransform.VERSION = "11"`: raise it with every change of the rewriting.
+- **Converted jars.** `ShadowUiTransform.VERSION = "12"`: raise it with every change of the rewriting.
 
 ## The plain list of stored values
 

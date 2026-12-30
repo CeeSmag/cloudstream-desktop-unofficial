@@ -18,6 +18,13 @@ import java.util.zip.ZipFile
  */
 class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassLoader(urls, parent) {
 
+    /** Whether the viewer trusts this plugin; one without the sandbox's parent loader is not trusted. */
+    internal val isTrusted: Boolean = (parent as? SafePluginClassLoader)?.isTrusted == true
+
+    init {
+        if (!isTrusted) PluginTrust.noteUntrustedPlugin()
+    }
+
     private var jarZip: ZipFile? = try {
         urls.firstOrNull()?.let { u ->
             if (u.protocol.equals("file", ignoreCase = true)) {
@@ -89,7 +96,9 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
                     flags = ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS,
                     classLoader = runtimeLoader,
                 )
-                reader.accept(CompatPatchVisitor(writer, runtimeLoader), ClassReader.SKIP_FRAMES)
+                val isTrusted = (runtimeLoader as? SafePluginClassLoader)?.isTrusted == true
+                val patches = CompatPatchVisitor(if (isTrusted) writer else MemberGuardVisitor(writer), runtimeLoader)
+                reader.accept(patches, ClassReader.SKIP_FRAMES)
                 return writer.toByteArray()
             } catch (error: Exception) {
                 throw SecurityException(
