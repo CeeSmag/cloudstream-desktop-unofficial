@@ -1,7 +1,7 @@
 //! Asks TheSubtitleDB, within what it allows.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::site_fetcher::{SiteFetcher, SiteReply};
 use crate::site_pauses::{Purpose, SitePauses};
@@ -118,6 +118,10 @@ impl SubtitleSite for Tsdb {
             200..=299 => Ok(reply.body),
             status => Err(SiteError::Status { status }),
         }
+    }
+
+    fn download_wait(&self) -> Option<Duration> {
+        self.pauses.wait_left(Purpose::Download, Instant::now())
     }
 }
 

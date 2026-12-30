@@ -37,6 +37,22 @@ pub struct PlayingVideo {
     pub release: String,
 }
 
+impl PlayingVideo {
+    /// A video of `length_s` seconds whose source goes by `names` (its title, its file's name): the
+    /// one that says most about the release counts.
+    pub fn named(length_s: Option<u32>, names: &[&str]) -> Self {
+        // The last of equal ones is taken, so the names are looked at from behind.
+        let best = names
+            .iter()
+            .rev()
+            .max_by_key(|name| ReleaseName::new(name).tells());
+        Self {
+            length_s,
+            release: best.copied().unwrap_or_default().to_owned(),
+        }
+    }
+}
+
 /// What the viewer should know about a file before choosing it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FileMarks {

@@ -319,3 +319,38 @@ fn already_delivered_urls_are_skipped() {
         2
     );
 }
+
+#[test]
+fn a_language_without_files_keeps_room_while_the_others_share_the_leftovers() {
+    let mut budget = QueueBudget::new(vec![language("ara"), ENGLISH], HashSet::new());
+    budget.keep_room_for_missing();
+    let provided = budget
+        .filter_accepted(&many("English", "en.test", 80))
+        .len()
+        + budget.open_leftovers().len();
+    assert_eq!(provided, MAX_SUBTITLE_DOWNLOADS - ROOM_FOR_MISSING_LANGUAGE);
+    let found = budget.filter_accepted(&many("Arabic", "elsewhere.test", 5));
+    assert_eq!(found.len(), ROOM_FOR_MISSING_LANGUAGE);
+    assert_eq!(budget.active_total(), MAX_SUBTITLE_DOWNLOADS);
+    assert_eq!(budget.files_of(&language("ara")), ROOM_FOR_MISSING_LANGUAGE);
+}
+
+#[test]
+fn a_file_the_viewer_chose_is_taken_and_counted_in_a_full_budget() {
+    let mut budget = QueueBudget::new(vec![ENGLISH], HashSet::new());
+    budget.filter_accepted(&many("English", "en.test", 60));
+    let chosen = sub("English (online)", "https://elsewhere.test/1");
+    assert!(budget.accept_chosen(&chosen));
+    assert!(!budget.accept_chosen(&chosen), "it is on its way");
+    assert_eq!(budget.active_total(), MAX_SUBTITLE_DOWNLOADS + 1);
+
+    budget.on_failed(&chosen);
+    assert_eq!(
+        budget.active_total(),
+        MAX_SUBTITLE_DOWNLOADS,
+        "no spare takes a slot that never was one"
+    );
+    assert!(budget.accept_chosen(&chosen), "it may be tried again");
+    assert!(!budget.accept_chosen(&sub("French", "https://elsewhere.test/2")));
+    assert!(!budget.accept_chosen(&sub("English", " ")));
+}

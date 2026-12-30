@@ -241,6 +241,16 @@ fn any_file() -> impl Strategy<Value = OnlineFile> {
         )
 }
 
+#[test]
+fn playing_video_named_takes_the_name_that_says_most() {
+    let release = "Sample.Film.2008.1080p.BluRay.x264-GROUP.mkv";
+    let named = |names: &[&str]| PlayingVideo::named(Some(60), names).release;
+    assert_eq!(named(&["ExampleTube 1080p", release]), release);
+    assert_eq!(named(&[release, "master.m3u8"]), release);
+    assert_eq!(named(&["Server 1", "master.m3u8"]), "Server 1");
+    assert_eq!(named(&[]), "");
+}
+
 proptest! {
     /// Whatever a site sends: no crash, and the site's own order never changes ours.
     #[test]

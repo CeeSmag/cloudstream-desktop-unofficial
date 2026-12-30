@@ -65,6 +65,8 @@ pub(crate) struct Session {
     pub(crate) start_over: Option<super::start_over_confirm::PendingStartOver>,
     /// The subtitle's lines while the viewer chooses the one they hear.
     pub(crate) line_match: Option<super::subtitle_line_match::LineMatch>,
+    /// Subtitles looked for and found online.
+    pub(crate) online: super::online_subtitle_search::OnlineSearch,
     /// The automatic sync that runs, or how the last one ended.
     pub(crate) auto_sync: super::subtitle_auto_sync::AutoSync,
     pub(crate) target: Option<PlaybackItem>,
@@ -188,6 +190,8 @@ pub(crate) struct DetailsTarget {
     /// The title's ids in the skip-time databases, and the provider's kind of title.
     pub(crate) skip_ids: skip_times::ExternalIds,
     pub(crate) media_type: String,
+    /// The year it came out.
+    pub(crate) year: Option<i32>,
     /// When true, episodes are listed newest-first instead of oldest-first.
     pub(crate) episodes_descending: bool,
     /// Active 20-episode chunk index within the selected season.
@@ -215,6 +219,7 @@ impl Session {
         self.tickets.cancel(RequestKind::Open);
         self.open_ticket = None;
         self.tickets.cancel(RequestKind::Skips);
+        self.forget_online_subtitles();
         self.seeks.cancel();
         self.clicks = ClickSorter::default();
     }
@@ -228,6 +233,7 @@ impl Session {
             recommendations: self.details.extras.recommendations.len(),
         };
         self.details = DetailsTarget::default();
+        self.online.forget_title();
         self.episodes = Vec::new();
         self.all_episodes = Vec::new();
         self.viewports.details.reset();
@@ -257,6 +263,7 @@ impl Session {
         self.start_over = None;
         self.forget_line_match();
         self.forget_auto_sync(None);
+        self.forget_online_subtitles();
         self.target = None;
         self.episode_data.clear();
         self.episode_data.shrink_to_fit();
@@ -285,6 +292,7 @@ impl Session {
         self.start_over = None;
         self.forget_line_match();
         self.forget_auto_sync(None);
+        self.forget_online_subtitles();
         if let Some(delivery) = self.subtitle_delivery.take() {
             delivery.stop();
         }

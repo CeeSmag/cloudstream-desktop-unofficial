@@ -348,6 +348,7 @@ fn store_details_session(
         resume_target: page.resume_target.clone(),
         skip_ids: page.skip_ids.clone(),
         media_type: page.media_type.clone(),
+        year: page.year,
         episodes_descending: false,
         episode_chunk,
         trailer_streams: Vec::new(),

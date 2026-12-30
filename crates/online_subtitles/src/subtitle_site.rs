@@ -111,4 +111,9 @@ pub trait SubtitleSite: Send + Sync {
 
     /// Downloads one of its files.
     fn download(&self, address: &str) -> Result<Vec<u8>, SiteError>;
+
+    /// How long downloads have to wait, when the site wants to be left alone. Asks nothing.
+    fn download_wait(&self) -> Option<Duration> {
+        None
+    }
 }

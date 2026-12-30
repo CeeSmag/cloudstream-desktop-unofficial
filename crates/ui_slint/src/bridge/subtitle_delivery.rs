@@ -7,14 +7,14 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use core_model::SubtitleTrack;
 use playback_session::{subtitle_rank, QueueBudget};
 use player_api::Language;
 use subtitle_store::{
-    PrefetchCallbacks, PrefetchConfig, ReadySubtitle, SubtitleLoader, SubtitlePrefetch,
-    SKIP_DOWNLOAD_RANK,
+    FailureCallback, PrefetchCallbacks, PrefetchConfig, PrefetchSummary, ReadySubtitle,
+    SubtitleLoader, SubtitlePrefetch, SKIP_DOWNLOAD_RANK,
 };
 
 use crate::background_work::UiSender;
@@ -23,6 +23,26 @@ use crate::ui_events::{ReadySubtitleEvent, UiEvent};
 
 /// Parallel subtitle download workers; time is spent waiting on remote subtitle hosts.
 const DOWNLOADS_AT_ONCE: usize = 8;
+
+/// One at a time, so that the best of them is there first and the site is not pressed.
+const ONLINE_DOWNLOADS_AT_ONCE: usize = 1;
+
+/// Who offered the files of a batch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OfferedBy {
+    Provider,
+    /// The online site; the screen that lists these files wants to know which one failed.
+    OnlineSite,
+}
+
+impl OfferedBy {
+    fn workers(self) -> usize {
+        match self {
+            Self::Provider => DOWNLOADS_AT_ONCE,
+            Self::OnlineSite => ONLINE_DOWNLOADS_AT_ONCE,
+        }
+    }
+}
 
 /// Snapshot of background subtitle download progress for the player UI.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -45,8 +65,12 @@ pub(crate) struct DeliveryRequest {
 
 /// Manages background subtitle downloads for the currently open video.
 pub(crate) struct SubtitleDeliveryHandle {
+    request: DeliveryRequest,
     active: Arc<AtomicBool>,
     prefetch: Arc<SubtitlePrefetch>,
+    /// The downloads of files found online. They come when the provider's are over and their
+    /// workers have ended, so every batch brings its own.
+    online: Mutex<Vec<Arc<SubtitlePrefetch>>>,
     budget: Arc<Mutex<QueueBudget>>,
 }
 
@@ -61,27 +85,65 @@ impl SubtitleDeliveryHandle {
 
         let budget = Arc::new(Mutex::new(initial_budget));
         let active = Arc::new(AtomicBool::new(true));
-        let prefetch_slot: Arc<OnceLock<Weak<SubtitlePrefetch>>> = Arc::new(OnceLock::new());
-        let rank_languages = request.preferred.clone();
-        let config = PrefetchConfig {
-            workers: DOWNLOADS_AT_ONCE,
-            rank_of: Arc::new(move |label| download_rank(&rank_languages, label)),
-        };
-        let callbacks = build_callbacks(
-            &request,
-            Arc::clone(&active),
-            Arc::clone(&budget),
-            Arc::clone(&prefetch_slot),
-        );
-        let (prefetch, _handles) =
-            SubtitlePrefetch::start_with_callbacks(request.loader, &config, callbacks);
-        let prefetch = Arc::new(prefetch);
-        let _ = prefetch_slot.set(Arc::downgrade(&prefetch));
+        let prefetch = start_downloads(&request, &active, &budget, OfferedBy::Provider);
         Self {
+            request,
             active,
             prefetch,
+            online: Mutex::default(),
             budget,
         }
+    }
+
+    /// The preferred languages, the only ones downloaded.
+    pub(crate) fn languages(&self) -> &[Language] {
+        &self.request.preferred
+    }
+
+    /// Whether a file of `language` is on its way or ready.
+    pub(crate) fn has_files_of(&self, language: &Language) -> bool {
+        self.lock_budget().files_of(language) > 0
+    }
+
+    /// Leaves room for files found online in languages the provider has nothing for.
+    pub(crate) fn keep_room_for_missing(&self) {
+        self.lock_budget().keep_room_for_missing();
+    }
+
+    /// Downloads files found online, in this order, as far as the budget allows.
+    pub(crate) fn submit_online(&self, tracks: &[SubtitleTrack]) {
+        let accepted = self.lock_budget().filter_accepted(tracks);
+        self.download_online(accepted);
+    }
+
+    /// Downloads the online file the viewer chose, whatever the budget says.
+    pub(crate) fn submit_chosen(&self, track: &SubtitleTrack) {
+        if self.lock_budget().accept_chosen(track) {
+            self.download_online(vec![track.clone()]);
+        }
+    }
+
+    fn download_online(&self, tracks: Vec<SubtitleTrack>) {
+        if !self.active.load(Ordering::SeqCst) || tracks.is_empty() {
+            return;
+        }
+        let batch = start_downloads(
+            &self.request,
+            &self.active,
+            &self.budget,
+            OfferedBy::OnlineSite,
+        );
+        batch.submit(tracks);
+        batch.finish();
+        self.lock_online().push(batch);
+    }
+
+    fn lock_budget(&self) -> MutexGuard<'_, QueueBudget> {
+        self.budget.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_online(&self) -> MutexGuard<'_, Vec<Arc<SubtitlePrefetch>>> {
+        self.online.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Queues newly discovered provider subtitle tracks, deduplicated and capped by budget.
@@ -89,10 +151,7 @@ impl SubtitleDeliveryHandle {
         if !self.active.load(Ordering::SeqCst) || tracks.is_empty() {
             return;
         }
-        let accepted = {
-            let mut budget = self.budget.lock().unwrap_or_else(PoisonError::into_inner);
-            budget.filter_accepted(tracks)
-        };
+        let accepted = self.lock_budget().filter_accepted(tracks);
         if !accepted.is_empty() {
             self.prefetch.submit(accepted);
         }
@@ -101,14 +160,14 @@ impl SubtitleDeliveryHandle {
     /// Pauses or resumes pulling new subtitle downloads (used when Sources Focus is active).
     pub(crate) fn set_paused(&self, paused: bool) {
         self.prefetch.set_paused(paused);
+        for batch in self.lock_online().iter() {
+            batch.set_paused(paused);
+        }
     }
 
     /// True once preferred languages (or any language when none configured) have enough ready files.
     pub(crate) fn is_preferred_satisfied(&self) -> bool {
-        self.budget
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_preferred_satisfied()
+        self.lock_budget().is_preferred_satisfied()
     }
 
     /// No more tracks will be discovered for this open/refresh: every subtitle is known, so slots a
@@ -116,11 +175,7 @@ impl SubtitleDeliveryHandle {
     /// queue is closed so the workers are still there to take them; workers exit once it drains.
     pub(crate) fn finish_discovery(&self) {
         if self.active.load(Ordering::SeqCst) {
-            let leftovers = self
-                .budget
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .open_leftovers();
+            let leftovers = self.lock_budget().open_leftovers();
             if !leftovers.is_empty() {
                 tracing::debug!(files = leftovers.len(), "sharing unused subtitle slots");
                 self.prefetch.submit(leftovers);
@@ -133,18 +188,58 @@ impl SubtitleDeliveryHandle {
     pub(crate) fn stop(&self) {
         self.active.store(false, Ordering::SeqCst);
         self.prefetch.stop();
+        for batch in self.lock_online().iter() {
+            batch.stop();
+        }
     }
 
     /// Current download progress snapshot for the loading indicator.
     pub(crate) fn snapshot(&self) -> SubtitleLoadSnapshot {
-        let summary = self.prefetch.summary();
-        SubtitleLoadSnapshot {
-            submitted: summary.submitted,
-            ready: summary.ready,
-            failed: summary.failed,
-            busy: summary.queued > 0 || summary.in_flight > 0,
+        let mut snapshot = SubtitleLoadSnapshot::default();
+        snapshot.add(&self.prefetch.summary());
+        for batch in self.lock_online().iter() {
+            snapshot.add(&batch.summary());
         }
+        snapshot
     }
+}
+
+impl SubtitleLoadSnapshot {
+    fn add(&mut self, summary: &PrefetchSummary) {
+        self.submitted += summary.submitted;
+        self.ready += summary.ready;
+        self.failed += summary.failed;
+        self.busy |= summary.queued > 0 || summary.in_flight > 0;
+    }
+}
+
+/// Starts workers that wait for files; a slot freed by a file that failed goes to a spare one.
+fn start_downloads(
+    request: &DeliveryRequest,
+    active: &Arc<AtomicBool>,
+    budget: &Arc<Mutex<QueueBudget>>,
+    offered_by: OfferedBy,
+) -> Arc<SubtitlePrefetch> {
+    let slot: Arc<OnceLock<Weak<SubtitlePrefetch>>> = Arc::new(OnceLock::new());
+    let languages = request.preferred.clone();
+    let config = PrefetchConfig {
+        workers: offered_by.workers(),
+        rank_of: Arc::new(move |label| download_rank(&languages, label)),
+    };
+    let mut callbacks = build_callbacks(
+        request,
+        Arc::clone(active),
+        Arc::clone(budget),
+        Arc::clone(&slot),
+    );
+    if offered_by == OfferedBy::OnlineSite {
+        callbacks.on_failed = telling_failures(request, active, callbacks.on_failed);
+    }
+    let loader = Arc::clone(&request.loader);
+    let (prefetch, _handles) = SubtitlePrefetch::start_with_callbacks(loader, &config, callbacks);
+    let prefetch = Arc::new(prefetch);
+    let _ = slot.set(Arc::downgrade(&prefetch));
+    prefetch
 }
 
 /// The prefetch order of `label`; other languages are never queued (a second guard behind the
@@ -201,6 +296,21 @@ fn build_callbacks(
         on_failed,
         keep_going: Arc::new(move || keep_flag.load(Ordering::SeqCst)),
     }
+}
+
+/// `on_failed`, and the interface hears which file it was.
+fn telling_failures(
+    request: &DeliveryRequest,
+    active: &Arc<AtomicBool>,
+    on_failed: FailureCallback,
+) -> FailureCallback {
+    let (ticket, sender, active) = (request.ticket, request.sender.clone(), Arc::clone(active));
+    Arc::new(move |track, reason| {
+        on_failed(track, reason);
+        if active.load(Ordering::SeqCst) {
+            sender.send(UiEvent::OnlineSubtitleFailed(ticket, track.url.clone()));
+        }
+    })
 }
 
 fn offer_cached(request: &DeliveryRequest, budget: &mut QueueBudget) {

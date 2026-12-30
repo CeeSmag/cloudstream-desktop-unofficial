@@ -32,6 +32,8 @@ pub(crate) enum RequestKind {
     SubtitleLines,
     /// Finding by itself how far the subtitle is off.
     SubtitleSync,
+    /// Looking for the open video's subtitles online.
+    OnlineSubtitles,
 }
 
 /// Names one request; answers carry it back.
@@ -66,6 +68,7 @@ pub(crate) struct RequestTickets {
     page_preload: u64,
     subtitle_lines: u64,
     subtitle_sync: u64,
+    online_subtitles: u64,
 }
 
 impl RequestTickets {
@@ -86,6 +89,7 @@ impl RequestTickets {
             RequestKind::PagePreload => &mut self.page_preload,
             RequestKind::SubtitleLines => &mut self.subtitle_lines,
             RequestKind::SubtitleSync => &mut self.subtitle_sync,
+            RequestKind::OnlineSubtitles => &mut self.online_subtitles,
         }
     }
 
@@ -106,6 +110,7 @@ impl RequestTickets {
             RequestKind::PagePreload => self.page_preload,
             RequestKind::SubtitleLines => self.subtitle_lines,
             RequestKind::SubtitleSync => self.subtitle_sync,
+            RequestKind::OnlineSubtitles => self.online_subtitles,
         }
     }
 

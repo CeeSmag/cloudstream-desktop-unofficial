@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use crate::answer_memory::AnswerMemory;
 use crate::download_memory::DownloadMemory;
@@ -108,6 +109,11 @@ impl OnlineSubtitles {
     /// Whether `address` is a file of the site, which only [`Self::download`] may fetch.
     pub fn owns(&self, address: &str) -> bool {
         self.site.owns(address)
+    }
+
+    /// How long downloads have to wait, when the site wants to be left alone.
+    pub fn download_wait(&self) -> Option<Duration> {
+        self.site.download_wait()
     }
 
     /// Downloads a file, or gives back what was downloaded earlier in this run.

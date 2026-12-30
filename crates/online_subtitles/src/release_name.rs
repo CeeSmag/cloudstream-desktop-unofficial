@@ -185,6 +185,11 @@ impl ReleaseName {
         is_name.then_some(word.as_str())
     }
 
+    /// How much the name says of the release: the group more than the kind of source.
+    pub(crate) fn tells(&self) -> u8 {
+        2 * u8::from(self.group().is_some()) + u8::from(self.source().is_some())
+    }
+
     /// Whether this name mentions the release group `group`.
     pub(crate) fn mentions(&self, group: &str) -> bool {
         self.words.iter().any(|word| word == group)
