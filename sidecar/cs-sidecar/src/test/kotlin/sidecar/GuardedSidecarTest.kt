@@ -34,11 +34,11 @@ class GuardedSidecarTest {
 
     @Test
     fun `an untrusted plugin gets no further through a script than by itself`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: refused"), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
+        assertEquals(listOf("ordinary: 1+2", "closed: refused", NO_REQUESTS), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
 
     @Test
     fun `a trusted plugin has scripts as before`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: true"), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
 
     /** `serve` without the guarded loader is what is left when the guards cannot be set. */
     @Test
@@ -47,7 +47,7 @@ class GuardedSidecarTest {
 
         assertEquals("SecurityException", refusal["error"]["type"].asText())
         assertTrue(refusal["error"]["message"].asText().contains("guards inside the shared libraries are not in place"))
-        assertEquals(listOf("ordinary: 1+2", "closed: true"), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
     }
 
     /**
@@ -150,6 +150,9 @@ class GuardedSidecarTest {
     private companion object {
         /** Every client the made-up plugin calls with. */
         val CLIENTS = listOf("jsoup", "own client", "client without proxy", "app client", "app client renewed", "own client in the library")
+
+        /** Read from the standard input, a plugin could take the app's requests, or feed it its own with another stream. */
+        const val NO_REQUESTS = "requests of the app: none"
         const val EXIT_SECONDS = 20L
         const val LOG_TAIL = 2000
     }

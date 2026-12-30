@@ -14,6 +14,8 @@ import okhttp3.Request
 import org.jsoup.Jsoup
 import org.mozilla.javascript.Context
 import java.net.Proxy
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** A made-up plugin whose providers are named after what its scripts got. */
 @CloudstreamPlugin
@@ -22,6 +24,13 @@ class ProbePlugin : BasePlugin() {
         registerMainAPI(Answer("ordinary: " + script("[1, 2].join('+')")))
         val runtime = listOf("java", "lang", "Runtime").joinToString(".")
         registerMainAPI(Answer("closed: " + script("$runtime.getRuntime().availableProcessors() > 0")))
+        registerMainAPI(Answer("requests of the app: " + requests()))
+    }
+
+    /** Where the app's next request would come from; with nothing there its end is read at once. */
+    private fun requests(): String {
+        val first = CompletableFuture.supplyAsync { System.`in`.read() }.completeOnTimeout(0, 2, TimeUnit.SECONDS)
+        return if (first.get() == -1) "none" else "open"
     }
 
     private fun script(code: String): String {
