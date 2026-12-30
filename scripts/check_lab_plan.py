@@ -17,9 +17,8 @@ class Version:
 
 
 VERSIONS = {
-    "fixed": Version("Fixed program", "now"),
-    "quiet": Version("Fixed, but out of sight at first", "lab", ("quiet", "Quiet")),
-    "no-dark": Version("Fixed, but without asking for dark", "lab", ("no-dark", "NoDark")),
+    "shipped": Version("The new program", "now"),
+    "in-view": Version("On the card from the start", "lab", ("in-view", "InView")),
 }
 TURNS = 2  # how often each site meets each version
 
@@ -161,26 +160,18 @@ class Verdict:
 
 
 class Plan:
-    """The runs of one test: every site twice in the fixed program and twice in the quiet one, and twice without
-    dark pages only if the fixed one was not let in everywhere."""
+    """The runs of one test: every site twice in the shipped program and twice in the one to compare it with."""
 
     def __init__(self, sites):
         self.sites = list(sites)
         self.results = []
-        self.queue = self._visits(("fixed", "quiet"))
-        self.is_complete = False
-
-    def _visits(self, versions):
-        """Neither version is always first, nor always at the site the test has just come from."""
-        return [(site, versions[(place + turn + half) % len(versions)])
-                for turn in range(TURNS) for half in range(len(versions)) for place, site in enumerate(self.sites)]
+        versions = list(VERSIONS)
+        # Neither version is always first, nor always at the site the test has just come from.
+        self.queue = [(site, versions[(place + turn + half) % len(versions)])
+                      for turn in range(TURNS) for half in range(len(versions)) for place, site in enumerate(self.sites)]
 
     def next(self):
         """The site and the version of the next run; None at the end."""
-        if not self.queue and not self.is_complete:
-            self.is_complete = True
-            if self._count("fixed")[False]:
-                self.queue = self._visits(("no-dark",))
         return self.queue[0] if self.queue else None
 
     def add(self, result):
@@ -188,7 +179,7 @@ class Plan:
         self.results.append(result)
 
     def progress(self):
-        """The number of the run under way and how many there are, as far as is known."""
+        """The number of the run under way and how many there are."""
         done = len(self.results)
         return min(done + 1, done + len(self.queue)), done + len(self.queue)
 
@@ -205,30 +196,23 @@ class Plan:
         if is_stopped and self.next():
             told = [f"{VERSIONS[key].title}: let in on {self._said(key)}" for key in VERSIONS if self._said(key)]
             return Verdict("The test was stopped before its end, so it has no answer yet.", f"So far: {'; '.join(told)}." if told else "")
-        fixed, said = self._count("fixed"), self._said("fixed")
+        shipped, said = self._count("shipped"), self._said("shipped")
         if not said:
-            return Verdict("No answer: no site asked the fixed program for a check, or none was finished.",
+            return Verdict("No answer: no site asked the new program for a check, or none was finished.",
                            "Try again later, or with the VPN as it was when the checks were refused.")
-        if not fixed[False]:
-            return Verdict("The fixed program works: the sites let it in every time.", f"Let in on {said}. {self._quiet()}")
-        sentence = ("The fixed program was let in on some visits and not on others, so something still bothers the sites." if fixed[True]
-                    else "The sites still do not let the fixed program in.")
-        return Verdict(sentence, f"Let in on {said}. {self._quiet()} {self._no_dark()}".strip())
+        if not shipped[False]:
+            return Verdict("The new program works: the sites let it in every time.", f"Let in on {said}. {self._in_view()}")
+        sentence = ("The new program was let in on some visits and not on others, so something still bothers the sites." if shipped[True]
+                    else "The sites do not let the new program in.")
+        return Verdict(sentence, f"Let in on {said}. {self._in_view()}")
 
-    def _quiet(self):
-        count, said = self._count("quiet"), self._said("quiet")
+    def _in_view(self):
+        count, said = self._count("in-view"), self._said("in-view")
         if not said:
-            return "Whether a page may start out of sight is not known."
-        if not count[False]:
-            return f"A page that starts out of sight was let in as well, on {said}."
-        # Only where the fixed program is let in does a refusal come of the place.
-        so = ("" if self._count("fixed")[False] else ", so starting on the card is the safer way" if count[True] else
-              ", so a page has to start on the card")
-        return f"A page that starts out of sight was let in on {said}{so}."
-
-    def _no_dark(self):
-        said = self._said("no-dark")
-        return f"Without asking for dark pages: let in on {said}." if said else ""
+            return "What becomes of a check that is on the card from the start is not known."
+        # Only a program that gets in tells that the other one's place was in the way.
+        so = ", so a check has to be on the card from the start" if not count[False] and self._count("shipped")[False] else ""
+        return f"On the card from the start it was let in on {said}{so}."
 
 
 # --- how it is written down -----------------------------------------------------------------------

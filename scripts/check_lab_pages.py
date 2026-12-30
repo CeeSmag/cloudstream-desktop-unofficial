@@ -1,7 +1,8 @@
 """Stand-in sites on this PC for trying out scripts/check_lab.py. Nothing here contacts a real site.
 
 Each site is a name under .localhost and behaves in one way: it lets the browser in by itself, after a press
-on its box, never, or only when its page did not start out of sight.
+on its box, never, or only when its page did not start out of sight. `usual` ones go on like the real sites of the
+viewer's tests: two pages that load themselves anew, the second with a new pass, and the box on the third.
 """
 
 import json
@@ -33,6 +34,7 @@ const showBox = () => {
     }, 250);
 };
 if (kind === 'itself') setTimeout(() => location.reload(), 1200);
+if (kind === 'brings') setTimeout(async () => { await tell('brought', known()); location.reload(); }, 1200);
 if (kind === 'box') setTimeout(showBox, 1200);
 box.addEventListener('pointerdown', async (press) => {
     if (pressed || !press.isTrusted) return;
@@ -64,6 +66,8 @@ class StandIn(BaseHTTPRequestHandler):
         if server.lets_in(name):
             return self.reply("<title>The site</title>", cookie=f"{SECRET}-{name}-in")
         kind = "itself" if name.startswith("itself") else "nothing" if name.startswith("nobox") else "box"
+        if name.startswith("usual"):
+            kind = {1: "itself", 2: "brings"}.get(page, "box")
         body = CHALLENGE.replace("PAGE", str(page)).replace("NAME", name).replace("KIND", kind)
         self.reply(body, 403, [("cf-mitigated", "challenge"), ("CF-RAY", "8f1a2b3c4d5e6f70-AMS")])
 
@@ -73,8 +77,8 @@ class StandIn(BaseHTTPRequestHandler):
         word, _, page = self.path.strip("/").partition("/")
         with self.server.lock:
             self.server.told[name].append((word, int(page), said))
-        # An answer brings a new pass, whether the site then takes it or not.
-        cookie = f"{SECRET}-{name}-{page}" if word == "pressed" else None
+        # An answer brings a new pass, whether the site then takes it or not, and so do some pages by themselves.
+        cookie = f"{SECRET}-{name}-{page}" if word in ("pressed", "brought") else None
         self.reply("", cookie=cookie)
 
     def reply(self, body, status=200, headers=(), cookie=None):

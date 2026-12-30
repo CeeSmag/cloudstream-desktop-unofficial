@@ -214,27 +214,30 @@ def whole(args, name, sites, words):
 
 def works(args):
     """Both versions get in. What they differ in is where the first page starts, and only that."""
-    runs, verdict = whole(args, "works", ["ticks-1", "itself-1"], "works")
-    assert Counter(runs) == {("ticks-1", "fixed", "after a tick"): 2, ("ticks-1", "quiet", "after a tick"): 2,
-                             ("itself-1", "fixed", "by itself"): 2, ("itself-1", "quiet", "by itself"): 2}, runs
-    assert "as well" in verdict.more, verdict
-    starts = [run[2:] for run in args.starts if run[:2] == ("works", "ticks-1")]
-    # The quiet page is moved onto the card and pressed there without a request more: nothing loaded it again.
-    assert [run for run in starts if run[0] == "fixed"] == [("fixed", [True], [True], 2)] * 2, starts
-    assert [run for run in starts if run[0] == "quiet"] == [("quiet", [False], [True], 2)] * 2, starts
+    sites = {"usual-1": "after a tick", "ticks-1": "after a tick", "itself-1": "by itself"}
+    runs, verdict = whole(args, "works", list(sites), "works")
+    assert Counter(runs) == {(site, version, word): 2 for site, word in sites.items() for version in ("shipped", "in-view")}, runs
+    assert "from the start it was let in on 6 of 6" in verdict.more, verdict
+    # Where each page started, where it was pressed, and how many were asked for: nothing loaded one again.
+    courses = {
+        ("usual-1", "shipped"): ([False, False, True], [True], 4), ("usual-1", "in-view"): ([True] * 3, [True], 4),
+        ("ticks-1", "shipped"): ([False], [True], 2), ("ticks-1", "in-view"): ([True], [True], 2),
+        ("itself-1", "shipped"): ([False], [], 2), ("itself-1", "in-view"): ([True], [], 2),
+    }
+    for (site, version), course in courses.items():
+        mine = [run[3:] for run in args.starts if run[:3] == ("works", site, version)]
+        assert mine == [course] * 2, (site, version, mine)
 
 
 def place(args):
     """Sites that mind where the page starts."""
-    runs, verdict = whole(args, "place", ["minds-place-1", "minds-place-2"], "works")
-    assert len(runs) == 8 and "has to start on the card" in verdict.more, (runs, verdict)
+    runs, verdict = whole(args, "place", ["minds-place-1", "minds-place-2"], "do not let")
+    assert len(runs) == 8 and "has to be on the card from the start" in verdict.more, (runs, verdict)
 
 
 def refused(args):
-    """The fixed program is refused, so dark pages are looked at as well."""
-    runs, verdict = whole(args, "refused", ["refuses-1"], "still do not")
-    assert [version for _, version, _ in runs[4:]] == ["no-dark"] * 2, runs
-    assert {outcome for _, _, outcome in runs} == {"refused"} and "Without asking for dark" in verdict.more, (runs, verdict)
+    runs, verdict = whole(args, "refused", ["refuses-1"], "do not let")
+    assert {outcome for _, _, outcome in runs} == {"refused"} and "has to be" not in verdict.more, (runs, verdict)
 
 
 def odd(args):
@@ -255,7 +258,7 @@ def odd(args):
             asked.append(viewer.server.requests["nobox-1"])
             viewer.pump(0.3)
             assert not viewer.lab.again_button.winfo_manager(), "The button stays"
-        if turn != 1:  # nobody does anything on the second visit, a quiet one
+        if turn != 1:  # nobody does anything on the second visit
             viewer.lab.skip_button.invoke()
         viewer.until("the next one", lambda run=run: viewer.lab.run is not run, 60)
     folder, _ = viewer.to_the_end()

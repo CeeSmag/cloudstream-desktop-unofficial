@@ -205,17 +205,6 @@ def start_cleaner(root):
                             creationflags=subprocess.CREATE_NO_WINDOW, cwd=tempfile.gettempdir())
 
 
-def is_windows_dark():
-    """Whether Windows asks pages for dark ones anyway."""
-    import winreg
-
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
-    except OSError:
-        return False
-
-
 # --- the window -----------------------------------------------------------------------------------
 
 
@@ -248,7 +237,7 @@ class Lab:
         self.cleaner = start_cleaner(self.root)
         self.plan = self.run = self.result = None
         self.stopped = self.closing = False
-        self.notes, self.logs = [], {}
+        self.logs = {}
         self.folder, self.started = None, ""
         self.show_start()
         self.tk.deiconify()
@@ -280,9 +269,10 @@ class Lab:
         parts = (
             "This finds out whether sites take your tick again.",
             f"It opens {'one site' if count == 1 else f'{count} sites'} from your list, {2 * TURNS} times each. That takes about "
-            "three minutes; four more visits follow if a site still refuses.",
+            "three minutes.",
             "What you do: when a box appears in the card at the bottom right, tick it, as in the app. Only the box, nothing else "
-            "on the page, and nothing before it is there. If no box appears, just wait; the test goes on by itself.",
+            "on the page. It takes about ten seconds to come, and on every other visit the card is empty until then. If no box "
+            "appears, just wait; the test goes on by itself.",
             "Leave the VPN as it is now until the end, or the answers cannot be compared.",
             "Every visit uses an empty browser, which is deleted afterwards. No password, cookie or address of yours is kept in "
             "the results.",
@@ -352,9 +342,8 @@ class Lab:
         self.hint.configure(text=f"{number} of {count}")
         self.bar.delete("all")
         self.bar.create_rectangle(0, 0, self.px(380) * (number - 1) / count, self.px(6), fill=ACCENT, width=0)
-        is_extra = self.plan.results and self.plan.is_complete
-        self.why.configure(text="A site still refused the fixed program. Now without asking for dark pages." if is_extra else
-                           "Every site is opened four times: twice in the fixed program, twice in one that starts the page out of sight.")
+        self.why.configure(text="Every site is opened four times: twice in the new program, which shows a check only when it needs you, "
+                                "and twice in one that shows it from the start.")
 
     def offer_load_again(self, is_offered):
         """The button is there only while the helper offers it."""
@@ -372,7 +361,6 @@ class Lab:
     def start(self):
         if self.problem():
             return
-        self.is_dark = is_windows_dark()
         self.started = time.strftime("%Y-%m-%d %H.%M.%S")
         self.plan = Plan(self.sites)
         self.show_card()
@@ -390,8 +378,6 @@ class Lab:
             return self.show_results()
         site, key = following
         self.show_progress(site)
-        if key == "no-dark" and self.is_dark and not self.notes:
-            self.notes.append("Windows is set to dark here, so pages are dark without our asking as well.")
         folder = self.root / f"run{len(self.plan.results) + 1}"
         self.word.configure(text="One moment…")
         place = self.px(MARGIN + INSET)
@@ -474,12 +460,12 @@ class Lab:
         (self.folder / "logs").mkdir(parents=True)
         verdict, results = self.verdict(), self.plan.results
         parts = [verdict.sentence, verdict.more, "", table(("Program", "Runs", "Let in", "Not let in", "No answer"), summary(results)), "",
-                 table(HEADS, rows(results)), "", *self.notes]
+                 table(HEADS, rows(results))]
         (self.folder / "results.txt").write_text("\n".join(parts) + "\n", encoding="utf-8")
         programs = {key: hashlib.sha256((self.helpers / version.helper / PROGRAM).read_bytes()).hexdigest()
                     for key, version in VERSIONS.items()}
-        facts = {"started": self.started, "answer": asdict(verdict), "stopped": self.stopped or self.closing, "notes": self.notes,
-                 "windows_dark": self.is_dark, "scale": self.scale, "runs": [asdict(result) for result in results],
+        facts = {"started": self.started, "answer": asdict(verdict), "stopped": self.stopped or self.closing,
+                 "scale": self.scale, "runs": [asdict(result) for result in results],
                  "programs": {key: {"title": VERSIONS[key].title, "lab": VERSIONS[key].lab, "sha256": digest}
                               for key, digest in programs.items()}}
         (self.folder / "results.json").write_text(json.dumps(facts, indent=2), encoding="utf-8")
@@ -497,7 +483,7 @@ class Lab:
         self.button(buttons, "Close", self.close, is_main=True).pack(side="right")
         self.button(buttons, "Open the results folder", lambda: os.startfile(self.folder)).pack(side="right", padx=self.px(10))
         self.label(page, verdict.sentence, 15, weight="bold", width=WINDOW[0] - 70).pack(anchor="w")
-        self.label(page, " ".join((verdict.more, *self.notes)), 10, MUTED, width=WINDOW[0] - 70).pack(anchor="w", pady=(self.px(6), self.px(12)))
+        self.label(page, verdict.more, 10, MUTED, width=WINDOW[0] - 70).pack(anchor="w", pady=(self.px(6), self.px(12)))
         self.grid(page, ("Program", "Runs", "Let in", "Not let in", "No answer"), summary(results), (400, 100, 100, 110, 110), len(summary(results)))
         self.tk.update_idletasks()
         gaps_and_heads = self.px(64)

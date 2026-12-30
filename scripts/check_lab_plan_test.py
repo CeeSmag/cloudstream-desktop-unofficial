@@ -70,8 +70,8 @@ class CourseTest(unittest.TestCase):
 
     def test_a_lab_helper_says_what_it_is(self):
         course = Course()
-        course.hear("2026-12-29T22:50:30Z  INFO check lab: NoDark")
-        self.assertEqual(course.lab, "NoDark")
+        course.hear("2026-12-29T22:50:30Z  INFO check lab: InView")
+        self.assertEqual(course.lab, "InView")
 
     def test_the_end_of_a_run_has_its_word(self):
         course = Course()
@@ -92,32 +92,29 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(set(order)), 4)
         for site in plan.sites:
             mine = [version for name, version in order if name == site]
-            self.assertEqual({*mine[:2]}, {"fixed", "quiet"}, "one visit to each before the second")
+            self.assertEqual({*mine[:2]}, {"shipped", "in-view"}, "one visit to each before the second")
             self.assertNotEqual(mine[0], mine[2], "the other one goes first the second time")
         self.assertEqual([site for site, _ in order], [*plan.sites] * 4)
 
-    def test_dark_pages_are_only_tried_when_the_fixed_program_was_not_let_in(self):
-        plan, order = play(those("quiet"))
-        self.assertEqual(len(order), 8)
-        self.assertIn("works", plan.verdict().sentence)
-        self.assertIn("has to start on the card", plan.verdict().more)
-        plan, _ = play(lambda _site, version, number: version == "quiet" and number > 4)
-        self.assertIn("safer", plan.verdict().more)
-        plan, order = play(those("fixed", "quiet"))
-        self.assertEqual([version for _, version in order[8:]], ["no-dark"] * 4)
-        self.assertIn("still do not", plan.verdict().sentence)
-        self.assertIn("dark pages: let in on 4 of 4", plan.verdict().more)
-        self.assertNotIn("has to start", plan.verdict().more, "the fixed program was refused on the card as well")
-
-    def test_one_refused_visit_is_said(self):
-        plan, order = play(lambda _site, version, number: version == "fixed" and number > 5)
-        self.assertEqual(len(order), 12)
-        self.assertIn("some visits", plan.verdict().sentence)
-
-    def test_both_ways_that_work_are_said(self):
+    def test_what_both_ways_come_to_is_said(self):
         plan, _ = play(those())
         self.assertIn("every time", plan.verdict().sentence)
-        self.assertIn("as well, on 4 of 4 visits", plan.verdict().more)
+        self.assertIn("from the start it was let in on 4 of 4 visits.", plan.verdict().more)
+        plan, _ = play(those("in-view"))
+        self.assertIn("every time", plan.verdict().sentence)
+        self.assertIn("0 of 4 visits.", plan.verdict().more)
+
+    def test_the_place_is_only_blamed_when_the_card_does_better(self):
+        plan, _ = play(those("shipped"))
+        self.assertIn("do not let", plan.verdict().sentence)
+        self.assertIn("has to be on the card from the start", plan.verdict().more)
+        plan, _ = play(those("shipped", "in-view"))
+        self.assertNotIn("has to be", plan.verdict().more)
+
+    def test_one_refused_visit_is_said(self):
+        plan, order = play(lambda _site, version, number: version == "shipped" and number > 5)
+        self.assertEqual(len(order), 8)
+        self.assertIn("some visits", plan.verdict().sentence)
 
     def test_visits_without_a_check_prove_nothing(self):
         plan, order = play(lambda *_: NO_CHECK)
@@ -127,7 +124,7 @@ class PlanTest(unittest.TestCase):
     def test_a_test_that_was_stopped_claims_nothing(self):
         plan = Plan(["a.test", "b.test"])
         plan.next()
-        plan.add(Result("a.test", "fixed", TICKED))
+        plan.add(Result("a.test", "shipped", TICKED))
         self.assertIn("stopped", plan.verdict(is_stopped=True).sentence)
         self.assertEqual(plan.progress(), (2, 8))
         plan, _ = play(those())
@@ -136,8 +133,8 @@ class PlanTest(unittest.TestCase):
 
 class TableTest(unittest.TestCase):
     def test_a_table_has_a_line_for_each_run(self):
-        results = [Result("a.test", "fixed", TICKED, 1, 1, 0, 3.4), Result("a.test", "quiet", NO_TICK, 0, 2, 0, 40.0, note="not known"),
-                   Result("a.test", "quiet", SKIPPED)]
+        results = [Result("a.test", "shipped", TICKED, 1, 1, 0, 3.4), Result("a.test", "in-view", NO_TICK, 0, 2, 0, 40.0, note="not known"),
+                   Result("a.test", "in-view", SKIPPED)]
         self.assertEqual(rows(results)[1][-1], "no tick, not known")
         self.assertEqual([line[1:] for line in summary(results)], [(1, 1, 0, 0), (2, 0, 1, 1)])
         self.assertEqual(table(("A", "Bee"), [("long", 1)]), "A     Bee\nlong  1")
