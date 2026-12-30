@@ -59,6 +59,8 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
+    // Comes with dex-tools; tests make plugins with it.
+    testImplementation("de.femtopedia.dex2jar:dex-writer:2.4.38")
 
     pitestRuntime("org.pitest:pitest-command-line:1.30.2")
     pitestRuntime("org.pitest:pitest-junit5-plugin:1.2.3")
