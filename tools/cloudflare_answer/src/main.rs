@@ -120,6 +120,10 @@ fn describe(event: &CloudflareEvent) -> (Value, Option<&str>) {
             json!({ "event": "failed", "host": host, "id": id, "reason": reason }),
             None,
         ),
+        CloudflareEvent::StandsStill { id, is_still } => (
+            json!({ "event": "stands_still", "id": id, "is_still": is_still }),
+            None,
+        ),
         CloudflareEvent::Dismissed { id } => (json!({ "event": "dismissed", "id": id }), None),
         CloudflareEvent::ResolveRuntimeMissing { id, reason } => (
             json!({ "event": "resolve_runtime_missing", "id": id, "reason": reason }),
