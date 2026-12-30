@@ -249,7 +249,7 @@ object ReflectionStub {
     }
 
     private fun isOpenMember(className: String, memberName: String?): Boolean {
-        if (className == "java.net.URL") return memberName !in BLOCKED_URL_MEMBERS
+        if (className == "java.net.URL" && memberName in BLOCKED_URL_MEMBERS) return false
         val owner = className.replace('.', '/')
         val isClosed = memberName != null && (
             CallRewrites.isReplaced(owner, memberName) ||

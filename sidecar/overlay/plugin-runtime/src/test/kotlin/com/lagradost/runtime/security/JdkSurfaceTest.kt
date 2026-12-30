@@ -129,6 +129,7 @@ class JdkSurfaceTest {
         val REVIEWED_CHANGES = mapOf(
             "java.lang.Math.addExact" to "a sum",
             "java.lang.StrictMath.addExact" to "a sum",
+            "java.lang.Thread.setDefaultUncaughtExceptionHandler" to "`ThreadStub`, which plugins have in its place, leaves it out",
             "java.lang.reflect.Array.set" to ITS_ARGUMENT,
             "java.lang.reflect.Array.setBoolean" to ITS_ARGUMENT,
             "java.lang.reflect.Array.setByte" to ITS_ARGUMENT,

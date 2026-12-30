@@ -191,7 +191,7 @@ class ThreadStub {
 
         @JvmStatic
         fun setDefaultUncaughtExceptionHandler(eh: Thread.UncaughtExceptionHandler?) {
-            Thread.setDefaultUncaughtExceptionHandler(eh)
+            ProcessSettingsStub.setDefaultUncaughtExceptionHandler(eh)
         }
 
         @JvmStatic

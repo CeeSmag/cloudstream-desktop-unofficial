@@ -72,6 +72,11 @@ object ProcessSettingsStub {
         if (!isLeftOut("how addresses are opened")) URL.setURLStreamHandlerFactory(factory)
     }
 
+    /** For calls of `Thread`, which plugins have [ThreadStub] for: what is told of a thread that failed. */
+    internal fun setDefaultUncaughtExceptionHandler(handler: Thread.UncaughtExceptionHandler?) {
+        if (!isLeftOut("what hears of failed threads")) Thread.setDefaultUncaughtExceptionHandler(handler)
+    }
+
     @JvmStatic
     fun setIn(stream: InputStream?) {
         if (!isLeftOut(STREAMS)) System.setIn(stream)

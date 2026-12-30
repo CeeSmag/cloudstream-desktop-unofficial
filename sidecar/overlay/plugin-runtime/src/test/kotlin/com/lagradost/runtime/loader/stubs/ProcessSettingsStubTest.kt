@@ -17,6 +17,7 @@ import java.util.logging.Logger
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** What a plugin changes for the whole process is left out, without an error; the app's HTTPS runs on it. */
@@ -44,6 +45,21 @@ class ProcessSettingsStubTest {
 
         assertEquals(world.plugins("names", tempDir, PROCESS, "ProcessSettings"), changed)
         assertEquals(before, settings(), "not put back")
+    }
+
+    /** A plugin has no way to make a handler, but it could take away the one that is there. */
+    @Test
+    fun `whoever hears of failed threads goes on hearing of them`() {
+        PluginTrust.noteUntrustedPlugin()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        val listener = Thread.UncaughtExceptionHandler { _, _ -> }
+        Thread.setDefaultUncaughtExceptionHandler(listener)
+        try {
+            ThreadStub.setDefaultUncaughtExceptionHandler(null)
+            assertSame(listener, Thread.getDefaultUncaughtExceptionHandler())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
     }
 
     @Test
