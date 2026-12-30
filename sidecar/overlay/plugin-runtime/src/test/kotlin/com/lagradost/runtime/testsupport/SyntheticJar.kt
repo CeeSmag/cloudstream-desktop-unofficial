@@ -13,13 +13,14 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Builds plugin-like classes with ASM and packs them into JARs, so sandbox tests do not need
- * real `.cs3` fixtures. Every method is `public static`; frames and maxs are computed.
+ * real `.cs3` fixtures. Every method is `public static` unless told otherwise; frames and maxs are
+ * computed.
  */
-class SyntheticClass(val internalName: String) {
+class SyntheticClass(val internalName: String, superName: String = "java/lang/Object") {
     private val writer = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS)
 
     init {
-        writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null)
+        writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, internalName, null, superName, null)
     }
 
     fun field(name: String, descriptor: String, access: Int = Opcodes.ACC_PRIVATE): SyntheticClass {
