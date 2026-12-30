@@ -29,6 +29,9 @@ interface PrefStore {
     fun read(storageKey: String): String?
     fun write(storageKey: String, json: String)
     fun remove(storageKey: String)
+
+    /** Gets every stored value into memory, where they are otherwise only once somebody asked for them. */
+    fun loadAll() = Unit
 }
 
 /** Reads registered keys (`PluginSettingsSchemaRegistry`); a stand-in in tests. */
@@ -162,6 +165,13 @@ object SidecarPrefStore : PrefStore {
     override fun remove(storageKey: String) {
         DatabaseFactory.database.cloudstreamDBQueries.deleteKeyValue(storageKey)
         DesktopDataStore.rawKeyCache.remove(storageKey)
+    }
+
+    /** What is in memory already stays: it can be newer, as plugins' changes are written in the background. */
+    override fun loadAll() {
+        if (DesktopDataStore.isPreCacheLoaded) return
+        DatabaseFactory.database.cloudstreamDBQueries.selectAllKeyValues().executeAsList()
+            .forEach { DesktopDataStore.rawKeyCache.putIfAbsent(it.key, it.value_) }
     }
 }
 
