@@ -15,6 +15,7 @@ fn episodes_one_is_read_in_every_usual_form() {
         "Sample Show (2005) - s06e09 - The Name",
         "Sample Show S6 E9",
         "Sample.Show.S06.E09.WEBRip",
+        "Se06.Ep009.NF.Web-DL",
         "Sample_Show_6x09_[720p]",
         "S06E09",
     ] {
@@ -101,4 +102,12 @@ fn halves_of_a_film_are_recognised() {
         assert!(ReleaseName::new(text).is_half_a_film(), "{text}");
     }
     assert!(!ReleaseName::new("Sample.Film.Part.1.2008.BluRay").is_half_a_film());
+}
+
+#[test]
+fn details_words_of_the_title_say_nothing_about_the_file() {
+    let title = ReleaseName::new("[Group] Ai no Sample Cam - 01 [720p]");
+    assert!(!title.is_machine_made() && !title.is_trailer() && !title.is_cinema_recording());
+    assert!(ReleaseName::new("Other.Film.HDCAM.x264").is_cinema_recording());
+    assert!(ReleaseName::new("[Group] Other Show - 01 (AI translated)").is_machine_made());
 }

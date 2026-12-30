@@ -102,16 +102,22 @@ impl ReleaseName {
         Self { lowered, words }
     }
 
-    /// What follows the title: the words after the year or the episode, else all but the first. A
-    /// film may be called "Cam" or "The Trailer"; its release says those words before the year.
+    /// The name in lower case, without the file's ending.
+    pub(crate) fn text(&self) -> &str {
+        &self.lowered
+    }
+
+    /// What follows the title: the words after the year or the episode, else after a number, else
+    /// all but the first. A film may be called "Cam" or "The Trailer" and a series "Ai no Sample"; a
+    /// release says those words before the year or the number.
     fn details(&self) -> &[String] {
         let is_year =
             |word: &String| word.len() == 4 && (word.starts_with("19") || word.starts_with("20"));
         let is_episode = |word: &String| episodes_at(word).is_some();
-        let from = self
-            .words
-            .iter()
-            .position(|word| is_year(word) || is_episode(word))
+        let is_number = |word: &String| word.bytes().all(|byte| byte.is_ascii_digit());
+        let place = |fits: &dyn Fn(&String) -> bool| self.words.iter().position(fits);
+        let from = place(&|word| is_year(word) || is_episode(word))
+            .or_else(|| place(&is_number))
             .unwrap_or(0);
         self.words.get(from + 1..).unwrap_or_default()
     }
@@ -208,6 +214,20 @@ impl ReleaseName {
     }
 }
 
+/// Whether `word` tells how or where a picture was made, which no title does by itself.
+pub(crate) fn is_about_the_picture(word: &str) -> bool {
+    let is_source = |words: &[&str]| words.contains(&word);
+    TECHNICAL.contains(&word)
+        || is_source(&BLU_RAY)
+        || is_source(&TELEVISION)
+        || is_source(&DVD)
+        || matches!(
+            word,
+            "webrip" | "webdl" | "hdrip" | "hdcam" | "hdts" | "camrip" | "amzn"
+        )
+        || word == "web"
+}
+
 fn words_of(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -216,8 +236,13 @@ fn words_of(text: &str) -> Vec<String> {
 }
 
 /// The season and episodes named at the very start of `text`.
-fn episodes_at(text: &str) -> Option<(u32, RangeInclusive<u32>)> {
-    let (season, rest) = match text.strip_prefix('s') {
+pub(crate) fn episodes_at(text: &str) -> Option<(u32, RangeInclusive<u32>)> {
+    // "S01E02", "Se01.Ep002".
+    let after_s = text
+        .strip_prefix("se")
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        .or_else(|| text.strip_prefix('s'));
+    let (season, rest) = match after_s {
         Some(rest) => {
             let (season, rest) = number(rest, 2)?;
             (season, after_letter_e(skip_spaces(rest))?)

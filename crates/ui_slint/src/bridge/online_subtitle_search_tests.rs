@@ -184,6 +184,7 @@ fn a_title_that_is_not_sure_is_left_alone() {
         other_names: Vec::new(),
         year: Some(2010),
         kind: TitleKind::Film,
+        file_count: 0,
     }];
     rig.show_title("https://p.test/unknown", "Movie", None);
     rig.play_film(&[]);
@@ -238,7 +239,12 @@ fn a_video_with_many_files_keeps_room_for_the_missing_language() {
         .collect();
     rig.play_film(&many);
     rig.wait_until("Arabic files", |rig| rig.online_labels() == 3);
-    rig.wait_until("the rest", |rig| !rig.bridge.ui.get_subtitles_loading());
+    // Not "loading is over": a file is counted a moment before it is handed over.
+    rig.wait_until("every file", |rig| {
+        rig.ctx().session.borrow().ready_subtitles.len() >= MAX_SUBTITLE_DOWNLOADS
+    });
+    rig.settle();
+    assert!(!rig.bridge.ui.get_subtitles_loading());
     let session = rig.ctx().session.borrow();
     assert_eq!(session.ready_subtitles.len(), MAX_SUBTITLE_DOWNLOADS);
     let snapshot = session.subtitle_delivery.as_ref().expect("open").snapshot();
@@ -623,8 +629,8 @@ fn both_kinds_of_focus_work_with_online_files() {
     assert!(ui.get_focus_subtitles());
     rig.wait_until("Arabic files", |rig| rig.online_labels() == 3);
     rig.finish(ticket);
+    rig.wait_until("the end", |rig| !rig.bridge.ui.get_subtitles_loading());
     assert!(!ui.get_focus_subtitles());
-    assert!(!ui.get_subtitles_loading());
 }
 
 #[test]
@@ -639,7 +645,7 @@ fn the_indicator_counts_the_online_files() {
     });
     assert!(rig.bridge.ui.get_subtitles_loading());
     rig.site.go_on();
+    rig.wait_until("the files", |rig| rig.online_labels() == 3);
     rig.wait_until("the end", |rig| !rig.bridge.ui.get_subtitles_loading());
     assert_eq!(status(&rig), "");
-    assert_eq!(rig.online_labels(), 3);
 }

@@ -8,10 +8,13 @@ use std::time::Duration;
 use crate::answer_memory::AnswerMemory;
 use crate::download_memory::DownloadMemory;
 use crate::file_ranking::{names_place, rank_files, PlayingVideo, RankedFile};
+use crate::online_file::OnlineFile;
 use crate::question_turn::QuestionTurn;
+use crate::release_title::TitleNames;
 use crate::subtitle_site::{FileAnswer, FileRequest, MadeBy, SiteError, SiteTitle, SubtitleSite};
 use crate::title_id::{IdService, TitleId};
-use crate::title_match::{could_be, has_name, sure_match, years_around};
+use crate::title_match::{could_be, has_name, matching, told_apart, years_around};
+use crate::title_match::{Evidence, Matching};
 use crate::title_name::{clean_name, CleanName};
 use crate::video_query::{LanguageCode, Place, TitleKind, VideoQuery};
 
@@ -23,6 +26,8 @@ const MAX_TITLES: usize = 32;
 const MAX_CHOICES: usize = 5;
 /// Titles whose other names are looked at when none of the found ones is called like the wanted one.
 const MAX_CONFIRMED: usize = 2;
+/// Titles of the same name whose files are looked at to tell them apart.
+const MAX_LOOKED_AT: usize = 2;
 
 /// What was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +59,8 @@ struct NameKey {
 #[derive(Debug, Clone)]
 enum WhichTitle {
     Sure(TitleId),
+    /// Of the same name, year and kind; the files of the playing part may tell which it is.
+    Twins(Vec<SiteTitle>),
     Unsure(Vec<SiteTitle>),
 }
 
@@ -92,9 +99,11 @@ impl OnlineSubtitles {
         video: &PlayingVideo,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<Found, FindError> {
+        let kind = query.place.kind();
         let question = Question {
             of: self,
             query,
+            name: clean_name(&query.name, query.year, kind),
             language,
             video,
             keep_going,
@@ -132,6 +141,8 @@ impl OnlineSubtitles {
 struct Question<'a> {
     of: &'a OnlineSubtitles,
     query: &'a VideoQuery,
+    /// The name and year the title is looked up by.
+    name: CleanName,
     language: LanguageCode,
     video: &'a PlayingVideo,
     keep_going: &'a dyn Fn() -> bool,
@@ -140,7 +151,7 @@ struct Question<'a> {
 
 impl Question<'_> {
     fn answer(&self) -> Result<Found, FindError> {
-        let name = clean_name(&self.query.name, self.query.year);
+        let name = &self.name;
         let place = self.query.place.in_named_season(name.season);
         let mut is_known = false;
         for id in &self.query.ids {
@@ -158,12 +169,15 @@ impl Question<'_> {
         if is_known {
             return Ok(Found::Files(Vec::new()));
         }
-        match self.which_title(name, place)? {
+        let place = place.or_named_episode(name.season, name.episode);
+        match self.which_title(place)? {
             WhichTitle::Sure(id) => {
                 let files = self.files_by_id(&id, place)?;
                 Ok(Found::Files(files.unwrap_or_default()))
             }
-            WhichTitle::Unsure(titles) => Ok(Found::UnsureTitle(titles)),
+            WhichTitle::Twins(titles) | WhichTitle::Unsure(titles) => {
+                Ok(Found::UnsureTitle(titles))
+            }
         }
     }
 
@@ -182,54 +196,81 @@ impl Question<'_> {
         if !answer.is_title_known || (is_other_kind && id.service() != IdService::Mal) {
             return Ok(None);
         }
-        let mut files = rank_files(&answer.files, place, self.video);
+        let names = TitleNames::new(answer.title.as_ref(), &self.name.name);
+        // Every season is a title of its own there, but its files may name the season.
+        let ranked_as = if id.service() == IdService::Mal {
+            place.in_any_season()
+        } else {
+            place
+        };
+        let rank = |files: &[OnlineFile]| rank_files(files, ranked_as, self.video, names.clone());
+        let mut files = rank(&answer.files);
         if let (true, Some(before)) = (answer.files.is_empty(), place.before()) {
             // Two episodes shown as one are often filed under the first of them only.
             let mut both = self.files(id, before, MadeBy::People)?.files;
             both.retain(|file| names_place(file, place));
-            files = rank_files(&both, place, self.video);
+            files = rank(&both);
         }
-        if files.is_empty() {
-            let machine_made = self.files(id, place, MadeBy::Machines)?;
-            files = rank_files(&machine_made.files, place, self.video);
+        if files.iter().all(|one| one.marks.other_title) {
+            let mut all = self.files(id, place, MadeBy::Machines)?.files;
+            all.extend(files.into_iter().map(|one| one.file));
+            files = rank(&all);
         }
         Ok(Some(files))
     }
 
     /// Finds the title by its name. Only a sure match is taken; subtitles of another film would be
     /// worse than none.
-    fn which_title(&self, name: CleanName, place: Place) -> Result<WhichTitle, FindError> {
+    fn which_title(&self, place: Place) -> Result<WhichTitle, FindError> {
         let key = NameKey {
-            name: name.name.clone(),
-            year: name.year,
+            name: self.name.name.clone(),
+            year: self.name.year,
             kind: place.kind(),
         };
-        if let Some(known) = locked(&self.of.titles).get(&key) {
-            return Ok(known);
-        }
-        let decided = self.search_title(&name, place)?;
-        locked(&self.of.titles).put(key, decided.clone());
-        Ok(decided)
+        let known = locked(&self.of.titles).get(&key);
+        let decided = match known {
+            Some(known) => known,
+            None => {
+                let decided = self.search_title(place)?;
+                locked(&self.of.titles).put(key, decided.clone());
+                decided
+            }
+        };
+        let WhichTitle::Twins(twins) = &decided else {
+            return Ok(decided);
+        };
+        // Told anew for every video: the next one of this name may be the other title.
+        let sure = self.tell_apart(twins, place)?;
+        Ok(sure.map_or(decided, WhichTitle::Sure))
     }
 
-    fn search_title(&self, name: &CleanName, place: Place) -> Result<WhichTitle, FindError> {
+    fn search_title(&self, place: Place) -> Result<WhichTitle, FindError> {
+        let found = self.titles_called(&self.name, place)?;
+        let is_nothing = matches!(&found, WhichTitle::Unsure(titles) if titles.is_empty());
+        match self.name.with_its_number_as_year() {
+            Some(other) if is_nothing => self.titles_called(&other, place),
+            _ => Ok(found),
+        }
+    }
+
+    fn titles_called(&self, name: &CleanName, place: Place) -> Result<WhichTitle, FindError> {
         if name.name.is_empty() {
             return Ok(WhichTitle::Unsure(Vec::new()));
         }
         let kind = place.kind();
         let years = name.year.map(years_around);
         let mut found = self.titles(name, kind, years)?;
-        if let Some(sure) = sure_match(&found, name, kind) {
-            return Ok(WhichTitle::Sure(sure.id.clone()));
-        }
-        // Several of that name stay a choice; none of that name may be called so in the provider's
-        // language, which only the title's own page tells.
-        let is_named = found
-            .iter()
-            .any(|title| could_be(title, name, kind) && has_name(title, name));
-        if !is_named {
-            if let Some(sure) = self.confirmed_by_other_names(&found, name, place)? {
-                return Ok(WhichTitle::Sure(sure));
+        match matching(&found, name, kind) {
+            Matching::One(sure) => return Ok(WhichTitle::Sure(sure.id.clone())),
+            Matching::Several(twins) => {
+                let twins = twins.into_iter().take(MAX_CHOICES).cloned().collect();
+                return Ok(WhichTitle::Twins(twins));
+            }
+            // It may be called so in the provider's language, which only its own page tells.
+            Matching::None => {
+                if let Some(sure) = self.confirmed_by_other_names(&found, name, place)? {
+                    return Ok(WhichTitle::Sure(sure));
+                }
             }
         }
         if found.is_empty() && years.is_some() {
@@ -237,6 +278,58 @@ impl Question<'_> {
         }
         found.truncate(MAX_CHOICES);
         Ok(WhichTitle::Unsure(found))
+    }
+
+    /// Which of several titles of the same name is playing, by the files they have for `place`.
+    fn tell_apart(&self, twins: &[SiteTitle], place: Place) -> Result<Option<TitleId>, FindError> {
+        if self.video.length_s.is_none() {
+            return Ok(None);
+        }
+        let mut twins: Vec<&SiteTitle> = twins.iter().collect();
+        twins.sort_by_key(|twin| std::cmp::Reverse(twin.file_count));
+        let mut distinct = Vec::new();
+        let mut pages = Vec::new();
+        for (at, twin) in twins.into_iter().enumerate() {
+            let mut fits = None;
+            if at < MAX_LOOKED_AT {
+                let answer = self.files(&twin.id, place, MadeBy::People)?;
+                let page = answer.title.as_ref();
+                fits = if page.is_some_and(|page| !self.is_called_so(page, place)) {
+                    // Sites also list episodes of other shows by a name of their own.
+                    Some(false)
+                } else if page.is_some_and(|page| pages.contains(&page.id)) {
+                    // Two entries of one title, which counts once.
+                    continue;
+                } else {
+                    pages.extend(page.map(|page| page.id.clone()));
+                    self.fits(twin, &answer, place)
+                };
+            }
+            let file_count = twin.file_count;
+            distinct.push((twin, Evidence { file_count, fits }));
+        }
+        let evidence: Vec<Evidence> = distinct.iter().map(|(_, evidence)| *evidence).collect();
+        let sure = match evidence.as_slice() {
+            [_] => Some(0),
+            all => told_apart(all),
+        };
+        tracing::debug!(?evidence, ?sure, "titles of the same name");
+        let sure = sure.and_then(|at| distinct.get(at));
+        Ok(sure.map(|(twin, _)| twin.id.clone()))
+    }
+
+    /// Whether the title of `page` may be the wanted one and has its name.
+    fn is_called_so(&self, page: &SiteTitle, place: Place) -> bool {
+        could_be(page, &self.name, place.kind()) && has_name(page, &self.name)
+    }
+
+    /// Whether `answer` has files of `place` in `twin` that are made for a video of this length;
+    /// `None` when it has none whose length is known.
+    fn fits(&self, twin: &SiteTitle, answer: &FileAnswer, place: Place) -> Option<bool> {
+        let names = TitleNames::new(Some(twin), &self.name.name);
+        let files = rank_files(&answer.files, place, self.video, names);
+        let has_length = files.iter().any(|one| one.file.length_s.is_some());
+        has_length.then(|| files.iter().any(RankedFile::has_the_videos_length))
     }
 
     /// The only one of the first few titles that has the wanted name in some language.
@@ -304,7 +397,8 @@ impl Question<'_> {
                 tracing::debug!(%language, "online subtitles are still known")
             }
             Ok(Found::Files(files)) => {
-                let suiting = files.iter().filter(|one| !one.marks.other_version).count();
+                let fits = |one: &&RankedFile| !one.marks.other_version && !one.marks.other_title;
+                let suiting = files.iter().filter(fits).count();
                 let files = files.len();
                 tracing::info!(site, %language, files, suiting, requests, "online subtitles looked up");
             }

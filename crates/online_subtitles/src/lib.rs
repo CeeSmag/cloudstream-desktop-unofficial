@@ -3,8 +3,7 @@
 //! [`OnlineSubtitles::find`] asks one [`SubtitleSite`] (today [`Tsdb`], TheSubtitleDB) for the files
 //! of a film or episode in one language, by the ids the provider gives or, without any, by name,
 //! year and kind; a title that is not known for sure is given back as a choice, never guessed.
-//! [`rank_files`] then puts the files first that suit the playing video. Nothing here touches the
-//! player or the disk: the files themselves go through `subtitle_store` like those of a provider.
+//! The files that suit the playing video come first. Nothing here touches the player or the disk: the files themselves go through `subtitle_store` like those of a provider.
 
 #![forbid(unsafe_code)]
 
@@ -13,12 +12,17 @@ mod download_memory;
 mod file_ranking;
 mod online_file;
 mod online_lookup;
+mod provider_words;
 mod question_turn;
+mod release_head;
 mod release_name;
+mod release_title;
 mod request_spacing;
+mod season_words;
 mod site_address;
 mod site_fetcher;
 mod site_pauses;
+mod spelling;
 mod subtitle_site;
 #[cfg(test)]
 mod test_site;
@@ -28,7 +32,7 @@ mod title_name;
 mod tsdb;
 mod video_query;
 
-pub use file_ranking::{automatic_picks, rank_files, FileMarks, PlayingVideo, RankedFile};
+pub use file_ranking::{automatic_picks, FileMarks, PlayingVideo, RankedFile};
 pub use online_file::OnlineFile;
 pub use online_lookup::{FindError, Found, OnlineSubtitles};
 pub use site_fetcher::{SiteFetcher, SiteReply, UreqSiteFetcher};

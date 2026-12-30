@@ -15,6 +15,8 @@ type FileReply = Box<dyn Fn(&FileRequest) -> Result<FileAnswer, SiteError> + Sen
 #[derive(Default)]
 pub(crate) struct TestSite {
     pub(crate) titles: Vec<SiteTitle>,
+    /// Finds only titles called exactly as asked, and not every one of the kind and years.
+    pub(crate) is_strict: bool,
     pub(crate) files: Option<FileReply>,
     pub(crate) bodies: HashMap<String, Vec<u8>>,
     pub(crate) delay: Duration,
@@ -62,6 +64,7 @@ impl SubtitleSite for TestSite {
         self.note(format!("titles {name} {kind:?} {years:?}"));
         let is_wanted = |title: &&SiteTitle| {
             title.kind == kind
+                && (!self.is_strict || title.name == name)
                 && years.is_none_or(|(from, to)| {
                     title.year.is_some_and(|year| (from..=to).contains(&year))
                 })
@@ -108,6 +111,7 @@ pub(crate) fn title(id: &str, name: &str, year: i32, kind: TitleKind) -> SiteTit
         other_names: Vec::new(),
         year: Some(year),
         kind,
+        file_count: 0,
     }
 }
 

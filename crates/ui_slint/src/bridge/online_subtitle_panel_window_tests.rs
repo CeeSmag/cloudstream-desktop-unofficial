@@ -182,6 +182,7 @@ fn title(id: &str, name: &str, kind: TitleKind) -> SiteTitle {
         other_names: Vec::new(),
         year: Some(2010),
         kind,
+        file_count: 0,
     }
 }
 

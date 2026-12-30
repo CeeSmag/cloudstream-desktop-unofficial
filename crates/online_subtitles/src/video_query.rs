@@ -54,6 +54,28 @@ impl Place {
         }
     }
 
+    /// The episode a page is about ("Sample Show S02E05") that a provider files as a film.
+    pub(crate) fn or_named_episode(self, season: Option<u32>, episode: Option<u32>) -> Self {
+        match (self, season, episode) {
+            (Self::Film, Some(season), Some(episode)) => Self::Episode {
+                season: Some(season),
+                episode,
+            },
+            _ => self,
+        }
+    }
+
+    /// The same episode whatever season it is said to be in.
+    pub(crate) fn in_any_season(self) -> Self {
+        match self {
+            Self::Film => Self::Film,
+            Self::Episode { episode, .. } => Self::Episode {
+                season: None,
+                episode,
+            },
+        }
+    }
+
     /// The episode before this one, which a double episode may be filed under.
     pub(crate) fn before(self) -> Option<Self> {
         match self {

@@ -41,6 +41,8 @@ pub struct SiteTitle {
     pub year: Option<i32>,
     /// Film or series.
     pub kind: TitleKind,
+    /// How many files the site has for it in all languages; 0 when it does not say.
+    pub file_count: u32,
 }
 
 /// The answer to a [`FileRequest`].

@@ -533,9 +533,11 @@ fn online_files_wait_for_the_sources_unless_the_viewer_chose_them() {
     std::thread::sleep(Duration::from_millis(40));
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 0);
     handle.submit_chosen(&sub("Arabic", "https://s/2.vtt"));
-    wait_until("the chosen one", || handle.snapshot().ready == 1);
     let mut ready = Vec::new();
-    ready_languages(&pump, &mut ready);
+    wait_until("the chosen one", || {
+        ready_languages(&pump, &mut ready);
+        !ready.is_empty()
+    });
     assert_eq!(ready[0].1, "https://s/2.vtt");
     handle.set_paused(false);
     wait_until("the other one", || handle.snapshot().ready == 2);

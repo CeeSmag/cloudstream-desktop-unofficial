@@ -72,7 +72,7 @@ fn read_files_without_a_list_or_title_is_an_empty_answer() {
 fn read_titles_a_title_without_id_or_kind_is_left_out() {
     let body = r#"{"query":{},"total":3,"results":[
       {"imdb":"tt1234567","tmdb_id":42,"media_type":"tv","kind":"episode","name":"Sample Show","year":2011,
-       "original_title":"Sample Show","season":null},
+       "original_title":"Sample Show","season":null,"subtitle_count":3012},
       {"imdb":"tt7654321","tmdb_id":null,"media_type":"movie","name":"Only There","year":null},
       {"imdb":null,"tmdb_id":null,"media_type":"movie","name":"No Id"},
       {"imdb":"tt7654321","media_type":"person","name":"No Kind"}]}"#;
@@ -84,6 +84,7 @@ fn read_titles_a_title_without_id_or_kind_is_left_out() {
     );
     assert_eq!(titles[0].kind, TitleKind::Series);
     assert_eq!(titles[1].year, None);
+    assert_eq!((titles[0].file_count, titles[1].file_count), (3_012, 0));
 }
 
 #[test]

@@ -42,6 +42,7 @@ struct TitleItem {
     name: Option<String>,
     original_title: Option<String>,
     year: Option<i32>,
+    subtitle_count: Option<u32>,
     translated_titles: Option<Vec<Option<String>>>,
 }
 
@@ -147,6 +148,7 @@ impl TitleItem {
             other_names: other_names.take(MAX_NAMES).map(short).collect(),
             year: self.year,
             kind,
+            file_count: self.subtitle_count.unwrap_or(0),
         })
     }
 }

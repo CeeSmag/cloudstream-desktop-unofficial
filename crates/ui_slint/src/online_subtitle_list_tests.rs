@@ -84,7 +84,14 @@ fn list_view_shows_each_language_as_soon_as_its_answer_is_there() {
             FileMarks {
                 hearing_impaired: true,
                 other_version: true,
-                machine_made: false,
+                ..FileMarks::default()
+            },
+        ),
+        file(
+            "c",
+            FileMarks {
+                other_title: true,
+                ..FileMarks::default()
             },
         ),
     ]);
@@ -93,7 +100,7 @@ fn list_view_shows_each_language_as_soon_as_its_answer_is_there() {
         (ENGLISH, Some(LanguageSearch::Searching)),
     ];
     let view = view(&searches, &[]);
-    assert_eq!(notes(&view), ["Arabic: 2 found", "English: Searching…"]);
+    assert_eq!(notes(&view), ["Arabic: 3 found", "English: Searching…"]);
     assert!(view.is_searching);
     let texts: Vec<(&str, bool, FileState)> = view
         .rows
@@ -114,6 +121,11 @@ fn list_view_shows_each_language_as_soon_as_its_answer_is_there() {
             ("Fits this video's length", false, FileState::Showing),
             (
                 "Made for another version · Hearing impaired",
+                true,
+                FileState::Offered
+            ),
+            (
+                "Seems to be for another title or episode",
                 true,
                 FileState::Offered
             ),
@@ -148,6 +160,7 @@ fn list_view_an_unsure_title_is_a_question() {
         other_names: Vec::new(),
         year,
         kind,
+        file_count: 0,
     };
     let titles = [
         title(Some(2023), TitleKind::Film),

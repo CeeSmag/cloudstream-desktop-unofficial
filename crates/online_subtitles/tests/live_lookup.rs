@@ -4,12 +4,14 @@
 //! The titles are public facts (ids and names); nothing of a file's text is printed.
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)] // test code: failing fast is the point
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use online_subtitles::{
     automatic_picks, FindError, Found, LanguageCode, OnlineSubtitles, Place, PlayingVideo,
-    SiteError, SubtitleSite, TitleId, Tsdb, UreqSiteFetcher, VideoQuery,
+    SiteError, SiteFetcher, SiteReply, SubtitleSite, TitleId, Tsdb, UreqSiteFetcher, VideoQuery,
 };
 
 fn lookup() -> OnlineSubtitles {
@@ -65,8 +67,83 @@ fn an_unknown_title_is_an_answer_and_a_wrong_address_is_refused() {
     assert_eq!(found, Ok(Found::UnsureTitle(Vec::new())));
 }
 
-/// Names from a file (`CS_ONLINE_TITLES`, one title a line: name | year | film or series), to see how
-/// many are found without an id.
+/// Answers of the site in a folder, so that a second run over the same titles asks for nothing again.
+struct KeptAnswers {
+    site: UreqSiteFetcher,
+    folder: Option<PathBuf>,
+    /// Every address with its answer.
+    asked: Mutex<Vec<(String, Vec<u8>)>>,
+}
+
+impl KeptAnswers {
+    fn kept_or_asked(&self, address: &str, max_bytes: u64) -> Result<SiteReply, SiteError> {
+        let name: String = address
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let file = self.folder.as_ref().map(|folder| folder.join(name));
+        if let Some(body) = file.as_ref().and_then(|file| std::fs::read(file).ok()) {
+            let is_refusal = body.windows(7).take(20).any(|part| part == b"\"error\"");
+            return Ok(SiteReply {
+                status: if is_refusal { 404 } else { 200 },
+                body,
+                ..SiteReply::default()
+            });
+        }
+        let reply = self.site.get(address, max_bytes)?;
+        if let (Some(file), 200 | 404) = (file, reply.status) {
+            std::fs::write(file, &reply.body).expect("kept");
+        }
+        Ok(reply)
+    }
+
+    /// Whether an answer about the title `id` holds the file at `address`.
+    fn is_file_of(&self, address: &str, id: &str) -> bool {
+        let asked = self.asked.lock().expect("asked");
+        let name = address.rsplit('/').next().unwrap_or_default();
+        let name = name.split('?').next().unwrap_or_default().as_bytes();
+        let holds = |body: &[u8]| body.windows(name.len().max(1)).any(|part| part == name);
+        let is_of_title = |address: &str| address.contains(&format!("/{id}"));
+        asked
+            .iter()
+            .any(|(address, body)| is_of_title(address) && holds(body))
+    }
+}
+
+impl SiteFetcher for KeptAnswers {
+    fn get(&self, address: &str, max_bytes: u64) -> Result<SiteReply, SiteError> {
+        let reply = self.kept_or_asked(address, max_bytes)?;
+        let asked = (address.to_owned(), reply.body.clone());
+        self.asked.lock().expect("asked").push(asked);
+        Ok(reply)
+    }
+}
+
+/// One line of the list: name ; year ; "film" or "S1E2" ; minutes ; id of the right title.
+fn read_line(line: &str) -> Option<(VideoQuery, PlayingVideo, String)> {
+    let cells: Vec<&str> = line.split(" ; ").map(str::trim).collect();
+    let [name, year, place, minutes, id] = cells[..] else {
+        return None;
+    };
+    let numbers = place.trim_start_matches('S').split_once('E');
+    let place = numbers.map_or(Some(Place::Film), |(season, episode)| {
+        Some(Place::Episode {
+            season: season.parse().ok(),
+            episode: episode.parse().ok()?,
+        })
+    })?;
+    let query = VideoQuery {
+        ids: Vec::new(),
+        name: name.into(),
+        year: year.parse().ok(),
+        place,
+    };
+    Some((query, of_minutes(minutes.parse().ok()?), id.to_owned()))
+}
+
+/// Names from a file (`CS_ONLINE_TITLES`, see [`read_line`]; the cells stand between " ; "), to see
+/// how many are found without an id. `CS_ONLINE_ANSWERS` names a folder that keeps the answers.
+/// "right title" says nothing about the episode: read the names of the files it would load.
 #[test]
 #[ignore = "needs the internet and a list of titles"]
 #[allow(clippy::print_stdout)] // the answers are for the person who runs it
@@ -74,49 +151,49 @@ fn titles_by_name() -> Result<(), std::io::Error> {
     let Ok(list) = std::env::var("CS_ONLINE_TITLES") else {
         return Ok(());
     };
-    let lookup = lookup();
-    let (mut sure, mut unsure) = (0, 0);
+    let fetcher = Arc::new(KeptAnswers {
+        site: UreqSiteFetcher::default(),
+        folder: std::env::var_os("CS_ONLINE_ANSWERS").map(PathBuf::from),
+        asked: Mutex::default(),
+    });
+    let lookup = OnlineSubtitles::new(Arc::new(Tsdb::new(Arc::clone(&fetcher) as _)));
+    let mut counts = BTreeMap::new();
     for line in std::fs::read_to_string(list)?.lines() {
-        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-        let [name, year, kind] = cells[..] else {
+        let Some((query, video, id)) = read_line(line) else {
             continue;
         };
-        let place = if kind == "film" {
-            Place::Film
-        } else {
-            Place::Episode {
-                season: Some(1),
-                episode: 1,
-            }
-        };
-        let query = VideoQuery {
-            ids: Vec::new(),
-            name: name.into(),
-            year: year.parse().ok(),
-            place,
-        };
-        let found = lookup.find(&query, arabic(), &PlayingVideo::default(), &|| {
-            std::thread::sleep(Duration::from_millis(1_100));
-            true
-        });
-        match found {
+        let before = fetcher.asked.lock().expect("asked").len();
+        let found = lookup.find(&query, arabic(), &video, &|| true);
+        let asked = fetcher.asked.lock().expect("asked").len() - before;
+        let (verdict, details) = match found {
+            Err(FindError::Site(SiteError::Wait { wait })) => panic!("asked to wait {wait:?}"),
+            Err(error) => ("error", error.to_string()),
             Ok(Found::Files(files)) => {
-                sure += 1;
-                let first = files.first().map(|one| one.file.release.as_str());
-                println!(
-                    "sure    {name} ({year}): {} files, first {first:?}",
-                    files.len()
-                );
+                let picks: Vec<&str> = automatic_picks(&files)
+                    .iter()
+                    .map(|one| one.file.release.as_str())
+                    .collect();
+                let first = files.first().map(|one| one.file.address.as_str());
+                let verdict = match first {
+                    Some(first) if !fetcher.is_file_of(first, &id) => "WRONG",
+                    Some(_) if !picks.is_empty() => "right title",
+                    _ => "a title without a file",
+                };
+                (verdict, format!("{picks:?} of {}", files.len()))
             }
             Ok(Found::UnsureTitle(titles)) => {
-                unsure += 1;
+                let number = id.rsplit('/').next().unwrap_or_default();
+                let is_offered = titles
+                    .iter()
+                    .any(|title| format!("{:?}", title.id).contains(&format!("{number:?}")));
                 let names: Vec<_> = titles.iter().map(|t| (t.name.as_str(), t.year)).collect();
-                println!("unsure  {name} ({year}): {names:?}");
+                let verdict = if is_offered { "choice" } else { "missing" };
+                (verdict, format!("{names:?}"))
             }
-            Err(FindError::Site(SiteError::Wait { wait })) => panic!("asked to wait {wait:?}"),
-            Err(error) => println!("error   {name} ({year}): {error}"),
-        }
+        };
+        *counts.entry(verdict).or_insert(0) += 1;
+        println!("{verdict} ({asked}): {} -> {details}", query.name);
     }
-    println!("{sure} sure, {unsure} unsure");
+    println!("{counts:?}");
     Ok(())
 }

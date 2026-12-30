@@ -1,15 +1,17 @@
 //! Puts the files that suit the playing video first.
 //!
 //! Files of another episode, of a trailer or of a recording made in a cinema are left out. The rest
-//! is ordered by: written by people; made for a video of this length and speed; the same release
-//! group; the same kind of source; the length nearest to the video's; and then by what makes one of
-//! two equal files the better one, down to its address, so the order is the same every time.
+//! is ordered by: not named after another title; written by people; made for a video of this length
+//! and speed; named after this title and nothing more; the same release group; the same kind of
+//! source; the length nearest to the video's; and then by what makes one of two equal files the
+//! better one, down to its address, so the order is the same every time.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use crate::online_file::OnlineFile;
 use crate::release_name::ReleaseName;
+use crate::release_title::{TitleNames, TitleSays};
 use crate::video_query::Place;
 
 /// The most files offered for one language.
@@ -62,6 +64,10 @@ pub struct FileMarks {
     pub machine_made: bool,
     /// Its length or speed does not suit the playing video.
     pub other_version: bool,
+    /// Its name says it belongs to another title.
+    pub other_title: bool,
+    /// Its name has more in it than the title's: a special, or the name of another season.
+    pub tells_more: bool,
 }
 
 /// A file with its marks.
@@ -71,6 +77,18 @@ pub struct RankedFile {
     pub file: OnlineFile,
     /// What to know about it.
     pub marks: FileMarks,
+}
+
+impl RankedFile {
+    /// Whether it is made for a video of this one's length, as far as a length can show that.
+    pub(crate) fn has_the_videos_length(&self) -> bool {
+        self.file.length_s.is_some() && self.is_fitting()
+    }
+
+    fn is_fitting(&self) -> bool {
+        let marks = self.marks;
+        !marks.other_version && !marks.machine_made && !marks.other_title
+    }
 }
 
 /// How a file's length suits the video, the best first.
@@ -85,12 +103,19 @@ enum Fit {
 struct Judged {
     file: OnlineFile,
     release: ReleaseName,
+    title: TitleSays,
     machine_made: bool,
     fit: Fit,
 }
 
-/// The files worth offering for `place` of the playing video, the best first.
-pub fn rank_files(files: &[OnlineFile], place: Place, video: &PlayingVideo) -> Vec<RankedFile> {
+/// The files worth offering for `place` of the playing video, whose title goes by `names`, the best
+/// first.
+pub(crate) fn rank_files(
+    files: &[OnlineFile],
+    place: Place,
+    video: &PlayingVideo,
+    mut names: TitleNames,
+) -> Vec<RankedFile> {
     let playing = ReleaseName::new(&video.release);
     let offered = files.len();
     let useful: Vec<(OnlineFile, ReleaseName)> = files
@@ -98,14 +123,24 @@ pub fn rank_files(files: &[OnlineFile], place: Place, video: &PlayingVideo) -> V
         .map(|file| (file.clone(), ReleaseName::new(&file.release)))
         .filter(|(file, release)| is_useful(file, release, place, &playing))
         .collect();
-    let usual_end = usual_end(&useful, video.length_s);
-    let mut judged: Vec<Judged> = useful
+    let releases: Vec<&ReleaseName> = useful.iter().map(|(_, release)| release).collect();
+    names.learn_from(&releases, &playing);
+    let titled: Vec<(OnlineFile, ReleaseName, TitleSays)> = useful
         .into_iter()
-        .map(|(file, release)| Judged {
+        .map(|(file, release)| {
+            let title = names.says(&release, place);
+            (file, release, title)
+        })
+        .collect();
+    let usual_end = usual_end(&titled, video.length_s);
+    let mut judged: Vec<Judged> = titled
+        .into_iter()
+        .map(|(file, release, title)| Judged {
             fit: fit_of(&file, &release, video.length_s, usual_end),
             machine_made: file.machine_made || release.is_machine_made(),
             file,
             release,
+            title,
         })
         .collect();
     judged.sort_by_cached_key(|one| order_key(one, &playing, video.length_s));
@@ -123,14 +158,20 @@ pub fn rank_files(files: &[OnlineFile], place: Place, video: &PlayingVideo) -> V
 }
 
 /// The files to load without asking the viewer: those that suit the video, or else the best of the
-/// others (their time can still be put right), and never half a film when there is a whole one.
+/// others (their time can still be put right), and never half a film when there is a whole one. One
+/// that tells more than the title only when nothing better is there, one of another title never.
 pub fn automatic_picks(ranked: &[RankedFile]) -> &[RankedFile] {
-    let suiting = ranked
-        .iter()
-        .take_while(|one| !one.marks.other_version && !one.marks.machine_made)
-        .count();
-    let count = if suiting > 0 { suiting } else { ranked.len() };
-    ranked.get(..count.min(MAX_AUTOMATIC)).unwrap_or_default()
+    let first = |fits: fn(&RankedFile) -> bool| ranked.iter().take_while(|one| fits(one)).count();
+    let candidates = [
+        first(|one| one.is_fitting() && !one.marks.tells_more),
+        first(RankedFile::is_fitting),
+        first(|one| !one.marks.other_title && !one.marks.tells_more),
+        first(|one| !one.marks.other_title),
+    ];
+    let count = candidates.into_iter().find(|count| *count > 0);
+    ranked
+        .get(..count.unwrap_or(0).min(MAX_AUTOMATIC))
+        .unwrap_or_default()
 }
 
 fn is_useful(
@@ -171,11 +212,12 @@ pub(crate) fn names_place(file: &OnlineFile, place: Place) -> bool {
 }
 
 /// When most of the files that cover the video end: the end of the talking, before the credits.
-fn usual_end(files: &[(OnlineFile, ReleaseName)], video_s: Option<u32>) -> Option<u32> {
+fn usual_end(files: &[(OnlineFile, ReleaseName, TitleSays)], video_s: Option<u32>) -> Option<u32> {
     let video_s = video_s?;
     let mut ends: Vec<u32> = files
         .iter()
-        .filter_map(|(file, _)| file.length_s)
+        .filter(|(_, _, title)| *title != TitleSays::Another)
+        .filter_map(|(file, _, _)| file.length_s)
         .filter(|end| covers(*end, video_s) && *end <= video_s.saturating_add(MAX_AFTER_END_S))
         .collect();
     ends.sort_unstable();
@@ -231,16 +273,9 @@ fn is_for_faster_video(
 
 /// Smaller is better, field by field.
 type OrderKey = (
-    bool,
-    Fit,
-    bool,
-    u8,
-    bool,
-    u32,
-    bool,
-    Reverse<u32>,
-    String,
-    String,
+    (bool, bool, Fit, TitleSays),
+    (bool, u8, bool, u32),
+    (bool, Reverse<u32>, String, String),
 );
 
 fn order_key(one: &Judged, playing: &ReleaseName, video_s: Option<u32>) -> OrderKey {
@@ -260,16 +295,19 @@ fn order_key(one: &Judged, playing: &ReleaseName, video_s: Option<u32>) -> Order
         _ => u32::MAX,
     };
     (
-        one.machine_made,
-        one.fit,
-        is_other_group,
-        source,
-        one.file.is_converted,
-        distance,
-        one.file.hearing_impaired,
-        Reverse(one.file.lines),
-        one.file.release.clone(),
-        one.file.address.clone(),
+        (
+            one.title == TitleSays::Another,
+            one.machine_made,
+            one.fit,
+            one.title,
+        ),
+        (is_other_group, source, one.file.is_converted, distance),
+        (
+            one.file.hearing_impaired,
+            Reverse(one.file.lines),
+            one.file.release.clone(),
+            one.file.address.clone(),
+        ),
     )
 }
 
@@ -288,6 +326,8 @@ fn without_copies(judged: Vec<Judged>) -> Vec<RankedFile> {
                 hearing_impaired: one.file.hearing_impaired,
                 machine_made: one.machine_made,
                 other_version: matches!(one.fit, Fit::OtherVersion | Fit::HalfAFilm),
+                other_title: one.title == TitleSays::Another,
+                tells_more: one.title == TitleSays::MoreThanTheName,
             },
             file: one.file,
         })

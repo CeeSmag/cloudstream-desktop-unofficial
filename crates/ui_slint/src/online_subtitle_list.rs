@@ -195,7 +195,9 @@ fn file_row(found: &RankedFile, state_of: &dyn Fn(&str) -> FileState) -> ListRow
     let marks = found.marks;
     let fits = found.file.length_s.is_some();
     let mut notes: Vec<&str> = Vec::new();
-    if marks.other_version {
+    if marks.other_title {
+        notes.push("Seems to be for another title or episode");
+    } else if marks.other_version {
         notes.push("Made for another version");
     } else if fits {
         notes.push("Fits this video's length");
@@ -214,7 +216,7 @@ fn file_row(found: &RankedFile, state_of: &dyn Fn(&str) -> FileState) -> ListRow
             .unwrap_or("Without a name")
             .to_owned(),
         marks: notes.join(" · "),
-        is_doubtful: marks.other_version || marks.machine_made,
+        is_doubtful: marks.other_title || marks.other_version || marks.machine_made,
         state: state_of(&found.file.address),
     }
 }
