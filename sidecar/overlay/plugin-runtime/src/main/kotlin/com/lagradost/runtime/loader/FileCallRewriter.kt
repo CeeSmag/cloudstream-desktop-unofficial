@@ -23,6 +23,9 @@ internal object FileCallRewriter {
         "(Ljava/net/URI;)V" to "checkUri",
     )
 
+    /** The checks that give the path a `File` may be made with. */
+    val PATH_CHECKS: Set<String> = MAKERS.values.toSet()
+
     /** Emits the call with one checked path and returns `true` when [ref] makes a `File`. */
     fun tryRewrite(mv: MethodVisitor, opcode: Int, ref: MemberRef): Boolean {
         if (opcode != Opcodes.INVOKESPECIAL || ref.owner != FILE || ref.name != "<init>") return false

@@ -178,6 +178,12 @@ fun list(): Any? = told(outside("").list()?.isNotEmpty())
 
 fun listFiles(): Any? = told(outside("").listFiles()?.isNotEmpty())
 
+/** A path that begins with the plugin's own folder and still leads out. */
+fun existsPastOwnFolder(): Any? = told(jacksonObjectMapper().convertValue(File("x").parentFile.path + "/../../../../outside/" + READ, File::class.java).exists())
+
+/** A folder of another plugin whose name begins like the own one's. */
+fun existsBesideOwnFolder(): Any? = told(File("x").parentFile.run { resolveSibling(name + "2") }.exists())
+
 fun existsByReference(): Any? = told(listOf(outside()).all(File::exists))
 
 fun delete(): Any? = told(outside("delete.txt").delete())

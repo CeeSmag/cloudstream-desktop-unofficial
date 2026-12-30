@@ -24,19 +24,20 @@ internal class PluginCallRewriter(next: ClassVisitor, private val targets: CallT
 
     override fun visitMethod(access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?): MethodVisitor? {
         val next = super.visitMethod(access, name, descriptor, signature, exceptions) ?: return null
-        return Calls(access, descriptor.orEmpty(), next)
+        val fresh = FreshChecks()
+        return fresh.andThen(Calls(access, descriptor.orEmpty(), fresh, next))
     }
 
     /** Its superclass makes room for locals of its own next to the plugin's. */
-    private inner class Calls(access: Int, descriptor: String, next: MethodVisitor) :
+    private inner class Calls(access: Int, descriptor: String, private val fresh: FreshChecks, next: MethodVisitor) :
         LocalVariablesSorter(Opcodes.ASM9, access, descriptor, next) {
         override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
             if (ComposeKeyCalls.tryRewrite(mv, owner, name, descriptor)) return
             if (GuardedCallRewriter.tryRewrite(mv, opcode, targets.of(MemberRef(owner, name, descriptor)))) return
             val ref = MemberRef(owner, name, descriptor)
-            if (FileCallRewriter.tryRewrite(mv, opcode, ref)) return
+            if (!fresh.holdPath() && FileCallRewriter.tryRewrite(mv, opcode, ref)) return
             val checks = FileRules.checksFor(ref)
-            if (checks.isNotEmpty() && !owner.startsWith(STUBS) && !targets.isOwnMember(ref)) {
+            if (checks.isNotEmpty() && !fresh.hold(checks.dropWhile { it == null }) && !owner.startsWith(STUBS) && !targets.isOwnMember(ref)) {
                 FileCallRewriter.checkArguments(mv, ref, checks, ::newLocal)
             }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)

@@ -1,6 +1,8 @@
 package com.lagradost.runtime.testsupport
 
 import com.lagradost.runtime.library.GuardedLibraryLoader
+import com.lagradost.runtime.loader.ExtensionLoader
+import com.lagradost.runtime.loader.stubs.PluginFileSecurityStub
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 
@@ -80,6 +82,32 @@ object PluginRuns {
         val loader = plugins.load(jar, "org.madeup.Named").classLoader
         val types = com.fasterxml.jackson.databind.ObjectMapper().typeFactory.withClassLoader(loader)
         listOf(runCatching { types.findClass(name).name }.getOrElse { it.toString() })
+    }
+
+    /**
+     * Two plugins with names of their own keep files at the same time on several threads; gives what went
+     * wrong, and what lies in another folder than the plugin's own.
+     */
+    fun foldersTogether(folder: File, packageName: String, file: String): List<String> = CompiledPlugins(folder).use { plugins ->
+        val names = listOf("One", "Two")
+        val jar = plugins.transformed(plugins.jarOf(packageName))
+        val made = names.map { name -> plugins.load(jar, "$packageName.$file").also { ExtensionLoader.classLoaders[it.classLoader] = name } }
+        val start = java.util.concurrent.CountDownLatch(1)
+        val wrong = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        // Each thread its own function: they work in folders of different names.
+        val ways = listOf("textAndBytes", "listing", "streams", "json")
+        val threads = made.flatMap { plugin -> ways.map { way -> plugin.getMethod(way) } }.map { way ->
+            Thread {
+                start.await()
+                repeat(5) { if (runCatching { way.invoke(null) }.getOrNull() != true) wrong += way.name }
+            }.apply { start() }
+        }
+        start.countDown()
+        threads.forEach { it.join() }
+        val roots = names.map { PluginFileSecurityStub.getStorageRootForPlugin(it) }
+        for (root in roots) if (root.listFiles().orEmpty().size != ways.size) wrong += "$root has ${root.list()?.toList()}"
+        val elsewhere = File(folder, "app").walk().filter { it.isFile && roots.none(it.canonicalFile::startsWith) }
+        wrong.toList() + elsewhere.map { it.path }
     }
 
     /** Several threads ask an untrusted and a trusted plugin the same at the same time; gives the wrong answers. */

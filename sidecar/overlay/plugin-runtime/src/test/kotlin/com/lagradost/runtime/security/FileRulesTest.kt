@@ -130,6 +130,45 @@ class FileRulesTest {
         }
     }
 
+    /** The second time over a class, a check directly before the call is enough; one that can be jumped past is not. */
+    @Test
+    fun `a check that a jump can pass does not count`() {
+        val open = "(Ljava/lang/String;)V"
+        fun user(isJumpedPast: Boolean) = SyntheticClass("com/example/files/User").method("open", open) {
+            val call = org.objectweb.asm.Label()
+            visitTypeInsn(Opcodes.NEW, "java/util/Formatter")
+            visitInsn(Opcodes.DUP)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            if (isJumpedPast) {
+                visitVarInsn(Opcodes.ALOAD, 0)
+                visitJumpInsn(Opcodes.IFNONNULL, call)
+            }
+            visitMethodInsn(Opcodes.INVOKESTATIC, FileRules.STUB, "guardPath", "(Ljava/lang/String;)Ljava/lang/String;", false)
+            visitLabel(call)
+            visitMethodInsn(Opcodes.INVOKESPECIAL, "java/util/Formatter", "<init>", open, false)
+            visitInsn(Opcodes.POP)
+            visitInsn(Opcodes.RETURN)
+        }
+        for (isJumpedPast in listOf(true, false)) {
+            val jar = SyntheticJar.write(tempDir, "jump$isJumpedPast", user(isJumpedPast))
+            CompiledPlugins(tempDir).use { plugins ->
+                val way = plugins.load(jar, "com.example.files.User").getMethod("open", String::class.java)
+                val refusal = assertFailsWith<java.lang.reflect.InvocationTargetException> { way.invoke(null, File(tempDir, "written.txt").path) }
+                assertTrue(refusal.targetException is SecurityException, "${refusal.targetException}")
+            }
+        }
+        assertFalse(File(tempDir, "written.txt").exists())
+    }
+
+    /** Each plugin's folder is found once and then remembered, by whichever thread comes first. */
+    @Test
+    fun `many threads and two plugins at once keep to their own folders`() {
+        val world = GuardedWorld.shared
+        repeat(5) { round ->
+            assertEquals(emptyList(), world.plugins("foldersTogether", File(tempDir, "round$round").apply { mkdirs() }, ORDINARY, "OrdinaryFiles"))
+        }
+    }
+
     @Test
     fun `the guards' own settings are closed to plugins`() {
         val stubs = "com/lagradost/runtime/loader/stubs"

@@ -213,11 +213,13 @@ class HandleBridgesTest {
     }
 
     @Test
-    fun `transforming twice adds no second bridge`() {
-        val jar = plugins.transformed(plugins.jarOf(HANDLES))
-        val once = SyntheticJar.calls(jar)
+    fun `transforming twice adds no second bridge and no second check`() {
+        for ((name, file) in listOf(HANDLES to REFERENCES, "com.example.files.ordinary" to "OrdinaryFiles", "com.example.files.refused" to "RefusedFiles")) {
+            val jar = plugins.transformed(plugins.jarOf(name))
+            val once = SyntheticJar.calls(jar)
 
-        assertEquals(once.size, SyntheticJar.calls(plugins.transformed(jar)).filterNot { "FileAccessStub" in it }.size + once.count { "FileAccessStub" in it })
+            assertEquals(once, SyntheticJar.calls(plugins.transformed(jar)), file)
+        }
     }
 
     private fun MethodVisitor.callAndReturn(owner: String, name: String, descriptor: String) {

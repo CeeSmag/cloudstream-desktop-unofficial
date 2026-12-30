@@ -2,6 +2,7 @@ package com.lagradost.runtime.loader.stubs
 
 import android.content.Context
 import com.lagradost.common.platform.PlatformPaths
+import com.lagradost.runtime.loader.ExtensionLoader
 import com.lagradost.runtime.loader.PluginTrust
 import java.io.File
 import java.io.FileFilter
@@ -9,6 +10,7 @@ import java.io.FilenameFilter
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Stands in for what a plugin does with files: everything happens in its own folder, as
@@ -27,13 +29,16 @@ object FileAccessStub {
     private const val DEFAULT_FOLDER = 4
 
     /** Where a context keeps files that was made without a plugin's folder. */
-    private val folderOfNobody: File by lazy { Context.getDefaultBaseDir().canonicalFile }
+    private val folderOfNobody: File by lazy { Context.getDefaultBaseDir().normalize() }
+
+    /** Each plugin's folder as the system spells it: to ask for that again is most of what a check costs. */
+    private val ownFolders = ConcurrentHashMap<String, File>()
 
     // Checks of paths on their way out; the result is what the call gets instead.
 
     @JvmStatic
     fun checkPath(path: String): String {
-        val name = nameInFolderOfNobody(path) ?: return PluginFileSecurityStub.checkPath(path)
+        val name = nameInFolderOfNobody(path) ?: return pathInOwnFolder(path) ?: PluginFileSecurityStub.checkPath(path)
         val own = File(PluginFileSecurityStub.checkPath(name))
         // The context made its folder when it was asked for it; here that is this plugin's own.
         (if (File(name).parent == null) own else own.parentFile).mkdirs()
@@ -78,40 +83,40 @@ object FileAccessStub {
     // Stand-ins for the methods of `java.io.File`.
 
     @JvmStatic
-    fun exists(file: File): Boolean = inside(file, false) { it.exists() }
+    fun exists(file: File): Boolean = asked(file, false) { it.exists() }
 
     @JvmStatic
-    fun isFile(file: File): Boolean = inside(file, false) { it.isFile }
+    fun isFile(file: File): Boolean = asked(file, false) { it.isFile }
 
     @JvmStatic
-    fun isDirectory(file: File): Boolean = inside(file, false) { it.isDirectory }
+    fun isDirectory(file: File): Boolean = asked(file, false) { it.isDirectory }
 
     @JvmStatic
-    fun isHidden(file: File): Boolean = inside(file, false) { it.isHidden }
+    fun isHidden(file: File): Boolean = asked(file, false) { it.isHidden }
 
     @JvmStatic
-    fun canRead(file: File): Boolean = inside(file, false) { it.canRead() }
+    fun canRead(file: File): Boolean = asked(file, false) { it.canRead() }
 
     @JvmStatic
-    fun canWrite(file: File): Boolean = inside(file, false) { it.canWrite() }
+    fun canWrite(file: File): Boolean = asked(file, false) { it.canWrite() }
 
     @JvmStatic
-    fun canExecute(file: File): Boolean = inside(file, false) { it.canExecute() }
+    fun canExecute(file: File): Boolean = asked(file, false) { it.canExecute() }
 
     @JvmStatic
-    fun length(file: File): Long = inside(file, 0) { it.length() }
+    fun length(file: File): Long = asked(file, 0) { it.length() }
 
     @JvmStatic
-    fun lastModified(file: File): Long = inside(file, 0) { it.lastModified() }
+    fun lastModified(file: File): Long = asked(file, 0) { it.lastModified() }
 
     @JvmStatic
-    fun getTotalSpace(file: File): Long = inside(file, 0) { it.totalSpace }
+    fun getTotalSpace(file: File): Long = asked(file, 0) { it.totalSpace }
 
     @JvmStatic
-    fun getFreeSpace(file: File): Long = inside(file, 0) { it.freeSpace }
+    fun getFreeSpace(file: File): Long = asked(file, 0) { it.freeSpace }
 
     @JvmStatic
-    fun getUsableSpace(file: File): Long = inside(file, 0) { it.usableSpace }
+    fun getUsableSpace(file: File): Long = asked(file, 0) { it.usableSpace }
 
     @JvmStatic
     fun delete(file: File): Boolean = inside(file, false) { it.delete() }
@@ -151,19 +156,19 @@ object FileAccessStub {
         inside(file, false) { it.setExecutable(isExecutable, ownerOnly) }
 
     @JvmStatic
-    fun list(file: File): Array<String>? = inside(file, null) { it.list() }
+    fun list(file: File): Array<String>? = asked(file, null) { it.list() }
 
     @JvmStatic
-    fun list(file: File, filter: FilenameFilter?): Array<String>? = inside(file, null) { it.list(filter) }
+    fun list(file: File, filter: FilenameFilter?): Array<String>? = asked(file, null) { it.list(filter) }
 
     @JvmStatic
-    fun listFiles(file: File): Array<File>? = inside(file, null) { it.listFiles() }
+    fun listFiles(file: File): Array<File>? = asked(file, null) { it.listFiles() }
 
     @JvmStatic
-    fun listFiles(file: File, filter: FilenameFilter?): Array<File>? = inside(file, null) { it.listFiles(filter) }
+    fun listFiles(file: File, filter: FilenameFilter?): Array<File>? = asked(file, null) { it.listFiles(filter) }
 
     @JvmStatic
-    fun listFiles(file: File, filter: FileFilter?): Array<File>? = inside(file, null) { it.listFiles(filter) }
+    fun listFiles(file: File, filter: FileFilter?): Array<File>? = asked(file, null) { it.listFiles(filter) }
 
     @JvmStatic
     fun renameTo(file: File, target: File): Boolean = inside(file, false) { from -> inside(target, false) { from.renameTo(it) } }
@@ -219,6 +224,20 @@ object FileAccessStub {
         throw SecurityException("Plugin Security: '$name' leads out of the plugin's folder.")
     }
 
+    /**
+     * The same for a question, which plugins ask by the thousand (sorting a cache by age): a path that
+     * reads as one in the plugin's own folder is taken at its word. Only a link could lead out of there,
+     * and plugins have no way to make one.
+     */
+    private inline fun <T> asked(file: File, nothing: T, act: (File) -> T): T =
+        if (readsAsOwn(file)) act(file) else inside(file, nothing, act)
+
+    private fun readsAsOwn(file: File): Boolean {
+        val path = file.path
+        val own = if (file.javaClass == File::class.java && ".." !in path) ownFolder() else null
+        return own != null && path.startsWith(own.path) && (path.length == own.path.length || path[own.path.length] == File.separatorChar)
+    }
+
     /** What [act] says about the file, or [nothing] when it is outside. */
     private inline fun <T> inside(file: File, nothing: T, act: (File) -> T): T {
         if (PluginTrust.callerIsTrusted()) return act(file)
@@ -230,12 +249,27 @@ object FileAccessStub {
         return act(own)
     }
 
+    /** What [PluginFileSecurityStub.checkPath] would answer for a place in the plugin's own folder, or `null` for all others. */
+    private fun pathInOwnFolder(path: String): String? {
+        val own = ownFolder() ?: return null
+        val file = File(path)
+        val target = (if (file.isAbsolute) file else File(own, path)).canonicalPath
+        if (target != own.path && !target.startsWith(own.path + File.separatorChar)) return null
+        if (!own.exists()) own.mkdirs()
+        return target
+    }
+
+    private fun ownFolder(): File? {
+        val plugin = ExtensionLoader.getCallingPluginName() ?: return null
+        return ownFolders.getOrPut("${program()}|$plugin") { PluginFileSecurityStub.getStorageRootForPlugin(plugin) }
+    }
+
+    private fun program(): File = PluginFileSecurityStub.customBaseDir ?: PlatformPaths.appDataDir
+
     /** The path below [folderOfNobody], or `null` when it is not there; for a trusted plugin that is a place like any other. */
     private fun nameInFolderOfNobody(path: String): String? {
-        val file = File(path)
-        val program = PluginFileSecurityStub.customBaseDir ?: PlatformPaths.appDataDir
-        if (!file.isAbsolute || folderOfNobody == program.canonicalFile || PluginTrust.callerIsTrusted()) return null
-        val target = file.canonicalFile
-        return if (target.startsWith(folderOfNobody)) target.relativeTo(folderOfNobody).path else null
+        val file = File(path).normalize()
+        if (!file.startsWith(folderOfNobody) || folderOfNobody == program().normalize() || PluginTrust.callerIsTrusted()) return null
+        return file.relativeTo(folderOfNobody).path
     }
 }

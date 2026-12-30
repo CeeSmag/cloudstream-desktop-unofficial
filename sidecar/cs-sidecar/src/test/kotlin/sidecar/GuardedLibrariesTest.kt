@@ -62,10 +62,13 @@ class GuardedLibrariesTest {
             .map { entry -> ClassNode().also { type -> zip.getInputStream(entry).use { ClassReader(it).accept(type, ClassReader.SKIP_DEBUG) } } }
             .flatMap { type ->
                 val name = type.name.replace('/', '.')
-                type.methods.filter { method -> isVisible(method.access) && "java/io/File;" !in method.desc.substringBefore(')') && "nio/file/Path;" !in method.desc.substringBefore(')') }
+                type.methods.filter { isVisible(it.access) && !isHandedAFile(it.desc) }
                     .filter { method -> method.instructions.any { it is MethodInsnNode && isOpenedByText(it) } }.map { "$name.${it.name}" }
             }.toList()
     }
+
+    private fun isHandedAFile(descriptor: String) =
+        descriptor.substringBefore(')').let { "java/io/File;" in it || "java/nio/file/Path;" in it }
 
     private fun isVisible(access: Int) = access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) != 0 && access and Opcodes.ACC_SYNTHETIC == 0
 

@@ -1,6 +1,7 @@
 package com.lagradost.runtime.testsupport
 
 import com.lagradost.runtime.loader.CompatPluginClassLoader
+import com.lagradost.runtime.loader.ExtensionLoader
 import com.lagradost.runtime.loader.PluginBytecodeTransformer
 import com.lagradost.runtime.loader.SafePluginClassLoader
 import com.lagradost.runtime.loader.stubs.PluginFileSecurityStub
@@ -29,6 +30,7 @@ class CompiledPlugins(private val folder: File, private val address: String = ""
     }
 
     override fun close() {
+        loaders.forEach { ExtensionLoader.classLoaders.remove(it) }
         loaders.forEach { it.close() }
         PluginFileSecurityStub.customBaseDir = folderBefore
     }
@@ -63,6 +65,7 @@ class CompiledPlugins(private val folder: File, private val address: String = ""
         val parent = SafePluginClassLoader(WithoutPlugins(javaClass.classLoader), isTrusted)
         val loader = CompatPluginClassLoader(arrayOf(jar.toURI().toURL()), parent)
         loaders += loader
+        ExtensionLoader.classLoaders[loader] = PLUGIN
         return loader.loadClass(name).also(::handIn)
     }
 
@@ -81,6 +84,7 @@ class CompiledPlugins(private val folder: File, private val address: String = ""
     private fun outsideFolder() = File(folder, "outside").apply {
         deleteRecursively()
         File(this, "folder").mkdirs()
+        PluginFileSecurityStub.getStorageRootForPlugin(PLUGIN).run { resolveSibling(name + "2") }.mkdirs()
         for (name in listOf("read.json", "delete.txt", "rename.txt", "folder/a.txt")) File(this, name).writeText("{\"n\":1}")
         ZipOutputStream(File(this, "some.zip").outputStream()).use { it.putNextEntry(ZipEntry("made-up.txt")) }
         File(this, "some.p12").outputStream().use { KeyStore.getInstance("PKCS12").apply { load(null, null) }.store(it, CharArray(0)) }
@@ -88,6 +92,11 @@ class CompiledPlugins(private val folder: File, private val address: String = ""
 
     /** Transformed, verified and loaded: what an untrusted plugin goes through. */
     fun install(packageName: String, name: String): Class<*> = load(verified(transformed(jarOf(packageName))), "$packageName.$name")
+
+    private companion object {
+        /** The name the guards know every made-up plugin by, and that of its folder. */
+        const val PLUGIN = "UnknownPlugin"
+    }
 
     /** The program's classes without the made-up plugins, which are compiled next to the tests. */
     private class WithoutPlugins(parent: ClassLoader) : ClassLoader(parent) {
