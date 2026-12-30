@@ -1,381 +1,79 @@
 package com.lagradost.runtime.loader
 
 import com.lagradost.common.logging.AppLogger
-import org.objectweb.asm.*
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+/**
+ * Rewrites a converted plugin JAR once, before [com.lagradost.runtime.security.PluginSecurityVerifier]
+ * reads it: raw sockets and threads, calls the desktop does not have ([UnresolvedCalls]), and every
+ * call that goes to a stand-in ([PluginCallRewriter], [HandleBridges]).
+ */
 object PluginBytecodeTransformer {
+
+    private const val MARKER = "META-INF/shadowui.version"
 
     fun transform(jarFile: File, classLoader: ClassLoader? = null) {
         val tempFile = File(jarFile.absolutePath + ".tmp")
-        val effectiveLoader = classLoader ?: PluginBytecodeTransformer::class.java.classLoader
+        val library = classLoader ?: PluginBytecodeTransformer::class.java.classLoader
+        ZipFile(jarFile).use { original ->
+            val targets = CallTargets(library) { name ->
+                original.getEntry("$name.class")?.let { entry -> original.getInputStream(entry).use { it.readBytes() } }
+            }
+            copyRewritten(jarFile, tempFile) { rewritten(it, library, targets) }
+        }
+        Files.move(tempFile.toPath(), jarFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
 
-        ZipInputStream(FileInputStream(jarFile)).use { zis ->
-            ZipOutputStream(FileOutputStream(tempFile)).use { zos ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (entry.name == "META-INF/shadowui.version") {
-                        entry = zis.nextEntry
-                        continue
-                    }
-                    val newEntry = ZipEntry(entry.name)
-                    zos.putNextEntry(newEntry)
-
-                    val bytes = zis.readBytes()
-                    if (entry.name.endsWith(".class")) {
-                        try {
-                            // Remap raw JDK sockets to loopback / deny stubs before other patches
-                            // and before PluginSecurityVerifier scans the jar.
-                            val remapped = RawSocketRemapper.remap(bytes)
-                            val reader = ClassReader(remapped)
-                            val writer = SafeComputeClassWriter(
-                                reader = null,
-                                flags = ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS,
-                                classLoader = effectiveLoader,
-                            )
-
-                            val visitor = object : ClassVisitor(Opcodes.ASM9, writer) {
-                                private var currentSuperName: String? = null
-
-                                override fun visit(
-                                    version: Int,
-                                    access: Int,
-                                    name: String?,
-                                    signature: String?,
-                                    superName: String?,
-                                    interfaces: Array<out String>?,
-                                ) {
-                                    currentSuperName = superName
-                                    super.visit(version, access, name, signature, superName, interfaces)
-                                }
-
-                                override fun visitMethod(
-                                    access: Int,
-                                    name: String,
-                                    descriptor: String?,
-                                    signature: String?,
-                                    exceptions: Array<out String>?,
-                                ): MethodVisitor {
-                                    val mv = super.visitMethod(access, fixMethodName(name), descriptor, signature, exceptions)
-                                    return object : MethodVisitor(Opcodes.ASM9, mv) {
-                                        private fun pushDefault(type: Type) {
-                                            when (type.sort) {
-                                                Type.VOID -> {}
-                                                Type.BOOLEAN, Type.CHAR, Type.BYTE, Type.SHORT, Type.INT -> super.visitInsn(Opcodes.ICONST_0)
-                                                Type.FLOAT -> super.visitInsn(Opcodes.FCONST_0)
-                                                Type.LONG -> super.visitInsn(Opcodes.LCONST_0)
-                                                Type.DOUBLE -> super.visitInsn(Opcodes.DCONST_0)
-                                                Type.ARRAY, Type.OBJECT -> super.visitInsn(Opcodes.ACONST_NULL)
-                                            }
-                                        }
-
-                                        private fun popType(type: Type) {
-                                            if (type.size == 2) {
-                                                super.visitInsn(Opcodes.POP2)
-                                            } else {
-                                                super.visitInsn(Opcodes.POP)
-                                            }
-                                        }
-
-                                        override fun visitMethodInsn(
-                                            opcode: Int,
-                                            owner: String,
-                                            methodName: String,
-                                            descriptor: String,
-                                            isInterface: Boolean,
-                                        ) {
-                                            if (ApiResolver.isNeutralisedCall(effectiveLoader, owner, methodName, descriptor)) {
-                                                val argTypes = Type.getArgumentTypes(descriptor)
-                                                val retType = Type.getReturnType(descriptor)
-
-                                                for (i in argTypes.indices.reversed()) {
-                                                    popType(argTypes[i])
-                                                }
-
-                                                if (opcode != Opcodes.INVOKESTATIC) {
-                                                    super.visitInsn(Opcodes.POP)
-                                                }
-
-                                                pushDefault(retType)
-                                                return
-                                            }
-
-                                            if (ComposeKeyCalls.tryRewrite(mv, owner, methodName, descriptor)) {
-                                                return
-                                            }
-
-                                            // InetAddress & co. and reflection: member-level policy (GuardedMemberPolicy).
-                                            if (GuardedCallRewriter.tryRewrite(mv, opcode, owner, methodName, descriptor)) {
-                                                return
-                                            }
-
-                                            var newOpcode = opcode
-                                            var newOwner = owner
-                                            var newDesc = descriptor
-
-                                            if (owner == "java/lang/Runtime" && (methodName == "exec" || methodName == "loadLibrary" || methodName == "load" || methodName == "exit" || methodName == "halt")) {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/RuntimeStub"
-                                                newDesc = descriptor.replace("(", "(Ljava/lang/Runtime;")
-                                            } else if (owner == "java/lang/Runtime" && methodName == "availableProcessors" && descriptor == "()I") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/RuntimeStub"
-                                                newDesc = "(Ljava/lang/Runtime;)I"
-                                            } else if (owner == "java/lang/Runtime" && (methodName == "maxMemory" || methodName == "totalMemory" || methodName == "freeMemory") && descriptor == "()J") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/RuntimeStub"
-                                                newDesc = "(Ljava/lang/Runtime;)J"
-                                            } else if (owner == "java/lang/System" && (methodName == "exit" || methodName == "loadLibrary" || methodName == "load" || methodName == "setSecurityManager" || methodName == "getProperty" || methodName == "getProperties" || methodName == "getenv")) {
-                                                newOwner = "com/lagradost/runtime/loader/stubs/SystemStub"
-                                            } else if (owner == "java/net/URL" && methodName == "openConnection") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/URLStub"
-                                                newDesc = descriptor.replace("(", "(Ljava/net/URL;")
-                                            } else if (owner == "java/net/URL" && methodName == "openStream" && descriptor == "()Ljava/io/InputStream;") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/URLStub"
-                                                newDesc = "(Ljava/net/URL;)Ljava/io/InputStream;"
-                                            } else if (owner == "java/net/URL" && methodName == "getContent") {
-                                                newOpcode = Opcodes.INVOKESTATIC
-                                                newOwner = "com/lagradost/runtime/loader/stubs/URLStub"
-                                                newDesc = descriptor.replace("(", "(Ljava/net/URL;")
-                                            } else if (owner == "com/lagradost/nicehttp/Requests" && methodName == "<init>" && currentSuperName != "com/lagradost/nicehttp/Requests") {
-                                                super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                super.visitInsn(Opcodes.DUP)
-                                                super.visitMethodInsn(
-                                                    Opcodes.INVOKESTATIC,
-                                                    "com/lagradost/runtime/loader/stubs/RequestsStub",
-                                                    "attachGlobalBaseClient",
-                                                    "(Lcom/lagradost/nicehttp/Requests;)V",
-                                                    false,
-                                                )
-                                                return
-                                            }
-
-                                            // Intercept File constructors to enforce folder jail via PluginFileSecurityStub
-                                            if (opcode == Opcodes.INVOKESPECIAL && owner == "java/io/File" && methodName == "<init>") {
-                                                when (descriptor) {
-                                                    "(Ljava/lang/String;)V" -> {
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkPath",
-                                                            "(Ljava/lang/String;)Ljava/lang/String;",
-                                                            false,
-                                                        )
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/lang/String;Ljava/lang/String;)V" -> {
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkParentChild",
-                                                            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                                                            false,
-                                                        )
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), "(Ljava/lang/String;)V", isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/io/File;Ljava/lang/String;)V" -> {
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkFileChildPath",
-                                                            "(Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;",
-                                                            false,
-                                                        )
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), "(Ljava/lang/String;)V", isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/net/URI;)V" -> {
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkUri",
-                                                            "(Ljava/net/URI;)Ljava/net/URI;",
-                                                            false,
-                                                        )
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                }
-                                            }
-
-                                            // Intercept Stream, RandomAccessFile, and Reader/Writer constructors to validate file paths
-                                            if (opcode == Opcodes.INVOKESPECIAL &&
-                                                (
-                                                    owner == "java/io/FileInputStream" || owner == "java/io/FileOutputStream" ||
-                                                        owner == "java/io/FileReader" || owner == "java/io/FileWriter" ||
-                                                        owner == "java/io/RandomAccessFile"
-                                                    ) &&
-                                                methodName == "<init>"
-                                            ) {
-                                                when (descriptor) {
-                                                    "(Ljava/lang/String;)V" -> {
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkPath",
-                                                            "(Ljava/lang/String;)Ljava/lang/String;",
-                                                            false,
-                                                        )
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/io/File;)V" -> {
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkFile",
-                                                            "(Ljava/io/File;)Ljava/io/File;",
-                                                            false,
-                                                        )
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/lang/String;Ljava/lang/String;)V" -> {
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkPath",
-                                                            "(Ljava/lang/String;)Ljava/lang/String;",
-                                                            false,
-                                                        )
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/io/File;Ljava/lang/String;)V" -> {
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkFile",
-                                                            "(Ljava/io/File;)Ljava/io/File;",
-                                                            false,
-                                                        )
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/lang/String;Z)V" -> {
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkPath",
-                                                            "(Ljava/lang/String;)Ljava/lang/String;",
-                                                            false,
-                                                        )
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                    "(Ljava/io/File;Z)V" -> {
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(
-                                                            Opcodes.INVOKESTATIC,
-                                                            "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                            "checkFile",
-                                                            "(Ljava/io/File;)Ljava/io/File;",
-                                                            false,
-                                                        )
-                                                        super.visitInsn(Opcodes.SWAP)
-                                                        super.visitMethodInsn(opcode, owner, fixMethodName(methodName), descriptor, isInterface)
-                                                        return
-                                                    }
-                                                }
-                                            }
-
-                                            // Intercept Paths.get
-                                            if (owner == "java/nio/file/Paths" && methodName == "get") {
-                                                super.visitMethodInsn(
-                                                    Opcodes.INVOKESTATIC,
-                                                    "com/lagradost/runtime/loader/stubs/PluginFileSecurityStub",
-                                                    "getPath",
-                                                    descriptor,
-                                                    false,
-                                                )
-                                                return
-                                            }
-
-                                            super.visitMethodInsn(newOpcode, newOwner, fixMethodName(methodName), newDesc, isInterface)
-                                        }
-
-                                        override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) {
-                                            if (ApiResolver.isNeutralisedField(effectiveLoader, owner, name, descriptor)) {
-                                                val type = Type.getType(descriptor)
-                                                when (opcode) {
-                                                    Opcodes.GETSTATIC -> {
-                                                        pushDefault(type)
-                                                    }
-                                                    Opcodes.PUTSTATIC -> {
-                                                        popType(type)
-                                                    }
-                                                    Opcodes.GETFIELD -> {
-                                                        super.visitInsn(Opcodes.POP)
-                                                        pushDefault(type)
-                                                    }
-                                                    Opcodes.PUTFIELD -> {
-                                                        popType(type)
-                                                        super.visitInsn(Opcodes.POP)
-                                                    }
-                                                }
-                                                return
-                                            }
-                                            super.visitFieldInsn(opcode, owner, name, descriptor)
-                                        }
-                                    }
-                                }
-                            }
-
-                            reader.accept(visitor, ClassReader.SKIP_FRAMES)
-                            zos.write(writer.toByteArray())
-                        } catch (t: Throwable) {
-                            tempFile.delete()
-                            AppLogger.e("Plugin Security: Failed to verify and transform bytecode for ${entry.name}: ${t.message}", t)
-                            throw SecurityException("Plugin Security: Failed to parse and verify bytecode for ${entry.name}. Unverified or obfuscated bytecode cannot be loaded.", t)
-                        }
-                    } else if (entry.name != "META-INF/shadowui.version") {
-                        zos.write(bytes)
-                    }
-
-                    zos.closeEntry()
-                    entry = zis.nextEntry
+    private fun copyRewritten(jarFile: File, tempFile: File, rewrite: (ByteArray) -> ByteArray) {
+        ZipInputStream(FileInputStream(jarFile)).use { input ->
+            ZipOutputStream(FileOutputStream(tempFile)).use { output ->
+                generateSequence { input.nextEntry }.filter { it.name != MARKER }.forEach { entry ->
+                    output.putNextEntry(ZipEntry(entry.name))
+                    val bytes = input.readBytes()
+                    output.write(if (entry.name.endsWith(".class")) rewrittenOrRefused(entry.name, bytes, tempFile, rewrite) else bytes)
+                    output.closeEntry()
                 }
-
-                // Write ShadowUi transformer marker for automatic cache invalidation
-                val versionEntry = ZipEntry("META-INF/shadowui.version")
-                zos.putNextEntry(versionEntry)
+                // Write ShadowUi transformer marker for automatic cache invalidation.
                 // Bump [ShadowUiTransform.VERSION] when sandbox rewrites change so stale caches rebuild.
-                zos.write(ShadowUiTransform.VERSION.toByteArray(Charsets.UTF_8))
-                zos.closeEntry()
+                output.putNextEntry(ZipEntry(MARKER))
+                output.write(ShadowUiTransform.VERSION.toByteArray(Charsets.UTF_8))
+                output.closeEntry()
             }
         }
-        java.nio.file.Files.move(
-            tempFile.toPath(),
-            jarFile.toPath(),
-            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+    }
+
+    private fun rewrittenOrRefused(name: String, bytes: ByteArray, tempFile: File, rewrite: (ByteArray) -> ByteArray): ByteArray = try {
+        rewrite(bytes)
+    } catch (t: Throwable) {
+        tempFile.delete()
+        AppLogger.e("Plugin Security: Failed to verify and transform bytecode for $name: ${t.message}", t)
+        throw SecurityException(
+            "Plugin Security: Failed to parse and verify bytecode for $name. Unverified or obfuscated bytecode cannot be loaded.",
+            t,
         )
     }
 
-    private fun fixMethodName(name: String): String {
-        return when (name) {
-            "constructor_impl" -> "constructor-impl"
-            "box_impl" -> "box-impl"
-            "unbox_impl" -> "unbox-impl"
-            "isSuccess_impl" -> "isSuccess-impl"
-            "isFailure_impl" -> "isFailure-impl"
-            "getOrNull_impl" -> "getOrNull-impl"
-            "exceptionOrNull_impl" -> "exceptionOrNull-impl"
-            else -> name
-        }
+    private fun rewritten(bytes: ByteArray, library: ClassLoader, targets: CallTargets): ByteArray {
+        // Raw JDK sockets go to loopback / deny stubs before the other patches and before the verifier.
+        val reader = ClassReader(RawSocketRemapper.remap(bytes))
+        val writer = SafeComputeClassWriter(
+            reader = null,
+            flags = ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS,
+            classLoader = library,
+        )
+        val rewriter = { next: ClassVisitor -> UnresolvedCalls(PluginCallRewriter(next, targets), library) }
+        reader.accept(HandleBridges(rewriter(writer), rewriter), ClassReader.SKIP_FRAMES)
+        return writer.toByteArray()
     }
 }

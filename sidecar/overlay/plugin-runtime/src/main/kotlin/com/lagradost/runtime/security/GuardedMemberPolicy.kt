@@ -212,27 +212,6 @@ object GuardedMemberPolicy {
         internalName in INET_HIERARCHY || internalName == PROXY || internalName in HTTP_CONN_HIERARCHY ||
             JavaReflectionPolicy.isGuardedOwner(internalName) || KotlinReflectionPolicy.isGuardedOwner(internalName)
 
-    /**
-     * Members whose calls are replaced or refused by name elsewhere (`PluginBytecodeTransformer`,
-     * [PluginSecurityVerifier]). A method handle is never rewritten, so a handle to one is refused.
-     */
-    private val REWRITTEN_CALLS: Map<String, Set<String>> = mapOf(
-        "java/lang/Runtime" to setOf("exec", "load", "loadLibrary", "exit", "halt"),
-        "java/lang/System" to setOf(
-            "exit", "load", "loadLibrary", "setSecurityManager", "getProperty", "getProperties", "getenv",
-        ),
-        "java/net/URL" to setOf("openConnection", "openStream", "getContent"),
-        "java/io/File" to setOf("<init>"),
-        "java/io/FileInputStream" to setOf("<init>"),
-        "java/io/FileOutputStream" to setOf("<init>"),
-        "java/io/FileReader" to setOf("<init>"),
-        "java/io/FileWriter" to setOf("<init>"),
-    )
-
-    /** Whether a method handle (method reference, `invokedynamic`) may point at this member. */
-    fun mayBeHandle(ref: MemberRef): Boolean =
-        if (isGuardedOwner(ref.owner)) ruleFor(ref) == MemberRule.Allow else ref.name !in REWRITTEN_CALLS[ref.owner].orEmpty()
-
     /** The method handles a constant holds, those inside a dynamic constant included. */
     fun handlesIn(constant: Any?): List<Handle> = when (constant) {
         is Handle -> listOf(constant)
@@ -273,6 +252,11 @@ object GuardedMemberPolicy {
             )
         else -> null
     }
+
+    /** Every redirected member of all guarded types, those of reflection included. */
+    fun allRedirects(): Map<MemberRef, MemberRule.Redirect> =
+        allRules().mapNotNull { (ref, rule) -> (rule as? MemberRule.Redirect)?.let { ref to it } }.toMap() +
+            JavaReflectionPolicy.allRedirects() + KotlinReflectionPolicy.allRedirects()
 
     /** Every listed member of a JDK type, for drift tests and diagnostics. */
     fun allRules(): Map<MemberRef, MemberRule> {

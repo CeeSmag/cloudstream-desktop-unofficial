@@ -1,5 +1,7 @@
 package com.lagradost.runtime.security
 
+import com.lagradost.runtime.loader.CallTargets
+import com.lagradost.runtime.loader.HandleBridges
 import com.lagradost.runtime.permission.PluginPermission
 import com.lagradost.runtime.permission.PluginPermissionAPI
 import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRef
@@ -103,7 +105,10 @@ object PluginSecurityVerifier {
             .filter { it.name.endsWith(".class") }
             .map { it.name.removeSuffix(".class") }
             .toSet()
-        val scan = ClassScan(pluginJarClasses, pluginInternalName)
+        val targets = CallTargets(PluginSecurityVerifier::class.java.classLoader) { name ->
+            zip.getEntry("$name.class")?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
+        }
+        val scan = ClassScan(pluginJarClasses, pluginInternalName, targets)
         for (entry in zip.entries()) {
             if (!entry.name.endsWith(".class")) continue
             zip.getInputStream(entry).use { input ->
@@ -116,7 +121,11 @@ object PluginSecurityVerifier {
     }
 
     /** Collects the violations of one JAR. Not shared between threads (one per [verifyJar] call). */
-    private class ClassScan(private val pluginJarClasses: Set<String>, private val pluginInternalName: String) {
+    private class ClassScan(
+        private val pluginJarClasses: Set<String>,
+        private val pluginInternalName: String,
+        private val targets: CallTargets,
+    ) {
         /** In the order found; [verifyJar] drops repeats (a repeated call site is one problem). */
         val violations = mutableListOf<String>()
 
@@ -154,9 +163,9 @@ object PluginSecurityVerifier {
          * A class of a guarded owner's name in the JAR changes nothing: the loader takes the real one.
          */
         private fun checkMember(owner: String, name: String, desc: String, label: String) {
-            if (PluginSecurityPolicy.isMemberGuarded(owner)) {
-                val rule = GuardedMemberPolicy.ruleFor(MemberRef(owner, name, desc))
-                if (rule != MemberRule.Allow) {
+            val ref = targets.of(MemberRef(owner, name, desc))
+            if (PluginSecurityPolicy.isMemberGuarded(ref.owner)) {
+                if (GuardedMemberPolicy.ruleFor(ref) != MemberRule.Allow) {
                     violations += "Disallowed member '${dotted(owner)}.$name$desc' referenced in $where"
                 }
                 return
@@ -237,13 +246,12 @@ object PluginSecurityVerifier {
         }
 
         /**
-         * A method handle to a guarded member is refused unless the member is `Allow`: handles
-         * (`InetAddress::getByName`) are not rewritten, so a `Redirect` member must not escape that way,
-         * nor one of the calls that are replaced by name.
+         * The transformer points a handle to a replaced call (`InetAddress::getByName`) at the
+         * replacement. One that is still there was missed or has none, so it is refused.
          */
         private fun checkHandle(handle: Handle, context: String) {
             val owner = handle.owner
-            if (!GuardedMemberPolicy.mayBeHandle(MemberRef(owner, handle.name, handle.desc))) {
+            if (!HandleBridges.mayStay(handle, targets)) {
                 violations += "Disallowed MethodHandle '${dotted(owner)}.${handle.name}${handle.desc}' $context in $where"
                 return
             }

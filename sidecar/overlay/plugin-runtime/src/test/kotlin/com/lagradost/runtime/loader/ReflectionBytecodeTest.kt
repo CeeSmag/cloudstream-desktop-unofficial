@@ -79,31 +79,65 @@ class ReflectionBytecodeTest {
     }
 
     @Test
-    fun `method handles to guarded members are refused wherever they stand`() {
+    fun `method handles to guarded members go to the guard wherever they stand`() {
         val targets = listOf(
             Handle(Opcodes.H_INVOKEINTERFACE, "kotlin/reflect/KCallable", "call", CALL, true),
             Handle(Opcodes.H_INVOKEINTERFACE, "kotlin/reflect/KClass", "getMembers", "()Ljava/util/Collection;", true),
             Handle(Opcodes.H_INVOKESTATIC, "kotlin/reflect/full/KClasses", "createInstance", "(Lkotlin/reflect/KClass;)Ljava/lang/Object;", false),
-            Handle(Opcodes.H_NEWINVOKESPECIAL, "kotlin/jvm/internal/PropertyReference1Impl", "<init>", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V", false),
             Handle(Opcodes.H_INVOKEVIRTUAL, "java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false),
             Handle(Opcodes.H_INVOKEVIRTUAL, "java/lang/reflect/Field", "getInt", "(Ljava/lang/Object;)I", false),
             Handle(Opcodes.H_INVOKEVIRTUAL, "java/lang/Runtime", "exec", "(Ljava/lang/String;)Ljava/lang/Process;", false),
             Handle(Opcodes.H_NEWINVOKESPECIAL, "java/io/FileInputStream", "<init>", "(Ljava/lang/String;)V", false),
         )
-        for ((index, target) in targets.withIndex()) {
-            val dynamic = ConstantDynamic("made", "Ljava/lang/Object;", OWN_BOOTSTRAP, target)
-            val places: Map<String, MethodVisitor.() -> Unit> = mapOf(
-                "constant" to { visitLdcInsn(target) },
-                "lambda" to { visitInvokeDynamicInsn("apply", "()Ljava/util/function/Function;", METAFACTORY, ANY_TO_ANY, target, ANY_TO_ANY) },
-                "dynamic" to { visitLdcInsn(dynamic) },
-                "nested" to { visitLdcInsn(ConstantDynamic("outer", "Ljava/lang/Object;", OWN_BOOTSTRAP, dynamic)) },
-                "argument" to { visitInvokeDynamicInsn("apply", "()Ljava/lang/Object;", OWN_BOOTSTRAP, dynamic) },
-            )
-            for ((place, instruction) in places) {
-                val jar = SyntheticJar.write(tempDir, "$place$index", probe { method("use", "()Ljava/lang/Object;") { instruction(); visitInsn(Opcodes.ARETURN) } })
-                assertRefused(jar, "${target.owner.replace('/', '.')}.${target.name}", "$place ${target.owner}.${target.name}")
-            }
+        for (target in targets) for ((place, jar) in placesOf(target)) {
+            val name = "$place ${target.owner}.${target.name}"
+            assertTrue(findings(jar).any { target.owner.replace('/', '.') in it }, "the verifier passed $name: ${findings(jar)}")
+            load(jar.copyTo(File(tempDir, "raw-${jar.name}"))) // The same for a jar that came past the transformer.
+
+            PluginBytecodeTransformer.transform(jar)
+
+            assertEquals(emptyList(), findings(jar), name)
+            assertFalse(target in handlesIn(jar), "$name still points at the member")
+            load(jar)
         }
+    }
+
+    @Test
+    fun `and are refused where no guard takes the member's place`() {
+        val targets = listOf(
+            Handle(Opcodes.H_NEWINVOKESPECIAL, "kotlin/jvm/internal/PropertyReference1Impl", "<init>", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V", false),
+            Handle(Opcodes.H_INVOKEVIRTUAL, "java/net/URLConnection", "getPermission", "()Ljava/security/Permission;", false),
+        )
+        for (target in targets) for ((place, jar) in placesOf(target)) {
+            assertRefused(jar, "${target.owner.replace('/', '.')}.${target.name}", "$place ${target.owner}.${target.name}")
+        }
+    }
+
+    /** One jar for each way a class can hold [target]. */
+    private fun placesOf(target: Handle): Map<String, File> {
+        val dynamic = ConstantDynamic("made", "Ljava/lang/Object;", OWN_BOOTSTRAP, target)
+        val places: Map<String, MethodVisitor.() -> Unit> = mapOf(
+            "constant" to { visitLdcInsn(target) },
+            "lambda" to { visitInvokeDynamicInsn("apply", "()Ljava/util/function/Function;", METAFACTORY, ANY_TO_ANY, target, ANY_TO_ANY) },
+            "dynamic" to { visitLdcInsn(dynamic) },
+            "nested" to { visitLdcInsn(ConstantDynamic("outer", "Ljava/lang/Object;", OWN_BOOTSTRAP, dynamic)) },
+            "argument" to { visitInvokeDynamicInsn("apply", "()Ljava/lang/Object;", OWN_BOOTSTRAP, dynamic) },
+        )
+        return places.mapValues { (place, instruction) ->
+            SyntheticJar.write(tempDir, place + target.hashCode(), probe { method("use", "()Ljava/lang/Object;") { instruction(); visitInsn(Opcodes.ARETURN) } })
+        }
+    }
+
+    private fun handlesIn(jar: File): List<Handle> = java.util.zip.ZipFile(jar).use { zip ->
+        val node = org.objectweb.asm.tree.ClassNode()
+        org.objectweb.asm.ClassReader(zip.getInputStream(zip.getEntry("$PROBE.class")).readBytes()).accept(node, 0)
+        node.methods.flatMap { it.instructions }.flatMap {
+            when (it) {
+                is org.objectweb.asm.tree.LdcInsnNode -> listOf(it.cst)
+                is org.objectweb.asm.tree.InvokeDynamicInsnNode -> it.bsmArgs.toList() + it.bsm
+                else -> emptyList()
+            }
+        }.flatMap { com.lagradost.runtime.security.GuardedMemberPolicy.handlesIn(it) }
     }
 
     @Test

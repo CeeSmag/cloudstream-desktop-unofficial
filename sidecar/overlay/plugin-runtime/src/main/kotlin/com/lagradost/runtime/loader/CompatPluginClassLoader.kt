@@ -1,6 +1,5 @@
 package com.lagradost.runtime.loader
 
-import com.lagradost.runtime.loader.stubs.ExecutorsStub
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.ClassWriter
@@ -37,6 +36,14 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
         null
     }
 
+    private val targets = CallTargets(CompatPluginClassLoader::class.java.classLoader) { name ->
+        try {
+            readClassBytes(name.replace('/', '.'))
+        } catch (_: ClassNotFoundException) {
+            null
+        }
+    }
+
     override fun close() {
         try {
             jarZip?.close()
@@ -52,7 +59,7 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
 
             return try {
                 val bytes = readClassBytes(name)
-                val patched = patchClassBytes(bytes, parent)
+                val patched = patchClassBytes(bytes, parent, targets)
                 defineClass(name, patched, 0, patched.size)
             } catch (e: LinkageError) {
                 findLoadedClass(name) ?: try {
@@ -87,7 +94,10 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
          * Remaps sockets/threads and applies sandbox call rewrites. Failures refuse the class
          * instead of loading the original unpatched bytes.
          */
-        fun patchClassBytes(bytes: ByteArray, runtimeLoader: ClassLoader): ByteArray {
+        fun patchClassBytes(bytes: ByteArray, runtimeLoader: ClassLoader): ByteArray =
+            patchClassBytes(bytes, runtimeLoader, CallTargets(CompatPluginClassLoader::class.java.classLoader) { null })
+
+        private fun patchClassBytes(bytes: ByteArray, runtimeLoader: ClassLoader, targets: CallTargets): ByteArray {
             try {
                 val remapped = RawSocketRemapper.remap(bytes)
                 val reader = ClassReader(remapped)
@@ -97,8 +107,9 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
                     classLoader = runtimeLoader,
                 )
                 val isTrusted = (runtimeLoader as? SafePluginClassLoader)?.isTrusted == true
-                val patches = CompatPatchVisitor(if (isTrusted) writer else MemberGuardVisitor(writer), runtimeLoader)
-                reader.accept(patches, ClassReader.SKIP_FRAMES)
+                val guarded = if (isTrusted) writer else MemberGuardVisitor(writer, targets)
+                val rewriter = { next: ClassVisitor -> CoroutineNames(PluginCallRewriter(next, targets), runtimeLoader) }
+                reader.accept(HandleBridges(rewriter(guarded), rewriter), ClassReader.SKIP_FRAMES)
                 return writer.toByteArray()
             } catch (error: Exception) {
                 throw SecurityException(
@@ -109,7 +120,8 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
         }
     }
 
-    private class CompatPatchVisitor(cv: ClassVisitor, private val runtimeLoader: ClassLoader) :
+    /** Names of coroutine internals that changed between library versions; the rewrites are elsewhere. */
+    private class CoroutineNames(cv: ClassVisitor, private val runtimeLoader: ClassLoader) :
         ClassVisitor(Opcodes.ASM9, cv) {
         override fun visitMethod(
             access: Int,
@@ -133,12 +145,6 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
             descriptor: String,
             isInterface: Boolean,
         ) {
-            if (GuardedCallRewriter.tryRewrite(mv, opcode, owner, name, descriptor)) {
-                return
-            }
-            if (tryRewriteSandboxCall(opcode, owner, name, descriptor)) {
-                return
-            }
             if (owner.startsWith("kotlinx/coroutines/") && looksMangled(name)) {
                 val resolvedName = CoroutinesMethodResolver.resolve(owner, name, runtimeLoader)
                 if (resolvedName != name) {
@@ -147,93 +153,6 @@ class CompatPluginClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassL
                 }
             }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
-        }
-
-        private fun tryRewriteSandboxCall(
-            opcode: Int,
-            owner: String,
-            name: String,
-            descriptor: String,
-        ): Boolean {
-            if (opcode == Opcodes.INVOKESTATIC) {
-                if (owner == "java/util/concurrent/Executors" && ExecutorsStub.hasMethod(name, descriptor)) {
-                    super.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "com/lagradost/runtime/loader/stubs/ExecutorsStub",
-                        name,
-                        descriptor,
-                        false,
-                    )
-                    return true
-                }
-                if (owner == "java/util/Locale" && name == "getDefault" && descriptor == "()Ljava/util/Locale;") {
-                    super.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "com/lagradost/cloudstream3/PrivacySpoofer",
-                        "getSpoofedLocale",
-                        "()Ljava/util/Locale;",
-                        false,
-                    )
-                    return true
-                }
-                if (owner == "java/util/TimeZone" && name == "getDefault" && descriptor == "()Ljava/util/TimeZone;") {
-                    super.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "com/lagradost/cloudstream3/PrivacySpoofer",
-                        "getSpoofedTimeZone",
-                        "()Ljava/util/TimeZone;",
-                        false,
-                    )
-                    return true
-                }
-                if (owner == "java/time/ZoneId" && name == "systemDefault" && descriptor == "()Ljava/time/ZoneId;") {
-                    super.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "com/lagradost/cloudstream3/PrivacySpoofer",
-                        "getSpoofedZoneId",
-                        "()Ljava/time/ZoneId;",
-                        false,
-                    )
-                    return true
-                }
-            }
-            if (opcode == Opcodes.INVOKEVIRTUAL && owner == "java/net/URL") {
-                if (name == "openConnection" || name == "getContent") {
-                    super.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "com/lagradost/runtime/loader/stubs/URLStub",
-                        name,
-                        descriptor.replace("(", "(Ljava/net/URL;"),
-                        false,
-                    )
-                    return true
-                }
-                if (name == "openStream" && descriptor == "()Ljava/io/InputStream;") {
-                    super.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "com/lagradost/runtime/loader/stubs/URLStub",
-                        "openStream",
-                        "(Ljava/net/URL;)Ljava/io/InputStream;",
-                        false,
-                    )
-                    return true
-                }
-            }
-            if (opcode == Opcodes.INVOKEVIRTUAL &&
-                owner == "okhttp3/OkHttpClient\$Builder" &&
-                name == "build" &&
-                descriptor == "()Lokhttp3/OkHttpClient;"
-            ) {
-                super.visitMethodInsn(
-                    Opcodes.INVOKESTATIC,
-                    "com/lagradost/runtime/loader/stubs/URLStub",
-                    "buildSafeOkHttpClient",
-                    "(Lokhttp3/OkHttpClient\$Builder;)Lokhttp3/OkHttpClient;",
-                    false,
-                )
-                return true
-            }
-            return false
         }
 
         private fun looksMangled(name: String): Boolean {

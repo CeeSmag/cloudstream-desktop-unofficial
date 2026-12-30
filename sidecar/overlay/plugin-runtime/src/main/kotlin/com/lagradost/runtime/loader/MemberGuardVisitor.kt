@@ -9,11 +9,11 @@ import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 
 /**
- * Refuses a class of an untrusted plugin in which a guarded member is left after the rewrites: a
- * denied one, or one behind a method handle, which nothing rewrites. The verifier says so before the
- * plugin starts; this is the same rule for a class that comes to the loader another way.
+ * Refuses a class of an untrusted plugin in which a guarded member is left after the rewrites, called
+ * or behind a method handle. The verifier says so before the plugin starts; this is the same rule for a
+ * class that comes to the loader another way.
  */
-internal class MemberGuardVisitor(next: ClassVisitor) : ClassVisitor(Opcodes.ASM9, next) {
+internal class MemberGuardVisitor(next: ClassVisitor, private val targets: CallTargets) : ClassVisitor(Opcodes.ASM9, next) {
 
     override fun visitMethod(
         access: Int,
@@ -26,7 +26,7 @@ internal class MemberGuardVisitor(next: ClassVisitor) : ClassVisitor(Opcodes.ASM
         return Guard(next)
     }
 
-    private class Guard(next: MethodVisitor) : MethodVisitor(Opcodes.ASM9, next) {
+    private inner class Guard(next: MethodVisitor) : MethodVisitor(Opcodes.ASM9, next) {
         override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
             requireOpen(owner, name, descriptor)
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
@@ -49,15 +49,14 @@ internal class MemberGuardVisitor(next: ClassVisitor) : ClassVisitor(Opcodes.ASM
         }
 
         private fun requireOpen(owner: String, name: String, descriptor: String) {
-            if (!GuardedMemberPolicy.isGuardedOwner(owner)) return
-            if (GuardedMemberPolicy.ruleFor(MemberRef(owner, name, descriptor)) != MemberRule.Allow) refuse(owner, name)
+            val ref = targets.of(MemberRef(owner, name, descriptor))
+            if (!GuardedMemberPolicy.isGuardedOwner(ref.owner)) return
+            if (GuardedMemberPolicy.ruleFor(ref) != MemberRule.Allow) refuse(owner, name)
         }
 
         private fun requireOpenHandles(constant: Any?) {
             for (handle in GuardedMemberPolicy.handlesIn(constant)) {
-                if (!GuardedMemberPolicy.mayBeHandle(MemberRef(handle.owner, handle.name, handle.desc))) {
-                    refuse(handle.owner, handle.name)
-                }
+                if (!HandleBridges.mayStay(handle, targets)) refuse(handle.owner, handle.name)
             }
         }
 

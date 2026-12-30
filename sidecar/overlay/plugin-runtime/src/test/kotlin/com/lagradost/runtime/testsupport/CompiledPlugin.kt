@@ -1,0 +1,97 @@
+package com.lagradost.runtime.testsupport
+
+import com.lagradost.runtime.loader.CompatPluginClassLoader
+import com.lagradost.runtime.loader.PluginBytecodeTransformer
+import com.lagradost.runtime.loader.SafePluginClassLoader
+import com.lagradost.runtime.security.PluginSecurityBlockedException
+import com.lagradost.runtime.security.PluginSecurityVerifier
+import java.io.File
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * Made-up plugins (packages below `com.example.`, compiled with the tests) that go through the real
+ * way in: transformer, verifier, class loaders. [close] closes the loaders.
+ */
+class CompiledPlugins(private val folder: File) : AutoCloseable {
+
+    private val loaders = mutableListOf<CompatPluginClassLoader>()
+
+    override fun close() = loaders.forEach { it.close() }
+
+    /** A JAR with the compiled test classes of [packageName], each through [change] first. */
+    fun jarOf(packageName: String, change: (String, ByteArray) -> ByteArray = { _, bytes -> bytes }): File {
+        val path = packageName.replace('.', '/')
+        val root = File(CompiledPlugins::class.java.protectionDomain.codeSource.location.toURI())
+        val jar = File.createTempFile("plugin", ".jar", folder)
+        ZipOutputStream(jar.outputStream()).use { zip ->
+            for (file in File(root, path).listFiles().orEmpty().filter { it.extension == "class" }.sortedBy { it.name }) {
+                val name = "$path/${file.nameWithoutExtension}"
+                zip.putNextEntry(ZipEntry("$name.class"))
+                zip.write(change(name, file.readBytes()))
+                zip.closeEntry()
+            }
+        }
+        return jar
+    }
+
+    fun transformed(jar: File): File = jar.also { PluginBytecodeTransformer.transform(it) }
+
+    fun verified(jar: File): File = jar.also {
+        try {
+            PluginSecurityVerifier.verifyJar(it, "probe-plugin", isTrusted = false)
+        } catch (blocked: PluginSecurityBlockedException) {
+            throw AssertionError("the verifier refused it: ${blocked.violations}", blocked)
+        }
+    }
+
+    fun load(jar: File, name: String, isTrusted: Boolean = false): Class<*> {
+        val parent = SafePluginClassLoader(WithoutPlugins(javaClass.classLoader), isTrusted)
+        val loader = CompatPluginClassLoader(arrayOf(jar.toURI().toURL()), parent)
+        loaders += loader
+        return loader.loadClass(name)
+    }
+
+    /** Transformed, verified and loaded: what an untrusted plugin goes through. */
+    fun install(packageName: String, name: String): Class<*> = load(verified(transformed(jarOf(packageName))), "$packageName.$name")
+
+    /** The program's classes without the made-up plugins, which are compiled next to the tests. */
+    private class WithoutPlugins(parent: ClassLoader) : ClassLoader(parent) {
+        override fun loadClass(name: String, resolve: Boolean): Class<*> {
+            if (name.startsWith("com.example.")) throw ClassNotFoundException(name)
+            return super.loadClass(name, resolve)
+        }
+    }
+}
+
+/** The public functions without arguments of a made-up plugin's file. */
+fun Class<*>.functions(): List<Method> =
+    declaredMethods.filter { Modifier.isPublic(it.modifiers) && Modifier.isStatic(it.modifiers) && it.parameterCount == 0 && !it.isSynthetic }.sortedBy { it.name }
+
+fun Class<*>.ask(function: String): Any? = try {
+    getMethod(function).invoke(null)
+} catch (failure: InvocationTargetException) {
+    throw failure.targetException
+}
+
+/** Each function that did not answer `true`, with what it did instead. */
+fun Class<*>.failures(): List<String> = functions().mapNotNull { use ->
+    val answer = runCatching { use.invoke(null) }
+    if (answer.getOrNull() == true) null else "${use.name}: ${answer.exceptionOrNull()?.cause ?: answer.getOrNull()}"
+}
+
+/** Refused by a guard, or because the member or class is not to be found. */
+fun isRefusal(error: Throwable?): Boolean = generateSequence(error) { it.cause }.take(MAX_CAUSES).any {
+    it is SecurityException || it is ClassNotFoundException || it is NoSuchElementException
+}
+
+/** Each function that was not refused, with what it gave or how else it failed. */
+fun Class<*>.waysLeftOpen(ways: List<Method> = functions()): List<String> = ways.mapNotNull { way ->
+    val answer = runCatching { way.invoke(null) }
+    if (isRefusal(answer.exceptionOrNull())) null else "${way.name}: ${answer.exceptionOrNull()?.cause ?: answer.getOrNull()}"
+}
+
+private const val MAX_CAUSES = 20
