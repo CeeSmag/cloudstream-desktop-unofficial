@@ -88,19 +88,14 @@ object LibraryCallGuard {
      */
     @JvmStatic
     fun checkConnection(plan: ConnectPlan) {
-        if (PluginTrust.callerIsTrusted()) return
-        try {
-            requirePublic(plan.route)
-        } catch (refused: SecurityException) {
-            throw IOException(refused.message, refused)
-        }
+        if (!PluginTrust.callerIsTrusted()) URLStub.refusedAsFailure { requirePublic(plan.route) }
     }
 
     private fun requirePublic(route: Route) {
-        if (route.proxy.type() != Proxy.Type.DIRECT) return URLStub.validateHost(route.address.url.host)
-        val target = route.socketAddress.address
-        if (target != null && !URLStub.isPrivateOrLocalAddress(target)) return
-        throw SecurityException("Plugin Security: Private/local network address '${route.socketAddress}' is blocked!")
+        val host = route.address.url.host
+        if (route.proxy.type() != Proxy.Type.DIRECT) return URLStub.validateHost(host)
+        val target = route.socketAddress.address ?: throw SecurityException("Plugin Security: '$host' has no address, so it is blocked!")
+        URLStub.requirePublic(host, listOf(target))
     }
 
     /** Opens an address as the plugin's own call would: over the guarded HTTP client, and no files. */

@@ -20,6 +20,7 @@ import java.net.URL
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** Focused security boundary tests for [URLStub] and [ReflectionStub]. */
@@ -112,7 +113,7 @@ class URLStubAndReflectionStubTest {
         assertEquals(2, second.interceptors.size)
         assertEquals(2, second.networkInterceptors.size)
         assertEquals(listOf(InetAddress.getByName("1.1.1.1")), second.dns.lookup("1.1.1.1"))
-        assertFailsWith<SecurityException> { second.dns.lookup("127.0.0.1") }
+        assertIs<SecurityException>(assertFailsWith<IOException> { second.dns.lookup("127.0.0.1") }.cause)
     }
 
     @Test

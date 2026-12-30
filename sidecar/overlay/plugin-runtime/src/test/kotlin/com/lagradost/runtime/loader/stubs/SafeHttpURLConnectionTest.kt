@@ -12,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.objectweb.asm.Opcodes
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -160,9 +161,8 @@ class SafeHttpURLConnectionTest {
                     }
             }).build()
             val conn = SafeHttpURLConnection(URL("http://public.example.test:$port/hop"), fakePublicClient)
-            assertFailsWith<SecurityException>("Redirect to 127.0.0.1 must be blocked") {
-                conn.inputStream
-            }
+            val refused = assertFailsWith<IOException>("Redirect to 127.0.0.1 must be blocked") { conn.inputStream }
+            assertIs<SecurityException>(refused.cause)
         } finally {
             server.stop(0)
         }

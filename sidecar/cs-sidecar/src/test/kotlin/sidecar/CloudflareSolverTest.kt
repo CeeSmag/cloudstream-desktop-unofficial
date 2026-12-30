@@ -1081,10 +1081,11 @@ class CloudflareSolverTest {
                 }
             }
         val safeClient = URLStub.buildSafeOkHttpClient(builder)
-        val error = assertFailsWith<SecurityException> {
+        val error = assertFailsWith<IOException> {
             safeClient.newCall(Request.Builder().url("https://redirect-ssrf.invalid/start").build()).execute()
         }
         app.stop()
+        assertTrue(error.cause is SecurityException, "$error")
         assertTrue(error.message.orEmpty().contains("blocked"), error.message)
     }
 

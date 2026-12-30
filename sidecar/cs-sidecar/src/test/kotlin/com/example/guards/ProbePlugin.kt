@@ -1,11 +1,13 @@
 package com.example.guards
 
+import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
+import com.lagradost.nicehttp.Requests
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,7 +37,7 @@ class ProbePlugin : BasePlugin() {
     }
 }
 
-private const val APP_CLIENT_MS = 2000L
+private const val DEADLINE_MS = 5000L
 
 class Answer(answer: String) : MainAPI() {
     override var name = answer
@@ -49,10 +51,17 @@ class Answer(answer: String) : MainAPI() {
             result("jsoup") { Jsoup.connect(query).ignoreContentType(true).get().text() },
             result("own client") { OkHttpClient().newCall(request).execute().use { it.body.string() } },
             result("client without proxy") { withoutProxy.newCall(request).execute().use { it.body.string() } },
-            // Refused as well, but the library of the shared client never tells the one who waits.
-            result("app client") { withTimeoutOrNull(APP_CLIENT_MS) { app.get(query).text } ?: "no answer" },
+            // Of these the one who waits hears only by a failure the HTTP library understands.
+            result("app client") { textOf(app, query) },
+            result("app client renewed") { textOf(Requests(app.baseClient.newBuilder().build()), query) },
+            result("own client in the library") { textOf(Requests(OkHttpClient()), query) },
         )
     }
+
+    /** Fails as the address does, for what the app gets to hear of it. */
+    override suspend fun load(url: String): LoadResponse? = error(textOf(app, url))
+
+    private suspend fun textOf(client: Requests, address: String) = withTimeoutOrNull(DEADLINE_MS) { client.get(address).text } ?: "no answer"
 
     private suspend fun result(client: String, call: suspend () -> String): SearchResponse {
         val outcome = try {
