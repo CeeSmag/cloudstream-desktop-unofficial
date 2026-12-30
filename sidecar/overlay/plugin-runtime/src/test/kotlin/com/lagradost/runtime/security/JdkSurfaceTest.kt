@@ -4,6 +4,7 @@ import com.lagradost.runtime.loader.PluginBytecodeTransformer
 import com.lagradost.runtime.loader.PluginTrust
 import com.lagradost.runtime.loader.SafePluginClassLoader
 import com.lagradost.runtime.loader.stubs.ReflectionStub
+import com.lagradost.runtime.security.GuardedMemberPolicy.MemberRef
 import com.lagradost.runtime.testsupport.GuardedWorld
 import com.lagradost.runtime.testsupport.OpenJdk
 import com.lagradost.runtime.testsupport.SyntheticClass
@@ -11,8 +12,10 @@ import com.lagradost.runtime.testsupport.SyntheticJar
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 import org.objectweb.asm.tree.MethodInsnNode
 import java.io.File
+import java.lang.reflect.Modifier
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -38,6 +41,20 @@ class JdkSurfaceTest {
 
         assertEquals(emptyList(), found.filter { name -> REVIEWED.keys.none { name == it || name.startsWith("$it\$") } })
         assertEquals(emptyList(), REVIEWED.keys.filter { reviewed -> found.none { it == reviewed || it.startsWith("$reviewed\$") } }, "no longer there")
+    }
+
+    /** By their names, inherited ones included: the JDK has no other mark for what changes it for everybody. */
+    @Test
+    fun `every open member that changes something for the whole process has a stand-in or a review`() {
+        val changing = OpenJdk.classes.filter { it.access and Opcodes.ACC_PUBLIC != 0 }.flatMap { load(it.name).methods.toList() }
+            .filter { Modifier.isStatic(it.modifiers) && CHANGES.containsMatchIn(it.name) }
+        val left = changing.filterNot { method ->
+            val ref = MemberRef(Type.getInternalName(method.declaringClass), method.name, Type.getMethodDescriptor(method))
+            CallRewrites.redirectFor(ref) != null || GuardedMemberPolicy.isGuardedOwner(ref.owner)
+        }
+
+        assertTrue(changing.size > 40, "only ${changing.size}")
+        assertEquals(REVIEWED_CHANGES.keys.toSortedSet(), left.map { "${it.declaringClass.name}.${it.name}" }.toSortedSet())
     }
 
     private fun isByName(call: MethodInsnNode): Boolean = when (call.owner) {
@@ -104,6 +121,31 @@ class JdkSurfaceTest {
     private companion object {
         const val REFUSED = "com.example.byname.refused"
         const val ORDINARY = "com.example.byname.ordinary"
+
+        val CHANGES = Regex("^(set|add|remove|register|unregister|install|insert|clear|reset|refresh|configure)")
+
+        private const val ITS_ARGUMENT = "changes only what it is given"
+
+        val REVIEWED_CHANGES = mapOf(
+            "java.lang.Math.addExact" to "a sum",
+            "java.lang.StrictMath.addExact" to "a sum",
+            "java.lang.reflect.Array.set" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setBoolean" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setByte" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setChar" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setDouble" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setFloat" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setInt" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setLong" to ITS_ARGUMENT,
+            "java.lang.reflect.Array.setShort" to ITS_ARGUMENT,
+            "java.net.CookieHandler.setDefault" to "its class, which a call has to name, is closed",
+            "java.time.zone.ZoneRulesProvider.refresh" to "reads the JDK's own rules again",
+            "java.time.zone.ZoneRulesProvider.registerProvider" to "adds zones; a name that is there is refused",
+            "java.util.Arrays.setAll" to ITS_ARGUMENT,
+            "java.util.Collections.addAll" to ITS_ARGUMENT,
+            "java.util.ResourceBundle.clearCache" to "read again when needed",
+            "java.util.concurrent.locks.LockSupport.setCurrentBlocker" to "a note on the thread that calls",
+        )
 
         /** Not on every system: they load the library of the JDK they need. */
         val PER_SYSTEM = setOf("java.util.prefs.WindowsPreferences", "java.util.prefs.FileSystemPreferences", "java.util.prefs.MacOSXPreferencesFile")

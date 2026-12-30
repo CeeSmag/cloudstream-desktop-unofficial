@@ -159,6 +159,9 @@ object PluginSecurityPolicy {
         "com.lagradost.runtime.", "app.cash.sqldelight.", "org.bytedeco.", "com.sun.jna.",
     )
 
+    /** Beginnings of the packages of the JDK, the app and the libraries, whether plugins may use them or not. */
+    val PROGRAM_PACKAGES: Set<String> = LANGUAGE_CORE + CLOUDSTREAM_ECOSYSTEM + BLOCKED_PREFIXES + SYSTEM_OR_HOST_PREFIXES
+
     fun isClassAllowed(className: String, hasSocketPermission: Boolean = false, isTrusted: Boolean = false): Boolean {
         // Trust still unlocks real Thread / ThreadGroup; untrusted plugins get ThreadStub via remap.
         if (isTrusted && (className == "java.lang.Thread" || className == "java.lang.ThreadGroup")) return true
