@@ -1,7 +1,12 @@
 package com.lagradost.runtime.security
 
+import org.objectweb.asm.ConstantDynamic
+import org.objectweb.asm.Handle
+
 /**
- * Member-level policy for JDK types that are safe only in part.
+ * Member-level policy for JDK types that are safe only in part, and the one place where the rewriter
+ * and the verifier ask about guarded members. The members of reflection itself are in
+ * [JavaReflectionPolicy] and [KotlinReflectionPolicy], those of the stand-ins in [StandIns].
  *
  * [PluginSecurityPolicy] decides per class. That is too coarse for types such as
  * [java.net.InetAddress] or [java.net.HttpURLConnection]: safe instance HTTP calls on an
@@ -28,13 +33,14 @@ object GuardedMemberPolicy {
 
         /**
          * Call static [name]/[descriptor] on [owner] instead. For an [instance] member the
-         * receiver becomes the stub's first argument.
+         * receiver becomes the stub's first argument; [onInterface] says that the member is an interface's.
          */
         data class Redirect(
             val owner: String,
             val name: String,
             val descriptor: String,
             val instance: Boolean,
+            val onInterface: Boolean = false,
         ) : MemberRule
     }
 
@@ -203,7 +209,18 @@ object GuardedMemberPolicy {
         (INET_HIERARCHY + PROXY + HTTP_CONN_HIERARCHY).map { it.replace('/', '.') }.toSet()
 
     fun isGuardedOwner(internalName: String): Boolean =
-        internalName in INET_HIERARCHY || internalName == PROXY || internalName in HTTP_CONN_HIERARCHY
+        internalName in INET_HIERARCHY || internalName == PROXY || internalName in HTTP_CONN_HIERARCHY ||
+            JavaReflectionPolicy.isGuardedOwner(internalName) || KotlinReflectionPolicy.isGuardedOwner(internalName) ||
+            StandIns.isGuardedOwner(internalName)
+
+    /** The method handles a constant holds, those inside a dynamic constant included. */
+    fun handlesIn(constant: Any?): List<Handle> = when (constant) {
+        is Handle -> listOf(constant)
+        is ConstantDynamic ->
+            handlesIn(constant.bootstrapMethod) +
+                (0 until constant.bootstrapMethodArgumentCount).flatMap { handlesIn(constant.getBootstrapMethodArgument(it)) }
+        else -> emptyList()
+    }
 
     /** The rule for one member, or `null` when it is denied (also for owners that are not guarded). */
     fun ruleFor(ref: MemberRef): MemberRule? {
@@ -214,7 +231,12 @@ object GuardedMemberPolicy {
             URL_CONN -> if (member in URL_CONN_ALLOWED) MemberRule.Allow else null
             HTTP_URL_CONN -> if (member in HTTP_URL_CONN_ALLOWED) MemberRule.Allow else null
             HTTPS_URL_CONN -> if (member in HTTPS_URL_CONN_ALLOWED) MemberRule.Allow else null
-            else -> null
+            else -> when {
+                JavaReflectionPolicy.isGuardedOwner(ref.owner) -> JavaReflectionPolicy.ruleFor(ref)
+                KotlinReflectionPolicy.isGuardedOwner(ref.owner) -> KotlinReflectionPolicy.ruleFor(ref)
+                StandIns.isGuardedOwner(ref.owner) -> StandIns.ruleFor(ref)
+                else -> null
+            }
         }
     }
 
@@ -233,7 +255,12 @@ object GuardedMemberPolicy {
         else -> null
     }
 
-    /** Every listed member, for drift tests and diagnostics. */
+    /** Every redirected member of all guarded types, those of reflection included. */
+    fun allRedirects(): Map<MemberRef, MemberRule.Redirect> =
+        allRules().mapNotNull { (ref, rule) -> (rule as? MemberRule.Redirect)?.let { ref to it } }.toMap() +
+            JavaReflectionPolicy.allRedirects() + KotlinReflectionPolicy.allRedirects()
+
+    /** Every listed member of a JDK type, for drift tests and diagnostics. */
     fun allRules(): Map<MemberRef, MemberRule> {
         val rules = LinkedHashMap<MemberRef, MemberRule>()
         val inetMembers = INET_ALLOWED + INET_STATIC_REDIRECTS + INET_INSTANCE_REDIRECTS

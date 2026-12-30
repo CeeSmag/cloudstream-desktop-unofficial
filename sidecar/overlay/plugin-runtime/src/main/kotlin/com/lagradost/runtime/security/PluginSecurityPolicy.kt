@@ -126,9 +126,17 @@ object PluginSecurityPolicy {
 
     /**
      * Denied, but refused with "no such class" instead of a security error: see [isDeniedAsAbsent].
-     * Only the types the JDK's collections name in their private `readObject` / `writeObject`.
+     * Only the types the JDK's collections name in their private `readObject` / `writeObject`, and those
+     * every enum has by being a constant.
      */
-    private val DENIED_AS_ABSENT = setOf("java.io.ObjectInputStream", "java.io.ObjectOutputStream")
+    private val DENIED_AS_ABSENT = setOf(
+        "java.io.ObjectInputStream", "java.io.ObjectOutputStream",
+        "java.lang.constant.Constable", "java.lang.constant.ConstantDesc", "java.lang.Enum\$EnumDesc",
+        "jdk.internal.ValueBased", // An annotation of `Optional`, which `Enum.describeConstable` gives.
+    )
+
+    /** Rebuild any object from bytes, as [DENIED_AS_ABSENT] would, although their package is open. */
+    private val OBJECT_READERS = setOf("javax.crypto.SealedObject", "java.security.SignedObject")
 
     private val RAW_SOCKET_CLASSES = setOf(
         "java.net.Socket", "java.net.ServerSocket", "java.net.DatagramSocket",
@@ -158,6 +166,7 @@ object PluginSecurityPolicy {
         if (className.startsWith("com.lagradost.runtime.loader.stubs.")) return true
         if (BLOCKED_PREFIXES.any { className.startsWith(it) }) return false
         if (isTrusted) return true
+        if (className in OBJECT_READERS || KotlinReflectionPolicy.isClosedClass(className) || ClosedClasses.isClosed(className)) return false
         // Loading the class is fine; its members are enforced per member (verifier + call rewrites).
         if (className in GuardedMemberPolicy.GUARDED_CLASS_NAMES) return true
         if (RAW_SOCKET_CLASSES.contains(className)) return hasSocketPermission
@@ -185,11 +194,11 @@ object PluginSecurityPolicy {
      * plugin's `class Results : ArrayList<Item>()` inherits and looks their parameter types up
      * through the plugin's loader. `ArrayList.readObject(ObjectInputStream)` is one of them, though
      * nobody calls it. "No such class" is an answer it goes on with; a [SecurityException] ended
-     * the reading of the whole class.
+     * the reading of the whole class. The same goes for what a plugin's own enum inherits.
      */
     fun isDeniedAsAbsent(className: String): Boolean = className in DENIED_AS_ABSENT
 
-    /** True for JDK types whose members are classified one by one in [GuardedMemberPolicy]. */
+    /** True for the JDK's and Kotlin's types whose members are classified one by one in [GuardedMemberPolicy]. */
     fun isMemberGuarded(internalName: String): Boolean = GuardedMemberPolicy.isGuardedOwner(internalName)
 
     /**

@@ -1,0 +1,130 @@
+package sidecar
+
+import com.example.guards.ProbePlugin
+import com.fasterxml.jackson.databind.JsonNode
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
+import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * The guards inside the shared libraries in the real program: started as the app starts it, in a
+ * process of its own, and asked to load a plugin whose providers say what the plugin got.
+ */
+class GuardedSidecarTest {
+    private val appData = createTempDirectory("guarded-sidecar").toFile()
+    private val data = File(appData, "sidecar").apply { mkdirs() }
+    private val plugin = File(appData, "extensions").apply { mkdirs() }.resolve("Probe.cs3").also(::writePlugin)
+
+    @AfterTest
+    fun cleanUp() {
+        appData.deleteRecursively()
+    }
+
+    @Test
+    fun `an untrusted plugin gets no further through a script than by itself`() =
+        assertEquals(listOf("ordinary: 1+2", "closed: refused"), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
+
+    @Test
+    fun `a trusted plugin has scripts as before`() =
+        assertEquals(listOf("ordinary: 1+2", "closed: true"), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
+
+    /** `serve` without the guarded loader is what is left when the guards cannot be set. */
+    @Test
+    fun `without the guards only trusted plugins load`() {
+        val refusal = load(UnguardedSidecar::class.java.name, isTrusted = false)
+
+        assertEquals("SecurityException", refusal["error"]["type"].asText())
+        assertTrue(refusal["error"]["message"].asText().contains("guards inside the shared libraries are not in place"))
+        assertEquals(listOf("ordinary: 1+2", "closed: true"), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
+    }
+
+    /** The server is a real one on this computer; no client of the plugin may reach it. */
+    @Test
+    fun `no client of an untrusted plugin reaches this computer`() = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
+        val calls = AtomicInteger()
+        thread(isDaemon = true) {
+            while (!server.isClosed) runCatching { server.accept().use { calls.incrementAndGet() } }
+        }
+        val search = call("search", "provider" to "ordinary: 1+2", "query" to "http://127.0.0.1:${server.localPort}/", "page" to 1)
+
+        val found = ask("sidecar.SidecarMainKt", call("load_extension", "path" to plugin.absolutePath, "trusted" to false), search).last()
+
+        val outcomes = checkNotNull(found["result"]) { "no answer but $found" }.findValuesAsText("name")
+        assertEquals(listOf("jsoup: refused", "own client: refused", "client without proxy: refused", "app client: no answer"), outcomes)
+        assertEquals(0, calls.get(), "somebody called")
+    }
+
+    @Test
+    fun `the service asks for the guards before it touches an untrusted plugin`() {
+        val before = System.getProperty("cloudstream.data.dir")
+        System.setProperty("cloudstream.data.dir", data.absolutePath)
+        try {
+            assertFailsWith<SecurityException> { ProviderService().loadExtension(plugin.absolutePath, trusted = false) }
+        } finally {
+            if (before == null) System.clearProperty("cloudstream.data.dir") else System.setProperty("cloudstream.data.dir", before)
+        }
+    }
+
+    private fun providersOf(reply: JsonNode): List<String> =
+        checkNotNull(reply["result"]) { "no answer but $reply" }.map { it["name"].asText() }
+
+    private fun load(mainClass: String, isTrusted: Boolean): JsonNode =
+        ask(mainClass, call("load_extension", "path" to plugin.absolutePath, "trusted" to isTrusted)).single()
+
+    private fun call(method: String, vararg parameters: Pair<String, Any>) = mapOf("id" to 1, "method" to method, "params" to mapOf(*parameters))
+
+    /** Starts the sidecar and gives its answers to [calls], made one after the other. */
+    private fun ask(mainClass: String, vararg calls: Map<String, Any>): List<JsonNode> {
+        val java = File(System.getProperty("java.home"), "bin/java").path
+        val process = ProcessBuilder(
+            java, "-Xmx512m", "-Djava.awt.headless=true", "-Dcloudstream.data.dir=${data.absolutePath}",
+            "-Djava.util.prefs.PreferencesFactory=sidecar.NoOpPreferencesFactory",
+            "-cp", System.getProperty("java.class.path"), mainClass,
+        ).redirectError(File(appData, "log.txt")).start()
+        try {
+            val requests = process.outputStream.bufferedWriter()
+            val replies = process.inputStream.bufferedReader()
+            return calls.map { call ->
+                requests.write(replyMapper.writeValueAsString(call) + "\n")
+                requests.flush()
+                replyMapper.readTree(replies.readLine() ?: error(File(appData, "log.txt").readText().takeLast(LOG_TAIL)))
+            }
+        } finally {
+            process.outputStream.close() // The sidecar ends with its input.
+            if (!process.waitFor(EXIT_SECONDS, TimeUnit.SECONDS)) process.destroyForcibly().waitFor()
+        }
+    }
+
+    private fun writePlugin(file: File) = ZipOutputStream(file.outputStream()).use { zip ->
+        fun add(name: String, content: ByteArray) {
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(content)
+            zip.closeEntry()
+        }
+        add("manifest.json", """{"name":"Probe","internalName":"Probe","version":1,"pluginClassName":"${ProbePlugin::class.java.name}"}""".toByteArray())
+        val folder = ProbePlugin::class.java.packageName.replace('.', '/')
+        val classes = File(ProbePlugin::class.java.protectionDomain.codeSource.location.toURI()).resolve(folder).listFiles().orEmpty()
+        for (type in classes) add("$folder/${type.name}", type.readBytes())
+    }
+
+    private companion object {
+        const val EXIT_SECONDS = 20L
+        const val LOG_TAIL = 2000
+    }
+}
+
+object UnguardedSidecar {
+    @JvmStatic
+    fun main(arguments: Array<String>) = serve()
+}

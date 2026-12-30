@@ -16,7 +16,8 @@ import org.objectweb.asm.commons.Remapper
  *   name lookup; the socket stubs above decide what an address may be used for)
  *
  * Runs before static security verification so MultiSource/FlixProxy can load without
- * granting unrestricted NETWORK_SOCKETS or Trust.
+ * granting unrestricted NETWORK_SOCKETS or Trust. The same pass puts [CheckedReferenceVisitor] in
+ * front, so classes are read and written once.
  */
 object RawSocketRemapper {
     private val MAP = mapOf(
@@ -28,6 +29,9 @@ object RawSocketRemapper {
         "java/net/SocketAddress" to "com/lagradost/runtime/loader/stubs/SocketAddressStub",
     )
 
+    /** The types that take the place of others in plugin code. */
+    val STAND_INS: Set<String> = MAP.values.toSet()
+
     private val remapper = object : Remapper() {
         override fun map(internalName: String): String = MAP[internalName] ?: internalName
     }
@@ -35,7 +39,7 @@ object RawSocketRemapper {
     fun remap(bytes: ByteArray): ByteArray {
         val reader = ClassReader(bytes)
         val writer = ClassWriter(reader, 0)
-        reader.accept(ClassRemapper(writer, remapper), 0)
+        reader.accept(CheckedReferenceVisitor(ClassRemapper(writer, remapper)), 0)
         return writer.toByteArray()
     }
 }

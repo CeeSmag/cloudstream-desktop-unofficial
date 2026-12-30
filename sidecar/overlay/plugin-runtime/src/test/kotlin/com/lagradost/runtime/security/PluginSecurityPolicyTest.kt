@@ -89,7 +89,8 @@ class PluginSecurityPolicyTest {
 
     @Test
     fun `types refused as absent stay denied to untrusted plugins`() {
-        for (name in listOf("java.io.ObjectInputStream", "java.io.ObjectOutputStream")) {
+        val absent = listOf("java.io.ObjectInputStream", "java.io.ObjectOutputStream", "java.lang.constant.Constable", "java.lang.Enum\$EnumDesc")
+        for (name in absent) {
             assertTrue(PluginSecurityPolicy.isDeniedAsAbsent(name), name)
             assertFalse(PluginSecurityPolicy.isClassAllowed(name, isTrusted = false), name)
             assertFalse(PluginSecurityPolicy.isClassAllowed(name, hasSocketPermission = true), name)

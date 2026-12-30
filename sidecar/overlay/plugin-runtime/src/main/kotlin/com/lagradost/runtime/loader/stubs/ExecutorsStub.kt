@@ -23,7 +23,8 @@ object ExecutorsStub {
     private const val IDLE_KEEP_ALIVE_SECONDS: Long = 30L
     private val threadCounter = AtomicInteger(0)
 
-    private val INTERCEPTED_METHODS = setOf(
+    /** `name:descriptor` of each method of `Executors` that comes here. */
+    internal val INTERCEPTED_METHODS = setOf(
         "newFixedThreadPool:(I)Ljava/util/concurrent/ExecutorService;",
         "newFixedThreadPool:(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;",
         "newCachedThreadPool:()Ljava/util/concurrent/ExecutorService;",
@@ -40,10 +41,6 @@ object ExecutorsStub {
         "callable:(Ljava/lang/Runnable;)Ljava/util/concurrent/Callable;",
         "callable:(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Callable;",
     )
-
-    @JvmStatic
-    fun hasMethod(name: String, descriptor: String): Boolean =
-        INTERCEPTED_METHODS.contains("$name:$descriptor")
 
     @JvmStatic
     fun safeThreadFactory(delegate: ThreadFactory? = null): ThreadFactory = ThreadFactory { runnable ->

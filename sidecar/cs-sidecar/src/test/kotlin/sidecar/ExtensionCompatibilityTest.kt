@@ -265,7 +265,7 @@ class ExtensionCompatibilityTest {
         }
         System.setProperty("cloudstream.data.dir", """C:\cs3d\appdata2\sidecar""")
         try {
-            val providers = ProviderService().loadExtension(cs3.absolutePath, trusted = false)
+            val providers = ProviderService(requireGuards = {}).loadExtension(cs3.absolutePath, trusted = false)
             assertTrue(providers.isNotEmpty(), "MultiSource must register at least one provider")
         } catch (failure: SecurityException) {
             fail("MultiSource must load sandboxed without SecurityException: ${failure.message}")
@@ -277,7 +277,7 @@ class ExtensionCompatibilityTest {
         val cs3 = File("""C:\cs3d\appdata2\extensions\MultiSource.cs3""")
         if (!cs3.isFile) return
         System.setProperty("cloudstream.data.dir", """C:\cs3d\appdata2\sidecar""")
-        val service = ProviderService()
+        val service = ProviderService(requireGuards = {})
         service.unloadExtension(cs3.absolutePath)
         val first = service.loadExtension(cs3.absolutePath, trusted = false)
         assertTrue(first.isNotEmpty(), "MultiSource must register providers on first load")
