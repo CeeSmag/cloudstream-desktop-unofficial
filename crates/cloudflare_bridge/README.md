@@ -23,7 +23,8 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
   most `MAX_SITES_WAITING` sites wait at a time; the others are answered "ask again next time".
 - **The card** (`card_placement.rs`, `WatchHandle::place_card`): where the app wants the check shown. It goes to
   the helper as the `card` command, first thing after every start. `checking` says that a check runs out of
-  sight, `needs-input` that it cannot go on without the viewer, `shown` which one is on the card.
+  sight, or that its site works on the viewer's answer; `needs-input` that it cannot go on without the viewer, `shown`
+  which one is on the card. Checks run out of sight whether or not the app has room for its card.
 - **A check that is under way is not wasted** (`watch_expiry.rs`): it goes on after its search gave up. Its pass
   is kept, and `Passed { too_late: true }` tells the app to fetch again. But when it turns out to need the viewer
   and nobody waits for the site any more, it is dropped instead of asking them.

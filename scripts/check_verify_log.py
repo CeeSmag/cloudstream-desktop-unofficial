@@ -3,7 +3,8 @@
 Run with python scripts/check_verify_log.py path/to/cloudstream-verify [--out folder].
 Local pages only: it never contacts a real site. The helper starts with the ordinary log and gets the
 detailed one while it runs. Every address, cookie and answer the pages use is marked as a secret, and
-none may reach the log. --out writes the lines of each check into a file of its own, to read them.
+none may reach the log. All of it is told from outside the page: what the widget says in it is not heard.
+--out writes the lines of each check into a file of its own, to read them.
 """
 
 import argparse
@@ -13,10 +14,9 @@ import tempfile
 from collections import defaultdict
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Thread
 
 from check_verify_card import (
-    STANDSTILL_SECS, USER32, AppWindow, MeasuredPage, on_screen, place, press_box, shown_card, told,
+    PAGE_SECS, STILL_SECS, USER32, AppWindow, MeasuredPage, on_screen, place, press_box, serve, shown_card, told,
 )
 from check_verify_window import HOST, Helper
 
@@ -42,16 +42,14 @@ class ToldPage(MeasuredPage):
         if kind == "challenge" and status == 403:
             centre = "FRA" if name == "refused" and self.server.passes[name] else "AMS"
             pairs.append(("CF-RAY", f"8f1a2b3c4d5e6f70-{centre}"))
-            body = f"""<script src="/cdn-cgi/lost.js?token={SECRET}-ADDRESS"></script><script>
-                for (const data of [{{event: 'init'}}, {{event: '{SECRET}-EVENT'}},
-                    {{event: 'complete', token: '{SECRET}-ANSWER'}}, {{event: 'fail', code: '600010'}},
-                    {{event: 'fail', code: '{SECRET}-CODE'}}])
+            body = f"""<script data-own src="/cdn-cgi/lost.js?token={SECRET}-ADDRESS"></script><script>
+                for (const data of [{{event: 'init'}}, {{event: 'complete', token: '{SECRET}-ANSWER'}}, {{event: 'fail', code: '600010'}}])
                     dispatchEvent(new MessageEvent('message', {{origin: 'https://challenges.cloudflare.com', data}}));
                 </script>{body}"""
         elif kind == "challenge":
             body, status = "<title>The site</title>", 200
             pairs = [("Set-Cookie", f"cf_clearance={SECRET}-{name}-in; Path=/; Max-Age=864000; HttpOnly")]
-        elif kind == "told" and body == "reload":
+        elif kind == "told" and body == "anew":
             self.server.passes[name] += 1
             value = f"{SECRET}-{name}-{self.server.passes[name]}"
             pairs.append(("Set-Cookie", f"cf_clearance={value}; Path=/; Max-Age=864000; HttpOnly"))
@@ -72,12 +70,14 @@ def over(helper, app, name, seconds=5):
     app.pump(0.3)
 
 
-def on_the_card(helper, app, name):
-    """The box of `name` appears, so its page starts again on the card and shows its box there."""
-    helper.server.box[name].set()
-    app.until(f"{name} on the card", lambda: told(helper, "shown", name))
-    app.until("the page on the card", lambda: len(helper.server.began[name]) == 2)
+def runs(helper, app, name, page=1):
+    app.until(f"page {page} of {name}", lambda: len(helper.server.began[name]) == page)
     app.pump(0.5)
+
+
+def on_the_card(helper, app, name, page=1):
+    """The page number `page` of `name` runs on the card."""
+    runs(helper, app, name, page)
     return shown_card(helper, app)
 
 
@@ -101,79 +101,94 @@ def without_details(helper, app, name):
 
 
 def by_itself(helper, app):
+    """The page goes on without the viewer, as many do, and is never seen."""
     ask(helper, "itself", "one.localhost")
-    app.until("its page", lambda: helper.server.began["itself"])
-    app.pump(0.5)
+    runs(helper, app, "itself")
+    assert not on_screen(helper), "The page is on a screen"
     helper.server.ready["itself"].set()
     over(helper, app, "itself")
     return tell(helper, "itself", (
         "began; passes in the browser: none", "asked for: the check begins",
         "reference 8f1a2b3c4d5e6f70, data centre AMS; asked for with: none",
-        "the page starts visible out of the viewer's sight", "loads itself; nobody had answered it",
+        "the page starts visible out of the viewer's sight", "loads itself; nobody had pressed in it",
         "answered: 200 the site itself", "ended: passed",
     ))
 
 
-def after_a_tick(helper, app):
-    ask(helper, "ticked", "one.localhost")
-    card = on_the_card(helper, app, "ticked")
-    press_box(helper, app, card, "ticked")
-    helper.server.lets_in.add("ticked")
-    helper.server.reload["ticked"].set()
-    over(helper, app, "ticked")
-    return tell(helper, "ticked", (
+def after_a_press(helper, app):
+    """The usual course: a page that brings a pass by itself, then the one with the box. The pass from the check
+    before is there from the start and known as an old one."""
+    ask(helper, "pressed", "one.localhost")
+    runs(helper, app, "pressed")
+    helper.server.anew["pressed"].set()
+    card = on_the_card(helper, app, "pressed", 2)
+    press_box(helper, app, card, "pressed")
+    helper.server.lets_in.add("pressed")
+    helper.server.anew["pressed"].set()
+    over(helper, app, "pressed")
+    return tell(helper, "pressed", (
         "began; passes in the browser: pass 1 (from before)", "asked for with: pass 1 (from before)",
-        "its box waits for a tick", "it starts again where the viewer sees it",
-        "the page starts visible on the card", "its box waits for a tick", "the viewer pressed in the page",
-        "the viewer ticked the box", "loads itself after the viewer's answer",
-        "asked for with: pass 2 (new)", "ended: passed",
+        "the page starts visible out of the viewer's sight", "pass 2 (new) came", "asked for with: pass 2 (new)",
+        "from now on for the viewer: the site asks once more after a new pass",
+        "the page starts visible on the card", "the viewer pressed in the page",
+        "loads itself after a press", "asked for with: pass 3 (new)", "ended: passed",
     ))
 
 
 def refused(helper, app):
+    """A viewer who wants to see the check, and three answers that bring a pass the site does not take, with a page
+    between them that loads itself anew and brings one as well."""
+    server = helper.server
     ask(helper, "refused", "two.localhost")
-    card = on_the_card(helper, app, "refused")
-    for page in (3, 4):
-        press_box(helper, app, card, "refused")
-        helper.server.reload["refused"].set()
-        if page == 3:
-            app.until("one more try", lambda: len(helper.server.began["refused"]) == page)
-            app.pump(0.5)
+    runs(helper, app, "refused")
+    helper.send("show", "two.localhost", "refused")
+    for page, is_pressed in enumerate((True, False, True, True), 1):
+        card = on_the_card(helper, app, "refused", page)
+        if is_pressed:
+            press_box(helper, app, card, "refused")
+        server.anew["refused"].set()
     over(helper, app, "refused")
     return tell(helper, "refused", (
-        "the widget reports: init", "the widget reports: fail 600010",
-        "a file of the site's check did not load (Script): status 500", "the viewer ticked the box",
+        "a file of the site's check did not load (Script): status 500",
+        "from now on for the viewer: the viewer wants to see it", "the page is now visible on the card",
+        "the viewer pressed in the page",
         "data centre FRA (the page before came from AMS: the connection has changed); asked for with: pass 1 (new)",
-        "did not accept the answer, although the browser holds a new pass; refusals so far: 1",
-        "asked for with: pass 2 (new)", "refusals so far: 2", "ended: refused",
+        "did not accept the answer, although a new pass had come of it; refusals so far: 1",
+        "loads itself; nobody had pressed in it", "asked for with: pass 2 (new)", "the viewer pressed in the page",
+        "refusals so far: 2", "the viewer pressed in the page", "refusals so far: 3", "ended: refused",
     ))
 
 
-def without_a_box(helper, app):
-    server, name = helper.server, "empty"
-    server.box[name].set()
+def loaded_again(helper, app):
+    """Nothing happens in the page, so it comes onto the card, and then the viewer has it loaded again."""
+    server, name = helper.server, "still"
     ask(helper, name, "three.localhost")
-    app.until("the card", lambda: told(helper, "shown", name))
-    server.box[name].clear()
-    over(helper, app, name, 3 * STANDSTILL_SECS + 8)
+    app.until("the offer", lambda: told(helper, "stands-still", name), PAGE_SECS + STILL_SECS + 3)
+    assert len(server.asked[name]) == 1, "The page was loaded without the viewer"
+    helper.send("load-again", name)
+    on_the_card(helper, app, name, 2)
+    server.ready[name].set()
+    over(helper, app, name)
     return tell(helper, name, (
-        "loaded again, time 1", "loaded again, time 2", "ended: no box, ",
+        "from now on for the viewer: its page does not go on by itself", "the page is now visible on the card",
+        "nothing happens in the page; the viewer may load it again",
+        "asked for: the viewer wants it loaded again", "ended: passed",
     ))
 
 
 def skipped(helper, app):
     ask(helper, "skipped", "four.localhost")
-    on_the_card(helper, app, "skipped")
+    runs(helper, app, "skipped")
     helper.send("cancel", "skipped")
     over(helper, app, "skipped")
-    return tell(helper, "skipped", ("its box waits for a tick", "ended: not passed, verification was cancelled"))
+    return tell(helper, "skipped", ("the page starts visible out of the viewer's sight", "ended: not passed, verification was cancelled"))
 
 
 def run(helper, app):
     place(helper, app)
     without_details(helper, app, "quiet")
     helper.send("log", "1")
-    stories = {check.__name__: check(helper, app) for check in (by_itself, after_a_tick, refused, without_a_box, skipped)}
+    stories = {check.__name__: check(helper, app) for check in (by_itself, after_a_press, refused, loaded_again, skipped)}
     assert any("setup of the verification helper" in line for line in helper.logs), "No line tells the build"
     helper.send("log", "0")
     app.pump(0.3)
@@ -183,6 +198,7 @@ def run(helper, app):
     helper.server.ready["silent"].set()
     over(helper, app, "silent")
     assert not [line for line in helper.logs[told_before:] if " DEBUG " in line], "The switch is not followed"
+    assert not [line for line in helper.logs if "widget reports" in line or "600010" in line], "The page is listened to"
     leaks = [line for line in helper.logs if SECRET in line]
     assert not leaks, f"Secrets in the log: {leaks[:3]}"
     assert not on_screen(helper)
@@ -200,11 +216,8 @@ def main():
         ThreadingHTTPServer((HOST, 0), ToldPage) as server,
         tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary,
     ):
-        server.ready, server.exposed, server.speed = defaultdict(Event), Event(), {}
-        server.box, server.reload, server.anew = defaultdict(Event), defaultdict(Event), defaultdict(Event)
-        server.looks, server.pressed, server.slow = {}, {}, {}
-        server.began, server.passes, server.lets_in = defaultdict(list), defaultdict(int), set()
-        Thread(target=server.serve_forever, daemon=True).start()
+        server.passes, server.lets_in = defaultdict(int), set()
+        serve(server)
         folder = Path(temporary)
         command = [
             args.helper.resolve(), "--exchange", folder, "--profile", folder / "profile",

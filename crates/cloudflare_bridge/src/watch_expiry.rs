@@ -28,6 +28,11 @@ impl Watcher<'_> {
                 }
             }
             HelperStatus::NeedsInput { host, id } => self.needs_viewer(host, &id),
+            HelperStatus::StandsStill { host, id, is_still } => {
+                if let Some(id) = self.note(&host, &id, |_| {}) {
+                    self.emit(CloudflareEvent::StandsStill { id, is_still });
+                }
+            }
             status @ (HelperStatus::Passed { .. } | HelperStatus::Failed { .. }) => {
                 self.finish_helper_status(status);
             }

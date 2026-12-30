@@ -189,6 +189,13 @@ impl VerifyHelper {
         Ok(())
     }
 
+    pub(crate) fn load_again_if_running(&mut self, id: String) -> std::io::Result<()> {
+        if let Some(child) = self.running.as_mut() {
+            write_command(child, &HelperCommand::LoadAgain { id })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn pid(&mut self) -> Option<u32> {
         if self.is_running() {
             return self.running.as_ref().map(|running| running.child.id());

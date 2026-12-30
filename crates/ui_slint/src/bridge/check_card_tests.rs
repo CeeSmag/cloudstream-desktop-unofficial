@@ -1,4 +1,4 @@
-use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED, CHECK_STOOD_STILL};
+use cloudflare_bridge::{CloudflareEvent, CHECK_REFUSED};
 
 use super::*;
 use crate::bridge::cloudflare_drain::tell_lost_check_in_player;
@@ -124,8 +124,6 @@ fn a_viewer_who_looked_at_a_check_over_a_video_hears_why_the_card_closed() {
     assert_eq!(ui.get_player_feedback(), "");
     tell_lost_check_in_player(ui, &[failed(CHECK_REFUSED)]);
     assert!(ui.get_player_feedback().contains("does not accept"));
-    tell_lost_check_in_player(ui, &[failed(CHECK_STOOD_STILL)]);
-    assert!(ui.get_player_feedback().contains("did not load"));
 }
 
 #[test]
@@ -143,6 +141,32 @@ fn the_card_can_be_made_larger_and_smaller() {
     assert!(ctx.session.borrow().check_card.larger);
     card.invoke_toggle_size();
     assert!(!ctx.session.borrow().check_card.larger);
+}
+
+#[test]
+fn the_viewer_can_load_a_page_again_in_which_nothing_happens() {
+    let bridge = TestBridge::new("card_again");
+    let (ctx, ui) = (&bridge.ctx, &bridge.ui);
+    wire_check_card(ctx, ui);
+    let banner = ui.global::<CloudflareBannerState>();
+    let hear = |event| {
+        let now = std::time::Instant::now();
+        let mut prompts = ctx.prompts.borrow_mut();
+        prompts.apply_event(event, now);
+        render_banner(ui, &prompts);
+    };
+    hear(CloudflareEvent::Shown {
+        host: "a.test".into(),
+        id: "a".into(),
+    });
+    assert!(!banner.get_can_load_again(), "it may be at work");
+    hear(CloudflareEvent::StandsStill {
+        id: "a".into(),
+        is_still: true,
+    });
+    assert!(banner.get_can_load_again());
+    ui.global::<CheckCardState>().invoke_load_again();
+    assert!(!banner.get_can_load_again(), "once");
 }
 
 #[test]

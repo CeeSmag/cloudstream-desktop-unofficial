@@ -27,7 +27,7 @@ pub(super) struct PendingRequest {
     pub(super) request: VerifyRequest,
     pub(super) stage: RequestStage,
     pub(super) expires: Instant,
-    /// The site's challenge page is loaded, so the check may well pass by itself.
+    /// The site's challenge page runs out of the viewer's sight, so the check may well pass by itself.
     pub(super) is_running: bool,
     /// True when the check was shown to the viewer or waits for them.
     pub(super) interactive: bool,
@@ -169,6 +169,7 @@ impl Watcher<'_> {
             ViewerAction::Verify(id) => self.verify(&id),
             ViewerAction::Retry { failed, attempt } => self.retry(&failed, attempt),
             ViewerAction::Show(id) => self.show(&id),
+            ViewerAction::LoadAgain(id) => self.load_again(id),
             ViewerAction::Dismiss(id) => self.dismiss(&id),
             ViewerAction::SetPlaybackQuiet(quiet) => self.set_playback_quiet(quiet),
             ViewerAction::ParkHelper => self.request_park_helper(),
@@ -246,6 +247,21 @@ impl Watcher<'_> {
                     tracing::warn!(%id, %error, "could not present the verification window");
                 }
             }
+        }
+    }
+
+    /// Loads the page on the card once more, if its check is still there.
+    fn load_again(&mut self, id: String) {
+        let Some(entry) = self.requests.get_mut(&id) else {
+            return;
+        };
+        entry.times.app_buttons += 1;
+        if let Some(Err(error)) = self
+            .helper
+            .as_mut()
+            .map(|helper| helper.load_again_if_running(id))
+        {
+            tracing::warn!(%error, "could not load the check's page again");
         }
     }
 

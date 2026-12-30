@@ -6,12 +6,14 @@ whether it may go on. Nothing leaves the PC. Processor time and memory are those
 of every browser process under it; 100 % is one busy core.
 
     python scripts/measure_site_checks.py <cloudstream-verify> [--runs 3] [--json out.json]
-        [--only first,unseen] [--page ring|frames] [--gpu] [--detailed]
+        [--only first,card] [--page ring|frames] [--gpu] [--detailed] [--unseen 2]
 
-* first: one check in a helper that has to start, then a second one in the running helper;
-* unseen: checks that need nobody, 1 and 4 at once;
-* waiting: one check on the card and 3 more whose box waits for its turn, how the card follows the
-  app's window, and the same with the app minimised and the card closed;
+* first: one check in a helper that has to start, then a second one in the running helper; neither
+  needs the viewer;
+* unseen: 1 and 2 checks that run out of the viewer's sight, and 2 with 2 more that wait for their turn
+  (--unseen 4 measures up to 4 at once, with a helper built for that many: `MAX_UNSEEN`);
+* card: one check on the card, and with 3 more sites that need the viewer as well; how the card
+  follows the app's window, and the same with the app minimised and the card closed;
 * after: what the site itself costs once its check is passed (its page is full of pictures and
   scripts), and what is left once the helper is quiet;
 * app (with --app): the whole app at rest, the time for its checks, and with a card on screen.
@@ -37,6 +39,7 @@ from check_verify_window import HOST, Helper, Page  # noqa: E402
 
 MIB = 1024 * 1024
 WATCH_SECS = 5
+MAX_UNSEEN = 2  # as in crates/cloudflare_window/src/check_course.rs
 QUIET_AFTER_SECS = 26  # a passed window nobody used is let go after 20 s
 RING = """<div style="width:64px;height:64px;border:8px solid #888;border-top-color:#111;border-radius:50%;
 animation:turn 1s linear infinite"></div><style>@keyframes turn{to{transform:rotate(1turn)}}</style>"""
@@ -51,7 +54,7 @@ COUNT = "(function count(){ requestAnimationFrame(count); })();"
 
 
 class CheckPage(Page):
-    """A challenge that passes, or shows its box, when the server says so."""
+    """A challenge that passes when the server says so."""
 
     def do_GET(self):
         kind, _, name = self.path.strip("/").partition("/")
@@ -70,15 +73,8 @@ class CheckPage(Page):
             name = self.path.rsplit("/", 1)[-1]
             count = COUNT if self.server.page == "frames" else ""
             body = f"""<h1>One moment</h1>{RING}<div><input type="hidden" name="cf-turnstile-response"></div>
-            <script>{count} let told = false;
-            setInterval(async () => {{
-                const word = await (await fetch('/told/{name}')).text();
-                if (word === 'pass') location.search = '?solved=1';
-                if (word === 'box' && !told) {{
-                    told = true;
-                    window.dispatchEvent(new MessageEvent('message', {{
-                        origin: 'https://challenges.cloudflare.com', data: {{event: 'interactiveBegin'}}}}));
-                }}
+            <script>{count} setInterval(async () => {{
+                if (await (await fetch('/told/{name}')).text() === 'pass') location.search = '?solved=1';
             }}, 250);</script>"""
         super().html(body, status, headers)
 
@@ -205,7 +201,7 @@ class Session:
         from check_verify_card import place
 
         self.app, self.server, self.folder, self.place = app, server, folder, place
-        self.per_second = options.per_second
+        self.per_second, self.unseen = options.per_second, options.unseen
         environment = {**os.environ, **({"CS_VERIFY_GPU": "on"} if options.gpu else {})}
         command = [
             options.helper.resolve(), "--exchange", folder, "--profile", folder / "profile",
@@ -289,21 +285,28 @@ def measure_first(session):
 
 
 def measure_unseen(session):
-    figures = {}
+    """The pages have to stay out of sight while they are watched, so this has to be done within `PAGE_TIME`."""
     session.place(session.helper, session.app)
-    names = []
-    for count in (1, 4):
-        while len(names) < count:
-            names.append(f"site{len(names)}")
-            session.ask(names[-1])
+    session.ask("starts", "pass")
+    session.when("passed", "starts")
+    figures = {}
+    counts = [(count, 0) for count in range(1, session.unseen + 1)] + [(session.unseen, 2)]
+    for running, waiting in counts:
+        names = [f"n{running}-{waiting}-{number}" for number in range(running + waiting)]
         for name in names:
-            session.when("checking", name)
+            session.ask(name)
+        begun = lambda: [name for name in names if ("checking", name) in session.heard]  # noqa: E731
+        session.app.until(f"{running} pages", lambda: len(begun()) == running)
         session.app.pump(1)
-        figures[f"unseen {count}: processor %"] = session.use()
-        working, commit, processes = session.tree.memory()
-        figures[f"unseen {count}: memory MiB"] = working
-        figures[f"unseen {count}: commit MiB"] = commit
-        figures[f"unseen {count}: processes"] = processes
+        what = f"{running} unseen" + (f", {waiting} waiting" if waiting else "")
+        figures[f"{what}: processor %"] = session.use(4)
+        figures[f"{what}: memory MiB"], figures[f"{what}: commit MiB"] = session.tree.memory()[:2]
+        called = [name for name in names if ("needs-input", name) in session.heard]
+        if len(begun()) != running or called:
+            raise AssertionError(f"{what}: {begun()} ran, {called} need the viewer")
+        for name in names:
+            session.helper.send("cancel", name)
+        session.app.pump(1.5)
     return figures
 
 
@@ -326,50 +329,44 @@ def drag(app):
     return statistics.mean(behind)
 
 
-def measure_waiting(session):
+def measure_card(session):
     session.place(session.helper, session.app)
     names = [f"site{number}" for number in range(4)]
-    for name in names:
-        session.ask(name)
-        session.when("checking", name)
-    session.app.pump(1)
-    # The card goes to the first box there is, so the others follow once it is taken.
-    session.server.word[names[0]] = "box"
+    session.ask(names[0])
     session.when("shown", names[0])
+    session.app.pump(1)
+    figures = {"card: processor %": session.use()}
+    figures["card: memory MiB"], figures["card: commit MiB"], figures["card: processes"] = session.tree.memory()
     for name in names[1:]:
-        session.server.word[name] = "box"
-    for name in names:
+        session.ask(name)
         session.when("needs-input", name)
     session.app.pump(1)
-    figures = {
-        "waiting 1+3: processor %": session.use(),
-        "waiting 1+3: memory MiB": session.tree.memory()[0],
-        "waiting 1+3: commit MiB": session.tree.memory()[1],
-    }
+    figures["card and 3 waiting: processor %"] = session.use()
+    figures["card and 3 waiting: memory MiB"], figures["card and 3 waiting: commit MiB"] = session.tree.memory()[:2]
     figures["drag: card behind by px"] = drag(session.app)
     session.app.tk.iconify()
     session.app.pump(1)
-    figures["waiting 1+3, app minimised: processor %"] = session.use()
+    figures["the same, app minimised: processor %"] = session.use()
     session.app.tk.deiconify()
     session.app.pump(0.5)
     # The card is closed, for a video or a dialog; all four wait.
     session.place(session.helper, session.app, visible=False)
     session.app.pump(1)
-    figures["waiting 4, card closed: processor %"] = session.use()
+    figures["the same, card closed: processor %"] = session.use()
     session.place(session.helper, session.app)
     session.app.pump(0.5)
     leaves = time.perf_counter()
     session.server.word[names[0]] = "pass"
     session.when("passed", names[0])
     follows = session.when("shown", names[1])
-    figures["waiting: next card after ms"] = ms(follows - leaves)
+    figures["card: next site after ms"] = ms(follows - leaves)
     return figures
 
 
 def measure_after(session):
     session.place(session.helper, session.app)
     session.ask("busy")
-    session.when("checking", "busy")
+    session.when("shown", "busy")
     session.server.word["busy"] = "pass"
     session.when("passed", "busy")
     before = session.used()
@@ -429,7 +426,7 @@ def measure_app(options, app_window, server, folder):
             (exchange / f"request-{name}.txt").unlink()
             (exchange / f"result-{name}.txt").unlink()
             app_window.pump(1)
-        ask("asks", "box")
+        ask("asks", "")
         log = data / "logs" / "cloudstream.log"
         app_window.pump(2.5)
         rest = [handle for pid, handle in tree.handles.items() if pid != app.pid]
@@ -455,7 +452,7 @@ def measure_app(options, app_window, server, folder):
     return figures
 
 
-PARTS = {"first": measure_first, "unseen": measure_unseen, "waiting": measure_waiting, "after": measure_after}
+PARTS = {"first": measure_first, "unseen": measure_unseen, "card": measure_card, "after": measure_after}
 
 
 def run(options, app):
@@ -499,6 +496,7 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--only", default=",".join(PARTS), help="which parts to measure")
     parser.add_argument("--page", choices=("ring", "frames"), default="ring")
+    parser.add_argument("--unseen", type=int, default=MAX_UNSEEN, help="how many checks run out of sight at once")
     parser.add_argument("--gpu", action="store_true", help="let the browser use the graphics card")
     parser.add_argument("--detailed", action="store_true", help="with the detailed log on")
     parser.add_argument("--app", type=Path, help="cloudstream.exe, to measure the whole app as well")

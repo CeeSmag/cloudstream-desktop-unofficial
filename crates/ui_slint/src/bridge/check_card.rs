@@ -6,6 +6,7 @@ use slint::ComponentHandle;
 use cloudflare_bridge::CardPlacement;
 
 use crate::check_card_layout::{CardLayout, CardRoom, HEADER, INSET, MARGIN};
+use crate::cloudflare_prompts::BannerCommand;
 use crate::layer_stack::MainTab;
 use crate::{
     CheckCardState, CloudStream, CloudflareBannerState, PluginSettingsDialog,
@@ -101,6 +102,9 @@ pub(crate) fn wire_check_card(ctx: &BridgeContext, ui: &CloudStream) {
         with_window(&c, sync_check_card);
     });
     let c = ctx.clone();
+    ui.global::<CheckCardState>()
+        .on_load_again(move || with_window(&c, load_page_again));
+    let c = ctx.clone();
     ui.global::<CloudflareBannerState>()
         .on_open_in_player(move || {
             tracing::debug!("viewer opened the check card over the video");
@@ -108,6 +112,19 @@ pub(crate) fn wire_check_card(ctx: &BridgeContext, ui: &CloudStream) {
             allow_waiting_checks(&c);
             with_window(&c, sync_check_card);
         });
+}
+
+/// The viewer took up the offer to load the page on the card once more.
+fn load_page_again(ctx: &BridgeContext, ui: &CloudStream) {
+    let mut prompts = ctx.prompts.borrow_mut();
+    let Some(BannerCommand::LoadAgain { id }) = prompts.load_again() else {
+        return;
+    };
+    render_banner(ui, &prompts);
+    tracing::debug!(request_id = %id, "viewer loads the check's page again");
+    if let Some(watch) = ctx.extras.borrow().cloudflare.as_ref() {
+        watch.load_again(&id);
+    }
 }
 
 /// Opening the card is the go-ahead for the checks that waited for one.

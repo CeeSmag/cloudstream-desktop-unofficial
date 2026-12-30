@@ -2,8 +2,8 @@
 //!
 //! One site at a time is shown while the others wait behind it (`+N more`). The check on the card
 //! always comes first: it is what the viewer looks at. Then `NeedsPermission` > `NeedsInput` >
-//! `Failed` > `Verifying` > `Verified`. A check that runs out of sight (`Starting`) is not shown at
-//! all: most pass by themselves.
+//! `Failed` > `Verifying` > `Verified`. A check that runs out of the viewer's sight (`Starting`) is not
+//! shown at all: it may well pass by itself.
 //!
 //! Key invariants:
 //! - A terminal `Verified` confirmation carries a mandatory expiry deadline and **never** blocks
@@ -12,6 +12,9 @@
 //!   queue preserving its original arrival order.
 //! - A newer active check or successful verification for a host clears any stale `Failed` prompt
 //!   for that same host.
+
+#[path = "cloudflare_prompts_card.rs"]
+mod card;
 
 use std::time::Instant;
 
@@ -46,8 +49,10 @@ pub(crate) struct BannerSnapshot {
     pub(crate) host: String,
     pub(crate) message: String,
     pub(crate) can_retry: bool,
-    /// The check on the card did not pass by itself.
+    /// There is a page on the card. It may have gone, after the viewer's answer for instance.
     pub(crate) needs_input: bool,
+    /// Nothing happens in it, so the viewer may load it again.
+    pub(crate) can_load_again: bool,
     pub(crate) waiting_count: usize,
     pub(crate) can_cycle: bool,
 }
@@ -60,6 +65,7 @@ impl BannerSnapshot {
             message: String::new(),
             can_retry: false,
             needs_input: false,
+            can_load_again: false,
             waiting_count: 0,
             can_cycle: false,
         }
@@ -71,6 +77,7 @@ impl BannerSnapshot {
 pub(crate) enum BannerCommand {
     Verify { id: String },
     Show { id: String },
+    LoadAgain { id: String },
     Retry { id: String },
     Dismiss { id: String },
 }
@@ -146,14 +153,15 @@ impl PromptQueue {
             host: shown.prompt.host.clone(),
             message,
             can_retry,
-            needs_input: shown.prompt.phase == PromptPhase::OnCard { needs_input: true },
+            needs_input: matches!(shown.prompt.phase, PromptPhase::OnCard { .. }),
+            can_load_again: shown.prompt.phase == PromptPhase::OnCard { stands_still: true },
             waiting_count: self.waiting_behind(),
             can_cycle,
         }
     }
 
-    /// How many sites the viewer sees announced behind the shown one. Checks that run out of
-    /// sight do not count: most pass by themselves.
+    /// How many sites the viewer sees announced behind the shown one. Checks that run out of their
+    /// sight do not count: they may pass by themselves.
     fn waiting_behind(&self) -> usize {
         self.waiting
             .iter()
@@ -236,20 +244,6 @@ impl PromptQueue {
         })
     }
 
-    /// The card closed: its check waits for the viewer until the card is back.
-    pub(crate) fn card_closed(&mut self) -> bool {
-        let before = self.snapshot();
-        for entry in self.shown.iter_mut().chain(&mut self.waiting) {
-            match entry.prompt.phase {
-                PromptPhase::OnCard { .. } => entry.prompt.phase = PromptPhase::NeedsInput,
-                PromptPhase::BetweenPages { .. } => entry.prompt.phase = PromptPhase::Starting,
-                _ => {}
-            }
-        }
-        self.reconcile();
-        before != self.snapshot()
-    }
-
     /// Applies one watcher event at `now` and reconciles what should be on screen.
     pub(crate) fn apply_event(&mut self, event: CloudflareEvent, now: Instant) -> ApplyOutcome {
         let before = self.snapshot();
@@ -264,26 +258,28 @@ impl PromptQueue {
                 self.raise_fresh(id, host, phase);
             }
             CloudflareEvent::Checking { host, id } => {
-                let phase = self.phase_out_of_sight(&id, now);
+                let phase = self.phase_without_page(&id, now);
                 self.raise_fresh(id, host, phase);
             }
             CloudflareEvent::Shown { host, id } => {
-                let needs_input = matches!(
-                    self.phase_of(&id),
-                    Some(PromptPhase::NeedsInput | PromptPhase::OnCard { needs_input: true })
-                );
                 self.take_card_from_others(&id);
-                self.raise_fresh(id, host, PromptPhase::OnCard { needs_input });
+                let phase = PromptPhase::OnCard {
+                    stands_still: false,
+                };
+                self.raise_fresh(id, host, phase);
             }
             CloudflareEvent::NeedsInput { host, id } => {
                 let phase = match self.phase_of(&id) {
                     Some(PromptPhase::OnCard { .. } | PromptPhase::BetweenPages { .. }) => {
-                        PromptPhase::OnCard { needs_input: true }
+                        PromptPhase::OnCard {
+                            stands_still: false,
+                        }
                     }
                     _ => PromptPhase::NeedsInput,
                 };
                 self.raise_fresh(id, host, phase);
             }
+            CloudflareEvent::StandsStill { id, is_still } => self.note_standstill(&id, is_still),
             CloudflareEvent::Failed {
                 host,
                 id,
@@ -433,8 +429,8 @@ impl PromptQueue {
         }
     }
 
-    /// The check needs nobody now: it only began, or its page went after a tick.
-    fn phase_out_of_sight(&self, id: &str, now: Instant) -> PromptPhase {
+    /// The check asks nothing of the viewer now: its page went, after their answer as a rule.
+    fn phase_without_page(&self, id: &str, now: Instant) -> PromptPhase {
         match self.phase_of(id) {
             Some(known @ (PromptPhase::Verifying | PromptPhase::BetweenPages { .. })) => {
                 known.clone()
@@ -443,21 +439,6 @@ impl PromptQueue {
                 until: now + CARD_LINGERS,
             },
             _ => PromptPhase::Starting,
-        }
-    }
-
-    /// The card is with the check `id` now: the viewer asked for it while another was there.
-    fn take_card_from_others(&mut self, id: &str) {
-        for entry in self.shown.iter_mut().chain(&mut self.waiting) {
-            if let PromptPhase::OnCard { needs_input } = entry.prompt.phase {
-                if entry.prompt.request_id != id {
-                    entry.prompt.phase = if needs_input {
-                        PromptPhase::NeedsInput
-                    } else {
-                        PromptPhase::Starting
-                    };
-                }
-            }
         }
     }
 

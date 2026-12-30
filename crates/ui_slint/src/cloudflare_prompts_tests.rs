@@ -93,6 +93,7 @@ fn empty_queue_projects_hidden_snapshot_and_no_actions() {
             message: String::new(),
             can_retry: false,
             needs_input: false,
+            can_load_again: false,
             waiting_count: 0,
             can_cycle: false,
         }
@@ -513,6 +514,7 @@ fn snapshot_projects_failed_reason_and_retry_flag() {
             message: "window closed".into(),
             can_retry: true,
             needs_input: false,
+            can_load_again: false,
             waiting_count: 0,
             can_cycle: false,
         }
@@ -618,14 +620,12 @@ fn the_check_on_the_card_comes_before_everything_else() {
         (card.phase, card.host.as_str()),
         (BannerPhase::OnCard, "card.test")
     );
-    assert!(!card.needs_input);
+    assert!(card.needs_input);
     assert_eq!(
         card.waiting_count, 1,
-        "what runs out of sight is not announced"
+        "a check that runs out of sight is not announced"
     );
 
-    queue.apply_event(needs_input("card.test", "c"), now);
-    assert!(queue.snapshot().needs_input);
     queue.apply_event(verifying("card.test", "c"), now);
     assert!(
         queue.snapshot().needs_input,
@@ -637,7 +637,7 @@ fn the_check_on_the_card_comes_before_everything_else() {
 }
 
 #[test]
-fn the_card_closes_when_the_check_goes_on_without_the_viewer() {
+fn a_check_that_runs_out_of_sight_is_not_announced() {
     let (mut queue, now) = (PromptQueue::default(), t0());
     queue.apply_event(verifying("a.test", "a"), now);
     queue.apply_event(checking("a.test", "a"), now);
@@ -707,7 +707,7 @@ fn a_card_between_two_pages_goes_to_the_next_site_at_once() {
     queue.apply_event(shown_on_card("b.test", "b"), now);
     assert_eq!(shown_id(&queue), Some("b"));
     assert!(queue.snapshot().needs_input);
-    assert_eq!(queue.snapshot().waiting_count, 0, "a runs out of sight");
+    assert_eq!(queue.snapshot().waiting_count, 0, "a has no page");
 }
 
 #[test]
@@ -781,6 +781,30 @@ fn a_check_waits_for_the_viewer_while_the_card_is_closed() {
 }
 
 #[test]
+fn a_page_in_which_nothing_happens_can_be_loaded_again_once() {
+    let (mut queue, now) = (PromptQueue::default(), t0());
+    let still = |is_still| CloudflareEvent::StandsStill {
+        id: "a".into(),
+        is_still,
+    };
+    queue.apply_event(needs_input("a.test", "a"), now);
+    queue.apply_event(still(true), now);
+    assert!(!queue.snapshot().can_load_again, "it is not on the card");
+    queue.apply_event(shown_on_card("a.test", "a"), now);
+    assert_eq!(queue.load_again(), None, "nothing says it is stuck");
+    assert!(queue.apply_event(still(true), now).changed);
+    assert!(queue.snapshot().can_load_again);
+    queue.apply_event(still(false), now);
+    assert!(!queue.snapshot().can_load_again, "something happened");
+
+    queue.apply_event(still(true), now);
+    let command = BannerCommand::LoadAgain { id: "a".into() };
+    assert_eq!(queue.load_again(), Some(command));
+    assert_eq!(queue.load_again(), None);
+    assert_eq!(queue.snapshot().phase, BannerPhase::OnCard, "it stays");
+}
+
+#[test]
 fn a_late_pass_is_reported_as_late() {
     let (mut queue, now) = (PromptQueue::default(), t0());
     let late = CloudflareEvent::Passed {
@@ -810,7 +834,7 @@ fn failures_are_forgotten_for_a_video_and_everything_else_stays() {
     );
     assert_eq!(left.waiting_count, 0);
     queue.dismiss_shown();
-    assert!(queue.is_checking(), "a check out of sight goes on");
+    assert!(queue.is_checking(), "a check that is not announced goes on");
     assert!(queue.forget_failures().is_empty(), "each only once");
 }
 
@@ -824,8 +848,13 @@ fn the_player_counts_every_check_that_asks_something_of_the_viewer() {
         can_retry,
     };
     let phases = [
-        (PromptPhase::OnCard { needs_input: true }, 1),
-        (PromptPhase::OnCard { needs_input: false }, 1),
+        (PromptPhase::OnCard { stands_still: true }, 1),
+        (
+            PromptPhase::OnCard {
+                stands_still: false,
+            },
+            1,
+        ),
         (PromptPhase::BetweenPages { until }, 1),
         (PromptPhase::NeedsPermission, 1),
         (PromptPhase::NeedsInput, 1),
@@ -843,7 +872,9 @@ fn the_player_counts_every_check_that_asks_something_of_the_viewer() {
         queue.raise_phase(
             "b".into(),
             "b.test".into(),
-            PromptPhase::OnCard { needs_input: true },
+            PromptPhase::OnCard {
+                stands_still: false,
+            },
         );
         assert_eq!(queue.needing_viewer(), counted + 1, "with another");
     }

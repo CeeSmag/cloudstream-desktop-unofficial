@@ -914,12 +914,14 @@ fn verify_cloudflare_banner_states(ui: &CloudStream, window: &MinimalSoftwareWin
         assert_non_blank(&render_frame(window, name), name);
     }
     banner.set_phase(CloudflareBannerPhase::OnCard);
-    for (needs_input, in_window, name) in [
-        (false, false, "12e_check_card"),
-        (true, false, "12f_check_card_needs_input"),
-        (true, true, "12g_check_in_its_own_window"),
+    for (needs_input, can_load_again, in_window, name) in [
+        (false, false, false, "12e_check_card"),
+        (true, false, false, "12f_check_card_needs_input"),
+        (true, true, false, "12f_check_card_load_again"),
+        (true, false, true, "12g_check_in_its_own_window"),
     ] {
         banner.set_needs_input(needs_input);
+        banner.set_can_load_again(can_load_again);
         banner.set_in_window(in_window);
         assert_non_blank(&render_frame(window, name), name);
     }

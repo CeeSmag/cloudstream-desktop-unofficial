@@ -196,8 +196,7 @@ impl BrowserView {
         }
     }
 
-    /// The browser does not notice by itself that its window moved. Its page would go on reporting the
-    /// old place, which a press does not fit; such ticks were refused and the box asked for again.
+    /// The browser does not notice by itself that its window moved, and would go by the old place.
     pub(crate) fn moved(&self) {
         let told = self
             .host()
@@ -273,10 +272,14 @@ fn subscribe_window(
 
 fn identify_cookies(native: &WebViewHost, source: BrowserSource, agent: String) {
     let receiver = source.clone();
-    if let Err(error) = read_cookies(native, &source.target, move |result| match result {
-        Ok(cookies) => receiver.identity(agent, cookies),
-        Err(error) => receiver.unavailable("could not read the browser identity", error),
-    }) {
+    if let Err(error) = read_cookies(
+        native.webview(),
+        &source.target,
+        move |result| match result {
+            Ok(cookies) => receiver.identity(agent, cookies),
+            Err(error) => receiver.unavailable("could not read the browser identity", error),
+        },
+    ) {
         source.unavailable("could not read the browser identity", error);
     }
 }

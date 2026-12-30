@@ -12,6 +12,9 @@
 mod browser_cookies;
 mod browser_view;
 mod card_desk;
+mod check_course;
+#[cfg(all(windows, feature = "check-lab"))]
+mod check_lab;
 mod check_log;
 mod check_stage;
 mod check_story;
@@ -50,6 +53,10 @@ fn main() -> ExitCode {
     let Some(log) = log_switch::LogSwitch::install(is_debug) else {
         return ExitCode::FAILURE;
     };
+    #[cfg(all(windows, feature = "check-lab"))]
+    if !check_lab::announce() {
+        return ExitCode::FAILURE;
+    }
     #[cfg(windows)]
     if let Some(config) = parse_pages_args(args()) {
         pages::run(config);

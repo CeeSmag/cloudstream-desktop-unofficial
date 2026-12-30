@@ -4,7 +4,6 @@ use cloudflare_bridge::{IdentityHeaders, PassCookie, CLEARANCE_COOKIE};
 use url::Url;
 
 use crate::page_notes::PageNote;
-use crate::viewer_need::ViewerSign;
 
 /// The browser's cookies for the challenged address, with their attributes.
 pub(crate) type Cookies = Vec<PassCookie>;
@@ -131,11 +130,9 @@ pub(crate) enum BrowserEvent {
     Committed(DocumentId, Url),
     Response(ObservedResponse),
     Identity(Result<BrowserIdentity, String>),
-    /// The box of this challenge page is there to be ticked.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    BoxAppeared(DocumentId),
-    /// The viewer did something in this page.
-    ViewerSeen(DocumentId, ViewerSign),
+    /// The viewer pressed in this page. On Windows the keyboard tells it, which goes to the page then:
+    /// the card never takes it by itself.
+    Pressed(DocumentId),
     /// Something for the detailed log alone.
     #[cfg_attr(not(windows), allow(dead_code))]
     Note(PageNote),
@@ -163,7 +160,10 @@ pub(crate) enum Decision {
 pub(crate) struct Verification {
     target: Url,
     effective_target: Url,
+    /// What the browser held before the check.
     baseline: Cookies,
+    /// What it held when the site last sent a challenge page: the site did not take those passes.
+    refused: Cookies,
     current: Option<DocumentId>,
     challenge: Option<DocumentId>,
     committed: Option<DocumentId>,
@@ -179,6 +179,7 @@ impl Verification {
             effective_target: target.clone(),
             target,
             baseline,
+            refused: Vec::new(),
             current: None,
             challenge: None,
             committed: None,
@@ -229,10 +230,11 @@ impl Verification {
         if response.is_interstitial() && matches_target(&self.effective_target, &response.url) {
             self.encountered_challenge = true;
             self.challenge = Some(document);
+            self.refused = cookies;
             return Decision::Wait;
         }
         if self.is_passage(response, &cookies) {
-            return Decision::Passed(cookies);
+            return Decision::Passed(self.without_old_passes(cookies));
         }
         if self.is_browser_clear(response) {
             return Decision::BrowserClear;
@@ -311,22 +313,48 @@ impl Verification {
         } else {
             matches_target(&self.effective_target, &response.url)
         };
-        response.site_answered() && url_matches && self.has_new_pass(cookies)
+        response.site_answered()
+            && url_matches
+            && cookies
+                .iter()
+                .any(|cookie| is_pass(cookie) && !self.is_from_before(cookie))
     }
 
-    /// True when `cookies` hold a pass this check brought, not one from before it.
-    pub(crate) fn has_new_pass(&self, cookies: &Cookies) -> bool {
-        cookies.iter().any(|cookie| {
-            cookie.name() == CLEARANCE_COOKIE
-                && !cookie.value().is_empty()
-                && (!self.encountered_challenge
-                    || !self.baseline.iter().any(|old| old.same_credential(cookie)))
-        })
+    /// True for what the browser held already when a site that then challenged it was first asked.
+    fn is_from_before(&self, cookie: &PassCookie) -> bool {
+        self.encountered_challenge && self.baseline.iter().any(|old| old.same_credential(cookie))
+    }
+
+    /// `cookies` without the passes the site did not take. They can lie beside the new one, when only
+    /// one of the two is bound to the site it was got on.
+    fn without_old_passes(&self, cookies: Cookies) -> Cookies {
+        cookies
+            .into_iter()
+            .filter(|cookie| !(is_pass(cookie) && self.is_from_before(cookie)))
+            .collect()
+    }
+
+    /// True when `cookies` hold a pass that came after the last challenge page, so the one that comes
+    /// now was sent in spite of it. One from before that page says nothing of the viewer's answer.
+    pub(crate) fn has_untried_pass(&self, cookies: &Cookies) -> bool {
+        let is_known = |cookie: &PassCookie| {
+            let mut known = self.baseline.iter().chain(&self.refused);
+            known.any(|old| old.same_credential(cookie))
+        };
+        cookies
+            .iter()
+            .any(|cookie| is_pass(cookie) && !is_known(cookie))
     }
 }
 
+fn is_pass(cookie: &PassCookie) -> bool {
+    cookie.name() == CLEARANCE_COOKIE && !cookie.value().is_empty()
+}
+
+/// Every answer of the site itself is worth a look: one that lets the browser in because of the pass it
+/// holds, and a challenge page because of the passes it was sent in spite of.
 pub(crate) fn should_read_cookies(target: &Url, response: &MainResponse) -> bool {
-    !response.challenge && response.url.origin() == target.origin()
+    response.url.origin() == target.origin()
 }
 
 pub(crate) fn matches_target(target: &Url, candidate: &Url) -> bool {

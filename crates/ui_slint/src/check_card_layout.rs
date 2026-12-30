@@ -15,8 +15,9 @@ pub(crate) const HEADER: f32 = 48.0;
 /// Room kept free above the card (the top bar).
 const TOP_ROOM: f32 = 68.0;
 
-/// Large enough for Cloudflare's box and its text.
-const USUAL: (f32, f32) = (420.0, 330.0);
+/// Large enough for Cloudflare's box below its longest text and a site's name on two lines. Nobody
+/// scrolls the page to the box but the viewer. `scripts/check_verify_card.py` tries it with such a page.
+const USUAL: (f32, f32) = (420.0, 400.0);
 /// For a site whose check does not fit.
 const LARGER: (f32, f32) = (900.0, 640.0);
 /// A window too small for the card gets one of this size anyway.
@@ -132,7 +133,7 @@ mod tests {
                 right: 48,
                 bottom: 48,
                 width: 630,
-                height: 495,
+                height: 600,
             }
         );
         assert_eq!(to_pixels(0.0, 1.0), 1);

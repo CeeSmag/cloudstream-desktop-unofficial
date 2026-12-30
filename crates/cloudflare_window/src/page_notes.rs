@@ -11,7 +11,6 @@ use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cloudflare_bridge::{CookieValue, CLEARANCE_COOKIE};
-use cloudflare_window::check_box::WidgetReport;
 use serde_json::Value;
 
 const WIDGET_HOST: &str = "challenges.cloudflare.com";
@@ -42,7 +41,6 @@ pub(crate) fn plain(text: &str, longest: usize) -> String {
 /// Something about a page that the check itself does not go by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PageNote {
-    Widget(WidgetReport),
     NotLoaded {
         what: Part,
         kind: String,

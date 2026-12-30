@@ -71,6 +71,7 @@ pub(super) enum ViewerAction {
     Verify(String),
     Retry { failed: String, attempt: String },
     Show(String),
+    LoadAgain(String),
     Dismiss(String),
     SetPlaybackQuiet(bool),
     ParkHelper,
@@ -101,6 +102,11 @@ impl WatchHandle {
     /// Presents the active check for the viewer.
     pub fn show_check(&self, id: &str) {
         self.viewer_action(ViewerAction::Show(id.to_owned()), id);
+    }
+
+    /// Loads the page of the check on the card once more.
+    pub fn load_again(&self, id: &str) {
+        self.viewer_action(ViewerAction::LoadAgain(id.to_owned()), id);
     }
 
     /// Retires the request shown in the banner.

@@ -210,6 +210,23 @@ fn the_viewer_is_asked_while_another_search_waits_for_the_site() {
 }
 
 #[test]
+fn the_offer_to_load_a_page_again_reaches_the_app_and_its_yes_the_helper() {
+    let rig = Rig::new("still");
+    rig.ask("still-1", "site.test");
+    rig.wait_until_shown("still-1");
+    let offer = |is_still| CloudflareEvent::StandsStill {
+        id: "still-1".into(),
+        is_still,
+    };
+    assert_eq!(rig.next(), offer(true));
+    rig.watch.load_again("still-1");
+    assert_eq!(rig.next(), offer(false));
+    rig.watch.load_again("gone");
+    rig.settle();
+    assert_eq!(rig.watch.events.try_iter().count(), 0, "no such check");
+}
+
+#[test]
 fn a_check_shown_for_a_later_request_belongs_to_the_one_that_speaks_for_the_site() {
     let rig = Rig::new("speaker");
     rig.ask("hold-1", "site.test");

@@ -14,12 +14,13 @@ pub(crate) const CARD_LINGERS: Duration =
 /// The phase of one site's Cloudflare verification prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PromptPhase {
-    /// The check is on the card; `needs_input` once it did not pass by itself.
-    OnCard { needs_input: bool },
+    /// The check is on the card, in front of the viewer; `stands_still` when nothing has happened in
+    /// it for a while.
+    OnCard { stands_still: bool },
     /// The page on the card went, after a tick for instance; the card waits for what follows. Only
     /// the shown prompt is ever in this phase.
     BetweenPages { until: Instant },
-    /// The check runs out of sight and nobody needs to know.
+    /// The check runs out of the viewer's sight, or has no page for them any more. Nobody needs to know.
     Starting,
     /// Waiting for the viewer to approve opening a verification window for this site.
     NeedsPermission,

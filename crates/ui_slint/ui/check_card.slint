@@ -7,13 +7,14 @@ import { CloudflareBannerState } from "cloudflare_banner.slint";
 /// is a window of the check program that has to sit exactly inside this frame.
 export global CheckCardState {
     in property <length> page-width: 420px;
-    in property <length> page-height: 330px;
+    in property <length> page-height: 400px;
     in property <length> margin: 24px;
     in property <length> bottom-gap: 24px;
     in property <length> inset: 8px;
     in property <length> header: 48px;
     in property <bool> larger: false;
     callback toggle-size();
+    callback load-again();
 }
 
 /// The frame around a site's check: who asks, what to do, and Skip. The page itself is drawn by
@@ -58,13 +59,23 @@ export component CheckCard inherits Rectangle {
                 overflow: elide;
             }
             hint := Text {
-                text: CloudflareBannerState.needs-input ? "Complete the check below" : "Checking that you are human…";
+                // Whether the site shows a box is known to the viewer alone.
+                text: CloudflareBannerState.can-load-again ? "Nothing to tick?"
+                    : CloudflareBannerState.needs-input ? "Tick the box when it appears"
+                    : "The site checks your answer…";
                 color: CloudflareBannerState.needs-input ? Theme.accent-hi : Theme.muted;
                 font-size: 12px;
                 overflow: elide;
             }
         }
-        TvButton {
+        if CloudflareBannerState.can-load-again: TvButton {
+            text: "Load again";
+            kind: "secondary";
+            compact: true;
+            clicked => { CheckCardState.load-again(); }
+        }
+        // The usual card has no room for three buttons beside the site's name.
+        if CheckCardState.larger || !CloudflareBannerState.can-load-again: TvButton {
             text: CheckCardState.larger ? "Smaller" : "Larger";
             kind: "ghost";
             compact: true;

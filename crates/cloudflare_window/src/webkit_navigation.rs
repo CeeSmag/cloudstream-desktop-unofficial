@@ -18,7 +18,6 @@ use super::BrowserSource;
 use crate::verification::{
     should_read_cookies, BrowserEvent, Cookies, DocumentId, MainResponse, ObservedResponse,
 };
-use crate::viewer_need::ViewerSign;
 
 pub(super) struct Observer {
     pub(super) source: BrowserSource,
@@ -182,8 +181,7 @@ fn observe_presses(view: &WebView, observer: &Rc<Observer>) {
     let observer = Rc::clone(observer);
     view.connect_button_press_event(move |_, _| {
         if let Some(document) = observer.committed.get() {
-            let seen = BrowserEvent::ViewerSeen(document, ViewerSign::Press);
-            observer.source.send(seen);
+            observer.source.send(BrowserEvent::Pressed(document));
         }
         Propagation::Proceed
     });
