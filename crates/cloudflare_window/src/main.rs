@@ -26,6 +26,8 @@ mod input_threads;
 mod log_switch;
 mod outbox;
 mod page_fetches;
+// Only WebView2 sends the reports it reads; the rules are tested on every system.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod page_notes;
 mod page_resolve;
 #[cfg(windows)]
