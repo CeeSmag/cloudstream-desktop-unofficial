@@ -44,6 +44,8 @@ mod sidecar_app_container_launch_tests;
 mod sidecar_app_container_mirror;
 #[cfg(windows)]
 mod sidecar_app_container_profile;
+#[cfg(any(windows, test))]
+mod sidecar_child_programs;
 #[cfg(windows)]
 mod sidecar_job_object;
 mod sidecar_launch_config;
