@@ -88,6 +88,20 @@ class PluginSecurityPolicyTest {
     }
 
     @Test
+    fun `types refused as absent stay denied to untrusted plugins`() {
+        for (name in listOf("java.io.ObjectInputStream", "java.io.ObjectOutputStream")) {
+            assertTrue(PluginSecurityPolicy.isDeniedAsAbsent(name), name)
+            assertFalse(PluginSecurityPolicy.isClassAllowed(name, isTrusted = false), name)
+            assertFalse(PluginSecurityPolicy.isClassAllowed(name, hasSocketPermission = true), name)
+            assertFalse(PluginSecurityPolicy.isAsmOwnerAllowed(name.replace('.', '/'), isTrusted = false), name)
+            assertTrue(PluginSecurityPolicy.isClassAllowed(name, isTrusted = true), "unchanged for trusted: $name")
+        }
+        for (name in listOf("java.lang.ProcessBuilder", "java.lang.ClassLoader", "java.nio.file.Files", "java.lang.invoke.SerializedLambda")) {
+            assertFalse(PluginSecurityPolicy.isDeniedAsAbsent(name), "a security error is the clearer answer for $name")
+        }
+    }
+
+    @Test
     fun `isAsmOwnerAllowed and isSystemOrHostPackage enforce host boundaries`() {
         assertTrue(PluginSecurityPolicy.isAsmOwnerAllowed("java/lang/Thread"))
         assertTrue(PluginSecurityPolicy.isAsmOwnerAllowed("java/net/Socket"))

@@ -84,6 +84,18 @@ class SafePluginClassLoaderTest {
     }
 
     @Test
+    fun `serialization streams are refused as classes that do not exist, and only those`() {
+        val untrusted = SafePluginClassLoader(this::class.java.classLoader)
+        for (name in listOf("java.io.ObjectInputStream", "java.io.ObjectOutputStream")) {
+            assertFailsWith<ClassNotFoundException> { untrusted.loadClass(name) }
+        }
+        // Everything else of the JDK that is not allowed keeps the security error.
+        for (name in listOf("java.io.ObjectInputFilter", "java.io.ObjectInputStream\$GetField", "java.io.FileDescriptor")) {
+            assertFailsWith<PluginSecurityDeniedException>(name) { untrusted.loadClass(name) }
+        }
+    }
+
+    @Test
     fun testUnknownPluginClassThrowsClassNotFound() {
         val classLoader = SafePluginClassLoader(this::class.java.classLoader)
 

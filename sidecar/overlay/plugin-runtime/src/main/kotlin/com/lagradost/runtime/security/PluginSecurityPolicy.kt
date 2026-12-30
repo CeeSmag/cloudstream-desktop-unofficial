@@ -124,6 +124,12 @@ object PluginSecurityPolicy {
         "java.awt.Desktop", "java.awt.Robot", "java.net.NetworkInterface", "java.io.RandomAccessFile",
     )
 
+    /**
+     * Denied, but refused with "no such class" instead of a security error: see [isDeniedAsAbsent].
+     * Only the types the JDK's collections name in their private `readObject` / `writeObject`.
+     */
+    private val DENIED_AS_ABSENT = setOf("java.io.ObjectInputStream", "java.io.ObjectOutputStream")
+
     private val RAW_SOCKET_CLASSES = setOf(
         "java.net.Socket", "java.net.ServerSocket", "java.net.DatagramSocket",
         // SSL sockets were reachable via LANGUAGE_CORE `javax.net.ssl.` without NETWORK_SOCKETS.
@@ -171,6 +177,17 @@ object PluginSecurityPolicy {
         CLOUDSTREAM_ECOSYSTEM.any { className.startsWith(it) } -> true
         else -> className in XML_READING || className in NETWORK_SAFE_SUBSET
     }
+
+    /**
+     * How the loader words the refusal of a type [isClassAllowed] denies; it never makes one available.
+     *
+     * Kotlin reflection (which Jackson asks about every Kotlin class it reads) lists the methods a
+     * plugin's `class Results : ArrayList<Item>()` inherits and looks their parameter types up
+     * through the plugin's loader. `ArrayList.readObject(ObjectInputStream)` is one of them, though
+     * nobody calls it. "No such class" is an answer it goes on with; a [SecurityException] ended
+     * the reading of the whole class.
+     */
+    fun isDeniedAsAbsent(className: String): Boolean = className in DENIED_AS_ABSENT
 
     /** True for JDK types whose members are classified one by one in [GuardedMemberPolicy]. */
     fun isMemberGuarded(internalName: String): Boolean = GuardedMemberPolicy.isGuardedOwner(internalName)

@@ -33,6 +33,8 @@ class SafePluginClassLoader(parent: ClassLoader, private val isTrusted: Boolean 
 
         // If the unwhitelisted class is a System/JDK/Host class, block it with a hard denial.
         if (com.lagradost.runtime.security.PluginSecurityPolicy.isSystemOrHostPackage(name)) {
+            // Just as refused: the plugin's own jar is asked next, and the JVM lets nobody define a `java.` class.
+            if (com.lagradost.runtime.security.PluginSecurityPolicy.isDeniedAsAbsent(name)) throw ClassNotFoundException(name)
             throw PluginSecurityDeniedException(
                 name,
                 "Plugin Security: Access to class '$name' is blocked by Default Deny policy.",
