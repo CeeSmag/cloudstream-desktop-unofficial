@@ -3,6 +3,11 @@ package com.lagradost.runtime.loader.stubs
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.runtime.loader.stubs.CloudflareExchangeFormat.Ask
 import com.lagradost.runtime.loader.stubs.CloudflareExchangeFormat.Source
+import com.lagradost.runtime.loader.stubs.CloudflareSolverRequests.Origin
+import com.lagradost.runtime.loader.stubs.CloudflareSolverRequests.answeredRequest
+import com.lagradost.runtime.loader.stubs.CloudflareSolverRequests.originOf
+import com.lagradost.runtime.loader.stubs.CloudflareSolverRequests.redirectRequest
+import com.lagradost.runtime.loader.stubs.CloudflareSolverRequests.verificationTarget
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -29,6 +34,11 @@ import java.util.concurrent.ConcurrentHashMap
  * dozens of requests to different paths of one site cost one verification. The request file still names the
  * exact challenged URL (the window opens on it), and a clearance is attached per outbound hop to its own
  * origin only ([clearanceScope]), so it never reaches a redirect destination.
+ *
+ * OkHttp follows redirects by itself, so the site that answers can be another one than the request was sent to,
+ * also when the request is repeated with a pass (a site that moved sends everybody on from behind its check). A
+ * challenge therefore counts for the site that sent it: the pass of the one before is left alone, and the check
+ * goes on for the new one, at most [MAX_REDIRECTS] sites further.
  *
  * Some sites (AnimeSiteB among them) do not accept those cookies over this program's own HTTP client:
  * Cloudflare also looks at how the connection is made. For such a site the requests are made by the
@@ -68,21 +78,21 @@ object CloudflareSolver {
         fun isExpired(now: Long): Boolean = validUntil != null && validUntil <= now
     }
 
-    /** The owner of a clearance: what Cloudflare's cookie and the browser window are valid for. */
-    private data class Origin(val scheme: String, val host: String, val port: Int)
-
-    private fun originOf(url: HttpUrl) = Origin(url.scheme, url.host, url.port)
-
     /** What one browser verification produced: an origin-wide clearance or a per-request redirect. */
     private sealed class Solved {
         data class Cleared(val clearance: Clearance) : Solved()
         data class Redirected(val status: Int, val location: HttpUrl) : Solved()
     }
 
-    /** Either a final HTTP response or a verified redirect to follow on the next hop. */
+    /** What came of sending a request: the final response, or what has to be done before there is one. */
     private sealed class RequestOutcome {
         data class Done(val response: Response) : RequestOutcome()
-        data class Redirect(val redirect: Solved.Redirected) : RequestOutcome()
+
+        /** The browser found that the site of [from] sends it on to another one. */
+        data class Redirect(val from: Request, val redirect: Solved.Redirected) : RequestOutcome()
+
+        /** The site of [request] wants a check: [page], closed, is what it sent to a request that began at [sentAt]. */
+        data class Challenged(val request: Request, val page: Response, val sentAt: Long) : RequestOutcome()
     }
 
     /** The app's answer to a verification request. */
@@ -114,10 +124,8 @@ object CloudflareSolver {
     /** How many saved passes one request may find refused before it gives up (each is retired by the app). */
     private const val MAX_SAVED_REFUSALS = 3
 
-    /** Maximum cross-origin redirects followed during Cloudflare verification for one request. */
+    /** How many times one request may be sent on to another site during Cloudflare verification. */
     private const val MAX_REDIRECTS = 5
-
-    private val PRESERVE_METHOD_REDIRECTS = setOf(307, 308)
 
     private val clearances = ConcurrentHashMap<Origin, Clearance>()
     private val declined = ConcurrentHashMap<Origin, Declined>()
@@ -181,49 +189,72 @@ object CloudflareSolver {
      * initializer. Private, it and everything it calls (the whole solver) were never mutation-tested.
      */
     internal fun intercept(chain: Interceptor.Chain): Response {
-        var current = chain.request()
-        var redirects = 0
+        val dir = exchangeDir ?: return chain.proceed(chain.request())
+        var outcome = send(chain, chain.request(), dir)
+        var moves = 0
+        // The sites that let this request in with their pass and sent it on to another site's check.
+        val passedSites = mutableSetOf<Origin>()
         while (true) {
-            val dir = exchangeDir
-            if (dir != null && originOf(current.url) in browserOnly) {
-                when (val outcome = viaBrowser(chain.call(), current, dir)) {
-                    is RequestOutcome.Done -> return outcome.response
-                    is RequestOutcome.Redirect -> {
-                        current = nextRedirect(current, outcome.redirect, ++redirects)
-                        continue
+            outcome = when (val reached = outcome) {
+                is RequestOutcome.Done -> return reached.response
+                is RequestOutcome.Redirect -> send(chain, nextRedirect(reached.from, reached.redirect, ++moves), dir)
+                is RequestOutcome.Challenged -> passCheck(chain, reached, dir, passedSites).also {
+                    if (it is RequestOutcome.Challenged) {
+                        refuseTooManyMoves(reached.request.url.host, ++moves)
+                        passedSites += originOf(reached.request.url)
                     }
                 }
             }
-            val startedAt = clock()
-            val response = chain.proceed(current)
-            if (dir == null || !isChallenge(response)) return response
-            val challenged = response.request
-            val origin = originOf(challenged.url)
-            log("INFO", "challenge from ${origin.host}: ${describe(response)} for ${challenged.method}")
-            response.close()
-            if (challenged.method != "GET" && challenged.body?.isOneShot() == true) {
-                log("WARN", "cannot verify ${origin.host}: one-shot ${challenged.method} body cannot be replayed")
-                throw IOException("Cloudflare verification of ${origin.host} was not completed: one-shot ${challenged.method} body cannot be replayed")
-            }
-            // A clearance obtained after this request began was not the one it carried, so it is not expired.
-            clearances[origin]?.takeIf { it.obtainedAt < startedAt }?.let { dropRefused(origin, it) }
-            when (val solved = solve(chain.call(), challenged, startedAt)) {
-                is Solved.Cleared -> when (val retried = retryWithClearance(chain, challenged, dir, solved.clearance)) {
-                    is RequestOutcome.Done -> return retried.response
-                    is RequestOutcome.Redirect -> current = nextRedirect(challenged, retried.redirect, ++redirects)
-                }
-                is Solved.Redirected -> current = nextRedirect(challenged, solved, ++redirects)
-            }
+        }
+    }
+
+    /** Sends [request]: over this connection, or through the browser window when its site lets in nothing else. */
+    private fun send(chain: Interceptor.Chain, request: Request, dir: File): RequestOutcome {
+        if (originOf(request.url) in browserOnly) return viaBrowser(chain.call(), request, dir)
+        val sentAt = clock()
+        val response = chain.proceed(request)
+        return if (isChallenge(response)) challengedBy(response, request, sentAt) else RequestOutcome.Done(response)
+    }
+
+    /** Closes the challenge [page] that came for [sent] and says whose check it is: that of the site that sent it. */
+    private fun challengedBy(page: Response, sent: Request, sentAt: Long): RequestOutcome.Challenged {
+        page.close()
+        val request = answeredRequest(sent, page)
+        log("INFO", "challenge from ${request.url.host}: ${describe(page)} for ${request.method}")
+        return RequestOutcome.Challenged(request, page, sentAt)
+    }
+
+    /** Gets [challenge]'s request past the check of its site, asking the app if needed. */
+    private fun passCheck(
+        chain: Interceptor.Chain,
+        challenge: RequestOutcome.Challenged,
+        dir: File,
+        passedSites: Set<Origin>,
+    ): RequestOutcome {
+        val request = challenge.request
+        val origin = originOf(request.url)
+        if (request.method != "GET" && request.body?.isOneShot() == true) {
+            log("WARN", "cannot verify ${origin.host}: one-shot ${request.method} body cannot be replayed")
+            throw IOException("Cloudflare verification of ${origin.host} was not completed: one-shot ${request.method} body cannot be replayed")
+        }
+        if (origin in browserOnly) return viaBrowser(chain.call(), request, dir)
+        // A clearance obtained after this request began was not the one it carried, so it is not expired.
+        val refused = clearances[origin]?.takeIf { it.obtainedAt < challenge.sentAt }
+        // It took its pass, sent the request on, and refuses the pass now: asking the viewer again starts another round.
+        if (refused?.source == Source.BROWSER && origin in passedSites) {
+            return refusedFreshPass(chain.call(), request, dir, challenge.page)
+        }
+        refused?.let { dropRefused(origin, it) }
+        return when (val solved = solve(chain.call(), request, challenge.sentAt)) {
+            is Solved.Cleared -> retryWithClearance(chain, request, dir, solved.clearance)
+            is Solved.Redirected -> RequestOutcome.Redirect(request, solved)
         }
     }
 
     /** Builds the next request for a verified cross-origin redirect, enforcing hop limits and stripping credentials. */
     private fun nextRedirect(from: Request, redirect: Solved.Redirected, count: Int): Request {
         val host = originOf(from.url).host
-        if (count > MAX_REDIRECTS) {
-            log("WARN", "$host redirected too many times during Cloudflare verification ($count)")
-            throw IOException("Cloudflare verification of $host was not completed: too many redirects")
-        }
+        refuseTooManyMoves(host, count)
         if (redirect.location == from.url) {
             log("WARN", "$host redirected back to the same URL during Cloudflare verification")
             throw IOException("Cloudflare verification of $host was not completed: redirect loop")
@@ -231,22 +262,11 @@ object CloudflareSolver {
         return redirectRequest(from, redirect.location, redirect.status)
     }
 
-    /** Rewrites [from] for [location] under HTTP redirect rules, never carrying sensitive headers across origins. */
-    fun redirectRequest(from: Request, location: HttpUrl, status: Int): Request {
-        val builder = from.newBuilder().url(location)
-        if (originOf(location) != originOf(from.url)) {
-            builder.removeHeader("Authorization")
-                .removeHeader("Cookie")
-                .removeHeader("Proxy-Authorization")
-                .removeHeader("Host")
-        }
-        if (status !in PRESERVE_METHOD_REDIRECTS && from.method != "GET" && from.method != "HEAD") {
-            builder.method("GET", null)
-                .removeHeader("Transfer-Encoding")
-                .removeHeader("Content-Length")
-                .removeHeader("Content-Type")
-        }
-        return builder.build()
+    /** Ends a request that [host] sends on to yet another site, for the [count]th time. */
+    private fun refuseTooManyMoves(host: String, count: Int) {
+        if (count <= MAX_REDIRECTS) return
+        log("WARN", "$host redirected too many times during Cloudflare verification ($count)")
+        throw IOException("Cloudflare verification of $host was not completed: too many redirects")
     }
 
     /** The site refused [clearance]: it is dropped, and if it was a saved pass the app hears which. */
@@ -262,6 +282,7 @@ object CloudflareSolver {
      * Repeats [request] with [first] (and, while the site refuses saved passes, with what the app answers
      * instead). A refused saved pass is named to the app, which retires it and checks the site again; the
      * re-check is asked with the time the refused request was sent, so requests refused at once share it.
+     * A challenge from another site refuses nothing: it is that site's check, for the caller to go on with.
      */
     private fun retryWithClearance(chain: Interceptor.Chain, request: Request, dir: File, first: Clearance): RequestOutcome {
         val origin = originOf(request.url)
@@ -271,13 +292,17 @@ object CloudflareSolver {
             if (used.browserOnly) return viaBrowserOnly(chain.call(), request, dir)
             val sentAt = clock()
             val retried = proceedLogged(chain, request, used)
-            if (used.source != Source.SAVED || !isChallenge(retried)) return afterRetry(chain.call(), request, dir, retried)
+            if (!isChallenge(retried) || originOf(retried.request.url) != origin) {
+                logAccepted(origin, retried)
+                return if (isChallenge(retried)) challengedBy(retried, request, sentAt) else RequestOutcome.Done(retried)
+            }
             retried.close()
+            if (used.source != Source.SAVED) return refusedFreshPass(chain.call(), request, dir, retried)
             dropRefused(origin, used)
             if (++refusals > MAX_SAVED_REFUSALS) break
             when (val next = solve(chain.call(), request, sentAt)) {
                 is Solved.Cleared -> used = next.clearance
-                is Solved.Redirected -> return RequestOutcome.Redirect(next)
+                is Solved.Redirected -> return RequestOutcome.Redirect(request, next)
             }
         }
         log("ERROR", "${origin.host} refused $refusals saved passes in a row; giving up on this request")
@@ -309,18 +334,20 @@ object CloudflareSolver {
         return viaBrowser(call, request, dir)
     }
 
-    /** The retried request: a good answer is the goal; a challenge again means the cookies alone are not accepted. */
-    private fun afterRetry(call: Call, request: Request, dir: File, retried: Response): RequestOutcome {
+    /** [origin] let the request in with its pass; [answer] is its own, or that of a site it sent the request on to. */
+    private fun logAccepted(origin: Origin, answer: Response) {
+        val by = originOf(answer.request.url)
+        val (sentOn, site) = if (by == origin) "" to "the site" else "sent on to ${by.host}, which answered " to origin.host
+        log("INFO", "retried request to ${origin.host} with the verification cookies: $sentOn${describe(answer)}; $site accepted them")
+    }
+
+    /** The site of [request] challenged it again, with [page], in spite of a fresh pass: the cookies alone are not accepted. */
+    private fun refusedFreshPass(call: Call, request: Request, dir: File, page: Response): RequestOutcome {
         val origin = originOf(request.url)
-        if (!isChallenge(retried)) {
-            log("INFO", "retried request to ${origin.host} with the verification cookies: ${describe(retried)}; the site accepted them")
-            return RequestOutcome.Done(retried)
-        }
-        retried.close()
         clearances.remove(origin)
         log(
             "WARN",
-            "${origin.host} did not accept the verification cookies over this connection (${describe(retried)}); " +
+            "${origin.host} did not accept the verification cookies over this connection (${describe(page)}); " +
                 "from now on its requests are made by the browser window",
         )
         browserOnly.add(origin)
@@ -345,7 +372,7 @@ object CloudflareSolver {
         when (val solved = solve(call, request, clock(), Ask(needsBrowser = true))) {
             is Solved.Redirected -> {
                 browserOnly.remove(origin)
-                return RequestOutcome.Redirect(solved)
+                return RequestOutcome.Redirect(request, solved)
             }
             is Solved.Cleared -> Unit
         }
@@ -484,29 +511,6 @@ object CloudflareSolver {
         }
         log("INFO", "${origin.host} was not verified a moment ago (${earlier.reason}); failing at once, not asking again yet")
         throw IOException("Cloudflare verification of ${origin.host} was not completed: ${earlier.reason}")
-    }
-
-    /**
-     * Picks the safe browser-GET URL to verify [challenged]'s origin. GET requests open their own URL;
-     * non-GET requests (such as search/AJAX POSTs) verify via a same-origin Referer or the origin root
-     * so the browser never navigates a state-changing request directly.
-     */
-    internal fun verificationTarget(challenged: Request): Pair<HttpUrl, Boolean> {
-        if (challenged.method == "GET") {
-            return challenged.url.newBuilder().fragment(null).build() to false
-        }
-        val origin = originOf(challenged.url)
-        val sameOriginReferer = challenged.header("Referer")
-            ?.toHttpUrlOrNull()
-            ?.takeIf {
-                (it.scheme == "http" || it.scheme == "https") &&
-                    originOf(it) == origin &&
-                    it.username.isEmpty() &&
-                    it.password.isEmpty()
-            }
-            ?.newBuilder()?.fragment(null)?.build()
-        val probe = sameOriginReferer ?: challenged.url.newBuilder().encodedPath("/").query(null).fragment(null).build()
-        return probe to true
     }
 
     /** Writes the request file for the challenged origin and waits for the answer. */
