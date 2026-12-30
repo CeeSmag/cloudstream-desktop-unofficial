@@ -1,10 +1,10 @@
 """Tries out scripts/check_lab.py with made-up sites on this PC, where a scripted viewer presses the stand-in box.
 
-    python scripts/check_lab_try.py <helpers folder> [scenario ...] [--unseen] [--pictures <folder>] [--facts <out.json>]
+    python scripts/check_lab_try.py <helpers folder> [scenario ...] [--unseen] [--pictures <folder>]
 
-With --unseen all windows open on a desktop of their own, where they disturb nobody (about 6 minutes for all). It takes no addresses: the only sites it knows are those of check_lab_pages.py, and the press goes to the place such
-a page has told its server. The window under test is the one the owner uses; only the look at the mouse is replaced,
-because the press is handed to the browser's window and the mouse of whoever uses this PC stays where it is.
+With --unseen all windows open on a desktop of their own, where they disturb nobody (about 6 minutes for all). It takes
+no addresses: the only sites it knows are those of check_lab_pages.py, and the press goes to the place such a page has
+told its server, handed to the browser's window. The mouse of whoever uses this PC stays where it is.
 """
 
 import argparse
@@ -23,25 +23,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_lab  # noqa: E402
 from check_lab_pages import SECRET, StandInServer  # noqa: E402
-from check_lab_plan import VERSIONS, read_sites  # noqa: E402
+from check_lab_plan import read_sites  # noqa: E402
 from check_verify_card import USER32, area_of, on_screen  # noqa: E402
-
-
-class Pressed:
-    """Tells the window of the presses made here."""
-
-    def __init__(self):
-        self.waiting = 0
-
-    def pressed(self, _helper):
-        self.waiting, was = 0, self.waiting
-        return was > 0
 
 
 class Viewer:
     """Uses the window as a person would: Start, a press on each box that is on the card, Close."""
 
-    def __init__(self, args, name, sites, used_browser=None):
+    def __init__(self, args, name, sites):
         self.args, self.scenario, self.server = args, name, args.server
         self.folder = Path(args.temporary) / name
         self.folder.mkdir()
@@ -50,10 +39,8 @@ class Viewer:
         listed = self.folder / "sites.txt"
         lines = [f"http://{site}.localhost:{self.server.server_port}/?token={SECRET}-ADDRESS" for site in sites]
         listed.write_text("# made up\n" + "\n".join(lines) + "\n", encoding="utf-8")
-        self.mouse = Pressed()
         args.kept.append(self)  # Tk must not be taken down by another thread
-        self.lab = check_lab.Lab(args.helpers, read_sites(listed.read_text(encoding="utf-8")), self.folder / "results",
-                                 used_browser or self.folder / "no-browser", self.mouse)
+        self.lab = check_lab.Lab(args.helpers, read_sites(listed.read_text(encoding="utf-8")), self.folder / "results")
         self.run, self.answered, self.seen, self.pids, self.is_over = None, 0, (0, 0.0), [], False
         self.lab.tk.bind("<Destroy>", lambda event: setattr(self, "is_over", self.is_over or event.widget is self.lab.tk))
 
@@ -74,7 +61,7 @@ class Viewer:
     def look(self):
         run = self.lab.run
         if run is not self.run:
-            self.keep_facts()
+            self.keep_starts()
             self.run, self.answered, self.seen = run, 0, (0, 0.0)
             if run:
                 self.pids.append(run.proc.pid)
@@ -86,7 +73,7 @@ class Viewer:
         name = run.site.partition(".")[0]
         boxes = self.server.words(name, "box")
         page, box = boxes[-1] if boxes else (0, None)
-        if page <= self.answered or page != len(self.server.requests[name]) or box["visibility"] != "visible":
+        if page <= self.answered or page != self.server.requests[name] or box["visibility"] != "visible":
             return
         if self.seen[0] != page:
             self.seen = (page, time.monotonic())
@@ -105,19 +92,17 @@ class Viewer:
         USER32.EnumChildWindows(next(iter(cards)), find, 0)
         left, top = (round(side) for side in self.server.words(name, "box")[-1][1]["spot"])
         self.picture("box")
-        corner = area_of(next(iter(cards)))
-        self.args.found.append(check_lab.MouseWatch.window_at(wintypes.POINT(corner[0] + left, corner[1] + top)) in cards)
         for message, buttons in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):  # move, down, up
             USER32.PostMessageW(browser[0], message, buttons, top << 16 | left)
         self.answered = page
-        self.mouse.waiting += 1
 
-    def keep_facts(self):
+    def keep_starts(self):
+        """Where the pages of the run that is over said they were, when they began and when they were pressed."""
         if self.run:
-            name = self.run.site.partition(".")[0]
-            with self.server.lock:
-                self.args.facts.append({"scenario": self.scenario, "site": name, "version": self.run.version.key,
-                                        "requests": list(self.server.requests[name]), "told": list(self.server.told[name])})
+            name, is_seen = self.run.site.partition(".")[0], self.server.is_on_screen
+            starts = [said["visibility"] == "visible" and is_seen(said) for _, said in self.server.words(name, "began")]
+            presses = [is_seen(said) and not said["scrolled"] for _, said in self.server.words(name, "pressed")]
+            self.args.starts.append((self.scenario, name, self.run.key, starts, presses, self.server.requests[name]))
 
     def picture(self, name):
         """What the window and the card on it show. Only they are drawn, whatever else is on the screen."""
@@ -215,88 +200,69 @@ def said(folder):
     return [(run["site"].partition(".")[0], run["version"], run["outcome"]) for run in facts["runs"]], facts
 
 
-def whole(args, name, sites, words, used_browser=None):
+def whole(args, name, sites, words):
     """A test from Start to Close whose answer has to hold `words`."""
-    viewer = Viewer(args, name, sites, used_browser)
+    viewer = Viewer(args, name, sites)
     began = time.monotonic()
     viewer.start()
     folder, verdict = viewer.to_the_end()
-    runs, facts = said(folder)
+    runs, _ = said(folder)
     print(f"\n== {name}: {len(runs)} runs in {time.monotonic() - began:.0f} s\n{(folder / 'results.txt').read_text(encoding='utf-8')}")
     assert words in verdict.sentence, verdict
-    return runs, facts
+    return runs, verdict
 
 
-def script(args):
-    runs, _ = whole(args, "script", ["itself-1", "minds-script-1", "minds-script-2", "open-1"], "our script")
-    outcomes = {(site, version): outcome for site, version, outcome in runs[:8]}
-    assert outcomes["itself-1", "before"] == outcomes["itself-1", "now"] == "by itself", outcomes
-    assert outcomes["open-1", "before"] == outcomes["open-1", "now"] == "no check", outcomes
-    assert outcomes["minds-script-1", "before"] == "after a tick" and outcomes["minds-script-1", "now"] == "refused", outcomes
+def works(args):
+    """Both versions get in. What they differ in is where the first page starts, and only that."""
+    runs, verdict = whole(args, "works", ["ticks-1", "itself-1"], "works")
+    assert Counter(runs) == {("ticks-1", "fixed", "after a tick"): 2, ("ticks-1", "quiet", "after a tick"): 2,
+                             ("itself-1", "fixed", "by itself"): 2, ("itself-1", "quiet", "by itself"): 2}, runs
+    assert "as well" in verdict.more, verdict
+    starts = [run[2:] for run in args.starts if run[:2] == ("works", "ticks-1")]
+    # The quiet page is moved onto the card and pressed there without a request more: nothing loaded it again.
+    assert [run for run in starts if run[0] == "fixed"] == [("fixed", [True], [True], 2)] * 2, starts
+    assert [run for run in starts if run[0] == "quiet"] == [("quiet", [False], [True], 2)] * 2, starts
 
 
 def place(args):
-    whole(args, "place", ["minds-place-1", "minds-place-2"], "starts out of sight")
-
-
-def together(args):
-    whole(args, "together", ["minds-script-place-1", "minds-script-place-2"], "without all of them")
-
-
-def late(args):
-    whole(args, "late", ["minds-birth-1"], "starts only once it is shown")
+    """Sites that mind where the page starts."""
+    runs, verdict = whole(args, "place", ["minds-place-1", "minds-place-2"], "works")
+    assert len(runs) == 8 and "has to start on the card" in verdict.more, (runs, verdict)
 
 
 def refused(args):
-    whole(args, "refused", ["refuses-1", "refuses-2"], "old program is refused as well")
-
-
-def same(args):
-    """Both get in; there is no browser data of the app's here."""
-    _, facts = whole(args, "same", ["ticks-1", "itself-1"], "is not the cause")
-    assert any("own browser data" in note for note in facts["notes"]), facts["notes"]
-
-
-def used(args):
-    """A made-up browser that was at one site before. The site knows it again and refuses it."""
-    profile = Path(args.temporary) / "made-up-browser"
-    run = check_lab.Run(1, "knows-1.localhost", f"http://knows-1.localhost:{args.server.server_port}/", VERSIONS["now"], args.helpers,
-                        Path(args.temporary) / "made-up-run", (0, 0, 0, 1, 1), Pressed())
-    # Only to have a browser with a cookie: the site is asked for by hand and answers with one.
-    args.server.gives.add("knows-1")
-    end = time.monotonic() + 20
-    while run.step() is None:
-        assert time.monotonic() < end, "The made-up browser was not made"
-        time.sleep(0.02)
-    time.sleep(2)  # the browser writes its cookies down a moment later
-    run.end()
-    while not run.has_ended():
-        time.sleep(0.05)
-    time.sleep(1)
-    (Path(args.temporary) / "made-up-run" / "browser").rename(profile)
-    args.server.gives.clear()
-    args.server.forget("knows-1")
-    before = {file: file.stat().st_mtime_ns for file in profile.rglob("*") if file.is_file()}
-    runs, _ = whole(args, "used", ["knows-1", "ticks-1"], "what it kept from before is the cause", profile)
-    assert ("knows-1", "used", "refused") in runs, runs
-    assert before == {file: file.stat().st_mtime_ns for file in profile.rglob("*") if file.is_file()}, "The original was changed"
+    """The fixed program is refused, so dark pages are looked at as well."""
+    runs, verdict = whole(args, "refused", ["refuses-1"], "still do not")
+    assert [version for _, version, _ in runs[4:]] == ["no-dark"] * 2, runs
+    assert {outcome for _, _, outcome in runs} == {"refused"} and "Without asking for dark" in verdict.more, (runs, verdict)
 
 
 def odd(args):
-    """Sites that do other things, and the Skip button."""
+    """Sites that do other things, and the buttons on the card."""
     viewer = Viewer(args, "odd", ["blocked-1", "moved-1", "nobox-1", "gone-1"])
     viewer.start()
-    for _ in range(2):  # nobody waits for the second box that never comes
+    asked = []
+    for turn in range(4):
         viewer.until("the site without a box", lambda: viewer.lab.run and viewer.lab.run.site.startswith("nobox")
                      and viewer.lab.run.course.is_shown and viewer.run is viewer.lab.run, 60)
         run = viewer.lab.run
-        if len(viewer.lab.plan.results) > 3:
+        if not turn:  # its page is offered to be loaded again, once somebody has waited for a box
+            viewer.until("the offer", lambda: viewer.lab.again_button.winfo_manager(), 25)
+            asked.append(viewer.server.requests["nobox-1"])
+            viewer.picture("offer")
+            viewer.lab.again_button.invoke()
+            viewer.until("the page once more", lambda: viewer.server.requests["nobox-1"] == 2, 5)
+            asked.append(viewer.server.requests["nobox-1"])
+            viewer.pump(0.3)
+            assert not viewer.lab.again_button.winfo_manager(), "The button stays"
+        if turn != 1:  # nobody does anything on the second visit, a quiet one
             viewer.lab.skip_button.invoke()
         viewer.until("the next one", lambda run=run: viewer.lab.run is not run, 60)
     folder, _ = viewer.to_the_end()
     runs, _ = said(folder)
     print(f"\n== odd\n{(folder / 'results.txt').read_text(encoding='utf-8')}")
-    assert Counter(outcome for _, _, outcome in runs)["skipped"] == 1, runs
+    assert asked == [1, 2], f"The page was loaded without the viewer: {asked}"
+    assert Counter(outcome for site, _, outcome in runs if site == "nobox-1") == {"skipped": 3, "no tick": 1}, runs
 
 
 def stopped(args):
@@ -325,7 +291,7 @@ def closed(args):
     viewer.check_traces(root, viewer.lab.folder)
 
 
-SCENARIOS = {act.__name__: act for act in (script, place, together, late, refused, same, used, odd, stopped, closed)}
+SCENARIOS = {act.__name__: act for act in (works, place, refused, odd, stopped, closed)}
 
 
 def main():
@@ -334,12 +300,11 @@ def main():
     parser.add_argument("scenarios", nargs="*", choices=[*SCENARIOS, []])
     parser.add_argument("--unseen", action="store_true")
     parser.add_argument("--pictures", type=Path)
-    parser.add_argument("--facts", type=Path, dest="facts_file")
     args = parser.parse_args()
     if args.unseen:
         sys.exit(run_unseen([word for word in sys.argv[1:] if word != "--unseen"]))
     args.helpers, args.server = args.helpers.resolve(), StandInServer()
-    args.facts, args.kept, args.found = [], [], []
+    args.starts, args.kept = [], []
     if args.pictures:
         args.pictures.mkdir(parents=True, exist_ok=True)
     left, top = USER32.GetSystemMetrics(76), USER32.GetSystemMetrics(77)
@@ -348,12 +313,8 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as args.temporary:
         for name in args.scenarios or SCENARIOS:
             SCENARIOS[name](args)
-            if args.facts_file:
-                args.facts_file.write_text(json.dumps(args.facts, indent=1), encoding="utf-8")
     args.server.shutdown()
-    # A window that covers the card is in the way of a real press as well, so this only counts with --unseen.
-    print(f"\nThe test window did what it should; {args.found.count(True)} of {len(args.found)} presses would be heard of as the "
-          "mouse's too", flush=True)
+    print("\nThe test window did what it should", flush=True)
     os._exit(0)
 
 

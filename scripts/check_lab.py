@@ -1,19 +1,17 @@
 """A test window for site checks: the same real sites in several versions of `cloudstream-verify`, one after another,
 ticked by the person who runs it, and a table at the end (Windows only).
 
-    python scripts/check_lab.py --helpers <folder> --sites <sites.txt> [--results <folder>] [--used-browser <folder>]
+    python scripts/check_lab.py --helpers <folder> --sites <sites.txt> [--results <folder>]
 
-It works apart from the app. <sites.txt> has one address a line; <helpers> has three folders, each with a
+It works apart from the app. <sites.txt> has one address a line; <helpers> has two folders, each with a
 cloudstream-verify.exe and WebView2Loader.dll:
 
-* before: built from commit 33bc010, the last one before checks ran out of sight;
-* now: `cargo build --release -p cloudflare_window`, as shipped;
-* lab: the same with `--features check-lab`, which can leave out parts of what a check adds to a page.
+* now: `cargo build --release -p cloudflare_window`, exactly the program people get;
+* lab: the same with `--features check-lab`, which can differ in one point (crates/cloudflare_window/src/check_lab.rs).
 
 Nothing is sent to any site before Start is pressed, and nothing in a page is ever pressed or answered by this
-script. Every run has an empty browser of its own, which is deleted afterwards; the last part uses a copy of the
-app's own browser data (<used-browser>), which is deleted as well. What each version means and which one comes next
-is in check_lab_plan.py; scripts/check_lab_try.py tries this window out with made-up sites on this PC.
+script. Every run has an empty browser of its own, which is deleted afterwards. What each version means and which one
+comes next is in check_lab_plan.py; scripts/check_lab_try.py tries this window out with made-up sites on this PC.
 """
 
 import argparse
@@ -29,7 +27,6 @@ import tempfile
 import time
 import tkinter
 import traceback
-from ctypes import wintypes
 from dataclasses import asdict
 from pathlib import Path
 from threading import Thread
@@ -37,27 +34,28 @@ from tkinter import messagebox, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_lab_plan import (  # noqa: E402
-    BROKEN, HEADS, MAX_REFUSED, REFUSED, SKIPPED, VERSIONS, Course, Plan, Result, clean, read_sites, rows, summary, table,
+    BROKEN, HEADS, SKIPPED, TURNS, VERSIONS, Course, Plan, Result, clean, read_sites, rows, summary, table,
 )
-from check_verify_card import USER32, on_screen  # noqa: E402
+from check_verify_card import USER32  # noqa: E402
+from check_verify_card import USUAL as CARD_SIZE  # noqa: E402
 from check_verify_window import Helper, read_exchanged  # noqa: E402
-from measure_site_checks import KERNEL, ProcessEntry  # noqa: E402
 
 PROGRAM, LOADER = "cloudstream-verify.exe", "WebView2Loader.dll"
-APP_PROGRAMS = ("cloudstream.exe", PROGRAM)
 FOLDER_NAME = "cs-check-lab-"
-SETTINGS = ("CS_CHECK_LAB_WITHOUT", "CS_VERIFY_GPU", "CS_WEBVIEW2_GPU", "CS_WEBVIEW2_EXTRA_ARGS")
+LAB_SETTING = "CS_CHECK_LAB"
+SETTINGS = (LAB_SETTING, "CS_VERIFY_GPU", "CS_WEBVIEW2_GPU", "CS_WEBVIEW2_EXTRA_ARGS")
 
 STEP_MS = 15
 START_SECS = 25  # until the site's first answer
-QUIET_SECS = 40  # without a new page, box or tick
+QUIET_SECS = 40  # without a new page or a tick; after 20 s the helper offers to load the page again
 RUN_SECS = 150
 END_SECS = 5  # a helper that does not end by itself by then is stopped
 PAUSE_SECS = 0.9  # the word on how a run went stays this long
 MAX_MOVES = 2  # to other addresses, as the app follows them
 
 # As the app's card (`check_card_layout.rs`), in logical pixels.
-CARD_WIDTH, CARD_HEIGHT, MARGIN, INSET, HEADER = 420, 330, 24, 8, 48
+CARD_WIDTH, CARD_HEIGHT = CARD_SIZE
+MARGIN, INSET, HEADER, NAME_WIDTH = 24, 8, 48, 180
 WINDOW = (960, 640)
 BACK, CARD, TEXT, MUTED, ACCENT = "#101729", "#1b2540", "#e8ecf6", "#9aa5bf", "#8fb4ff"
 
@@ -65,54 +63,21 @@ BACK, CARD, TEXT, MUTED, ACCENT = "#101729", "#1b2540", "#e8ecf6", "#9aa5bf", "#
 # --- a run: one version meets one site ------------------------------------------------------------
 
 
-class MouseWatch:
-    """Tells of presses on the card. It looks at the state of the mouse; it never presses anything."""
-
-    KEYS = (0x01, 0x20)  # the left button and the space bar, which ticks a box that has the keyboard
-
-    def __init__(self):
-        USER32.WindowFromPoint.argtypes, USER32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
-        self.down = {key: True for key in self.KEYS}
-
-    def pressed(self, helper):
-        """True when the viewer pressed in one of the helper's windows since the last look."""
-        is_pressed = False
-        for key in self.KEYS:
-            is_down = bool(USER32.GetAsyncKeyState(key) & 0x8000)
-            if is_down and not self.down[key]:
-                is_pressed |= self._target(key) in on_screen(helper)
-            self.down[key] = is_down
-        return is_pressed
-
-    def _target(self, key):
-        if key != 0x01:
-            return USER32.GetForegroundWindow()
-        spot = wintypes.POINT()
-        USER32.GetCursorPos(ctypes.byref(spot))
-        return self.window_at(spot)
-
-    @staticmethod
-    def window_at(spot):
-        """The program's window at `spot`; the browser's own ones lie inside it."""
-        return USER32.GetAncestor(USER32.WindowFromPoint(spot), 2)
-
-
 class Run:
     """One helper with a browser of its own and the site it meets."""
 
-    def __init__(self, number, site, address, version, helpers, folder, card, mouse):
-        self.number, self.site, self.address, self.version = number, site, address, version
-        self.folder, self.card, self.mouse = folder, card, mouse
-        self.course = Course(version.hears_boxes)
+    def __init__(self, number, site, address, key, helpers, folder, card):
+        self.number, self.site, self.address, self.key, self.version = number, site, address, key, VERSIONS[key]
+        self.folder, self.card, self.course = folder, card, Course()
         self.began = self.moved = time.monotonic()
         self.asked, self.read, self.moves, self.ended = "", 0, 0, None
         self.lines = []
         folder.mkdir(exist_ok=True)
         env = {name: value for name, value in os.environ.items() if name not in SETTINGS}
-        if version.without:
-            env["CS_CHECK_LAB_WITHOUT"] = ",".join(version.without)
+        if self.version.lab:
+            env[LAB_SETTING] = self.version.lab[0]
         self.proc = subprocess.Popen(
-            [helpers / version.helper / PROGRAM, "--exchange", folder, "--profile", folder / "browser",
+            [helpers / self.version.helper / PROGRAM, "--exchange", folder, "--profile", folder / "browser",
              "--resolve-profiles", folder / "resolve_profiles", "--debug"],
             cwd=folder, env=env, creationflags=subprocess.CREATE_NO_WINDOW, text=True, encoding="utf-8",
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -123,12 +88,9 @@ class Run:
         """Looks at what happened; the run's Result once it has one."""
         now = time.monotonic()
         self._hear(now)
-        if self.course.is_shown and self.mouse.pressed(self.helper) and self.course.press():
-            self.moved = now
-        if self.course.refused >= MAX_REFUSED:
-            return self._result(REFUSED)
         while not self.helper.statuses.empty():
             status = self.helper.statuses.get()
+            self._hear(now)  # what it said before that
             if status[0] == "passed" and status[2] == self.asked:
                 return self._passed(now)
             if status[0] == "failed" and status[2] == self.asked:
@@ -151,14 +113,21 @@ class Run:
                 self.moved = now
 
     def _ask_first(self, now):
-        """Nothing goes to the site before the helper has said that it leaves out what it should."""
-        if self.version.without and self.course.without is None:
-            return self._result(BROKEN, "the check program did not say what it leaves out") if now - self.began > END_SECS else None
-        if (self.course.without or "") != ",".join(self.version.without):
-            return self._result(BROKEN, f"the check program leaves out [{self.course.without}]")
+        """Nothing goes to the site before the helper has said that it is the version it should be."""
+        wanted = self.version.lab and self.version.lab[1]
+        if wanted and self.course.lab is None:
+            return self._result(BROKEN, "the check program did not say which version it is") if now - self.began > END_SECS else None
+        if self.course.lab != wanted:
+            return self._result(BROKEN, f"the check program is another version: {self.course.lab}")
         self.helper.send("card", *map(str, (1, *self.card)))
         self._ask(self.address, now)
         return None
+
+    def load_again(self):
+        """The viewer took up the helper's offer, as on the app's card."""
+        self.course.may_load_again = False
+        self.moved = time.monotonic()
+        self.helper.send("load-again", self.asked)
 
     def _ask(self, address, now):
         self.asked, self.moved = f"run{self.number}-{self.moves}", now
@@ -178,9 +147,8 @@ class Run:
     def _result(self, outcome, note=""):
         course, moved = self.course, "leads to another address" if self.moves else ""
         return Result(
-            self.site, self.version.key, outcome, course.ticks, len(course.pages), course.refused,
-            round(time.monotonic() - self.began, 1), course.boxes if course.hears_boxes else None,
-            "; ".join(filter(None, (note, moved))),
+            self.site, self.key, outcome, course.presses, len(course.pages), course.refused,
+            round(time.monotonic() - self.began, 1), "; ".join(filter(None, (note, moved))),
         )
 
     def end(self):
@@ -204,7 +172,7 @@ class Run:
         self.proc.stdout.close()
 
 
-# --- folders and the app --------------------------------------------------------------------------
+# --- folders --------------------------------------------------------------------------------------
 
 
 def delete(folder, seconds=30):
@@ -237,22 +205,6 @@ def start_cleaner(root):
                             creationflags=subprocess.CREATE_NO_WINDOW, cwd=tempfile.gettempdir())
 
 
-def running_programs():
-    """The names of all programs that run, in small letters."""
-    snapshot = wintypes.HANDLE(KERNEL.CreateToolhelp32Snapshot(2, 0))
-    entry, names = ProcessEntry(size=ctypes.sizeof(ProcessEntry)), set()
-    more = KERNEL.Process32FirstW(snapshot, ctypes.byref(entry))
-    while more:
-        names.add(entry.name.lower())
-        more = KERNEL.Process32NextW(snapshot, ctypes.byref(entry))
-    KERNEL.CloseHandle(snapshot)
-    return names
-
-
-def is_app_open():
-    return any(name in running_programs() for name in APP_PROGRAMS)
-
-
 def is_windows_dark():
     """Whether Windows asks pages for dark ones anyway."""
     import winreg
@@ -276,10 +228,9 @@ def short(text, width):
 class Lab:
     """The window, the run under way and the plan."""
 
-    def __init__(self, helpers, sites, results, used_browser, mouse=None):
+    def __init__(self, helpers, sites, results):
         USER32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        self.helpers, self.sites, self.results, self.used_browser = helpers, sites, results, used_browser
-        self.mouse = mouse or MouseWatch()
+        self.helpers, self.sites, self.results = helpers, sites, results
         self.tk = tkinter.Tk()
         self.tk.withdraw()
         self.scale = USER32.GetDpiForSystem() / 96
@@ -295,7 +246,7 @@ class Lab:
         self.root = Path(tempfile.mkdtemp(prefix=FOLDER_NAME))
         self.in_use = open(self.root / "in-use", "w", encoding="utf-8")  # noqa: SIM115 - held open as long as the window
         self.cleaner = start_cleaner(self.root)
-        self.plan = self.run = self.result = self.copying = None
+        self.plan = self.run = self.result = None
         self.stopped = self.closing = False
         self.notes, self.logs = [], {}
         self.folder, self.started = None, ""
@@ -327,15 +278,14 @@ class Lab:
         self.label(page, "Site check test", 20, weight="bold").pack(anchor="w")
         count = len(self.sites)
         parts = (
-            "This finds out why some sites refuse your tick.",
-            f"It opens {'one site' if count == 1 else f'{count} sites'} from your list, first in the old check program and in the "
-            "present one, then in a few others if the two do not agree. That takes about five minutes.",
+            "This finds out whether sites take your tick again.",
+            f"It opens {'one site' if count == 1 else f'{count} sites'} from your list, {2 * TURNS} times each. That takes about "
+            "three minutes; four more visits follow if a site still refuses.",
             "What you do: when a box appears in the card at the bottom right, tick it, as in the app. Only the box, nothing else "
-            "on the page. If no box appears, just wait; the test goes on by itself.",
-            "Leave the VPN as it is now until the end, or the answers cannot be compared. Close the CloudStream app before you "
-            "start.",
-            "Every run uses an empty browser. For the last part, the app's own browser data is copied; it is only read. All of it "
-            "is deleted at the end. No password, cookie or address of yours is kept in the results.",
+            "on the page, and nothing before it is there. If no box appears, just wait; the test goes on by itself.",
+            "Leave the VPN as it is now until the end, or the answers cannot be compared.",
+            "Every visit uses an empty browser, which is deleted afterwards. No password, cookie or address of yours is kept in "
+            "the results.",
         )
         for part in parts:
             self.label(page, part, 11, TEXT if part is not parts[-1] else MUTED, width=WINDOW[0] - 90).pack(anchor="w", pady=(self.px(12), 0))
@@ -360,9 +310,7 @@ class Lab:
         if self.plan or self.closing:
             return
         problem = self.problem()
-        is_open = not problem and is_app_open()
-        self.warning.configure(text=problem or ("CloudStream is open. Close it first, or the part with its own browser data is left out."
-                                                if is_open else ""))
+        self.warning.configure(text=problem)
         self.start_button.configure(state="disabled" if problem else "normal")
         self.tk.after(1000, self.look_around)
 
@@ -384,12 +332,13 @@ class Lab:
                     height=self.px(height))
         buttons = tkinter.Frame(frame, bg=CARD)
         buttons.place(relx=1, x=-self.px(INSET), y=self.px(INSET + 5), anchor="ne")
+        self.again_button = self.button(buttons, "Load again", self.load_again)
         self.skip_button = self.button(buttons, "Skip", self.skip)
         self.skip_button.pack(side="left")
         self.stop_button = self.button(buttons, "Stop", self.stop)
         self.stop_button.pack(side="left", padx=(self.px(8), 0))
         names = tkinter.Frame(frame, bg=CARD)
-        names.place(x=self.px(INSET + 4), y=self.px(INSET - 2), width=self.px(CARD_WIDTH - 170), height=self.px(HEADER))
+        names.place(x=self.px(INSET + 4), y=self.px(INSET - 2), width=self.px(NAME_WIDTH), height=self.px(HEADER))
         self.name = self.label(names, "", 11, weight="bold", back=CARD)
         self.name.pack(anchor="w")
         self.hint = self.label(names, "", 9, MUTED, back=CARD)
@@ -399,16 +348,24 @@ class Lab:
 
     def show_progress(self, site):
         number, count = self.plan.progress()
-        self.name.configure(text=short(site, CARD_WIDTH - 220))
+        self.name.configure(text=short(site, NAME_WIDTH))
         self.hint.configure(text=f"{number} of {count}")
         self.bar.delete("all")
         self.bar.create_rectangle(0, 0, self.px(380) * (number - 1) / count, self.px(6), fill=ACCENT, width=0)
-        self.why.configure(text={
-            "pair": "Every site is opened twice: in the old check program and in the present one.",
-            "used": "Both programs get in. Now the present one with a copy of the app's own browser data.",
-            "singles": "The two programs do not agree. Now the present one without one change at a time.",
-            "together": "No single change explains it. Now without all of them.",
-        }.get(self.plan.stage, "Last part: once more, to be sure."))
+        is_extra = self.plan.results and self.plan.is_complete
+        self.why.configure(text="A site still refused the fixed program. Now without asking for dark pages." if is_extra else
+                           "Every site is opened four times: twice in the fixed program, twice in one that starts the page out of sight.")
+
+    def offer_load_again(self, is_offered):
+        """The button is there only while the helper offers it."""
+        if is_offered and not self.again_button.winfo_manager():
+            self.again_button.pack(side="left", padx=(0, self.px(8)), before=self.skip_button)
+        elif not is_offered:
+            self.again_button.pack_forget()
+
+    def load_again(self):
+        if self.run and self.result is None:
+            self.run.load_again()
 
     # What happens.
 
@@ -416,10 +373,8 @@ class Lab:
         if self.problem():
             return
         self.is_dark = is_windows_dark()
-        if self.is_dark:
-            self.notes.append(f"Left out: \"{VERSIONS['no-dark'].title}\". Windows is set to dark here, so pages are dark either way.")
         self.started = time.strftime("%Y-%m-%d %H.%M.%S")
-        self.plan = Plan(self.sites, self.is_dark)
+        self.plan = Plan(self.sites)
         self.show_card()
         self.guarded(self.go_on)
 
@@ -435,57 +390,24 @@ class Lab:
             return self.show_results()
         site, key = following
         self.show_progress(site)
-        version = VERSIONS[key]
+        if key == "no-dark" and self.is_dark and not self.notes:
+            self.notes.append("Windows is set to dark here, so pages are dark without our asking as well.")
         folder = self.root / f"run{len(self.plan.results) + 1}"
-        if version.used_browser and not self.bring_browser(folder):
-            return None
         self.word.configure(text="One moment…")
         place = self.px(MARGIN + INSET)
         handle = USER32.GetAncestor(self.tk.winfo_id(), 2)
         card = (handle, place, place, self.px(CARD_WIDTH), self.px(CARD_HEIGHT))
         self.result = None
-        self.run = Run(len(self.plan.results) + 1, site, self.sites[site], version, self.helpers, folder, card, self.mouse)
+        self.run = Run(len(self.plan.results) + 1, site, self.sites[site], key, self.helpers, folder, card)
         self.guarded(self.watch)
         return None
-
-    def bring_browser(self, folder):
-        """Copies the app's browser data for one run. False while that goes on, or when it is left out."""
-        if self.copying is None:
-            if is_app_open():
-                return self.leave_out("CloudStream was open")
-            if not self.used_browser.is_dir():
-                return self.leave_out("there is none in its usual place")
-            self.word.configure(text="Copying the app's browser data…")
-            self.copying = {"to": folder, "error": None}
-            self.copying["thread"] = Thread(target=self.copy_browser, args=(folder, self.copying), daemon=True)
-            self.copying["thread"].start()
-        if self.copying["thread"].is_alive():
-            self.tk.after(100, self.go_on)
-            return False
-        error, self.copying = self.copying["error"], None
-        return self.leave_out(error) if error else True
-
-    def copy_browser(self, folder, copying):
-        """The original is only read. The first copy serves the later runs, so that all of them begin alike."""
-        first = self.root / "used-browser"
-        try:
-            if not first.exists():
-                shutil.copytree(self.used_browser, first)
-            shutil.copytree(first, folder / "browser")
-        except (OSError, shutil.Error) as error:
-            copying["error"] = f"it could not be copied ({type(error).__name__})"
-
-    def leave_out(self, why):
-        self.notes.append(f"Left out: \"{VERSIONS['used'].title}\", because {why}.")
-        self.plan.leave_out_used()
-        self.guarded(self.go_on)
-        return False
 
     def watch(self):
         """Follows the run under way until it has a result and its helper is gone."""
         run = self.run
         if self.result is None:
             self.result = run.step()
+            self.offer_load_again(run.course.may_load_again and not self.result)
             self.word.configure(text="The page is being loaded…" if not run.course.pages else
                                 "The site checks the browser by itself. There is nothing to do yet." if not run.course.is_shown
                                 else "The site is looking at the answer…")
@@ -499,7 +421,7 @@ class Lab:
         elif run.has_ended() and (self.stopped or self.closing or time.monotonic() - self.finished_at > PAUSE_SECS):
             run.finish()
             Thread(target=delete, args=(run.folder,), daemon=True).start()
-            self.logs[f"{run.number:02}-{run.version.key}-{re.sub(r'[^\w.-]', '_', run.site)}.txt"] = run.lines
+            self.logs[f"{run.number:02}-{run.key}-{re.sub(r'[^\w.-]', '_', run.site)}.txt"] = run.lines
             if not (self.stopped or self.closing) or self.result.outcome != SKIPPED:
                 self.plan.add(self.result)
             self.run = None
@@ -554,11 +476,11 @@ class Lab:
         parts = [verdict.sentence, verdict.more, "", table(("Program", "Runs", "Let in", "Not let in", "No answer"), summary(results)), "",
                  table(HEADS, rows(results)), "", *self.notes]
         (self.folder / "results.txt").write_text("\n".join(parts) + "\n", encoding="utf-8")
-        programs = {version.key: hashlib.sha256((self.helpers / version.helper / PROGRAM).read_bytes()).hexdigest()
-                    for version in VERSIONS.values()}
+        programs = {key: hashlib.sha256((self.helpers / version.helper / PROGRAM).read_bytes()).hexdigest()
+                    for key, version in VERSIONS.items()}
         facts = {"started": self.started, "answer": asdict(verdict), "stopped": self.stopped or self.closing, "notes": self.notes,
                  "windows_dark": self.is_dark, "scale": self.scale, "runs": [asdict(result) for result in results],
-                 "programs": {key: {"title": VERSIONS[key].title, "without": VERSIONS[key].without, "sha256": digest}
+                 "programs": {key: {"title": VERSIONS[key].title, "lab": VERSIONS[key].lab, "sha256": digest}
                               for key, digest in programs.items()}}
         (self.folder / "results.json").write_text(json.dumps(facts, indent=2), encoding="utf-8")
         for name, lines in self.logs.items():
@@ -613,16 +535,14 @@ def main():
         if is_ours(folder):
             delete(folder, 60)
         return
-    data = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "CloudStreamRs" / "cloudflare_browser"
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--helpers", type=Path, required=True)
     parser.add_argument("--sites", type=Path, required=True)
     parser.add_argument("--results", type=Path, default=Path("target/check-lab/results"))
-    parser.add_argument("--used-browser", type=Path, default=data)
     args = parser.parse_args()
     sweep()
     sites = read_sites(args.sites.read_text(encoding="utf-8")) if args.sites.is_file() else {}
-    lab = Lab(args.helpers.resolve(), sites, args.results.resolve(), args.used_browser)
+    lab = Lab(args.helpers.resolve(), sites, args.results.resolve())
     lab.tk.mainloop()
     os._exit(0)  # Tk must not be taken down by one of the threads that still delete; the cleaner does the rest
 
