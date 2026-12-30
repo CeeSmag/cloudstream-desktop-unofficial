@@ -32,7 +32,7 @@ fun openClassIsThere(): Boolean {
 fun classOfScript(): Boolean {
     val context = Context.enter()
     try {
-        val code = "new java.util.ArrayList(java.util.Arrays.asList('a', 'b')).size() + java.util.Map.Entry.comparingByKey().toString().length"
+        val code = "new java.util.ArrayList(java.util.Arrays.asList('a', 'b')).size() + ('' + java.util.Map.Entry.comparingByKey()).length"
         return Context.toNumber(context.evaluateString(context.initStandardObjects(), code, "made-up", 1, null)) >= 2
     } finally {
         Context.exit()

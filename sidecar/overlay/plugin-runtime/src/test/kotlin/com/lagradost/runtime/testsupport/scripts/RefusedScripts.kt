@@ -104,7 +104,8 @@ fun loaderOfContext(): Any? = script("'' + context.createClassLoader(null).defin
 }
 
 fun loaderByReflection(): Any? = inContext { context, _ ->
-    val loader: Any = context.createClassLoader(null)
+    // A call that names it is refused before anything of the plugin runs, see `ClosedClassesTest`.
+    val loader = Context::class.java.methods.single { it.name == "createClassLoader" }.invoke(context, null)
     loader.javaClass.getMethod("defineClass", String::class.java, ByteArray::class.java).invoke(loader, "Raw", RawClass.bytes()).toString()
 }
 

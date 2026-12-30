@@ -31,7 +31,7 @@ internal object HandedMembers {
     /** What it makes is no adapter; that it was made is enough here. */
     private fun byAdapter() = Class.forName("androidx.lifecycle.Lifecycling")
         .getDeclaredMethod("createGeneratedAdapter", Constructor::class.java, Any::class.java).apply { isAccessible = true }
-        .let { runCatching { it.invoke(null, StringBuilder::class.java.getConstructor(String::class.java), "made up") } }
+        .let { runCatching { it.invoke(it.declaringClass.getField("INSTANCE").get(null), StringBuilder::class.java.getConstructor(String::class.java), "made up") } }
         .onFailure { if (it !is InvocationTargetException && it !is ClassCastException) throw it }
 
     private fun openAddress() {

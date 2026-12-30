@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.network.initClient
 import com.lagradost.nicehttp.Requests
 import com.lagradost.runtime.loader.stubs.CloudflareSolver
 import okhttp3.Request
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -46,10 +47,10 @@ class RequestsHelperTest {
                 client.networkInterceptors.contains(CloudflareSolver.clearanceScope),
                 "CloudflareSolver clearanceScope network interceptor must be installed",
             )
-            assertFailsWith<SecurityException>("loopback must be blocked by URLStub SafeInterceptor") {
+            assertRefused("loopback must be blocked by URLStub SafeInterceptor") {
                 client.newCall(Request.Builder().url("http://127.0.0.1:8080/secret").build()).execute().close()
             }
-            assertFailsWith<SecurityException>("private RFC1918 host must be blocked") {
+            assertRefused("private RFC1918 host must be blocked") {
                 client.newCall(Request.Builder().url("http://10.0.0.1/internal").build()).execute().close()
             }
             // Verify hostnameVerifier is the strict default verifier, NOT an all-trusting bypass.
@@ -62,15 +63,19 @@ class RequestsHelperTest {
         val req = Requests()
         req.initClient(ctx)
         assertFalse(req.baseClient.fastFallback)
-        assertFailsWith<SecurityException> {
+        assertRefused("shared client") {
             req.baseClient.newCall(Request.Builder().url("http://localhost/x").build()).execute().close()
         }
 
         val req2 = Requests()
         req2.initClient(ctx, ignoreSSL = true)
         assertFalse(req2.baseClient.fastFallback)
-        assertFailsWith<SecurityException> {
+        assertRefused("shared client") {
             req2.baseClient.newCall(Request.Builder().url("http://127.0.0.1/x").build()).execute().close()
         }
     }
+
+    /** As an `IOException`: whoever waits for a call hears of no other kind. */
+    private fun assertRefused(why: String, call: () -> Unit) =
+        assertTrue(assertFailsWith<IOException>(why, call).message.orEmpty().endsWith("is blocked!"), why)
 }

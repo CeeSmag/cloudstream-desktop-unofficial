@@ -52,12 +52,16 @@ class ClosedClassesTest {
     fun `what is the plugin's own is let through`() {
         val own = SyntheticClass("com/example/Own")
             .method("system", "()Lokio/FileSystem;") { visitInsn(Opcodes.ACONST_NULL); visitInsn(Opcodes.ARETURN) }
-            .method("run", "()V") { visitMethodInsn(Opcodes.INVOKESTATIC, "com/example/Own", "system", "()Lokio/FileSystem;", false); visitInsn(Opcodes.POP); visitInsn(Opcodes.RETURN) }
+        val user = SyntheticClass("com/example/User").method("run", "()V") {
+            visitMethodInsn(Opcodes.INVOKESTATIC, "com/example/Own", "system", "()Lokio/FileSystem;", false)
+            visitInsn(Opcodes.POP)
+            visitInsn(Opcodes.RETURN)
+        }
         val copy = SyntheticClass("okhttp3/Cache").method("run", "()V") { listing(this); visitInsn(Opcodes.RETURN) }
-        val jar = SyntheticJar.write(tempDir, "own", own, copy)
+        val jar = SyntheticJar.write(tempDir, "own", own, user, copy)
 
         PluginSecurityVerifier.verifyJar(jar, "made-up")
-        run(jar, "com/example/Own")
+        run(jar, "com/example/User")
     }
 
     private fun run(jar: File, className: String) {

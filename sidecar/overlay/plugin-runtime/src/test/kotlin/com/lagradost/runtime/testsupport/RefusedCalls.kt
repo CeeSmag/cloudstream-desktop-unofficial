@@ -118,10 +118,10 @@ object RefusedCalls {
     }
 
     /** Sockets that connect to the test's server, so that a call to a public address needs no network. */
-    private class EndingAt(private val port: Int) : SocketFactory() {
+    private class EndingAt(private val door: Int) : SocketFactory() {
         override fun createSocket(): Socket = object : Socket() {
             override fun connect(endpoint: SocketAddress?, timeout: Int) =
-                super.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), timeout)
+                super.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), door), timeout)
         }
 
         override fun createSocket(host: String?, port: Int): Socket = createSocket()

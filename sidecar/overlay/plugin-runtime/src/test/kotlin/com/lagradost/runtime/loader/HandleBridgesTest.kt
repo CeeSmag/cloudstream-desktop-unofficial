@@ -27,6 +27,7 @@ import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import java.io.File
+import java.io.IOException
 import java.lang.invoke.MethodHandle
 import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
@@ -41,6 +42,7 @@ import java.nio.file.Files
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.zip.ZipFile
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -101,12 +103,16 @@ class HandleBridgesTest {
             door.soTimeout = 200
             for (address in listOf("http://127.0.0.1:${door.localPort}/", "http://10.0.0.1:9/", "http://192.168.1.1:9/")) {
                 val request = Request.Builder().url(address).build()
-                assertFailsWith<SecurityException>(address) { client.newCall(request).execute().close() }
+                assertRefused(address) { client.newCall(request).execute().close() }
             }
-            assertFailsWith<SecurityException> { client.dns.lookup("localhost") }
+            assertRefused("localhost") { client.dns.lookup("localhost") }
             assertFailsWith<SocketTimeoutException> { door.accept() }
         }
     }
+
+    /** In the way an HTTP library understands, see `RefusedCallsTest`. */
+    private fun assertRefused(address: String, call: () -> Unit) =
+        assertContains(assertFailsWith<IOException>(address, call).message.orEmpty(), Regex("Plugin Security: .*[Ll]ocal network .* is blocked!"))
 
     @Test
     fun `the compiler does make handles of these references`() {
