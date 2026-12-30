@@ -18,8 +18,8 @@ class GuardedLibraryLoaderTest {
     /** Initialising a class has the JVM verify it, so this also proves that what was added fits. */
     @Test
     fun `every guarded class loads with its guards`() {
-        val names = LibraryGuards.weavers().keys
-        assertTrue(names.size >= 10)
+        val names = LibraryGuards.weavers().keys.filter { GuardedWorld.shared.loader.getResource(it.replace('.', '/') + ".class") != null }
+        assertTrue(names.size >= LEAST_GUARDED)
         for (name in names) assertSame(GuardedWorld.shared.loader, Class.forName(name, true, GuardedWorld.shared.loader).classLoader, name)
     }
 
@@ -90,5 +90,8 @@ class GuardedLibraryLoaderTest {
     private companion object {
         const val ROUNDS = 5
         const val THREADS = 8
+
+        /** Some of the libraries come with the sidecar only; its own tests look for all of them. */
+        const val LEAST_GUARDED = 30
     }
 }

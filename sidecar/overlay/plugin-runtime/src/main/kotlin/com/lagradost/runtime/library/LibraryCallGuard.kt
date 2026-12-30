@@ -5,6 +5,7 @@ import com.lagradost.runtime.loader.PluginTrust
 import com.lagradost.runtime.loader.stubs.InetAddressStub
 import com.lagradost.runtime.loader.stubs.ReflectionStub
 import com.lagradost.runtime.loader.stubs.URLStub
+import com.lagradost.runtime.security.PluginSecurityPolicy
 import java.io.InputStream
 import java.lang.reflect.Constructor
 import java.lang.reflect.Member
@@ -20,8 +21,8 @@ import java.net.URL
  */
 object LibraryCallGuard {
 
-    /** The app's own packages, whose data classes its replies are made of. */
-    private val OWN_PACKAGES = listOf("sidecar.", "com.lagradost.common.", "com.lagradost.runtime.")
+    /** The app's own data classes: what its replies are made of, and what it keeps. */
+    private val OWN_PACKAGES = listOf("sidecar.", "com.lagradost.common.storage.")
 
     /** Before a member is called, read or written. */
     @JvmStatic
@@ -38,6 +39,38 @@ object LibraryCallGuard {
     /** Before a class is made that extends or implements these. */
     @JvmStatic
     fun checkParents(types: Array<Class<*>>) = types.forEach { require(it, null) }
+
+    /**
+     * Before a library finds a class by the name in its data. A name the program itself does not know
+     * is one of the plugin's own classes, or nobody's.
+     */
+    @JvmStatic
+    fun checkName(name: String) {
+        val plain = name.trimStart('[').let { if (it.length < name.length) it.removePrefix("L").removeSuffix(";") else it }
+        if (PluginSecurityPolicy.isClassAllowed(plain) || PluginTrust.callerIsTrusted() || !isOfTheProgram(plain)) return
+        AppLogger.w("Plugin Security: Blocked a library's search for $plain")
+        throw ClassNotFoundException("Plugin Security: '$plain' is closed to plugins, also through a library.")
+    }
+
+    private fun isOfTheProgram(name: String): Boolean = try {
+        Class.forName(name, false, LibraryCallGuard::class.java.classLoader)
+        true
+    } catch (unknown: ClassNotFoundException) {
+        false
+    }
+
+    /** Before a library opens an address, which may name a file. */
+    @JvmStatic
+    fun checkAddress(address: URL) {
+        if (address.protocol in WEB || PluginTrust.callerIsTrusted()) return
+        throw SecurityException("Plugin Security: '${address.protocol}:' addresses are closed to plugins, also through a library.")
+    }
+
+    /** Before a library looks a host up: refuses the names the plugin's own lookup refuses. */
+    @JvmStatic
+    fun checkHost(host: String?) {
+        if (!PluginTrust.callerIsTrusted()) InetAddressStub.getByName(host)
+    }
 
     /** Opens an address as the plugin's own call would: over the guarded HTTP client, and no files. */
     @JvmStatic
@@ -58,4 +91,5 @@ object LibraryCallGuard {
     }
 
     private const val CONSTRUCTOR = "<init>"
+    private val WEB = setOf("http", "https")
 }

@@ -52,7 +52,16 @@ class CompiledPlugins(private val folder: File) : AutoCloseable {
         val parent = SafePluginClassLoader(WithoutPlugins(javaClass.classLoader), isTrusted)
         val loader = CompatPluginClassLoader(arrayOf(jar.toURI().toURL()), parent)
         loaders += loader
-        return loader.loadClass(name)
+        return loader.loadClass(name).also(::handIn)
+    }
+
+    /** Gives a made-up plugin what it asks for by the name of a field: things it could not get by itself. */
+    private fun handIn(plugin: Class<*>) {
+        for (field in plugin.declaredFields.filter { Modifier.isPublic(it.modifiers) }) when (field.name) {
+            "closedType" -> field.set(null, ClosedBean::class.java)
+            "closedObject" -> field.set(null, ClosedBean("made up"))
+            "outsideFile" -> field.set(null, File(folder, "outside.json").apply { writeText("{\"n\":1}") }.toURI().toString())
+        }
     }
 
     /** Transformed, verified and loaded: what an untrusted plugin goes through. */
@@ -85,8 +94,13 @@ fun Class<*>.failures(): List<String> = functions().mapNotNull { use ->
 
 /** Refused by a guard, or because the member or class is not to be found; a script says so in its own words. */
 fun isRefusal(error: Throwable?): Boolean = generateSequence(error) { it.cause }.take(MAX_CAUSES).any {
-    it is SecurityException || it is ClassNotFoundException || it is NoSuchElementException || it.javaClass.name.startsWith("org.mozilla.javascript.")
+    it is SecurityException || it is ClassNotFoundException || it is NoSuchElementException ||
+        it.javaClass.name in SAID_BY_LIBRARIES || it.javaClass.name.startsWith("org.mozilla.javascript.") ||
+        it.message.orEmpty().let { said -> "Cannot locate class" in said || "is closed to plugins" in said }
 }
+
+/** How a library puts it that a class is not to be found. */
+private val SAID_BY_LIBRARIES = setOf("com.fasterxml.jackson.databind.exc.InvalidTypeIdException")
 
 /** Each function that was not refused, with what it gave or how else it failed. */
 fun Class<*>.waysLeftOpen(ways: List<Method> = functions()): List<String> = ways.mapNotNull { way ->

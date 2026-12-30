@@ -42,7 +42,62 @@ private const val ADAPTER =
     "getAdapterClass(Lorg/mozilla/javascript/Scriptable;Ljava/lang/Class;[Ljava/lang/Class;Lorg/mozilla/javascript/Scriptable;)Ljava/lang/Class;"
 
 /**
- * Every library class that calls members by reflection for whoever asks. `LibraryGuardsTest` looks
- * through the class path and fails when one is neither here nor among those reviewed there.
+ * Jackson. Whatever builds or fills an object ends in one of these: annotations and mix-ins on a
+ * type, default typing, creators, builders and handlers alike. `TypeFactory` is where the name of a
+ * class in the data becomes a class.
  */
-internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS)
+private val JACKSON = listOf(
+    GuardedPackage(
+        "com.fasterxml.jackson.core",
+        listOf(GuardedClass("TokenStreamFactory", EntryGuard("_optimizedStreamFromURL(Ljava/net/URL;)Ljava/io/InputStream;", 0, "checkAddress"))),
+    ),
+    GuardedPackage(
+        "com.fasterxml.jackson.databind",
+        listOf(GuardedClass("ObjectReader", EntryGuard("_inputStream(Ljava/net/URL;)Ljava/io/InputStream;", 0, "checkAddress"))),
+    ),
+    GuardedPackage(
+        "com.fasterxml.jackson.databind.type",
+        listOf(GuardedClass("TypeFactory", EntryGuard("findClass(Ljava/lang/String;)Ljava/lang/Class;", 0, "checkName"), isGuardedByCall = false)),
+    ),
+    GuardedPackage("com.fasterxml.jackson.databind.introspect", guarded("AnnotatedConstructor", "AnnotatedMethod", "AnnotatedField")),
+    GuardedPackage("com.fasterxml.jackson.databind.ser", guarded("BeanPropertyWriter")),
+    GuardedPackage("com.fasterxml.jackson.databind.deser", guarded("BuilderBasedDeserializer")),
+    GuardedPackage(
+        "com.fasterxml.jackson.databind.deser.impl",
+        guarded("BeanAsArrayBuilderDeserializer", "FieldProperty", "InnerClassProperty", "MethodProperty", "SetterlessProperty"),
+    ),
+    GuardedPackage(
+        "com.fasterxml.jackson.databind.deser.std",
+        guarded(
+            "DateDeserializers\$CalendarDeserializer", "FromStringDeserializer\$Std",
+            "StdKeyDeserializer\$StringCtorKeyDeserializer", "StdKeyDeserializer\$StringFactoryKeyDeserializer",
+        ),
+    ),
+    GuardedPackage("com.fasterxml.jackson.databind.util", guarded("ClassUtil")),
+    GuardedPackage(
+        "com.fasterxml.jackson.module.kotlin",
+        guarded(
+            "MethodValueCreator\$Companion", "ValueClassBoxConverter", "ValueClassSerializer\$StaticJsonValue", "ValueClassStaticJsonKeySerializer",
+            "ValueClassUnboxKeySerializer", "ValueClassUnboxSerializer", "WrapsNullableValueClassBoxDeserializer",
+        ),
+    ),
+)
+
+/** Kotlin's reflection, which Jackson's Kotlin module calls constructors and properties with. */
+private val KOTLIN_REFLECTION = listOf(
+    GuardedPackage("kotlin.reflect.jvm.internal", guarded("KClassImpl\$Data", "ReflectKPropertyKt")),
+    GuardedPackage(
+        "kotlin.reflect.jvm.internal.calls",
+        guarded(
+            "CallerImpl\$AccessorForHiddenBoundConstructor", "CallerImpl\$AccessorForHiddenConstructor", "CallerImpl\$BoundConstructor",
+            "CallerImpl\$Constructor", "CallerImpl\$FieldGetter", "CallerImpl\$FieldSetter", "CallerImpl\$FieldSetter\$BoundInstance",
+            "CallerImpl\$FieldSetter\$BoundJvmStaticInObject", "CallerImpl\$Method", "InternalUnderlyingValOfInlineClass", "ValueClassAwareCaller",
+        ),
+    ),
+)
+
+/**
+ * Every library class that calls members by reflection for whoever asks. `GuardedLibrariesTest` looks
+ * through the class path of the sidecar and fails when one is neither here nor reviewed there.
+ */
+internal val GUARDED_PACKAGES: List<GuardedPackage> = listOf(SCRIPTS) + JACKSON + KOTLIN_REFLECTION

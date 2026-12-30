@@ -19,6 +19,7 @@ internal object LibraryWeaver {
 
     private val GUARD = Type.getInternalName(LibraryCallGuard::class.java)
     private const val REFLECT = "java/lang/reflect/"
+    private val MEMBER_CHECK = Check("check", "Ljava/lang/reflect/Member;")
 
     /** @throws IllegalStateException when the class is not what was reviewed: a newer library, say */
     fun weave(bytes: ByteArray, plan: GuardedClass): ByteArray {
@@ -46,34 +47,43 @@ internal object LibraryWeaver {
     /** Puts a check in front of each reflective call and has addresses opened by the guard. */
     private fun guardCalls(method: MethodNode): Int {
         val calls = method.instructions.filterIsInstance<MethodInsnNode>()
-        return calls.count { call -> checkBefore(method, call) || replace(method, call) }
+        return calls.count { call ->
+            val check = checkFor(call)
+            if (check == null) replace(method, call) else true.also { insertBefore(method, call, check) }
+        }
     }
 
-    private fun checkBefore(method: MethodNode, call: MethodInsnNode): Boolean {
-        val judged = when {
-            call.owner == REFLECT + "Method" && call.name == "invoke" -> "Ljava/lang/reflect/Member;"
-            call.owner == REFLECT + "Constructor" && call.name == "newInstance" -> "Ljava/lang/reflect/Member;"
-            call.owner == REFLECT + "Field" && isAccess(call) -> "Ljava/lang/reflect/Member;"
-            call.owner == "java/lang/Class" && call.name == "newInstance" -> "Ljava/lang/Class;"
-            else -> return false
-        }
-        // The member lies below the arguments, which move to variables of their own for a moment.
-        var slot = method.maxLocals
-        val arguments = Type.getArgumentTypes(call.desc).map { type -> (type to slot).also { slot += type.size } }
-        method.maxLocals = slot
-        val check = InsnList().apply {
-            for ((type, variable) in arguments.reversed()) add(VarInsnNode(type.getOpcode(Opcodes.ISTORE), variable))
-            add(InsnNode(Opcodes.DUP))
-            add(guardCall("check", "($judged)V"))
-            for ((type, variable) in arguments) add(VarInsnNode(type.getOpcode(Opcodes.ILOAD), variable))
-        }
-        method.instructions.insertBefore(call, check)
-        return true
+    /** `LibraryCallGuard.[guard]([type])` for the object a call is made on, or for its first argument. */
+    private class Check(val guard: String, val type: String, val isOfArgument: Boolean = false)
+
+    private fun checkFor(call: MethodInsnNode): Check? = when {
+        call.owner == REFLECT + "Method" && call.name == "invoke" -> MEMBER_CHECK
+        call.owner == REFLECT + "Constructor" && call.name == "newInstance" -> MEMBER_CHECK
+        call.owner == REFLECT + "Field" && isAccess(call) -> MEMBER_CHECK
+        call.owner == "java/lang/Class" && call.name == "newInstance" -> Check("check", "Ljava/lang/Class;")
+        // It looks the host up.
+        call.owner == "java/net/InetSocketAddress" && call.desc == "(Ljava/lang/String;I)V" ->
+            Check("checkHost", "Ljava/lang/String;", isOfArgument = true)
+        else -> null
     }
 
     /** `get`, `set`, `getInt`, `setInt`...: the ones that take the object; the rest only describes. */
     private fun isAccess(call: MethodInsnNode) =
         (call.name.startsWith("get") || call.name.startsWith("set")) && call.desc.startsWith("(Ljava/lang/Object;")
+
+    /** What is judged lies below the arguments, so these move to variables of their own for a moment. */
+    private fun insertBefore(method: MethodNode, call: MethodInsnNode, check: Check) {
+        var slot = method.maxLocals
+        val arguments = Type.getArgumentTypes(call.desc).map { type -> (type to slot).also { slot += type.size } }
+        val added = InsnList().apply {
+            for ((type, variable) in arguments.reversed()) add(VarInsnNode(type.getOpcode(Opcodes.ISTORE), variable))
+            add(if (check.isOfArgument) VarInsnNode(Opcodes.ALOAD, method.maxLocals) else InsnNode(Opcodes.DUP))
+            add(guardCall(check.guard, "(${check.type})V"))
+            for ((type, variable) in arguments) add(VarInsnNode(type.getOpcode(Opcodes.ILOAD), variable))
+        }
+        method.maxLocals = slot
+        method.instructions.insertBefore(call, added)
+    }
 
     private fun replace(method: MethodNode, call: MethodInsnNode): Boolean {
         val descriptor = when {

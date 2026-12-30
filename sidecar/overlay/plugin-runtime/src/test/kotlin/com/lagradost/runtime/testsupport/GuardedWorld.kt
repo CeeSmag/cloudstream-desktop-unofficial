@@ -66,6 +66,14 @@ object PluginRuns {
     fun names(folder: File, packageName: String, file: String): List<String> =
         CompiledPlugins(folder).use { plugins -> plugins.load(plugins.jarOf(packageName), "$packageName.$file").functions().map { it.name } }
 
+    /** Has Jackson find [name] in an untrusted plugin that has a class of that name; gives the class's own name for itself. */
+    fun foundByName(folder: File, name: String): List<String> = CompiledPlugins(folder).use { plugins ->
+        val jar = SyntheticJar.write(folder, "named", SyntheticClass("org/madeup/Named"))
+        val loader = plugins.load(jar, "org.madeup.Named").classLoader
+        val types = com.fasterxml.jackson.databind.ObjectMapper().typeFactory.withClassLoader(loader)
+        listOf(runCatching { types.findClass(name).name }.getOrElse { it.toString() })
+    }
+
     /** Several threads ask an untrusted and a trusted plugin the same at the same time; gives the wrong answers. */
     fun askedTogether(folder: File, packageName: String, file: String, function: String): List<String> = CompiledPlugins(folder).use { plugins ->
         val jar = plugins.transformed(plugins.jarOf(packageName))
