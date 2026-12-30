@@ -1,5 +1,6 @@
 package com.lagradost.runtime.loader
 
+import com.lagradost.runtime.loader.stubs.DatagramSocketStub
 import com.lagradost.runtime.loader.stubs.ServerSocketStub
 import com.lagradost.runtime.security.PluginSecurityVerifier
 import com.lagradost.runtime.testsupport.SyntheticClass
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
+import java.io.Closeable
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.net.InetAddress
@@ -76,6 +78,19 @@ class SocketAddressSandboxTest {
     fun `unresolved addresses are built without a lookup`() {
         val proxy = transformedAndLoaded()
         assertEquals(true, proxy.call("isUnresolved", "example.invalid"))
+    }
+
+    /** `use` and try-with-resources take the stand-in for the `Closeable` the JDK's type is. */
+    @Test
+    fun `sockets close themselves at the end of their use`() {
+        assertTrue(Closeable::class.java.isAssignableFrom(DatagramSocketStub::class.java))
+        val server = ServerSocketStub(0)
+        val accepted = server.use { listening ->
+            Socket(InetAddress.getLoopbackAddress(), listening.getLocalPort()).use { listening.accept() }
+        }
+        accepted.use { assertTrue(it.isConnected()) }
+
+        assertTrue(server.isClosed() && accepted.isClosed())
     }
 
     private fun transformedAndLoaded(): Class<*> {
