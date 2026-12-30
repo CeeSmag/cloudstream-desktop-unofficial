@@ -82,6 +82,7 @@ object CallRewrites {
         onClass(SYSTEM, "setProperty", "($STRING$STRING)$STRING", settings)
         onClass(SYSTEM, "clearProperty", "($STRING)$STRING", settings)
         onClass(SYSTEM, "setProperties", "(Ljava/util/Properties;)V", settings)
+        onClass("java/security/Security", "setProperty", "($STRING$STRING)V", settings, "setSecurityProperty")
     }
 
     /** The stand-in takes the receiver first. */

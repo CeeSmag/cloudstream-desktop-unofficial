@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.security.MessageDigestSpi
 import java.security.Provider
 import java.security.SecureRandom
+import java.security.Security
 import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
@@ -64,5 +65,11 @@ fun logging(): Boolean = Logger.getLogger("made.up").apply { level = Level.WARNI
 
 /** A setting of the whole program is left out, and nothing goes wrong. */
 fun systemSetting(): Boolean = System.setProperty("made.up.setting", "1") == null && System.clearProperty("made.up.setting") == null
+
+/** What many copy to get long keys; the JDK has them anyway. */
+fun securitySetting(): Boolean {
+    Security.setProperty("crypto.policy", "unlimited")
+    return Cipher.getMaxAllowedKeyLength("AES") > 256 && SecureRandom.getInstance("SHA1PRNG").generateSeed(4).size == 4
+}
 
 fun systemUse(): Boolean = System.currentTimeMillis() > 0 && System.nanoTime() != 0L && System.lineSeparator() == "\n" || System.lineSeparator() == "\r\n"

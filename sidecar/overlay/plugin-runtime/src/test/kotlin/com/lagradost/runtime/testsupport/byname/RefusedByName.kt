@@ -51,6 +51,12 @@ fun readerByProviderOfTheJdk(): Any? {
     }
 }
 
+/** The JDK's security has settings of its own; one names the file that random seeds are read from. */
+fun securitySetting(): Any? {
+    Security.setProperty("made.up.setting", "1")
+    return Security.getProperty("made.up.setting") ?: throw SecurityException("left out")
+}
+
 /** None of the JDK's first ones takes settings; the one that does would load a library with them. */
 fun configured(): Any? = try {
     Security.getProviders().first().configure("made up")
