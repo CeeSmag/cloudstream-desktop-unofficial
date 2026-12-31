@@ -16,7 +16,7 @@ tested with fakes and wired to real implementations only in `app_shell`. The UI-
 | `StreamResolver` | Title/episode → playable links (retry empty/timeout, extractor fallback, best-first sort) |
 | `LinkSearch` | Streaming link-search poll protocol over the gateway |
 | `StreamChecker` / `LinkHealth` | HTTP Range probes (run serially by `playback_session`; `check_worker_count` is exported but unused) |
-| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (only for `PlaybackKind::Title`; none for a live channel or a trailer, nor for a video far too short for the title), `PlaybackLinkHooks` (`getVideoInterceptor` + `extractorVerifierJob`; provider subtitles keep direct download, an approved deviation) |
+| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (only for `PlaybackKind::Title`; none for a live channel or a trailer); a place is stored only from a stream that really played and is not far too short for the title (`playback_resume::place_reached`), `PlaybackLinkHooks` (`getVideoInterceptor` + `extractorVerifierJob`; provider subtitles keep direct download, an approved deviation) |
 | `subtitle_timing` | How far the open video's subtitles are moved (`move_subtitles`, `set_subtitle_delay`); kept for another source or subtitle of that video, gone with the next video and when playback stops, as in the official app |
 | `InterceptedFetcher` | Streams HTTP fetches through an open sidecar `getVideoInterceptor` (RAII body close); used by `StreamChecker` and `app_shell::InterceptedUpstream` |
 | `RoutedPlayer` / `RequestRouter` | Wrap any `VideoPlayer` so a router (e.g. stream proxy) can rewrite each `play` |
