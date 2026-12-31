@@ -137,26 +137,48 @@ mod tests {
         assert!(matches!(error, GatewayError::Transport(_)), "{error:?}");
     }
 
+    /// Pushes the hold ahead while a call waits, as the verification window does, then sends the reply.
+    /// Says whether every push came before the time had run out. On a busy PC a thread can sleep much
+    /// longer than it asked to, and then the call is right to give up.
+    fn hold_then_reply(
+        hold: &DeadlineHold,
+        own_deadline: Instant,
+        sender: &mpsc::Sender<String>,
+    ) -> bool {
+        let mut is_in_time = true;
+        for held_for in [60, 60, 60, 60, 60, 60, 60, 60_000] {
+            let runs_out = held_deadline(&call(hold, 0), own_deadline);
+            hold.extend(Duration::from_millis(held_for));
+            is_in_time &= Instant::now() < runs_out;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        sender.send(reply_line(7)).expect("reply");
+        is_in_time
+    }
+
     /// The hold is pushed ahead while the call waits (a verification window is open); the reply comes
     /// long after the call's own timeout and must still be received. Run many times so every
     /// interleaving of "extend" and "time runs out" is met.
     #[test]
     fn a_held_call_outlives_its_timeout_and_gets_its_reply() {
-        for _ in 0..20 {
+        let mut held_calls = 0;
+        for _ in 0..100 {
             let hold = Arc::new(DeadlineHold::default());
             let (sender, replies) = mpsc::channel();
             let helper_hold = Arc::clone(&hold);
-            let helper = std::thread::spawn(move || {
-                for _ in 0..8 {
-                    helper_hold.extend(Duration::from_millis(60));
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                sender.send(reply_line(7)).expect("reply");
-            });
-            let value = await_reply(&replies, &call(&hold, 30)).expect("held call");
-            assert_eq!(value, json!("done"));
-            helper.join().expect("helper");
+            let own_deadline = Instant::now() + Duration::from_millis(30);
+            let helper =
+                std::thread::spawn(move || hold_then_reply(&helper_hold, own_deadline, &sender));
+            let reply = await_reply(&replies, &call(&hold, 30));
+            if helper.join().expect("helper") {
+                assert_eq!(reply.expect("held call"), json!("done"));
+                held_calls += 1;
+            }
+            if held_calls == 20 {
+                return;
+            }
         }
+        panic!("the PC was too busy: only {held_calls} of 100 calls were held in time");
     }
 
     #[test]
