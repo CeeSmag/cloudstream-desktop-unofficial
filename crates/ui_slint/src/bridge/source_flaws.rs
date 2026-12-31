@@ -8,7 +8,7 @@ use playback_session::best_source;
 use player_api::{PlaybackStatus, PlayerNotice};
 
 use crate::feedback_text::{flaw_text, left_flaw_text, FlawOnScreen};
-use crate::flaw_watch::{wrong_length, ChosenBy};
+use crate::flaw_watch::ChosenBy;
 use crate::CloudStream;
 
 use super::bridge_context::BridgeContext;
@@ -57,7 +57,8 @@ pub(crate) fn watch_flaws(
     let found = {
         let mut session = ctx.session.borrow_mut();
         session.flaws.playing(status.position_ms);
-        let wrong = wrong_length(session.expected_length, status);
+        let length = status.whole_length_ms();
+        let wrong = length.and_then(|length| session.expected_length.judge(length));
         let found = session.flaws.found(is_silent, wrong);
         if let Some(flaw) = found {
             remember(&mut session, flaw);

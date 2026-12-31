@@ -246,8 +246,8 @@ fn another_video_is_left_for_the_title_where_the_viewer_wanted_to_be() {
     );
     save_forty_minutes(&rig);
     start_selected(&rig.bridge.ctx, &rig.bridge.ui, 0);
-    // Opened past its end: it is over before the screen looks for the first time.
-    rig.sees(PlaybackState::Ended, 0, 22_000);
+    // Its length is known before the jump to the saved place, which lies past its end.
+    rig.sees(PlaybackState::Playing, 0, 22_000);
     let forty = 40 * MINUTE;
     assert_eq!(
         rig.player.played(),
@@ -306,6 +306,7 @@ fn assert_both_from_forty_minutes_and_kept(rig: &Rig) {
 
 #[test]
 fn a_source_that_fails_before_it_plays_is_followed_at_the_saved_place() {
+    // Also what the player says of a clip that is over before the saved place.
     let rig = loading_from_forty_minutes("place_failed");
     rig.sees(PlaybackState::Failed("mpv error -13".to_owned()), 0, 0);
     assert_both_from_forty_minutes_and_kept(&rig);

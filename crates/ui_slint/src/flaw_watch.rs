@@ -7,8 +7,7 @@
 //! round in circles. A source the viewer picked is never taken away from them. Pure, so every case
 //! is tested without a player; `bridge/source_flaws.rs` carries it out.
 
-use app_services::{ExpectedLength, SourceFlaw, WrongLength};
-use player_api::{PlaybackState, PlaybackStatus};
+use app_services::{SourceFlaw, WrongLength};
 
 /// How often the app leaves a bad source by itself, per opened video.
 pub(crate) const MAX_CHANGES: u32 = 2;
@@ -108,29 +107,12 @@ impl FlawWatch {
     }
 }
 
-/// How the length of what plays is wrong for the title. A stream that was over before it had a
-/// length or a position was opened past its end: far too short, when the title's length matters.
-pub(crate) fn wrong_length(
-    expected: ExpectedLength,
-    status: &PlaybackStatus,
-) -> Option<WrongLength> {
-    let is_over_at_once = status.state == PlaybackState::Ended && status.duration_ms <= 0;
-    if is_over_at_once && expected != ExpectedLength::Any {
-        return Some(WrongLength::TooShort);
-    }
-    expected.judge(status.whole_length_ms()?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use SourceFlaw::{NoSound, WrongLength as OtherVideo};
     use WrongLength::{TooLong, TooShort};
-
-    fn film() -> ExpectedLength {
-        ExpectedLength::of_title("Movie", false, None)
-    }
 
     fn silent(chosen_by: ChosenBy) -> FlawWatch {
         let mut watch = FlawWatch::default();
@@ -207,35 +189,5 @@ mod tests {
         assert_eq!(watch.place(0), 0, "the viewer went back to the start");
         watch.started(ChosenBy::App, 1_000);
         assert_eq!(watch.place(0), 1_000, "a new stream shows nothing at first");
-    }
-
-    #[test]
-    fn wrong_length_judges_only_a_length_that_is_certain() {
-        let mut status = PlaybackStatus {
-            state: PlaybackState::Playing,
-            duration_ms: 22_000,
-            ..PlaybackStatus::default()
-        };
-        assert_eq!(wrong_length(film(), &status), None, "still growing");
-        status.is_length_known = true;
-        assert_eq!(wrong_length(film(), &status), Some(TooShort));
-        assert_eq!(wrong_length(ExpectedLength::Any, &status), None);
-        status.duration_ms = 5_400_000;
-        assert_eq!(wrong_length(film(), &status), None);
-    }
-
-    #[test]
-    fn a_stream_opened_past_its_end_is_too_short() {
-        let over = PlaybackStatus {
-            state: PlaybackState::Ended,
-            ..PlaybackStatus::default()
-        };
-        assert_eq!(wrong_length(film(), &over), Some(TooShort));
-        assert_eq!(wrong_length(ExpectedLength::Any, &over), None);
-        let loading = PlaybackStatus {
-            state: PlaybackState::Loading,
-            ..PlaybackStatus::default()
-        };
-        assert_eq!(wrong_length(film(), &loading), None);
     }
 }

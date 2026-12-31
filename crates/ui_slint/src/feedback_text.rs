@@ -79,7 +79,7 @@ pub(crate) fn notice_feedback(notice: &PlayerNotice) -> (&'static str, String) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FlawOnScreen {
     NoSound,
-    /// Another video than the title, `length_ms` long (0 when it was over at once).
+    /// Another video than the title, `length_ms` long.
     TooShort {
         length_ms: i64,
         is_episode: bool,
@@ -95,15 +95,6 @@ pub(crate) fn flaw_text(flaw: FlawOnScreen) -> String {
     let title = |is_episode| if is_episode { "episode" } else { "film" };
     match flaw {
         FlawOnScreen::NoSound => "This source has no sound".to_owned(),
-        FlawOnScreen::TooShort {
-            length_ms,
-            is_episode,
-        } if length_ms < 1_000 => {
-            format!(
-                "This video was over at once, so it is probably not this {}",
-                title(is_episode)
-            )
-        }
         FlawOnScreen::TooShort {
             length_ms,
             is_episode,
@@ -130,9 +121,6 @@ pub(crate) fn flaw_text(flaw: FlawOnScreen) -> String {
 pub(crate) fn left_flaw_text(flaw: FlawOnScreen) -> String {
     let what = match flaw {
         FlawOnScreen::NoSound => "That source had no sound".to_owned(),
-        FlawOnScreen::TooShort { length_ms, .. } if length_ms < 1_000 => {
-            "That video was over at once".to_owned()
-        }
         FlawOnScreen::TooShort { length_ms, .. } => {
             format!("That video was only {} long", length_text(length_ms))
         }
@@ -145,7 +133,7 @@ pub(crate) fn left_flaw_text(flaw: FlawOnScreen) -> String {
 
 /// `22 seconds`, `12 minutes` or `6 h 20 min`.
 fn length_text(length_ms: i64) -> String {
-    let seconds = length_ms.max(0) / 1_000;
+    let seconds = length_ms.max(1_000) / 1_000;
     let count = |number: i64, unit: &str| {
         let ending = if number == 1 { "" } else { "s" };
         format!("{number} {unit}{ending}")
@@ -317,10 +305,6 @@ mod tests {
                 "This video is only 10 minutes long, so it is probably not this episode",
             ),
             (
-                short(0, true),
-                "This video was over at once, so it is probably not this episode",
-            ),
-            (
                 long(22_800_000, true),
                 "This file is 6 h 20 min long. It may hold several episodes",
             ),
@@ -347,7 +331,6 @@ mod tests {
         let cases = [
             (FlawOnScreen::NoSound, "That source had no sound"),
             (short(22_000), "That video was only 22 seconds long"),
-            (short(1), "That video was over at once"),
             (long, "That file was 6 h 20 min long"),
         ];
         for (flaw, why) in cases {
@@ -359,6 +342,7 @@ mod tests {
     #[test]
     fn length_text_uses_the_unit_a_viewer_would() {
         let cases = [
+            (400, "1 second"),
             (1_000, "1 second"),
             (119_999, "119 seconds"),
             (120_000, "2 minutes"),

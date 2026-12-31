@@ -657,7 +657,7 @@ fn never_played() -> [(&'static str, PlaybackStatus); 4] {
             },
         ),
         (
-            "it was opened past its end",
+            "it ended without a picture",
             PlaybackStatus {
                 duration_ms: 35 * MINUTE,
                 is_length_known: true,
