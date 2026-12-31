@@ -236,7 +236,6 @@ fn line_at_is_the_last_one_that_started() {
     let lines: Vec<SubtitleLine> = [1_000, 2_000, 2_000, 5_000]
         .map(|start_ms| SubtitleLine {
             start_ms,
-            end_ms: start_ms + 900,
             text: "x".to_owned(),
         })
         .to_vec();

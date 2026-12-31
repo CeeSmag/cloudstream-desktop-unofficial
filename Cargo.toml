@@ -9,7 +9,6 @@ members = [
     "crates/player_mpv",
     "crates/storage",
     "crates/subtitle_store",
-    "crates/subtitle_sync",
     "crates/skip_times",
     "crates/online_subtitles",
     "crates/stream_proxy",
@@ -81,15 +80,7 @@ print_stdout = "deny"
 print_stderr = "deny"
 dbg_macro = "deny"
 
-# Listening to the film and trying thousands of shifts (automatic subtitle sync) is slow without
-# optimisation.
-[profile.dev.package.earshot]
-opt-level = 3
-
-[profile.dev.package.subtitle_sync]
-opt-level = 3
-
-# So is the CPU frame conversion in the embedded player.
+# The CPU frame conversion in the embedded player is slow without optimisation.
 [profile.dev.package.player_mpv]
 opt-level = 3
 

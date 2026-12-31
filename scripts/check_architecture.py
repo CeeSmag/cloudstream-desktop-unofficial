@@ -35,7 +35,6 @@ LEAF_CRATES = {
     "player_mpv",
     "storage",
     "subtitle_store",
-    "subtitle_sync",
     "skip_times",
     "online_subtitles",
     "stream_proxy",

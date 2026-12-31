@@ -19,14 +19,6 @@
 - glutin 0.32.3 (`vendor/glutin`, changed; the changes are marked `CloudStream change`): Apache License 2.0
   (`vendor/glutin/LICENSE`).
 
-## Automatic subtitle sync
-
-- [lapse](https://github.com/Schwponaco-org/lapse) (GPL-3.0): the method of `crates/subtitle_sync` (comparing "somebody
-  talks" and "somebody starts to talk" with the lines, measuring how far the best shift stands out, asking
-  parts of the film separately). No code was copied.
-- [earshot](https://github.com/pykeio/earshot) 2.0.0, Copyright Carson M: MIT or Apache License 2.0. The voice
-  detector, with its trained network, built into the app.
-
 ## Online subtitles
 
 - [TheSubtitleDB](https://thesubtitledb.org) (TSDB) answers which subtitles there are for a video and serves the
