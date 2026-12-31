@@ -47,15 +47,7 @@ impl PageProgram {
 
     /// Deletes the sign-ins and everything else that the pages of a removed plugin stored.
     pub fn forget(&self, plugin_file: &str) -> std::io::Result<()> {
-        // The second one is of versions in which all plugins shared one folder.
-        for shared in [None, Some("EBWebView")] {
-            let folder = shared.map_or_else(|| self.folder.clone(), |it| self.folder.join(it));
-            match std::fs::remove_dir_all(folder.join(profile_name(plugin_file))) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
-        }
-        Ok(())
+        crate::own_folder::forget(&self.folder, &profile_name(plugin_file))
     }
 }
 

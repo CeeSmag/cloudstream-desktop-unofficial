@@ -495,6 +495,32 @@ def check_profiles(helper, folder, app, site):
     other.close(app)
 
 
+def check_older_folder(helper, folder, app, site):
+    """Older versions had one browser folder for all plugins: a plugin takes its sign-in along, and only that."""
+    def visit(path):
+        pages = Pages(helper, str(folder), app.handle)
+        pages.load(f"{site}/{path}")
+        pages.until(app, "finished")
+        pages.close(app)
+        return pages.told_cookies()
+
+    def is_moved():
+        try:
+            return (folder / "plugin-a" / "EBWebView").rename(shared)
+        except PermissionError:
+            return None  # the browser is still closing
+
+    shared = folder / "EBWebView"
+    visit("login")
+    app.until("a shared folder", is_moved)
+    other = shared / "WV2Profile_plugin-b"
+    other.mkdir()
+    assert visit("plain") == {"lasting"}, "the plugin is no longer signed in"
+    assert [path.parent for path in folder.rglob(other.name)] == [shared], "it took another plugin's profile"
+    other.rmdir()
+    assert visit("plain") == {"lasting"} and not shared.exists(), "the old folder stays although nobody uses it"
+
+
 def check_last_words(helper, folder, app, site):
     """A plugin that signs its viewer out and closes at once is still heard."""
     host = {"domain": "localhost", "path": "/", "value": "1", "expires": 4e9}
@@ -700,6 +726,8 @@ def main():
         print("a form that leads on: ok")
         check_profiles(helper, folder, app, site)
         print("each plugin its own browser: ok")
+        check_older_folder(helper, Path(folder) / "older", app, site)
+        print("sign-ins of older versions: ok")
         check_last_words(helper, folder, app, site)
         print("signed out and closed at once: ok")
         check_end(helper, folder, app, site)

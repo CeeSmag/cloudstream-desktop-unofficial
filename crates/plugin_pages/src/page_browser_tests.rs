@@ -132,7 +132,11 @@ fn every_plugin_has_a_browser_profile_of_its_own_that_can_be_forgotten() {
     // In the plugin's own folder, and in the shared one of older versions.
     let kept = |name: &Option<String>| {
         let name = name.clone().expect("a name");
-        [folder.join(&name), folder.join("EBWebView").join(&name)]
+        let shared = folder.join("EBWebView");
+        [
+            folder.join(&name),
+            shared.join(format!("WV2Profile_{name}")),
+        ]
     };
     for place in [kept(&one), kept(&other)].iter().flatten() {
         std::fs::create_dir_all(place.join("Network")).expect("a profile");

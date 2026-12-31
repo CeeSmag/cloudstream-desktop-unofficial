@@ -37,6 +37,8 @@ SIDECAR_GRACE = 3
 SIDECAR_WAIT = 30
 VIDEO_AFTER_MS = 1500
 SECRET = "S3CRET"
+# Names that lead to this computer. The public one exists only through a switch of WebView2's.
+HOME_NAMES = {"local": "router.localhost"} | ({"public": "shop.example"} if os.name == "nt" else {})
 
 
 class GuardedPage(Page):
@@ -171,7 +173,7 @@ def check_home_pages(helper):
     """Pages of the viewer's own network: by address, by a name of this computer, and behind a public name."""
     port, folder = helper.server.server_port, helper.folder
     script = base64.b64encode(b"document.documentElement.innerText").decode()
-    names = {"address": HOST, "local": "router.localhost", "public": "shop.example"}
+    names = {"address": HOST} | HOME_NAMES
     for name, host in names.items():
         pending = folder / f"resolve-{name}.tmp"
         pending.write_text(f"id={name}\nurl=http://{host}:{port}/hidden\nmethod=GET\ninterceptUrl=\\.m3u8\n"
@@ -196,7 +198,7 @@ def check_home_pages(helper):
 def check_home_fetches(helper):
     """A site was let in, and its name leads home by the time a plugin asks for more."""
     port = helper.server.server_port
-    for request, host in (("local", "router.localhost"), ("public", "shop.example")):
+    for request, host in HOME_NAMES.items():
         helper.send("verify", request, host, f"http://{host}:{port}/check", "GET", "0")
         helper.expect("open", request, timeout=25, host=host)
         helper.expect("passed", request, timeout=25, host=host)
@@ -263,6 +265,8 @@ def check_home(options):
     """Without the permission these scripts have; only the name is made up, for the browser and the guard."""
     names = '--host-resolver-rules="MAP shop.example 127.0.0.1"'
     environment = {key: value for key, value in os.environ.items() if key != ALLOW_HOME}
+    if "public" not in HOME_NAMES:
+        print("Not checked here: a public name that leads home, which only WebView2 can be told")
     for work in (check_home_pages, check_home_fetches):
         with ThreadingHTTPServer((HOST, 0), Home) as server:
             server.asked = []

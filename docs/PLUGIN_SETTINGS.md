@@ -166,7 +166,11 @@ WebView, CookieManager, WebStorage (android-stubs)
   A proxy the viewer has set in the system stays in use behind it. `CS_PAGES_ALLOW_LOCAL=1` lifts this,
   for tests with local pages only; it is read from the helper's own environment.
 - **What is kept.** Every plugin has a browser folder of its own in `<data>/plugin_browser/<plugin>`,
-  which plugins cannot read; removing the plugin deletes it. The browser ends with the visit.
+  which plugins cannot read; removing the plugin deletes it. The browser ends with the visit. Before,
+  all plugins shared `<data>/plugin_browser/EBWebView`: a plugin takes its profile and the key of its
+  cookies along from there the first time, and the last one leaves nothing behind
+  (`plugin_pages/src/own_folder.rs`). While an older version still has that profile open, a visit uses
+  an empty folder of its own, and the next one tries again.
 - **Cookies.** The browser has the real ones and tells all of them whenever one changed;
   `PluginCookies` answers `CookieManager` from that copy at once. Changes of the plugin carry a
   number, so that an older list from the browser never undoes them.

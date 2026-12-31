@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use cloudflare_window::home_guard::{allows_home, HomeGuard};
 use cloudflare_window::page_address::is_public_page;
 use core_model::{PageCommand, PageEvent};
-use plugin_pages::{read_order, PageOrder, PagePlace};
+use plugin_pages::{own_folder, read_order, PageOrder, PagePlace};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::WindowId;
@@ -127,7 +127,7 @@ pub(crate) fn run(config: PagesConfig) -> ! {
     let proxy = event_loop.create_proxy();
     read_orders(proxy.clone());
     // Of its own, because browsers that share a folder have to share their guard as well.
-    let folder = config.folder.join(&config.profile);
+    let folder = own_folder(&config.folder, &config.profile);
     let guard = guard_browser(&folder).unwrap_or_else(|error| {
         tracing::error!(%error, "nothing keeps pages out of the viewer's network, so there are none");
         std::process::exit(1)
