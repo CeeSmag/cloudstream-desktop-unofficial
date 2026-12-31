@@ -141,7 +141,7 @@ fn check_lines(screen: &Screen, closed: &Picture) {
     let width = screen.window.size().width;
     let mut seen: Vec<Picture> = Vec::new();
     for (now, name) in [(0, "lines_first"), (700, "lines"), (1_499, "lines_last")] {
-        screen.with_panel(TIMING, "timing_match");
+        screen.with_panel(TIMING, "timing");
         timing.set_line_now(now);
         timing.set_lines(lines());
         let picture = screen.with_panel(TIMING, name);
@@ -155,71 +155,25 @@ fn check_lines(screen: &Screen, closed: &Picture) {
     }
 }
 
-/// The panel while the film is listened to, and with the longest thing it says afterwards.
-fn check_sync(screen: &Screen, closed: &Picture) {
-    let timing = screen.ui.global::<SubtitleTiming>();
-    let width = screen.window.size().width;
-    let refused =
-        "Nothing changed: this subtitle does not seem to belong to this video. Choose another one.";
-    let inside =
-        "This subtitle is part of the video, so it cannot be synced by itself. Use the steps below.";
-    let mut seen: Vec<Picture> = Vec::new();
-    for (name, text, syncing, is_refusal) in [
-        ("sync_ready", "", false, false),
-        (
-            "sync_listening",
-            "Listening to more of the film…",
-            true,
-            false,
-        ),
-        (
-            "sync_goes_on",
-            "No sure match yet. It goes on listening while you watch.",
-            false,
-            false,
-        ),
-        ("sync_moved", "Moved to where people speak.", false, false),
-        ("sync_refused", refused, false, true),
-        ("sync_inside", inside, false, false),
-    ] {
-        timing.set_can_sync(name != "sync_inside");
-        timing.set_can_match(name != "sync_inside");
-        timing.set_syncing(syncing);
-        timing.set_sync_text(text.into());
-        timing.set_sync_refused(is_refusal);
-        timing.set_sync_goes_on(name == "sync_goes_on");
-        let picture = screen.with_panel(TIMING, name);
-        assert!(is_bottom_free(&picture, closed, width), "{name}");
-        assert!(!seen.contains(&picture), "{name} looks its own way");
-        seen.push(picture);
-    }
-    timing.set_sync_text("".into());
-}
-
-/// Leaving the panel ends a sync that holds the video, and leaves alone one that goes on; that
-/// one shows at the top of the player.
-fn check_leaving_the_panel(screen: &Screen, closed: &Picture) {
+/// A video stopped to choose a line goes on, however the panel is left.
+fn check_leaving_the_panel(screen: &Screen) {
     let timing = screen.ui.global::<SubtitleTiming>();
     let cancelled = Rc::new(Cell::new(0));
     let count = Rc::clone(&cancelled);
-    timing.on_cancel_sync(move || count.set(count.get() + 1));
-    timing.set_syncing(true);
-    screen.with_panel(TIMING, "sync_listening");
+    timing.on_cancel_match(move || count.set(count.get() + 1));
+    timing.set_lines(lines());
+    screen.with_panel(TIMING, "lines_first");
+    assert_eq!(cancelled.get(), 0);
     screen.with_panel(0, "player");
     assert_eq!(cancelled.get(), 1);
-    timing.set_syncing(false);
-    timing.set_sync_goes_on(true);
-    screen.with_panel(TIMING, "sync_goes_on");
-    let playing = screen.with_panel(0, "player_syncing");
-    assert_eq!(cancelled.get(), 1, "it goes on");
-    assert!(playing != *closed, "and can be seen");
-    timing.set_sync_goes_on(false);
+    timing.set_lines(ModelRc::default());
 }
 
 fn check_at(screen: &Screen, width: u32, height: u32) {
     screen.window.set_size(PhysicalSize::new(width, height));
     let ui = &screen.ui;
     move_to(ui, "58 min 59.999 s earlier", "-3539999");
+    ui.global::<SubtitleTiming>().set_can_match(true);
     let closed = screen.with_panel(0, "player");
     let subtitles = screen.with_panel(SUBTITLES, "subtitles");
     let longest = screen.with_panel(TIMING, "timing_longest");
@@ -233,13 +187,11 @@ fn check_at(screen: &Screen, width: u32, height: u32) {
     move_to(ui, "300 ms later", "300");
     let later = screen.with_panel(TIMING, "timing");
     assert!(later != longest, "the panel follows the delay");
-    ui.global::<SubtitleTiming>().set_can_match(true);
-    move_to(ui, "12.35 s earlier, at this film's speed", "-12350");
-    check_sync(screen, &closed);
-    check_leaving_the_panel(screen, &closed);
-    move_to(ui, "300 ms later", "300");
     check_lines(screen, &closed);
+    check_leaving_the_panel(screen);
     ui.global::<SubtitleTiming>().set_can_match(false);
+    let inside = screen.with_panel(TIMING, "timing_inside");
+    assert!(inside != later, "no line to match inside the video");
     ui.global::<SubtitleTiming>().set_available(false);
     let without = screen.with_panel(SUBTITLES, "subtitles_off");
     assert!(without != subtitles, "no Timing row without subtitles");

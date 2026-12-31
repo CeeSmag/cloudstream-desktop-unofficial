@@ -25,7 +25,6 @@ const BOTTOM_ROWS: usize = 91;
 const SHADOW: u8 = 6;
 const SUBTITLES: i32 = 2;
 const LANGUAGES: i32 = 3;
-const TIMING: i32 = 4;
 const ONLINE: i32 = 5;
 
 struct HeadlessPlatform(Rc<MinimalSoftwareWindow>);
@@ -379,35 +378,21 @@ fn check_mouse(screen: &Screen) {
     screen.window.dispatch_event(WindowEvent::PointerExited);
 }
 
-/// The Subtitles panel leads there, and so does a sync that left the subtitle alone.
+/// The Subtitles panel leads there, with its Timing row above.
 fn check_ways_in(screen: &Screen, closed: &Picture) {
     let width = screen.window.size().width;
-    let with = screen.with_panel(SUBTITLES, "subtitles");
+    screen
+        .ui
+        .global::<SubtitleTiming>()
+        .set_available(true);
+    let with = screen.with_panel(SUBTITLES, "subtitles_menu");
     assert!(is_bottom_free(&with, closed, width));
     screen.list().set_available(false);
     let without = screen.with_panel(SUBTITLES, "subtitles_channel");
     assert!(with != without, "a channel has no such row");
     screen.press("o");
     assert_eq!(screen.panel(), SUBTITLES, "and no such key");
-
-    let timing = screen.ui.global::<SubtitleTiming>();
-    timing.set_available(true);
-    timing.set_can_sync(true);
-    timing.set_can_match(true);
-    timing.set_moved(true);
-    timing.set_sentence("Subtitles 12.35 s earlier, at this film's speed".into());
-    timing.set_sync_refused(true);
-    timing.set_sync_text(
-        "Nothing changed: this subtitle does not seem to belong to this video. Choose another one."
-            .into(),
-    );
-    let alone = screen.with_panel(TIMING, "sync_refused_channel");
     screen.list().set_available(true);
-    let led_on = screen.with_panel(TIMING, "sync_find_another");
-    assert!(alone != led_on, "the refusal offers another file");
-    assert!(is_bottom_free(&led_on, closed, width), "above the seek bar");
-    timing.set_sync_text("".into());
-    timing.set_sync_refused(false);
 }
 
 fn tracks() -> ModelRc<TrackChoice> {

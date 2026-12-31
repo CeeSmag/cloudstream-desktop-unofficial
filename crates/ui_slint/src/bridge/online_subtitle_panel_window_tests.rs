@@ -1,19 +1,14 @@
 //! The list, and that a file chosen from it does everything a provider's file does.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use app_services::SyncStage;
 use online_subtitles::{SiteError, SiteTitle, TitleId, TitleKind};
 use player_api::{SubtitleDelay, VideoPlayer};
-use subtitle_sync::Span;
 
 use super::*;
 use crate::bridge::online_subtitle_rig::{provided, text_of, OnlineRig, VIDEO_MS};
 use crate::bridge::player_exit::exit_player;
 use crate::bridge::stream_opening::switch_source;
-use crate::bridge::subtitle_auto_sync::show_stage;
-use crate::bridge::test_speech::{dialogue, srt};
 use crate::SubtitleTiming;
 
 const END_S: u32 = (VIDEO_MS / 1000) as u32 - 200;
@@ -259,7 +254,7 @@ fn the_delay_works_on_a_chosen_file_and_ends_with_it() {
     rig.list().invoke_pick(group.as_str().into());
     rig.wait_until("the file", |rig| rig.state_of(&group) == "On");
     let timing = rig.bridge.ui.global::<SubtitleTiming>();
-    assert!(timing.get_available() && timing.get_can_match() && timing.get_can_sync());
+    assert!(timing.get_available() && timing.get_can_match());
     timing.invoke_move(300);
     assert!(timing.invoke_key("z".into(), true, false));
     assert!(timing.invoke_typed("500".into()));
@@ -293,91 +288,25 @@ fn the_delay_works_on_a_chosen_file_and_ends_with_it() {
     assert_eq!(playback.subtitle_delay(), SubtitleDelay::NONE);
 }
 
-/// People talk; the best file was made for a film that ran at 25 pictures a second and starts late,
-/// the next one belongs to another film.
+/// Two files came by themselves: the best one shows, and the next is one step down the list.
 #[test]
-fn the_automatic_sync_works_on_a_chosen_file_and_a_refusal_leads_to_the_next() {
-    let speed = 25.0 / 24.0;
-    let faster = |ms: i64| (ms as f64 / speed) as i64;
-    let said = dialogue(1);
-    let fast: Vec<Span> = said
-        .iter()
-        .map(|line| Span {
-            start_ms: faster(line.start_ms),
-            end_ms: faster(line.end_ms),
-        })
-        .collect();
-    let rig = OnlineRig::saying("panel_sync", &["ara"], said);
-    let wrong = srt(&dialogue(77), 0);
-    let wrong = rig.site.offer("ar", GROUP, END_S, Some(wrong.as_bytes()));
-    let right = srt(&fast, 0);
-    let right = rig.site.offer("ar", OTHER, END_S, Some(right.as_bytes()));
+fn a_file_that_came_by_itself_is_on_and_the_next_one_takes_its_place_at_once() {
+    let rig = OnlineRig::new("panel_next", &["ara"]);
+    let body = |line: &str| text_of(line).into_bytes();
+    let best = rig.site.offer("ar", GROUP, END_S, Some(&body("best")));
+    let next = rig.site.offer("ar", OTHER, END_S, Some(&body("next")));
     rig.play_film(&[]);
     rig.wait_until("both files", |rig| rig.online_labels() == 2);
     assert_eq!(rig.shown(), "Arabic (online) 1");
 
-    let timing = rig.bridge.ui.global::<SubtitleTiming>();
-    let sync = || {
-        timing.invoke_sync();
-        rig.wait_until("the sync's end", |rig| {
-            let timing = rig.bridge.ui.global::<SubtitleTiming>();
-            !timing.get_syncing() && !timing.get_sync_goes_on()
-        });
-    };
-    sync();
-    assert!(timing.get_sync_refused(), "{}", timing.get_sync_text());
-    assert_eq!(rig.player.played().delay, SubtitleDelay::NONE);
-
     rig.open_list();
-    assert_eq!(rig.state_of(&wrong), "On");
-    let next = rig.rows()[1].file_below;
-    let next = &rig.rows()[usize::try_from(next).expect("a next file")];
-    assert_eq!(next.address, right.as_str());
-    rig.list().invoke_pick(next.address.clone());
-    assert_eq!(rig.state_of(&right), "On");
-    sync();
-    let found = rig.player.played().delay;
-    assert!((found.speed() - speed).abs() < 1e-6, "{found:?}");
-    assert!(!timing.get_sync_refused());
-}
-
-/// The first minutes were not enough: it goes on while the video runs and answers for the online
-/// file, and choosing the next file from the list ends it.
-#[test]
-fn a_sync_that_goes_on_while_watching_works_on_a_chosen_file() {
-    let said = dialogue(1);
-    let late = srt(&said, 2_000);
-    let rig = OnlineRig::saying("panel_goes_on", &["ara"], said);
-    rig.site.offer("ar", GROUP, END_S, Some(late.as_bytes()));
-    let other = srt(&dialogue(77), 0);
-    let other = rig.site.offer("ar", OTHER, END_S, Some(other.as_bytes()));
-    rig.play_film(&[]);
-    rig.wait_until("both files", |rig| rig.online_labels() == 2);
-    let timing = rig.bridge.ui.global::<SubtitleTiming>();
-    let go_on_listening = || {
-        rig.player.is_sound_held.store(true, Ordering::SeqCst);
-        timing.invoke_sync();
-        show_stage(rig.ctx(), SyncStage::WhileWatching);
-        assert!(timing.get_sync_goes_on());
-    };
-    go_on_listening();
-    rig.player.is_sound_held.store(false, Ordering::SeqCst);
-    rig.wait_until("the answer", |_| {
-        !timing.get_sync_goes_on() && !timing.get_syncing()
-    });
-    let moved = rig.player.played().delay.ms();
-    assert!((moved + 2_000).abs() <= 150, "{moved}");
-    assert_eq!(rig.popup(), "Subtitles synced");
-
-    timing.invoke_reset();
-    go_on_listening();
-    rig.open_list();
-    rig.list().invoke_pick(other.as_str().into());
-    rig.wait_until("its end", |_| !timing.get_sync_goes_on());
-    rig.player.is_sound_held.store(false, Ordering::SeqCst);
-    rig.settle();
-    assert_eq!(rig.state_of(&other), "On");
-    assert_eq!(rig.player.played().delay, SubtitleDelay::NONE);
+    assert_eq!(rig.state_of(&best), "On");
+    let below = rig.rows()[1].file_below;
+    let below = &rig.rows()[usize::try_from(below).expect("a next file")];
+    assert_eq!(below.address, next.as_str());
+    rig.list().invoke_pick(below.address.clone());
+    assert_eq!(rig.state_of(&next), "On");
+    assert_eq!(rig.state_of(&best), "Added");
 }
 
 /// The same bytes from the site and from the provider become the same saved text, whatever the

@@ -362,13 +362,12 @@ export component FocusChip inherits Rectangle {
     }
 }
 
-/// A row above a panel's list that does something: runs it at once, or opens more settings.
+/// A row above a panel's list that opens more settings or another list.
 component PanelRow inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     /// What is set now ("300 ms later"); may be empty.
     in property <string> value: "";
-    in property <bool> opens-more: false;
     callback clicked();
 
     height: 42px;
@@ -407,7 +406,7 @@ component PanelRow inherits Rectangle {
             font-size: 12.5px;
             vertical-alignment: center;
         }
-        if root.opens-more: TvIcon {
+        TvIcon {
             commands: Icons.chevron-right;
             size: 14px;
             color: Theme.muted;
@@ -434,10 +433,7 @@ export component ChoicePanel inherits Rectangle {
     in property <string> more-label: "";
     in property <string> more-value: "";
     callback more();
-    /// A row above that one that does something at once ("Automatic sync"); none when empty.
-    in property <string> quick-label: "";
-    callback quick();
-    /// A row below those that opens another list ("Find subtitles online"); none when empty.
+    /// A row below that one that opens another list ("Find subtitles online"); none when empty.
     in property <string> find-label: "";
     callback find();
     callback picked(int);
@@ -458,8 +454,7 @@ export component ChoicePanel inherits Rectangle {
     width: 320px;
     height: min(
         max(132px, root.choices.length * 46px + 88px + (root.loading ? 36px : 0px) + (root.notice != "" ? 56px : 0px)
-            + (root.more-label != "" ? 52px : 0px) + (root.quick-label != "" ? 52px : 0px)
-            + (root.find-label != "" ? 52px : 0px)),
+            + (root.more-label != "" ? 52px : 0px) + (root.find-label != "" ? 52px : 0px)),
         root.room);
     background: #0b101cd0;
     border-radius: Theme.radius-lg;
@@ -612,24 +607,16 @@ export component ChoicePanel inherits Rectangle {
             }
         }
 
-        if root.quick-label != "": PanelRow {
-            icon: Icons.sparkles;
-            label: root.quick-label;
-            clicked => { root.quick(); }
-        }
-
         if root.more-label != "": PanelRow {
             icon: Icons.clock;
             label: root.more-label;
             value: root.more-value;
-            opens-more: true;
             clicked => { root.more(); }
         }
 
         if root.find-label != "": PanelRow {
             icon: Icons.globe;
             label: root.find-label;
-            opens-more: true;
             clicked => { root.find(); }
         }
 
