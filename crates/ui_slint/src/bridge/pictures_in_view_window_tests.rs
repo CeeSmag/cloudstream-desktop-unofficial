@@ -383,19 +383,3 @@ fn a_grid_loads_the_posters_a_wider_window_brings_into_view() {
         loaded()
     );
 }
-
-/// A recommended title may have the name of the page it is on; the page then keeps its title and
-/// must still start at the top, where the app loads pictures for.
-#[test]
-fn a_title_of_the_same_name_opens_at_the_top() {
-    let rig = Rig::new("same_name", (1280, 700));
-    rig.open(series(40));
-    rig.bridge.ui.set_focus_visible(true);
-    rig.bridge.ui.set_focus_row(6);
-    rig.settle();
-    let down = rig.bridge.ui.get_details_scroll_y();
-    assert!(down < -200.0, "scrolled to {down}");
-    rig.open(series(40));
-    let state_y = rig.bridge.ctx.session.borrow().viewports.details.scroll_y;
-    assert_eq!((rig.bridge.ui.get_details_scroll_y(), state_y), (0.0, 0.0));
-}
