@@ -1,6 +1,7 @@
 package sidecar.settingsui
 
 import android.content.Context
+import android.os.DesktopMainThread
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.common.storage.DesktopDataStore
 import sidecar.PrefStore
@@ -42,18 +43,27 @@ internal class OpenSettings(
 ) : AutoCloseable {
     val store = MemoryPrefStore()
     val session = PluginSettingsUiSession(prefStore = store, firstWindowMillis = firstWindowMillis)
-    var last: SettingsUiUpdate = session.open(pluginWith(settings), NAME, WIDTH, HEIGHT, 1f, showsPages)
+
+    /** Said once each, so whichever answer they came with. */
+    val orders = mutableListOf<Map<String, Any?>>()
+    var offeredAddress: String? = null
         private set
-    var picture: EncodedFrame? = last.frame
+    var hasAskedForClipboard = false
+        private set
+    var picture: EncodedFrame? = null
+        private set
+    var last: SettingsUiUpdate = seen(session.open(pluginWith(settings), NAME, WIDTH, HEIGHT, 1f, showsPages))
         private set
 
     private fun seen(update: SettingsUiUpdate) = update.also {
-        last = it
-        if (it.frame != null) picture = it.frame
+        orders += it.pages
+        offeredAddress = it.externalUrl ?: offeredAddress
+        hasAskedForClipboard = hasAskedForClipboard || it.wantsClipboard
+        picture = it.frame ?: picture
     }
 
-    fun send(input: SettingsUiInput): SettingsUiUpdate = seen(session.input(last.sessionId, input))
-    fun poll(): SettingsUiUpdate = seen(session.poll(last.sessionId))
+    fun send(input: SettingsUiInput): SettingsUiUpdate = seen(session.input(last.sessionId, input)).also { last = it }
+    fun poll(): SettingsUiUpdate = seen(session.poll(last.sessionId)).also { last = it }
 
     fun click(x: Float, y: Float): SettingsUiUpdate {
         send(SettingsUiInput(kind = "pointer_down", x = x, y = y))
@@ -70,6 +80,20 @@ internal class OpenSettings(
         return last
     }
 
+    /** The first window, which a busy PC shows after the opening was answered. */
+    fun untilShown(): OpenSettings = apply { until { it.mode != "waiting" } }
+
+    /**
+     * Waits for everything sent so far: done, drawn, and in the answers. A call waits only a moment for the main
+     * thread, so its own answer can be one from before that.
+     */
+    fun settle(): SettingsUiUpdate {
+        DesktopMainThread.call({ }, SETTLE_MILLIS)
+        poll()
+        poll()
+        return until { it.mode != "waiting" }
+    }
+
     override fun close() {
         session.shutdown()
         DesktopDataStore.rawKeyCache.keys.filter { it.startsWith("${NAME}_") }.forEach(DesktopDataStore.rawKeyCache::remove)
@@ -79,5 +103,6 @@ internal class OpenSettings(
         const val NAME = "ExampleTube"
         const val WIDTH = 400
         const val HEIGHT = 320
+        private const val SETTLE_MILLIS = 10_000L
     }
 }

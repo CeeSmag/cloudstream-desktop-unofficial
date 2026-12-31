@@ -37,19 +37,21 @@ private fun service(): Provider.Service = OwnProvider().run { with(Provider.Serv
 
 private fun outsidePath() = URI(outsideFile).path
 
-fun readerByService(): Any? = (service().newInstance(outsidePath()) as Reader).readText()
+private fun textOf(reader: Any): String = (reader as Reader).use { it.readText() }
 
-fun readerByOwnService(): Any? = (OwnProvider().run { with(OwnService(this)) }.newInstance(outsidePath()) as Reader).readText()
+fun readerByService(): Any? = textOf(service().newInstance(outsidePath()))
+
+fun readerByOwnService(): Any? = textOf(OwnProvider().run { with(OwnService(this)) }.newInstance(outsidePath()))
 
 fun readerByReflectedService(): Any? =
-    (Provider.Service::class.java.getMethod("newInstance", Any::class.java).invoke(service(), outsidePath()) as Reader).readText()
+    textOf(Provider.Service::class.java.getMethod("newInstance", Any::class.java).invoke(service(), outsidePath()))
 
 /** A provider of the JDK finds its classes itself, past the plugin's class loader. */
 fun readerByProviderOfTheJdk(): Any? {
     val provider = Security.getProviders().first()
     provider.put("Bean.MadeUp", READER)
     try {
-        return (provider.getService("Bean", "MadeUp").newInstance(outsidePath()) as Reader).readText()
+        return textOf(provider.getService("Bean", "MadeUp").newInstance(outsidePath()))
     } finally {
         provider.remove("Bean.MadeUp")
     }

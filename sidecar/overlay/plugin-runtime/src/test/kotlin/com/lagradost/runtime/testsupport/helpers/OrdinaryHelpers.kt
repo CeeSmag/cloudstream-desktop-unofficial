@@ -73,9 +73,8 @@ data class Item(val name: String, val tags: List<String> = emptyList())
 
 fun ownDataClass(): Boolean = ObjectMapper().registerKotlinModule().readValue<Item>("{\"name\":\"a\",\"tags\":[\"b\"]}") == Item("a", listOf("b"))
 
-fun cacheInOwnFolder(): Boolean {
-    val cache = Cache(File("cache"), 1000)
-    return OkHttpClient.Builder().cache(cache).build().cache === cache && cache.size() == 0L
+fun cacheInOwnFolder(): Boolean = Cache(File("cache"), 1000).use { cache ->
+    OkHttpClient.Builder().cache(cache).build().cache === cache && cache.size() == 0L
 }
 
 /** Members of libraries that take and give only what a plugin may name. */

@@ -22,6 +22,12 @@ tasks.test {
     // The race tests run many threads for a few seconds; a hang must fail the build, not stall it.
     systemProperty("junit.jupiter.execution.timeout.default", "60 s")
     testLogging { events("failed", "skipped", "passed") }
+    // What is shipped (`ShippedProgram`), without JUnit, Gradle and the tests, which are on the class path of the
+    // tests too. In a file: a hundred paths are too much for a command line.
+    val program = sourceSets["main"].runtimeClasspath
+    val list = temporaryDir.resolve("program.txt")
+    systemProperty("tests.program", list.absolutePath)
+    doFirst { list.writeText(program.asPath) }
 }
 
 // What the app keeps in the user's own folders goes into the build folder while tests run, new each time.
@@ -48,6 +54,8 @@ val pitestRuntime: Configuration by configurations.creating
 
 dependencies {
     testImplementation(kotlin("test"))
+    // A made-up plugin in the tests runs scripts with the library's engine.
+    testImplementation(libs.rhino)
     implementation(project(":library"))
     implementation(project(":plugin-runtime"))
     implementation(project(":android-stubs"))

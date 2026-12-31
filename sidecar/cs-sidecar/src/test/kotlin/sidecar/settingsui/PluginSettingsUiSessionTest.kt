@@ -49,7 +49,9 @@ class PluginSettingsUiSessionTest {
         opened?.close()
     }
 
-    private fun open(firstWindowMillis: Long = 8_000L, settings: (Context) -> Unit) =
+    private fun open(firstWindowMillis: Long = 8_000L, settings: (Context) -> Unit) = opening(firstWindowMillis, settings).untilShown()
+
+    private fun opening(firstWindowMillis: Long = 8_000L, settings: (Context) -> Unit) =
         OpenSettings(settings, firstWindowMillis).also { opened = it }
 
     /** A window as large as the screen in one colour, which does [clicked] when it is clicked. */
@@ -115,7 +117,7 @@ class PluginSettingsUiSessionTest {
     @Test
     fun aWindowThatComesLateIsWaitedForAndOneAfterAnotherStaysOneVisit() {
         val main = Handler(Looper.getMainLooper())
-        val settings = open { context ->
+        val settings = opening { context ->
             main.postDelayed({
                 fullWindow(context, 0xFF110000.toInt()) { first ->
                     first.dismiss()
@@ -165,6 +167,7 @@ class PluginSettingsUiSessionTest {
         settings.send(SettingsUiInput(kind = "text", text = "tokén😀"))
         settings.send(SettingsUiInput(kind = "key_down", key = "backspace"))
         settings.send(SettingsUiInput(kind = "paste", text = "-1234"))
+        settings.settle()
         assertEquals("tokén-1234", field.text.toString())
     }
 
@@ -177,11 +180,13 @@ class PluginSettingsUiSessionTest {
             Dialog(context).apply { setContentView(view, FrameLayout.LayoutParams(300, 200)); show() }
         }
         settings.clickMiddle()
+        settings.settle()
         settings.send(SettingsUiInput(kind = "text", text = "abc"))
         settings.send(SettingsUiInput(kind = "paste", text = " pasted"))
-        settings.until { typed.value == "abc pasted" }
+        // Compose hands keys the text of its last picture: they come once the viewer sees what was pasted.
+        settings.settle()
         assertEquals("abc pasted", typed.value)
-        assertFalse(settings.last.wantsClipboard, "a text field looks at the clipboard by itself")
+        assertFalse(settings.hasAskedForClipboard, "a text field looks at the clipboard by itself")
 
         settings.send(SettingsUiInput(kind = "key_down", key = "a", ctrl = true))
         settings.send(SettingsUiInput(kind = "key_down", key = "c", ctrl = true))
@@ -199,7 +204,7 @@ class PluginSettingsUiSessionTest {
                 clipboard.setPrimaryClip(ClipData.newPlainText("copy", "from the plugin"))
             }
         }
-        assertFalse(settings.last.wantsClipboard, "a plugin that looks by itself is not asked for")
+        assertFalse(settings.hasAskedForClipboard, "a plugin that looks by itself is not asked for")
         settings.clickMiddle()
         settings.until { it.wantsClipboard }
         assertTrue(settings.last.wantsClipboard)
@@ -273,6 +278,7 @@ class PluginSettingsUiSessionTest {
             }
         }
         settings.send(SettingsUiInput(kind = "pointer_down", x = 200f, y = 160f))
+        settings.settle()
         settings.send(SettingsUiInput(kind = "pointer_up", x = 200f, y = 160f))
         assertEquals("waiting", settings.last.mode)
         settings.until { it.toast != null }
@@ -289,6 +295,7 @@ class PluginSettingsUiSessionTest {
         val second = settings.session.open(
             pluginWith { context -> AlertDialog.Builder(context).setMessage("Second").show() }, "SampleCine", 400, 320, 1f,
         )
+        settings.settle()
         assertNotEquals(firstId, second.sessionId)
         assertTrue(second.open)
         assertFalse(settings.session.poll(firstId).open)

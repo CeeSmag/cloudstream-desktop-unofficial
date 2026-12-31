@@ -106,6 +106,6 @@ fun fileByAddress(): Any? = plain.readTree(URL(outsideFile))
 
 fun fileByReader(): Any? = plain.readerFor(Map::class.java).readValue<Any>(URL(outsideFile))
 
-fun fileByParser(): Any? = plain.factory.createParser(URL(outsideFile)).readValueAsTree<com.fasterxml.jackson.databind.JsonNode>()
+fun fileByParser(): Any? = plain.factory.createParser(URL(outsideFile)).use { it.readValueAsTree<com.fasterxml.jackson.databind.JsonNode>() }
 
 fun homeHost(): Any? = plain.readValue("\"localhost\"", InetAddress::class.java)
