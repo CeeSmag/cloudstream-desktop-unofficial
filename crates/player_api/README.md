@@ -10,6 +10,7 @@ Player-neutral contract: what the app asks of a video player and what it reports
   another player (`RoutedPlayer` in `app_services`) must implement every method, including those
   with default bodies — a forgotten one silently keeps the default.
 - **Public API:** see `src/lib.rs` (`VideoPlayer`, `PlaybackRequest` with `Seeking`,
-  `PlaybackStatus` with its `downloaded` `TimeRange`s, `PlayerError`, tracks, languages, frames,
+  `PlaybackStatus` with its `downloaded` `TimeRange`s and `whole_length_ms` (none while a length only
+  follows what was read), `PlayerNotice` (audio left out, no sound, cannot keep up), `PlayerError`, tracks, languages, frames,
   chapters, cache limits).
 - **Test:** `cargo test -p player_api`

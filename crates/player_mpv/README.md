@@ -15,6 +15,10 @@ if it is missing.
   then drawn at 1/1.5 of the window's size and enlarged (`playback_relief`, `picture_size`; windows of 900
   lines and more), and the full size is tried again after 5, 10, 20... minutes and for the next stream.
   When that does not help, or the processor decodes, `PlayerNotice::CannotKeepUp` is raised once.
+- **No sound:** `sound_watch` raises `PlayerNotice::NoSound` once for a stream that shows a picture but
+  has had no audio of its own for 2 s and no separate audio file that plays or is still on its way.
+- **Length:** for a stream that does not say how long it is, mpv's `duration` is what it has read so far;
+  `length_watch` tells that from a real length (`PlaybackStatus::whole_length_ms`).
 - **Late pictures:** while the processor decodes, `late_pictures` lets mpv show pictures that are a little
   late instead of leaving nearly all of them out, until the sound is 0.15 s ahead.
 - **Locating libmpv:** `CS_LIBMPV_PATH`, then the executable's folder, then the working folder, and
