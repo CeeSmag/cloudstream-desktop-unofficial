@@ -32,23 +32,23 @@ class ReplyMapperTest {
 
     @Test
     fun `the kinds of names that differ from a Java bean's`() {
-        val reply = OddNames(isLive = true, issue = "no", Seconds(3), named = "x")
+        assertEquals(setOf("isLive", "issue", "wait"), namesWritten(OddNames(isLive = true, issue = "no", Seconds(3))))
+        assertEquals(setOf("other_name"), namesWritten(Renamed("x")))
+    }
 
+    private fun namesWritten(reply: Any): Set<String> {
         val written = replyMapper.readTree(replyMapper.writeValueAsString(reply))
-
         assertEquals(jacksonObjectMapper().readTree(jacksonObjectMapper().writeValueAsString(reply)), written)
-        assertEquals(setOf("isLive", "issue", "wait", "other_name"), written.fieldNames().asSequence().toSet())
+        return written.fieldNames().asSequence().toSet()
     }
 
     @JvmInline
     value class Seconds(val count: Int)
 
-    class OddNames(
-        val isLive: Boolean,
-        val issue: String,
-        val wait: Seconds,
-        @param:JsonProperty("other_name") val named: String,
-    )
+    class OddNames(val isLive: Boolean, val issue: String, val wait: Seconds)
+
+    /** Apart from the value class: beside one, Kotlin puts the annotation where neither mapper finds it. */
+    class Renamed(@param:JsonProperty("other_name") val named: String)
 
     /** Null for a class that cannot be written: a lambda, a class whose library is not there. */
     private fun ObjectMapper.namesIn(type: Class<*>): Set<String>? = runCatching {
