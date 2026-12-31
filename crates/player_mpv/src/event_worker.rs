@@ -2,12 +2,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use player_api::{DirectVideoTarget, MediaTrack, TrackKind};
+use player_api::{DirectVideoTarget, MediaTrack, PlayerNotice, TrackKind};
 
 use crate::audio_attacher::{
     attach_external_audio_in_background, has_audio_track, ExternalAudioRequest,
 };
-use crate::cached_ranges::downloaded_ranges;
+use crate::cached_ranges::{read_cache_state, CacheState};
 use crate::chapter_reader::read_chapters;
 use crate::diagnostics_timer::{DiagnosticsTimer, DIAGNOSTICS_DELAY};
 use crate::direct_output::DirectOutput;
@@ -16,6 +16,7 @@ use crate::external_tracks::{
 };
 use crate::health_watch::HealthWatch;
 use crate::hwdec_problem::HwdecProblem;
+use crate::length_watch::LengthWatch;
 use crate::load_tracker::LoadTracker;
 use crate::mpv_api::MpvHandle;
 use crate::mpv_event::MpvEvent;
@@ -24,6 +25,7 @@ use crate::picture_size::PictureSize;
 use crate::playback_diagnostics::read_diagnostics;
 use crate::preferred_audio::{preferred_audio_choice, AudioChoice, AudioPreference};
 use crate::preferred_subtitles::{preferred_subtitle_choice, SubtitleChoice, SubtitlePreference};
+use crate::sound_watch::{has_no_sound, SoundWatch};
 use crate::status_tracker::{Reading, StatusTracker};
 use crate::stream_notice::StreamNotice;
 use crate::track_reader::{
@@ -59,6 +61,8 @@ impl EventWorker {
         let mut loads = LoadTracker::default();
         let mut diagnostics = DiagnosticsTimer::new(DIAGNOSTICS_DELAY);
         let mut health = HealthWatch::default();
+        let mut length = LengthWatch::default();
+        let mut sound = SoundWatch::default();
         while !self.stop_flag.load(Ordering::Relaxed) {
             let event = self.handle.wait_event(EVENT_WAIT);
             self.tracker.apply(event);
@@ -72,10 +76,12 @@ impl EventWorker {
             if event == MpvEvent::Shutdown {
                 break;
             }
-            self.poll_progress();
+            self.poll_progress(&mut length, loads.open());
             self.watch_health(&mut health, loads.open());
             ticks += 1;
-            self.refresh_periodic(ticks, loads.loaded());
+            if self.refresh_periodic(ticks, loads.loaded()) {
+                self.watch_sound(&mut sound, loads.loaded());
+            }
         }
         Self::end_health_watch(health);
     }
@@ -100,13 +106,33 @@ impl EventWorker {
         );
     }
 
-    fn refresh_periodic(&self, ticks: u32, loaded: Option<u64>) {
+    /// Re-reads the tracks and chapters when it is time to; returns whether it was.
+    fn refresh_periodic(&self, ticks: u32, loaded: Option<u64>) -> bool {
         let periodic = crate::track_refresh::due(ticks, &self.tracker.snapshot().state);
         if periodic || self.external_tracks.take_dirty() {
             self.refresh_tracks(loaded);
         }
         if periodic {
             self.refresh_chapters();
+        }
+        periodic
+    }
+
+    /// Raises [`PlayerNotice::NoSound`] once about a stream that has none.
+    fn watch_sound(&self, watch: &mut SoundWatch, loaded: Option<u64>) {
+        let silent = loaded.filter(|generation| {
+            has_no_sound(
+                &self.tracker.tracks(),
+                self.tracker.snapshot().has_video,
+                self.external_tracks.may_bring_sound(*generation),
+            )
+        });
+        if !watch.should_tell(Instant::now(), silent) {
+            return;
+        }
+        if let Some(generation) = silent {
+            tracing::info!(generation, "the stream has no sound");
+            self.notice.raise(generation, PlayerNotice::NoSound);
         }
     }
 
@@ -303,21 +329,22 @@ impl EventWorker {
         !self.handle.get_flag("pause").unwrap_or(false) && self.core_idle()
     }
 
-    fn poll_progress(&self) {
+    fn poll_progress(&self, length: &mut LengthWatch, open: Option<u64>) {
         // Taken before mpv is read: a pause given while reading makes this reading out of date.
         let pause_commands = self.tracker.pause_commands();
-        let Some(position) = self.handle.get_double("time-pos") else {
+        let position = self.handle.get_double("time-pos");
+        if position.is_none() && open.is_none() {
+            return;
+        }
+        let duration_ms = self.duration_ms();
+        let cache = self.cache_state();
+        let is_length_known = length.is_known(open, duration_ms, &cache);
+        let Some(position) = position else {
             // No position yet: the opening seek or the first data is still on its way.
+            self.tracker.set_length(duration_ms, is_length_known);
             self.tracker.set_waiting(self.waiting_for_data());
             return;
         };
-        // Live streams (infinite HLS or dynamic DASH) often have no finite `duration` property in
-        // mpv; defaulting to 0.0 keeps `position_ms` and the `pause` state updating normally.
-        let duration = self
-            .handle
-            .get_double("duration")
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .unwrap_or(0.0);
         let paused = self.handle.get_flag("pause").unwrap_or(false);
         let paused_for_cache = self.handle.get_flag("paused-for-cache").unwrap_or(false);
         // `core-idle` is true while mpv waits for data or a seek (the first picture after a resume
@@ -335,7 +362,6 @@ impl EventWorker {
             .filter(|d| d.is_finite() && *d > 0.0)
             .unwrap_or(0.0);
         let position_ms = (position.max(0.0) * 1000.0) as i64;
-        let duration_ms = (duration * 1000.0) as i64;
         let mut buffered_ms = position_ms + (cache_sec * 1000.0) as i64;
         if duration_ms > 0 && buffered_ms > duration_ms {
             buffered_ms = duration_ms;
@@ -343,20 +369,30 @@ impl EventWorker {
         self.tracker.update_progress(Reading {
             position_ms,
             duration_ms,
+            is_length_known,
             paused,
             buffered_ms,
             is_buffering,
             buffer_percent,
-            downloaded: self.downloaded(),
+            downloaded: cache.downloaded,
             pause_commands,
         });
     }
 
-    /// The stretches mpv already holds (where a jump lands at once).
-    fn downloaded(&self) -> Vec<player_api::TimeRange> {
+    /// The length mpv gives. Live streams (infinite HLS or dynamic DASH) often have no finite one;
+    /// 0 for them keeps the position and the pause state updating normally.
+    fn duration_ms(&self) -> i64 {
+        self.handle
+            .get_double("duration")
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map_or(0, |seconds| (seconds * 1000.0) as i64)
+    }
+
+    /// What mpv already holds of the stream (where a jump lands at once), and how far it has read.
+    fn cache_state(&self) -> CacheState {
         self.handle
             .get_string("demuxer-cache-state")
-            .map(|state| downloaded_ranges(&state))
+            .map(|state| read_cache_state(&state))
             .unwrap_or_default()
     }
 }

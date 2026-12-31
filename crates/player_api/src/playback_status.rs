@@ -23,8 +23,11 @@ pub struct PlaybackStatus {
     pub state: PlaybackState,
     /// Position in milliseconds.
     pub position_ms: i64,
-    /// Stream length in milliseconds, 0 when unknown.
+    /// Stream length in milliseconds, 0 when unknown. For a stream that does not say how long it
+    /// is, only as far as it was read (see [`PlaybackStatus::whole_length_ms`]).
     pub duration_ms: i64,
+    /// Whether `duration_ms` is the length of the whole stream and will not grow any more.
+    pub is_length_known: bool,
     /// Whether the stream has a picture. `false` once loaded means audio only (for example an
     /// `.mp3` source), so the app should not keep showing the previous picture.
     pub has_video: bool,
@@ -36,6 +39,15 @@ pub struct PlaybackStatus {
     pub buffer_percent: Option<u32>,
     /// The stretches of the stream already downloaded, where a jump lands at once.
     pub downloaded: Vec<TimeRange>,
+}
+
+impl PlaybackStatus {
+    /// The length of the whole stream; `None` while it is unknown or still growing. What has
+    /// played to its end is as long as it was.
+    pub fn whole_length_ms(&self) -> Option<i64> {
+        let is_known = self.is_length_known || self.state == PlaybackState::Ended;
+        (is_known && self.duration_ms > 0).then_some(self.duration_ms)
+    }
 }
 
 /// A stretch of a stream, in milliseconds from its start.
@@ -57,6 +69,23 @@ impl TimeRange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_length_is_told_once_it_cannot_grow_any_more() {
+        let mut status = PlaybackStatus {
+            state: PlaybackState::Playing,
+            duration_ms: 22_000,
+            ..PlaybackStatus::default()
+        };
+        assert_eq!(status.whole_length_ms(), None, "read this far");
+        status.is_length_known = true;
+        assert_eq!(status.whole_length_ms(), Some(22_000));
+        status.is_length_known = false;
+        status.state = PlaybackState::Ended;
+        assert_eq!(status.whole_length_ms(), Some(22_000), "it is over");
+        status.duration_ms = 0;
+        assert_eq!(status.whole_length_ms(), None);
+    }
 
     #[test]
     fn time_range_contains_both_ends_and_nothing_outside() {

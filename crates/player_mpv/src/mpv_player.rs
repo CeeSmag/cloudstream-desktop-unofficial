@@ -376,7 +376,7 @@ impl VideoPlayer for MpvPlayer {
 
     fn take_notices(&self) -> Vec<PlayerNotice> {
         let playing = self.stream_generation.load(Ordering::SeqCst);
-        self.notice.take(playing).into_iter().collect()
+        self.notice.take(playing)
     }
 
     fn direct_target(&self) -> Option<Arc<dyn DirectVideoTarget>> {

@@ -9,6 +9,8 @@ use crate::mpv_event::{EndReason, MpvEvent};
 pub(crate) struct Reading {
     pub(crate) position_ms: i64,
     pub(crate) duration_ms: i64,
+    /// `duration_ms` is the whole length, not only how far mpv has read.
+    pub(crate) is_length_known: bool,
     pub(crate) paused: bool,
     pub(crate) buffered_ms: i64,
     pub(crate) is_buffering: bool,
@@ -152,11 +154,23 @@ impl StatusTracker {
         }
         status.position_ms = reading.position_ms;
         status.duration_ms = reading.duration_ms;
+        status.is_length_known = reading.is_length_known;
         status.buffered_ms = reading.buffered_ms;
         status.is_buffering = reading.is_buffering;
         status.buffer_percent = reading.buffer_percent;
         status.downloaded = reading.downloaded;
         status.state = paused_state(reading.paused);
+    }
+
+    /// Records the length of a loaded stream before it has a position: one that is opened past its
+    /// end is over without ever having one.
+    pub(crate) fn set_length(&self, duration_ms: i64, is_known: bool) {
+        let mut tracked = self.lock();
+        let status = &mut tracked.status;
+        if matches!(status.state, PlaybackState::Playing | PlaybackState::Paused) {
+            status.duration_ms = duration_ms;
+            status.is_length_known = is_known;
+        }
     }
 
     /// Records that the stream is (not) waiting for its first data, while no position is known

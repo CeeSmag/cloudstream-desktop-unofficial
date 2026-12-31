@@ -10,6 +10,9 @@ pub enum PlayerNotice {
         /// How many files were left out.
         count: usize,
     },
+    /// The stream has a picture but no sound at all: no audio track of its own, and no separate
+    /// audio file that plays or is still on its way. Raised at most once for a stream.
+    NoSound,
     /// This PC loses so many pictures of the stream that it plainly stutters. Raised at most once
     /// for a stream.
     CannotKeepUp,
