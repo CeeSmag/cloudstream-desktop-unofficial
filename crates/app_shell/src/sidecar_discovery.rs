@@ -47,20 +47,27 @@ pub(crate) fn discover() -> Result<SidecarLaunchConfig, GatewayError> {
 
 /// `target/{debug|release}/cloudstream` → `target/bundle-cache/cs-sidecar-dist` when that exists.
 fn dev_bundle_cache(exe: PathBuf) -> Option<SidecarLaunchConfig> {
-    let target_dir = exe.parent()?.parent()?;
-    let home = target_dir.join("bundle-cache").join("cs-sidecar-dist");
+    let cache = exe.parent()?.parent()?.join("bundle-cache");
+    let home = cache.join("cs-sidecar-dist");
     if !home.join("bin").is_dir() {
         return None;
     }
-    let jre = target_dir.join("bundle-cache").join("jre-linux-x64");
     let java_home = std::env::var_os("CS_SIDECAR_JAVA_HOME")
         .map(PathBuf::from)
-        .or_else(|| jre.join("bin").is_dir().then_some(jre))
+        .or_else(|| cached_java(&cache))
         .or_else(find_jdk21);
     Some(SidecarLaunchConfig::for_install(
         &home,
         java_home.as_deref(),
     ))
+}
+
+/// The runtime `scripts/build_release.sh` linked, or the whole one it ships where it cannot link any.
+fn cached_java(cache: &Path) -> Option<PathBuf> {
+    ["java-runtime", "jre-linux-x64", "jre-linux-aarch64"]
+        .iter()
+        .map(|name| cache.join(name))
+        .find(|java| java.join("bin").is_dir())
 }
 
 /// The sidecar and Java that ship with the app: `sidecar` and `jre` folders next to the program,
@@ -137,6 +144,17 @@ mod tests {
         let config = dev_bundle_cache(exe).expect("cache");
         assert!(config.program.starts_with(home.join("bin")));
         std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn the_linked_java_runtime_of_the_release_script_comes_first() {
+        let cache = std::env::temp_dir().join(format!("cs_dev_java_{}", std::process::id()));
+        assert_eq!(cached_java(&cache), None);
+        for name in ["jre-linux-x64", "java-runtime"] {
+            std::fs::create_dir_all(cache.join(name).join("bin")).expect("java");
+            assert_eq!(cached_java(&cache), Some(cache.join(name)));
+        }
+        std::fs::remove_dir_all(&cache).expect("cleanup");
     }
 
     #[test]
