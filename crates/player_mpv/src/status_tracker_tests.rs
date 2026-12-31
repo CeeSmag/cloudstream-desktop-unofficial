@@ -86,6 +86,13 @@ fn end_events_map_to_ended_idle_and_failed() {
 }
 
 #[test]
+fn failure_text_explains_a_video_that_is_over_before_the_place_it_was_opened_at() {
+    let plain = "there is nothing to play from this point on, so the video may be too short";
+    assert_eq!(failure_text(NOTHING_TO_PLAY), plain);
+    assert_eq!(failure_text(-13), "mpv error -13");
+}
+
+#[test]
 fn a_pause_shows_at_once_and_keeps_the_position() {
     let tracker = playing_tracker();
     tracker.update_progress(fresh(&tracker, 4_000, 9_000, false));
