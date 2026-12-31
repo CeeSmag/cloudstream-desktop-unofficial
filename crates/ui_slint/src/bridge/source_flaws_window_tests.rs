@@ -16,6 +16,7 @@ use player_api::{
 use storage::{ResumeStore, WatchProgressStore};
 
 use super::expected_length_of;
+use crate::bridge::player_exit::exit_player;
 use crate::bridge::player_polling::poll_player;
 use crate::bridge::stream_events::show_open_update;
 use crate::bridge::stream_opening::{start_selected, switch_source};
@@ -280,6 +281,52 @@ fn the_only_source_plays_although_it_is_another_video_and_does_not_count() {
     let resume = ResumeStore::new(Arc::clone(&rig.bridge.database));
     let pointer = resume.get("SampleCine", "https://samplecine.test/show");
     assert_eq!(pointer.expect("get"), None, "nothing was moved on");
+}
+
+/// The episode was left at 40 minutes; its first source is asked for and has shown nothing yet.
+fn loading_from_forty_minutes(label: &str) -> Rig {
+    let rig = Rig::opened(label, open_of(&["first", "second"]), PlaybackKind::Title);
+    save_forty_minutes(&rig);
+    start_selected(&rig.bridge.ctx, &rig.bridge.ui, 0);
+    rig.sees(PlaybackState::Loading, 0, 0);
+    rig
+}
+
+fn assert_both_from_forty_minutes_and_kept(rig: &Rig) {
+    let forty = 40 * MINUTE;
+    assert_eq!(
+        rig.player.played(),
+        [("first".to_owned(), forty), ("second".to_owned(), forty)]
+    );
+    exit_player(&rig.bridge.ctx, &rig.bridge.ui, None);
+    let progress = WatchProgressStore::new(Arc::clone(&rig.bridge.database));
+    let saved = progress.get("SampleCine", EPISODE).expect("get");
+    assert_eq!(saved.map(|entry| entry.position_ms), Some(forty));
+}
+
+#[test]
+fn a_source_that_fails_before_it_plays_is_followed_at_the_saved_place() {
+    let rig = loading_from_forty_minutes("place_failed");
+    rig.sees(PlaybackState::Failed("mpv error -13".to_owned()), 0, 0);
+    assert_both_from_forty_minutes_and_kept(&rig);
+}
+
+#[test]
+fn a_source_changed_while_it_loads_is_followed_at_the_saved_place() {
+    let rig = loading_from_forty_minutes("place_changed");
+    switch_source(&rig.bridge.ctx, 1);
+    assert_both_from_forty_minutes_and_kept(&rig);
+}
+
+/// The start of a video is a place like any other once it was on screen.
+#[test]
+fn a_source_changed_at_the_very_start_goes_on_there() {
+    let rig = loading_from_forty_minutes("place_start");
+    rig.sees(PlaybackState::Playing, 40 * MINUTE, 45 * MINUTE);
+    rig.sees(PlaybackState::Playing, 0, 45 * MINUTE);
+    switch_source(&rig.bridge.ctx, 1);
+    let played = rig.player.played();
+    assert_eq!(played.last(), Some(&("second".to_owned(), 0)));
 }
 
 /// Where the viewer left the episode, from a source of the right length.

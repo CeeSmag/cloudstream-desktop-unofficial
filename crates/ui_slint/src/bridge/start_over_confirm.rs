@@ -1,6 +1,6 @@
 //! Asks before switching to a source that can't skip ahead while the video is past the point it can
 //! catch up to: switching would start the video over (the owner's rule: ask, never silently lose
-//! the place). The fallback after a failure cannot ask and only tells (`switch_source`).
+//! the place). The fallback after a failure cannot ask and only tells (`switch_to`).
 //!
 //! The question belongs to the video it was asked for: an answer that arrives after another video
 //! was opened (or its sources were refreshed) is dropped.
@@ -12,6 +12,7 @@ use crate::request_tickets::Ticket;
 use crate::{CloudStream, StartOverConfirm};
 
 use super::bridge_context::BridgeContext;
+use super::source_flaws::place_in_title;
 use super::stream_opening::switch_source;
 
 /// The source the viewer picked, for the video the question was asked for.
@@ -39,7 +40,7 @@ pub(crate) fn pick_source(ctx: &BridgeContext, index: usize) {
         let session = ctx.session.borrow();
         (session.seek_of(index), session.open_ticket)
     };
-    let position = ui.get_position_ms() as i64;
+    let position = place_in_title(ctx, &ui);
     match ticket.filter(|_| needs_start_over_confirm(seek, position)) {
         Some(ticket) => {
             tracing::debug!(

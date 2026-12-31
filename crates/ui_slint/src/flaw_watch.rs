@@ -29,6 +29,8 @@ pub(crate) struct FlawWatch {
     changes: u32,
     chosen_by: ChosenBy,
     wanted_ms: i64,
+    /// It showed something, so its position is one.
+    has_played: bool,
     is_silent: bool,
     wrong_length: Option<WrongLength>,
 }
@@ -43,6 +45,25 @@ impl FlawWatch {
             wanted_ms,
             ..Self::default()
         };
+    }
+
+    /// The player says the stream is at `position_ms` (0 as long as it shows nothing).
+    pub(crate) fn playing(&mut self, position_ms: i64) {
+        self.has_played |= position_ms > 0;
+    }
+
+    /// Where the viewer is in the title, given the position on screen: another source goes on
+    /// there. A stream that has shown nothing yet has no position, and one in another video says
+    /// nothing about the title: then it is where the stream was wanted to start. Without this, a
+    /// source that fails while it loads is followed by one from 0:00, which soon replaces the
+    /// saved place.
+    pub(crate) fn place(&self, position_ms: i64) -> i64 {
+        let has_position = self.has_played || position_ms > 0;
+        if has_position && self.wrong_length.is_none() {
+            position_ms
+        } else {
+            self.wanted_ms
+        }
     }
 
     /// Takes what the player says about the stream; returns a flaw that is new, each once.
@@ -81,15 +102,9 @@ impl FlawWatch {
         self.chosen_by == ChosenBy::App && self.changes < MAX_CHANGES && flaw < self.flaw()
     }
 
-    /// The app leaves the stream: where the next one starts, given the position on screen. A place
-    /// in another video says nothing about the title, and one that never got going has none.
-    pub(crate) fn leave(&mut self, position_ms: i64) -> i64 {
+    /// The app leaves the stream for a better one: counts towards the limit.
+    pub(crate) fn leave(&mut self) {
         self.changes += 1;
-        if self.wrong_length.is_some() || position_ms <= 0 {
-            self.wanted_ms
-        } else {
-            position_ms
-        }
     }
 }
 
@@ -162,8 +177,8 @@ mod tests {
         let mut watch = silent(ChosenBy::App);
         for _ in 0..MAX_CHANGES {
             assert!(watch.may_leave_for(None));
-            let position = watch.leave(4_000);
-            watch.started(ChosenBy::App, position);
+            watch.leave();
+            watch.started(ChosenBy::App, 4_000);
             watch.found(true, None);
         }
         assert!(!watch.may_leave_for(None));
@@ -174,17 +189,24 @@ mod tests {
     }
 
     #[test]
-    fn the_next_source_starts_where_the_viewer_is_or_wanted_to_be() {
+    fn place_is_where_the_viewer_is_or_wanted_to_be() {
         let started = |found: Option<WrongLength>| {
             let mut watch = FlawWatch::default();
             watch.started(ChosenBy::App, 2_400_000);
             watch.found(true, found);
             watch
         };
-        assert_eq!(started(None).leave(2_403_000), 2_403_000);
-        assert_eq!(started(None).leave(0), 2_400_000, "no position yet");
-        assert_eq!(started(Some(TooShort)).leave(22_000), 2_400_000);
-        assert_eq!(started(Some(TooLong)).leave(2_403_000), 2_400_000);
+        assert_eq!(started(None).place(2_403_000), 2_403_000);
+        assert_eq!(started(Some(TooShort)).place(22_000), 2_400_000);
+        assert_eq!(started(Some(TooLong)).place(2_403_000), 2_400_000);
+
+        let mut watch = started(None);
+        watch.playing(0);
+        assert_eq!(watch.place(0), 2_400_000, "nothing was shown yet");
+        watch.playing(2_400_100);
+        assert_eq!(watch.place(0), 0, "the viewer went back to the start");
+        watch.started(ChosenBy::App, 1_000);
+        assert_eq!(watch.place(0), 1_000, "a new stream shows nothing at first");
     }
 
     #[test]

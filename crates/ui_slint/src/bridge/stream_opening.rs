@@ -26,7 +26,7 @@ use super::player_feedback::{show_feedback, show_from_start_feedback};
 use super::player_polling::{clear_video_frame, reset_tracks_ui, sync_subtitles_indicator};
 use super::seek_source_preference::seek_policy;
 use super::smoother_switch::withdraw_offer;
-use super::source_flaws::expected_length_of;
+use super::source_flaws::{expected_length_of, place_in_title};
 use super::source_picker::show_sources;
 use super::subtitle_delivery::{DeliveryRequest, SubtitleDeliveryHandle};
 use super::subtitle_online_setting::finds_by_itself;
@@ -398,10 +398,10 @@ fn apply_watching_cache(ctx: &BridgeContext, playback: &app_services::PlaybackSe
     }
 }
 
-/// Plays the source of the list the viewer chose from the current position.
+/// Plays the source of the list the viewer chose from where they are in the title.
 pub(crate) fn switch_source(ctx: &BridgeContext, index: usize) {
     if let Some(ui) = ctx.window() {
-        switch_to(ctx, index, ui.get_position_ms() as i64, ChosenBy::Viewer);
+        switch_to(ctx, index, place_in_title(ctx, &ui), ChosenBy::Viewer);
     }
 }
 

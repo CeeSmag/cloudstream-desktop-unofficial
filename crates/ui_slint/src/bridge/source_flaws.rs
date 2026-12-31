@@ -39,6 +39,12 @@ pub(crate) fn expected_length_of(
     ExpectedLength::of_title(&details.media_type, is_episode, runtime_minutes)
 }
 
+/// Where the viewer is in the title: another source goes on there.
+pub(crate) fn place_in_title(ctx: &BridgeContext, ui: &CloudStream) -> i64 {
+    let position_ms = ui.get_position_ms() as i64;
+    ctx.session.borrow().flaws.place(position_ms)
+}
+
 /// Looks at what the player says about the stream. Returns whether another source started: then
 /// `status` is about a stream that is gone.
 pub(crate) fn watch_flaws(
@@ -50,6 +56,7 @@ pub(crate) fn watch_flaws(
     let is_silent = notices.contains(&PlayerNotice::NoSound);
     let found = {
         let mut session = ctx.session.borrow_mut();
+        session.flaws.playing(status.position_ms);
         let wrong = wrong_length(session.expected_length, status);
         let found = session.flaws.found(is_silent, wrong);
         if let Some(flaw) = found {
@@ -79,9 +86,9 @@ pub(crate) fn leave_flawed_source(ctx: &BridgeContext, ui: &CloudStream) -> bool
     let Some((flaw, index)) = better_source(ctx) else {
         return false;
     };
-    let position_ms = ui.get_position_ms() as i64;
+    let start_ms = place_in_title(ctx, ui);
     let text = left_flaw_text(on_screen(ctx, flaw, ui.get_duration_ms() as i64));
-    let start_ms = ctx.session.borrow_mut().flaws.leave(position_ms);
+    ctx.session.borrow_mut().flaws.leave();
     tracing::info!(?flaw, index, start_ms, "going on to a better source");
     ui.set_notice(text.into());
     switch_to(ctx, index, start_ms, ChosenBy::App);

@@ -11,6 +11,7 @@ use super::bridge_context::BridgeContext;
 use super::details_callbacks::play_episode;
 use super::player_exit::exit_player;
 use super::seek_source_preference::allows_from_start;
+use super::source_flaws::place_in_title;
 use super::source_picker::show_sources;
 use super::stream_events::sync_focus_ui;
 use super::stream_opening::{begin_open, switch_to};
@@ -59,7 +60,7 @@ fn fallback_to_source(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
         session.on_playback_failed_focus()
     };
     sync_focus_ui(ui, next_focus);
-    switch_to(ctx, index, ui.get_position_ms() as i64, ChosenBy::App);
+    switch_to(ctx, index, place_in_title(ctx, ui), ChosenBy::App);
     show_sources(ctx);
 }
 
