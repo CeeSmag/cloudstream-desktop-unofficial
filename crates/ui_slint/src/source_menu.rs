@@ -6,6 +6,10 @@
 //! broken by quality then order.
 //! The viewer can filter to a single resolution group (`1080p` or `2160p`, or none) and to streams
 //! with subtitles in chosen preferred languages.
+//!
+//! The menu starts on the preferred resolution of the Settings. That filter is the app's, not the
+//! viewer's, so it never empties the list: it gives way when no stream passes it
+//! ([`SourceFilter::settle`]). A filter the viewer pressed stays, even with nothing to show.
 
 use app_services::{
     full_label, is_audio_only_url, link_rank, stream_kind, LinkHealth, PreferredResolution,
@@ -21,6 +25,16 @@ pub(crate) enum Tier {
     Hd,
     /// Above 1080p: 1440p, 2160p and higher.
     Uhd,
+}
+
+impl Tier {
+    /// What its toggle says.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Hd => "1080p",
+            Self::Uhd => "2160p",
+        }
+    }
 }
 
 /// The group of a stream's vertical resolution as the provider reports it; None when unknown.
@@ -43,8 +57,8 @@ pub(crate) fn preferred_resolution_labels() -> Vec<String> {
 /// Human-readable label for a [`PreferredResolution`] choice.
 pub(crate) fn preferred_resolution_label(resolution: PreferredResolution) -> &'static str {
     match resolution {
-        PreferredResolution::Hd => "1080p",
-        PreferredResolution::Uhd => "2160p",
+        PreferredResolution::Hd => Tier::Hd.label(),
+        PreferredResolution::Uhd => Tier::Uhd.label(),
         PreferredResolution::Any => "Any (largest file)",
     }
 }
@@ -56,11 +70,33 @@ pub(crate) fn parse_preferred_resolution_label(label: &str) -> Option<PreferredR
         .find(|choice| preferred_resolution_label(*choice) == label)
 }
 
-/// The filters the viewer toggled in the menu.
+/// Which resolutions the menu shows, and who wanted it so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ResolutionFilter {
+    /// Every resolution.
+    #[default]
+    Any,
+    /// The preferred resolution of the Settings, set by the app. Every resolution is shown while
+    /// it `gave_way`, because nothing passed it.
+    Preferred { tier: Tier, gave_way: bool },
+    /// Pressed by the viewer.
+    Chosen(Tier),
+}
+
+impl ResolutionFilter {
+    /// The one group that is shown now (`None`: all of them).
+    pub(crate) fn tier(self) -> Option<Tier> {
+        match self {
+            Self::Any | Self::Preferred { gave_way: true, .. } => None,
+            Self::Preferred { tier, .. } | Self::Chosen(tier) => Some(tier),
+        }
+    }
+}
+
+/// The filters of the menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SourceFilter {
-    /// Selected resolution group (`None` shows every resolution; at most one may be active).
-    pub(crate) tier: Option<Tier>,
+    pub(crate) resolution: ResolutionFilter,
     /// Names of the wanted subtitle languages (`English`).
     pub(crate) subtitles: Vec<String>,
 }
@@ -68,24 +104,58 @@ pub(crate) struct SourceFilter {
 impl SourceFilter {
     /// Initial filter for a newly opened video: starts with the Settings preferred resolution selected.
     pub(crate) fn for_preferred(preferred: PreferredResolution) -> Self {
-        let tier = match preferred {
-            PreferredResolution::Hd => Some(Tier::Hd),
-            PreferredResolution::Uhd => Some(Tier::Uhd),
-            PreferredResolution::Any => None,
+        let set_by_app = |tier| ResolutionFilter::Preferred {
+            tier,
+            gave_way: false,
+        };
+        let resolution = match preferred {
+            PreferredResolution::Hd => set_by_app(Tier::Hd),
+            PreferredResolution::Uhd => set_by_app(Tier::Uhd),
+            PreferredResolution::Any => ResolutionFilter::Any,
         };
         Self {
-            tier,
+            resolution,
             subtitles: Vec::new(),
         }
     }
 
-    /// Selects `tier` exclusively, or clears the resolution filter when toggled again.
-    pub(crate) fn toggle_tier(&mut self, tier: Tier) {
-        self.tier = if self.tier == Some(tier) {
-            None
-        } else {
-            Some(tier)
+    /// Decides whether the preferred resolution holds for `list` or gives way because no stream
+    /// passes it. Streams arrive while the menu is `on_screen`: there it can give way but not come
+    /// back, or the list would shrink under the viewer's hand when the first stream of that
+    /// resolution arrives. The next opening decides anew.
+    pub(crate) fn settle(&mut self, list: &SourceList<'_>, on_screen: bool) {
+        let ResolutionFilter::Preferred { tier, gave_way } = self.resolution else {
+            return;
         };
+        let candidates = offered(list);
+        let nothing_passes = !candidates.is_empty()
+            && !candidates
+                .iter()
+                .any(|c| c.is_in(tier) && self.keeps_subtitles(c, list));
+        self.resolution = ResolutionFilter::Preferred {
+            tier,
+            gave_way: nothing_passes || (on_screen && gave_way),
+        };
+    }
+
+    /// Shows `tier` only, or every resolution when it was the one shown.
+    pub(crate) fn toggle_tier(&mut self, tier: Tier) {
+        self.resolution = if self.resolution.tier() == Some(tier) {
+            ResolutionFilter::Any
+        } else {
+            ResolutionFilter::Chosen(tier)
+        };
+    }
+
+    /// Whether the subtitle filter alone keeps `candidate`; the playing stream always stays.
+    fn keeps_subtitles(&self, candidate: &Candidate<'_>, list: &SourceList<'_>) -> bool {
+        let is_wanted = |language: &&Language| self.subtitles.iter().any(|n| n == language.name);
+        candidate.index == list.selected
+            || list
+                .preferred
+                .iter()
+                .filter(is_wanted)
+                .all(|language| offers(&candidate.languages, language))
     }
 
     pub(crate) fn toggle_subtitle(&mut self, name: &str) {
@@ -145,6 +215,19 @@ pub(crate) struct SourceMenu {
     pub(crate) resolution_shown: usize,
     /// Streams the subtitle filter alone keeps.
     pub(crate) subtitle_shown: usize,
+    /// While the preferred resolution gave way: one line that says why others are listed.
+    pub(crate) resolution_note: String,
+}
+
+impl SourceMenu {
+    /// Leaves the streams of `shown` (their places in the open list) in that order and puts the
+    /// others below them: for a list the viewer's pointer is on.
+    pub(crate) fn keep_places(&mut self, shown: &[usize]) {
+        self.rows.sort_by_cached_key(|row| {
+            let place = shown.iter().position(|index| *index == row.index);
+            place.unwrap_or(usize::MAX)
+        });
+    }
 }
 
 /// A stream offered by the menu, before the filters.
@@ -156,28 +239,19 @@ struct Candidate<'a> {
     from_start_only: bool,
 }
 
+impl Candidate<'_> {
+    fn is_in(&self, tier: Tier) -> bool {
+        tier_of(self.link.quality) == Some(tier)
+    }
+}
+
 /// Builds the menu for `list` with `filter` applied.
 pub(crate) fn source_menu(list: &SourceList<'_>, filter: &SourceFilter) -> SourceMenu {
     let candidates = offered(list);
-    let wanted: Vec<&Language> = list
-        .preferred
-        .iter()
-        .filter(|language| filter.subtitles.iter().any(|name| name == language.name))
-        .collect();
-    let keeps_subtitles = |c: &Candidate<'_>| {
-        c.index == list.selected || wanted.iter().all(|l| offers(&c.languages, l))
-    };
-    let keeps_tier = |c: &Candidate<'_>| {
-        filter
-            .tier
-            .is_none_or(|wanted| tier_of(c.link.quality) == Some(wanted))
-    };
-    let count_tier = |tier| {
-        candidates
-            .iter()
-            .filter(|c| tier_of(c.link.quality) == Some(tier))
-            .count()
-    };
+    let keeps_subtitles = |c: &Candidate<'_>| filter.keeps_subtitles(c, list);
+    let shown_tier = filter.resolution.tier();
+    let keeps_tier = |c: &Candidate<'_>| shown_tier.is_none_or(|tier| c.is_in(tier));
+    let count_tier = |tier| candidates.iter().filter(|c| c.is_in(tier)).count();
     let mut kept: Vec<&Candidate<'_>> = candidates
         .iter()
         .filter(|c| keeps_subtitles(c) && keeps_tier(c))
@@ -199,6 +273,33 @@ pub(crate) fn source_menu(list: &SourceList<'_>, filter: &SourceFilter) -> Sourc
         uhd_count: count_tier(Tier::Uhd),
         resolution_shown: candidates.iter().filter(|c| keeps_tier(c)).count(),
         subtitle_shown: candidates.iter().filter(|c| keeps_subtitles(c)).count(),
+        resolution_note: resolution_note(filter.resolution, &candidates, &kept),
+    }
+}
+
+/// What to say while the preferred resolution gave way (empty when it did not, or when nothing is
+/// listed anyway).
+fn resolution_note(
+    resolution: ResolutionFilter,
+    offered: &[Candidate<'_>],
+    kept: &[&Candidate<'_>],
+) -> String {
+    let ResolutionFilter::Preferred {
+        tier,
+        gave_way: true,
+    } = resolution
+    else {
+        return String::new();
+    };
+    let name = tier.label();
+    if kept.is_empty() {
+        String::new()
+    } else if kept.iter().any(|c| c.is_in(tier)) {
+        format!("Some are in {name} now. Press {name} to see only those.")
+    } else if offered.iter().any(|c| c.is_in(tier)) {
+        format!("No {name} source has these subtitles. The others are shown.")
+    } else {
+        format!("No {name} source found. The others are shown.")
     }
 }
 

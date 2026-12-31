@@ -543,6 +543,7 @@ fn sample_source_menu_info() -> SourceMenuInfo {
     SourceMenuInfo {
         total: 3,
         resolution_shown: 3,
+        resolution_note: "".into(),
         subtitle_shown: 3,
         tiers: ModelRc::new(VecModel::from(vec![chip("1080p", "2"), chip("2160p", "1")])),
         subtitles: ModelRc::new(VecModel::from(vec![chip("EN", ""), chip("AR", "")])),
