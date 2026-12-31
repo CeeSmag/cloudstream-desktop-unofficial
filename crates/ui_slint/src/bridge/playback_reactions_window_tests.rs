@@ -67,6 +67,7 @@ fn checked() -> CheckedOpen {
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
             decoding: Decoding::default(),
+            flaw: None,
         })
     };
     CheckedOpen {

@@ -83,6 +83,7 @@ mod session;
 mod settings_sections;
 mod skip_lookup_start;
 mod smoother_switch;
+mod source_flaws;
 mod source_picker;
 mod start_over_confirm;
 mod storage_settings_callbacks;

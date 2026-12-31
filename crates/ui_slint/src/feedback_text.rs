@@ -68,9 +68,92 @@ pub(crate) fn notice_feedback(notice: &PlayerNotice) -> (&'static str, String) {
         PlayerNotice::AudioFilesLeftOut { count } => {
             ("audio", format!("{count} audio tracks could not be added"))
         }
+        PlayerNotice::NoSound => ("audio", flaw_text(FlawOnScreen::NoSound)),
         PlayerNotice::CannotKeepUp => {
             ("source", "This PC can't keep up with this video".to_owned())
         }
+    }
+}
+
+/// What is wrong with the video that plays, as the viewer sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FlawOnScreen {
+    NoSound,
+    /// Another video than the title, `length_ms` long (0 when it was over at once).
+    TooShort {
+        length_ms: i64,
+        is_episode: bool,
+    },
+    TooLong {
+        length_ms: i64,
+        is_episode: bool,
+    },
+}
+
+/// What the viewer is told while the video goes on.
+pub(crate) fn flaw_text(flaw: FlawOnScreen) -> String {
+    let title = |is_episode| if is_episode { "episode" } else { "film" };
+    match flaw {
+        FlawOnScreen::NoSound => "This source has no sound".to_owned(),
+        FlawOnScreen::TooShort {
+            length_ms,
+            is_episode,
+        } if length_ms < 1_000 => {
+            format!(
+                "This video was over at once, so it is probably not this {}",
+                title(is_episode)
+            )
+        }
+        FlawOnScreen::TooShort {
+            length_ms,
+            is_episode,
+        } => format!(
+            "This video is only {} long, so it is probably not this {}",
+            length_text(length_ms),
+            title(is_episode)
+        ),
+        FlawOnScreen::TooLong {
+            length_ms,
+            is_episode: true,
+        } => format!(
+            "This file is {} long. It may hold several episodes",
+            length_text(length_ms)
+        ),
+        FlawOnScreen::TooLong { length_ms, .. } => format!(
+            "This file is {} long, so it may be more than this film",
+            length_text(length_ms)
+        ),
+    }
+}
+
+/// What the viewer is told when the app goes on to another source.
+pub(crate) fn left_flaw_text(flaw: FlawOnScreen) -> String {
+    let what = match flaw {
+        FlawOnScreen::NoSound => "That source had no sound".to_owned(),
+        FlawOnScreen::TooShort { length_ms, .. } if length_ms < 1_000 => {
+            "That video was over at once".to_owned()
+        }
+        FlawOnScreen::TooShort { length_ms, .. } => {
+            format!("That video was only {} long", length_text(length_ms))
+        }
+        FlawOnScreen::TooLong { length_ms, .. } => {
+            format!("That file was {} long", length_text(length_ms))
+        }
+    };
+    format!("{what}, so another source plays now")
+}
+
+/// `22 seconds`, `12 minutes` or `6 h 20 min`.
+fn length_text(length_ms: i64) -> String {
+    let seconds = length_ms.max(0) / 1_000;
+    let count = |number: i64, unit: &str| {
+        let ending = if number == 1 { "" } else { "s" };
+        format!("{number} {unit}{ending}")
+    };
+    match (seconds, seconds / 60) {
+        (0..=119, _) => count(seconds, "second"),
+        (_, minutes @ 0..=59) => count(minutes, "minute"),
+        (_, minutes) => format!("{} h {} min", minutes / 60, minutes % 60),
     }
 }
 
@@ -211,6 +294,80 @@ mod tests {
             "3 audio tracks could not be added"
         );
         assert!(notice_feedback(&three).1.chars().count() <= MAX_POPUP_CHARS);
+    }
+
+    #[test]
+    fn flaw_text_says_plainly_what_is_wrong_with_the_video() {
+        let short = |length_ms, is_episode| FlawOnScreen::TooShort {
+            length_ms,
+            is_episode,
+        };
+        let long = |length_ms, is_episode| FlawOnScreen::TooLong {
+            length_ms,
+            is_episode,
+        };
+        let cases = [
+            (FlawOnScreen::NoSound, "This source has no sound"),
+            (
+                short(22_400, false),
+                "This video is only 22 seconds long, so it is probably not this film",
+            ),
+            (
+                short(600_000, true),
+                "This video is only 10 minutes long, so it is probably not this episode",
+            ),
+            (
+                short(0, true),
+                "This video was over at once, so it is probably not this episode",
+            ),
+            (
+                long(22_800_000, true),
+                "This file is 6 h 20 min long. It may hold several episodes",
+            ),
+            (
+                long(22_800_000, false),
+                "This file is 6 h 20 min long, so it may be more than this film",
+            ),
+        ];
+        for (flaw, expected) in cases {
+            assert_eq!(flaw_text(flaw), expected);
+        }
+    }
+
+    #[test]
+    fn left_flaw_text_says_why_another_source_plays() {
+        let short = |length_ms| FlawOnScreen::TooShort {
+            length_ms,
+            is_episode: false,
+        };
+        let long = FlawOnScreen::TooLong {
+            length_ms: 22_800_000,
+            is_episode: true,
+        };
+        let cases = [
+            (FlawOnScreen::NoSound, "That source had no sound"),
+            (short(22_000), "That video was only 22 seconds long"),
+            (short(1), "That video was over at once"),
+            (long, "That file was 6 h 20 min long"),
+        ];
+        for (flaw, why) in cases {
+            let expected = format!("{why}, so another source plays now");
+            assert_eq!(left_flaw_text(flaw), expected);
+        }
+    }
+
+    #[test]
+    fn length_text_uses_the_unit_a_viewer_would() {
+        let cases = [
+            (1_000, "1 second"),
+            (119_999, "119 seconds"),
+            (120_000, "2 minutes"),
+            (3_599_000, "59 minutes"),
+            (3_600_000, "1 h 0 min"),
+        ];
+        for (length_ms, expected) in cases {
+            assert_eq!(length_text(length_ms), expected);
+        }
     }
 
     #[test]

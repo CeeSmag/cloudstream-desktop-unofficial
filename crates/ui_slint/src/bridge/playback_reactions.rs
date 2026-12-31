@@ -1,8 +1,9 @@
 //! Acts on a failed or finished stream: next source, next episode, or close the player.
 
-use app_services::PlaybackItem;
+use app_services::{PlaybackItem, WrongLength};
 use player_api::PlaybackState;
 
+use crate::flaw_watch::ChosenBy;
 use crate::playback_watch::{mark_selected_broken, WatchAction, WatchInput};
 use crate::CloudStream;
 
@@ -12,16 +13,19 @@ use super::player_exit::exit_player;
 use super::seek_source_preference::allows_from_start;
 use super::source_picker::show_sources;
 use super::stream_events::sync_focus_ui;
-use super::stream_opening::{begin_open, switch_source};
+use super::stream_opening::{begin_open, switch_to};
 
 /// Lets [`crate::playback_watch::PlaybackWatch`] decide on `state`, then does it.
 pub(crate) fn react_to_status(ctx: &BridgeContext, ui: &CloudStream, state: &PlaybackState) {
     let action = {
         let mut session = ctx.session.borrow_mut();
-        let has_next_episode = session
-            .target
-            .as_ref()
-            .is_some_and(|item| item.next_episode.is_some());
+        // Another video than the episode ended: the episode was not watched.
+        let was_the_title = session.flaws.wrong_length() != Some(WrongLength::TooShort);
+        let has_next_episode = was_the_title
+            && session
+                .target
+                .as_ref()
+                .is_some_and(|item| item.next_episode.is_some());
         let sources = session.source_checks.clone();
         let input = WatchInput {
             state,
@@ -55,7 +59,7 @@ fn fallback_to_source(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
         session.on_playback_failed_focus()
     };
     sync_focus_ui(ui, next_focus);
-    switch_source(ctx, index);
+    switch_to(ctx, index, ui.get_position_ms() as i64, ChosenBy::App);
     show_sources(ctx);
 }
 

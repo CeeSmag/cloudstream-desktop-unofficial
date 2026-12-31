@@ -18,6 +18,7 @@ fn source(quality: i32, decoding: Decoding) -> (PlayableLink, Option<LinkHealth>
         subtitles: Vec::new(),
         seek: SeekSupport::Seekable,
         decoding,
+        flaw: None,
     };
     (link, Some(health))
 }

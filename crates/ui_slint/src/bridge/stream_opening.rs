@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use app_services::{
-    full_label, PlaybackItem, PlaybackKind, PreferredResolution, StreamSelection, UiServices,
+    full_label, ExpectedLength, PlaybackItem, PlaybackKind, PreferredResolution, SourceFlaw,
+    StreamSelection, UiServices,
 };
 use playback_session::{
     run_open, title_key, CheckedOpen, LiveSources, OpenControl, OpenProgress, OpenRequest,
@@ -13,6 +14,7 @@ use playback_session::{
 
 use crate::background_work::{spawn_work, UiSender};
 use crate::feedback_text::{source_text, PickedBy};
+use crate::flaw_watch::ChosenBy;
 use crate::from_start_plan::{start_plan, StartPlan};
 use crate::request_tickets::{RequestKind, Ticket};
 use crate::source_menu::SourceFilter;
@@ -24,6 +26,7 @@ use super::player_feedback::{show_feedback, show_from_start_feedback};
 use super::player_polling::{clear_video_frame, reset_tracks_ui, sync_subtitles_indicator};
 use super::seek_source_preference::seek_policy;
 use super::smoother_switch::withdraw_offer;
+use super::source_flaws::expected_length_of;
 use super::source_picker::show_sources;
 use super::subtitle_delivery::{DeliveryRequest, SubtitleDeliveryHandle};
 use super::subtitle_online_setting::finds_by_itself;
@@ -33,6 +36,7 @@ pub(crate) struct PlayingNow {
     pub(crate) link: core_model::PlayableLink,
     pub(crate) seek: app_services::SeekSupport,
     pub(crate) decoding: app_services::Decoding,
+    pub(crate) flaw: Option<SourceFlaw>,
 }
 
 /// What a worker needs to open or refresh one video.
@@ -45,6 +49,7 @@ pub(crate) struct OpenJob {
     pub(crate) live: LiveSources,
     pub(crate) preferred_resolution: PreferredResolution,
     pub(crate) seek_policy: playback_session::SeekPolicy,
+    pub(crate) expected_length: ExpectedLength,
 }
 
 /// Starts finding streams for `item` (`data` is the provider's episode or movie payload);
@@ -65,6 +70,7 @@ pub(crate) fn begin_open(ctx: &BridgeContext, item: PlaybackItem, data: String, 
         live,
         preferred_resolution,
         seek_policy: seek_policy(ctx),
+        expected_length: ctx.session.borrow().expected_length,
     };
     let sender = ctx.sender();
     spawn_work("open-streams", move || run_open_job(&job, &sender));
@@ -129,6 +135,7 @@ fn prepare_open_session(
     session.watch.reset();
     session.source_filter = SourceFilter::for_preferred(preferred_resolution);
     session.reset_for_new_open();
+    session.expected_length = expected_length_of(&session, item, data);
     session.subtitle_delivery = start_subtitle_delivery(ctx, item, ticket, HashSet::new());
     (session.control.clone(), session.live.clone(), ticket)
 }
@@ -210,6 +217,7 @@ fn run_open_job(job: &OpenJob, sender: &UiSender) {
         cache: Some(&job.services.title_cache),
         preferred_resolution: job.preferred_resolution,
         seek_policy: job.seek_policy,
+        expected_length: job.expected_length,
         on_progress: &on_progress,
         on_update: &on_update,
         on_ready: &on_ready,
@@ -243,6 +251,7 @@ pub(crate) fn build_refresh_job(ctx: &BridgeContext) -> (OpenJob, Option<Playing
             link,
             seek: session.seek_of(session.selected),
             decoding: session.decoding_of(session.selected),
+            flaw: session.flaw_of(session.selected),
         });
     let item = session
         .target
@@ -264,11 +273,12 @@ pub(crate) fn build_refresh_job(ctx: &BridgeContext) -> (OpenJob, Option<Playing
         live: session.live.clone(),
         preferred_resolution: read_preferred_resolution(ctx),
         seek_policy: seek_policy(ctx),
+        expected_length: session.expected_length,
     };
     (job, playing_link)
 }
 
-fn read_preferred_resolution(ctx: &BridgeContext) -> PreferredResolution {
+pub(crate) fn read_preferred_resolution(ctx: &BridgeContext) -> PreferredResolution {
     ctx.services
         .settings
         .preferred_resolution()
@@ -297,7 +307,7 @@ fn play_stream(ctx: &BridgeContext, index: usize, plan: StartPlan) -> Result<(),
     let Some(playback) = &ctx.services.playback else {
         return Err("no player".into());
     };
-    let (item, link, subtitles) = {
+    let (item, link, subtitles, expected_length) = {
         let session = ctx.session.borrow();
         let item = session.target.clone().ok_or("nothing is open")?;
         let link = session
@@ -305,13 +315,15 @@ fn play_stream(ctx: &BridgeContext, index: usize, plan: StartPlan) -> Result<(),
             .get(index)
             .cloned()
             .ok_or("that source is gone")?;
-        (item, link, session.ready_subtitles.clone())
+        let subtitles = session.ready_subtitles.clone();
+        (item, link, subtitles, session.expected_length)
     };
     let stream = StreamSelection {
         link: &link,
         subtitles: &subtitles,
         start_position_ms: plan.start_ms(),
         seeking: plan.seeking(),
+        expected_length,
     };
     playback
         .start_at(item, &stream)
@@ -348,10 +360,14 @@ fn log_chosen_stream(ctx: &BridgeContext, index: usize, plan: StartPlan, message
 /// on a source that can't skip ahead that far, saying so).
 pub(crate) fn start_selected(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
     let seek = ctx.session.borrow().seek_of(index);
-    let plan = start_plan(seek, resume_position(ctx));
+    let wanted_ms = resume_position(ctx);
+    let plan = start_plan(seek, wanted_ms);
     log_chosen_stream(ctx, index, plan, "starting the stream the opening picked");
     match play_stream(ctx, index, plan) {
         Ok(()) => {
+            let mut session = ctx.session.borrow_mut();
+            session.flaws.started(ChosenBy::App, wanted_ms);
+            drop(session);
             show_from_start_feedback(ui, plan, PickedBy::Open);
         }
         Err(error) => {
@@ -382,18 +398,28 @@ fn apply_watching_cache(ctx: &BridgeContext, playback: &app_services::PlaybackSe
     }
 }
 
-/// Plays another source of the list from the current position (catching up, or from the start
-/// past that on a source that can't skip ahead, saying so).
+/// Plays the source of the list the viewer chose from the current position.
 pub(crate) fn switch_source(ctx: &BridgeContext, index: usize) {
+    if let Some(ui) = ctx.window() {
+        switch_to(ctx, index, ui.get_position_ms() as i64, ChosenBy::Viewer);
+    }
+}
+
+/// Plays another source of the list at `wanted_ms` (catching up, or from the start past that on a
+/// source that can't skip ahead, saying so).
+pub(crate) fn switch_to(ctx: &BridgeContext, index: usize, wanted_ms: i64, chosen_by: ChosenBy) {
     let Some(ui) = ctx.window() else {
         return;
     };
     let seek = ctx.session.borrow().seek_of(index);
-    let plan = start_plan(seek, ui.get_position_ms() as i64);
+    let plan = start_plan(seek, wanted_ms);
     log_chosen_stream(ctx, index, plan, "switching the source");
     match play_stream(ctx, index, plan) {
         Ok(()) => {
-            ctx.session.borrow_mut().selected = index;
+            let mut session = ctx.session.borrow_mut();
+            session.selected = index;
+            session.flaws.started(chosen_by, wanted_ms);
+            drop(session);
             withdraw_offer(&ui);
             reset_tracks_ui(ctx, &ui);
             sync_subtitles_indicator(ctx, &ui);
