@@ -1,11 +1,10 @@
 package sidecar.plugindata
 
-import org.sqlite.SQLiteErrorCode
-import org.sqlite.SQLiteException
 import sidecar.SidecarLog
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.SQLException
 
 /** One stored setting on its way. */
 internal data class StoredSetting(
@@ -26,9 +25,9 @@ internal class SettingsTable(private val file: File) {
         if (!file.isFile) return emptyMap()
         return try {
             open(::rowsOf)
-        } catch (failure: SQLiteException) {
-            if (failure.resultCode !in BROKEN) throw failure
-            SidecarLog.warn("the stored settings are damaged and cannot be read: ${failure.resultCode}")
+        } catch (failure: SQLException) {
+            if (failure.errorCode !in BROKEN) throw failure
+            SidecarLog.warn("the stored settings are damaged and cannot be read: SQLite error ${failure.errorCode}")
             emptyMap()
         }
     }
@@ -111,7 +110,9 @@ internal class SettingsTable(private val file: File) {
     private companion object {
         const val TIDY_ATTEMPTS = 10
         const val TIDY_PAUSE_MS = 50L
-        val BROKEN = setOf(SQLiteErrorCode.SQLITE_CORRUPT, SQLiteErrorCode.SQLITE_NOTADB)
+
+        /** SQLite's numbers for a damaged file (`SQLITE_CORRUPT`, of whatever kind) and for no database at all (`SQLITE_NOTADB`). */
+        val BROKEN = setOf(11, 26)
 
         /** The table is made as `common`'s `DesktopDatabase` makes it. */
         val OPTIONS = listOf(
