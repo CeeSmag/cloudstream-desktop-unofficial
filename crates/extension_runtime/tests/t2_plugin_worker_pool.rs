@@ -43,6 +43,18 @@ fn each_plugin_runs_in_a_process_of_its_own() {
 }
 
 #[test]
+fn a_plugin_that_had_to_be_converted_is_loaded_and_answers() {
+    let pool = pool();
+    let loaded = pool
+        .load_extension(Path::new("/ext/ConvertedAlpha.cs3"), false)
+        .expect("loads");
+    assert_eq!(loaded[0].name, "ConvertedAlpha");
+    let first = answering_process(&pool, "ConvertedAlpha");
+    assert_eq!(answering_process(&pool, "ConvertedAlpha"), first);
+    pool.shutdown();
+}
+
+#[test]
 fn on_a_low_end_pc_one_plugin_lives_and_a_parked_one_comes_back_in_a_new_process() {
     let pool = pool();
     pool.load_extension(Path::new("/ext/Alpha.cs3"), false)

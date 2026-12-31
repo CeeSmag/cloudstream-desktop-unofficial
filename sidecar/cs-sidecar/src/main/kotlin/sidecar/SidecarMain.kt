@@ -125,6 +125,14 @@ internal fun encodeError(failure: Throwable): Map<String, Any?> {
     return base
 }
 
+/** Null, only where the app allows it with `mayStartAfresh`: converted, but start this process afresh and ask again. */
+private fun loadExtension(service: ProviderService, params: JsonNode): List<ProviderInfo>? {
+    val path = params["path"].asText()
+    val isTrusted = params["trusted"]?.asBoolean() ?: false
+    val mayStartAfresh = params["mayStartAfresh"]?.asBoolean() ?: false
+    return if (mayStartAfresh && service.convertsAtACost(path, isTrusted)) null else service.loadExtension(path, isTrusted)
+}
+
 private fun dispatch(service: ProviderService, method: String, params: JsonNode): Any? = when (method) {
     "ping" -> "pong"
     "set_debug_logging" -> {
@@ -132,7 +140,7 @@ private fun dispatch(service: ProviderService, method: String, params: JsonNode)
         SidecarLog.info("debug logging is now ${if (SidecarLog.debugEnabled) "on" else "off"}")
         null
     }
-    "load_extension" -> service.loadExtension(params["path"].asText(), params["trusted"]?.asBoolean() ?: false)
+    "load_extension" -> loadExtension(service, params)
     "unload_extension" -> {
         service.unloadExtension(params["path"].asText())
         null

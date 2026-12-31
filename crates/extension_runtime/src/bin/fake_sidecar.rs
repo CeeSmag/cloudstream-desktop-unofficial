@@ -41,6 +41,7 @@ fn reply_for(method: &str, id: &Value, params: &Value, handled: u64) -> Option<V
 
 /// The plugin calls: a plugin `<dir>/<Name>.cs3` registers one provider called `Name`, and a
 /// search answers with this process's id, so a test can tell a restarted worker from the old one.
+/// A plugin whose name starts with `Converted` is only converted when the app allows that.
 fn plugin_reply(method: &str, id: &Value, params: &Value) -> Option<Value> {
     let text = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
     match method {
@@ -49,6 +50,9 @@ fn plugin_reply(method: &str, id: &Value, params: &Value) -> Option<Value> {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if provider.starts_with("Converted") && params.get("mayStartAfresh").is_some() {
+                return Some(json!({"id": id, "result": null}));
+            }
             Some(json!({"id": id, "result": [{"name": provider}]}))
         }
         "unload_extension" => Some(json!({"id": id, "result": null})),

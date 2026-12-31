@@ -43,6 +43,18 @@ impl<T: RpcTransport> RpcProviderGateway<T> {
         outcome
     }
 
+    /// Asks for the plugin and allows the sidecar to answer `null`: it converted the plugin, none of
+    /// whose code has run, and holds hundreds of megabytes for it that a JVM never gives back.
+    fn load_or_convert(
+        &self,
+        path: &Path,
+        trusted: bool,
+    ) -> Result<Option<replies::LoadExtensionReply>, GatewayError> {
+        let params =
+            json!({ "path": path.to_string_lossy(), "trusted": trusted, "mayStartAfresh": true });
+        self.call_typed("load_extension", params, EXTENSION_LOAD_TIMEOUT)
+    }
+
     pub(crate) fn call_typed<R: DeserializeOwned>(
         &self,
         method: &str,
@@ -138,11 +150,18 @@ impl<T: RpcTransport> ProviderGateway for RpcProviderGateway<T> {
         trusted: bool,
     ) -> Result<Vec<ProviderInfo>, GatewayError> {
         let params = json!({ "path": path.to_string_lossy(), "trusted": trusted });
-        let providers = self.call_typed::<replies::LoadExtensionReply>(
-            "load_extension",
-            params.clone(),
-            EXTENSION_LOAD_TIMEOUT,
-        )?;
+        let providers = match self.load_or_convert(path, trusted)? {
+            Some(providers) => providers,
+            None => {
+                tracing::info!(path = %path.display(), "plugin converted; loading it in a fresh sidecar");
+                self.transport.start_afresh();
+                self.call_typed::<replies::LoadExtensionReply>(
+                    "load_extension",
+                    params.clone(),
+                    EXTENSION_LOAD_TIMEOUT,
+                )?
+            }
+        };
         // A restarted runtime starts empty; have the transport load this extension again.
         self.transport
             .remember_for_restart("load_extension", params, EXTENSION_LOAD_TIMEOUT);

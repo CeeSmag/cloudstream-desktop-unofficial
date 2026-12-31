@@ -26,6 +26,12 @@ object PluginBytecodeTransformer {
     /** A JAR read or written in the small pieces zip streams ask for costs a call of the system each. */
     private const val BUFFER_BYTES = 1 shl 16
 
+    /** Whether [jar] was rewritten with the sandbox rules of this version. */
+    fun isCurrent(jar: File): Boolean = ZipFile(jar).use { zip ->
+        val marker = zip.getEntry(MARKER) ?: return false
+        zip.getInputStream(marker).use { it.readBytes().decodeToString() } == ShadowUiTransform.VERSION
+    }
+
     fun transform(jarFile: File, classLoader: ClassLoader? = null) {
         val tempFile = File(jarFile.absolutePath + ".tmp")
         val library = classLoader ?: PluginBytecodeTransformer::class.java.classLoader

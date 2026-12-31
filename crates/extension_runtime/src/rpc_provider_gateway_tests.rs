@@ -8,6 +8,57 @@ struct ScriptedTransport {
     calls: Mutex<Vec<(String, Value)>>,
 }
 
+/// A sidecar that only converts the plugin when it may, and what the app then does with it.
+#[derive(Default)]
+struct ConvertingTransport {
+    events: Mutex<Vec<String>>,
+}
+
+impl ConvertingTransport {
+    fn note(&self, event: String) {
+        self.events.lock().expect("lock").push(event);
+    }
+}
+
+impl RpcTransport for ConvertingTransport {
+    fn call(&self, method: &str, params: Value, _timeout: Duration) -> Result<Value, GatewayError> {
+        let may = params.get("mayStartAfresh").is_some();
+        self.note(format!("{method} may start afresh: {may}"));
+        Ok(if may {
+            Value::Null
+        } else {
+            json!([{"name": "SampleCine"}])
+        })
+    }
+
+    fn start_afresh(&self) {
+        self.note("start afresh".to_owned());
+    }
+
+    fn remember_for_restart(&self, method: &str, params: Value, _timeout: Duration) {
+        self.note(format!("remember {method} {params}"));
+    }
+}
+
+#[test]
+fn a_plugin_that_was_only_converted_is_loaded_in_a_fresh_sidecar() {
+    let gateway = RpcProviderGateway::new(ConvertingTransport::default());
+
+    let providers = gateway
+        .load_extension(Path::new("/ext/SampleCine.cs3"), false)
+        .expect("loads");
+
+    assert_eq!(providers[0].name, "SampleCine");
+    // What a restart repeats must load the plugin whatever happens: nobody would ask a second time.
+    let expected = [
+        "load_extension may start afresh: true",
+        "start afresh",
+        "load_extension may start afresh: false",
+        r#"remember load_extension {"path":"/ext/SampleCine.cs3","trusted":false}"#,
+    ];
+    assert_eq!(*gateway.transport.events.lock().expect("lock"), expected);
+}
+
 impl ScriptedTransport {
     fn replying(reply: Result<Value, GatewayError>) -> Self {
         Self {
