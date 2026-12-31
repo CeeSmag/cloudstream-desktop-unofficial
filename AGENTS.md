@@ -127,8 +127,7 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
   - `stop() -> Result<(), PlayerError>`
   - `set_volume(percent: u8) -> Result<(), PlayerError>`
   - `set_cache_limits(limits: CacheLimits) -> Result<(), PlayerError>` (bytes kept ahead of / behind the playing position)
-  - `set_subtitle_delay(delay: SubtitleDelay) -> Result<(), PlayerError>` (above zero later; at most an hour either way; with the speed of a file made for another one, mpv `sub-speed`), `shown_subtitle_file() -> Option<SubtitleSource>`
-  - `copy_sound(from_ms, longest_ms, keep_going) -> Result<SoundCopy, PlayerError>` (16 kHz mono samples of what is already held around the position, none before `from_ms`, with their film time; no download), `read_ahead(Option<i64>)` (has the stream read further ahead than usual, also while paused; `None` puts it back)
+  - `set_subtitle_delay(delay: SubtitleDelay) -> Result<(), PlayerError>` (above zero later; at most an hour either way), `shown_subtitle_file() -> Option<SubtitleSource>`
   - `status() -> PlaybackStatus`
   - `tracks() -> Vec<MediaTrack>`
   - `select_track(kind: TrackKind, id: Option<i64>) -> Result<(), PlayerError>`
@@ -446,12 +445,6 @@ This document is the architectural index for **`cloudstream-desktop-unofficial`*
   - `SettingsService::stream_proxy()` / `set_stream_proxy()` (`stream_proxy_setting.rs`): the "Play HLS streams through a local helper" switch, on by default, option name `stream_proxy`.
   - `ServiceError`: Transparent error envelope wrapping `GatewayError`, `RepoError`, `StorageError`, `PlayerError`, and `NotFound(String)`; also `NeedsReinstall { plugin, reason }` and `Busy(String)` for plugin changes.
 
-#### `crates/subtitle_sync`
-- **Location**: `crates/subtitle_sync/` (pure; `earshot` finds the voices; README lists every part; `docs/SUBTITLE_SYNC.md` has the decisions, limits and figures)
-- **Responsibility**: How far a subtitle is off, from sound samples and line times: `Listener` → `Heard`, `spoken_spans`, `judge(lines, heard) -> Answer { verdict, measure }`. `Verdict::Fits(Fix { shift_ms, speed })` only when it is proven; anything in doubt is refused. Feature `test-support`: `made_up_speech`.
-- **Wiring**: `app_services/src/subtitle_auto_sync.rs` (`PlaybackService::{begin_subtitle_sync, sync_subtitles, stop_subtitle_sync}`): sound from `VideoPlayer::copy_sound`, more of it through `read_ahead` while the video is stopped (15 s at most), then a minute at a time while it is watched (`SyncStage::WhileWatching`), answer applied as the ordinary subtitle delay under a number per sync (`subtitle_timing.rs`). Slint: `ui_slint::bridge::subtitle_auto_sync`, `subtitle_sync_text.rs`, key Y.
-- **Tests**: with the real libmpv `app_shell/tests/t4_subtitle_sync.rs`; right / refused / wrong on real films `app_shell/tests/t4_sync_accuracy.rs` (`CS_SYNC_FILMS=<folder>`).
-
 #### `crates/memory_budget`
 - **Location**: `crates/memory_budget/` (no dependencies; pure, no I/O)
 - **Responsibility**: Memory limits for plugins, video, storage and the picture pool (`image_pool_mib`: Low-end 0, Balanced 32, High-end 64 MiB; tier only, no override), resolved as `preset of the tier <- the viewer's overrides` into one immutable `MemoryBudget` that `app_shell` hands to components by constructor (see `docs/MEMORY.md`, plan Phase S). `MemoryTier::detect(&dyn SystemProbe)` picks Low-end / Balanced / High-end from RAM (the real probe is written in `app_shell`; tests use `FixedSystem`); `ProfileChoice` (Auto or a named tier); `BudgetOverrides` (only what the viewer changed; a value that is not an offered choice is ignored); `estimate_worst_case_mib` + `is_heavy` feed the Settings warning. How many posters a row shows is **not** here: it is fixed for every PC (`ui_slint::poster_limits`).
@@ -676,7 +669,6 @@ flowchart LR
 | **"Switch to a smoother source"** | `player_mpv/src/{playback_health,stream_notice}.rs`, `ui_slint/src/smoother_source.rs`, `bridge/smoother_switch.rs` |
 | **Subtitles earlier / later** | `player_api/src/subtitle_delay.rs`, `app_services/src/subtitle_timing.rs` (how long a delay lasts), `player_mpv/src/subtitle_delay.rs`; `ui_slint/src/subtitle_timing_text.rs`, `bridge/subtitle_timing.rs`, `ui/subtitle_timing.slint`; "Match a line": `subtitle_store/src/subtitle_lines.rs`, `bridge/subtitle_line_match.rs` |
 | **Subtitles found online** | `crates/online_subtitles/` (search, ranking); `ui_slint/src/{missing_subtitles,online_subtitle_query,online_subtitle_list,online_subtitle_text}.rs`, `bridge/online_subtitle_{search,panel}.rs`, `ui/online_subtitles.slint` (key O); files: `app_shell/src/online_subtitle_files.rs` |
-| **Automatic subtitle sync** | `docs/SUBTITLE_SYNC.md`; `crates/subtitle_sync/` (the decision), `player_mpv/src/{sound_copy,sound_reader}.rs` (the sound), `app_services/src/subtitle_auto_sync.rs`; `ui_slint/src/bridge/subtitle_auto_sync.rs`, `subtitle_sync_text.rs` |
 | **OS display/sleep keep-awake** | `crates/display_awake/`; policy `ui_slint/src/keep_awake_policy.rs`, bridge `ui_slint/src/bridge/keep_awake_sync.rs`; wiring `app_shell/src/main.rs` |
 | **egui shell (reference only)** | `crates/ui_app/` (workspace `exclude`) |
 | **Service Construction Root** | `crates/app_shell/src/service_wiring.rs` |
@@ -838,7 +830,7 @@ just memwatch --json --regions
 - `CS_PORTABLE_EXE`: Set by `portable_launcher` to the outer portable `.exe` path so `app_updater` and `wipe_helper` know the portable binary location.
 - `CS_PAYLOAD_ARCHIVE` / `CS_PAYLOAD_ID`: Used at compile time by `crates/portable_launcher/build.rs` to embed the compressed runtime archive and its fingerprint.
 - `CS_OUT_DIR`: Output directory override for `scripts/build_release.sh` and `scripts/ci_test_appimage_commit.sh`.
-- `CS_TEST_SAMPLECINE_CS3`, `CS_CACHE_VIDEO`, `CS_FROM_START_VIDEO`, `CS_BENCH_VIDEO`, `CS_TEST_VIDEO_URL`, `CS_TEST_SUBTITLE_URL`, `CS_TEST_TS_SEGMENT`, `CS_SOUND_VIDEO` / `CS_SOUND_WAV`, `CS_SYNC_VIDEO` / `CS_SYNC_SUBTITLE` / `CS_SYNC_AT`, `CS_SYNC_FILMS`, `CS_ONLINE_TITLES` / `CS_ONLINE_ANSWERS`: Inputs for live/ignored T4 integration tests and `scripts/record_sidecar_replies.py`.
+- `CS_TEST_SAMPLECINE_CS3`, `CS_CACHE_VIDEO`, `CS_FROM_START_VIDEO`, `CS_BENCH_VIDEO`, `CS_TEST_VIDEO_URL`, `CS_TEST_SUBTITLE_URL`, `CS_TEST_TS_SEGMENT`, `CS_ONLINE_TITLES` / `CS_ONLINE_ANSWERS`: Inputs for live/ignored T4 integration tests and `scripts/record_sidecar_replies.py`.
 - Packages (`scripts/build_release.ps1`) carry `libmpv-2.dll`, ANGLE's two files, `sidecar\` and `jre\` next to the program; the app finds them there (`sidecar_discovery::bundled_install`). A `portable.txt` next to the program makes it keep its data in `data\` beside it (`app_paths::portable_data_dir`).
 - `CS_RECORDER_SEED_URL` / `CS_RECORDER_AGGREGATOR` / `CS_RECORDER_KNOWN_REGIONAL`: extension recorder seed repository, aggregator plugin, and optional known-regional JSON path. `CS_TEST_OFFICIAL_REPO_URL`, `CS_TEST_OFFICIAL_PLUGIN`, `CS_TEST_OFFICIAL_PROVIDER`, `CS_TEST_REPOS_DB_URL`, `CS_TEST_*_PROVIDER`, `CS_TEST_HOMEMEDIA_PREFS` / `_NAME`: real inputs for ignored live tests (never written in code or commits: RULES.md §14).
 - `RUST_LOG`: Tracing filter directive (e.g. `RUST_LOG=cloudstream=debug,ui_slint=debug,playback_session=debug`).
