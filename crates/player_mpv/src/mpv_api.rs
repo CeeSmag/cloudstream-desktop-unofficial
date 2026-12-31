@@ -3,12 +3,13 @@
 
 use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use libloading::Library;
 use player_api::PlayerError;
 
+use crate::log_burst::LogBurst;
 use crate::mpv_event::{decode_event, MpvEvent};
 use crate::mpv_log::{forward, LogApi};
 use crate::mpv_render_api::RenderApi;
@@ -114,6 +115,8 @@ impl MpvApi {
 pub(crate) struct MpvHandle {
     api: Arc<MpvApi>,
     raw: *mut c_void,
+    /// How much mpv has just complained.
+    log_burst: Mutex<LogBurst>,
 }
 
 // SAFETY: libmpv's client API is documented as thread-safe for a single `mpv_handle`.
@@ -136,7 +139,11 @@ impl MpvHandle {
         if raw.is_null() {
             return Err(unavailable("mpv_create returned null"));
         }
-        Ok(Self { api, raw })
+        Ok(Self {
+            api,
+            raw,
+            log_burst: Mutex::default(),
+        })
     }
 
     pub(crate) fn describe(&self, code: c_int) -> String {
@@ -243,7 +250,7 @@ impl MpvHandle {
                 return MpvEvent::Other;
             }
             // SAFETY: for LOG_MESSAGE events `data` points to an `mpv_event_log_message`.
-            let problem = unsafe { forward(data) };
+            let problem = unsafe { forward(data, &self.log_burst) };
             return problem.map_or(MpvEvent::Other, MpvEvent::HardwareProblem);
         }
         let end_file = (event_id == EVENT_END_FILE && !data.is_null()).then(|| {

@@ -21,6 +21,7 @@ mod libmpv_locator;
 mod load_gate;
 mod load_tracker;
 mod loadfile_log;
+mod log_burst;
 mod mpv_api;
 mod mpv_event;
 mod mpv_gl_output;

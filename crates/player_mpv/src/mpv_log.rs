@@ -3,12 +3,15 @@
 #![allow(unsafe_code)]
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use core_model::redact_urls_in_text;
 use libloading::Library;
 use player_api::PlayerError;
 
 use crate::hwdec_problem::{classify_log, HwdecProblem};
+use crate::log_burst::{Line, LogBurst};
 use crate::mpv_api::symbol;
 
 type RequestLogFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
@@ -73,12 +76,25 @@ const HARMLESS: &[&str] = &[
     "Failed to create EGL surface",
 ];
 
+/// Whether a warning or error is one too many (see `log_burst`).
+fn is_left_out(level: &str, burst: &Mutex<LogBurst>) -> bool {
+    if !matches!(level, "fatal" | "error" | "warn") {
+        return false;
+    }
+    let mut burst = burst.lock().unwrap_or_else(PoisonError::into_inner);
+    let line = burst.next(Instant::now());
+    if line == Line::FirstLeftOut {
+        tracing::warn!("mpv complains a lot; the rest is only in the detailed log");
+    }
+    line != Line::AsItIs
+}
+
 /// Writes one mpv log event into the app's log at the matching level, and says whether the line
 /// reports a hardware-decoder problem (the event thread then logs what it means for the stream).
 ///
 /// # Safety
 /// `data` must be the payload of an `MPV_EVENT_LOG_MESSAGE` event, valid for this call.
-pub(crate) unsafe fn forward(data: *mut c_void) -> Option<HwdecProblem> {
+pub(crate) unsafe fn forward(data: *mut c_void, burst: &Mutex<LogBurst>) -> Option<HwdecProblem> {
     // SAFETY: guaranteed by the caller (see above).
     let message = unsafe { &*data.cast::<RawLogMessage>() };
     let (prefix, level, text) = (
@@ -89,7 +105,7 @@ pub(crate) unsafe fn forward(data: *mut c_void) -> Option<HwdecProblem> {
     // mpv names the stream it opens in full; stream addresses carry signatures and tokens.
     let shown = redact_urls_in_text(&text);
     match level.as_str() {
-        _ if HARMLESS.iter().any(|line| text.starts_with(line)) => {
+        _ if HARMLESS.iter().any(|line| text.starts_with(line)) || is_left_out(&level, burst) => {
             tracing::debug!(source = %prefix, "mpv: {shown}");
         }
         "fatal" | "error" => tracing::error!(source = %prefix, "mpv: {shown}"),
@@ -105,6 +121,10 @@ mod tests {
 
     /// Runs `forward` on a message built the way mpv builds one.
     fn forwarded(level: &str, text: &str) -> Option<HwdecProblem> {
+        forwarded_after(&Mutex::default(), level, text)
+    }
+
+    fn forwarded_after(burst: &Mutex<LogBurst>, level: &str, text: &str) -> Option<HwdecProblem> {
         let (prefix, level, text) = (
             CString::new("vo/gpu").expect("no NUL"),
             CString::new(level).expect("no NUL"),
@@ -117,7 +137,7 @@ mod tests {
             log_level: 0,
         };
         // SAFETY: `message` is a valid `mpv_event_log_message` and the strings outlive the call.
-        unsafe { forward((&raw mut message).cast()) }
+        unsafe { forward((&raw mut message).cast(), burst) }
     }
 
     #[test]
@@ -146,6 +166,38 @@ mod tests {
             forwarded("error", "Failed to open the file\n");
         });
         assert!(!logged.nothing_above(tracing::Level::DEBUG), "{logged:?}");
+    }
+
+    /// The lines that are left out still count for what they say about the graphics card.
+    #[test]
+    fn a_flood_of_warnings_ends_up_in_the_detailed_log_but_is_still_read() {
+        let burst = Mutex::default();
+        let (told, logged) = log_capture::captured(|| {
+            for _ in 0..300 {
+                forwarded_after(&burst, "warn", "Failed to open segment\n");
+            }
+            forwarded_after(&burst, "error", "Direct3D device lost! Resetting.\n")
+        });
+        assert_eq!(told, Some(HwdecProblem::DeviceLost));
+        assert_eq!(logged.count(tracing::Level::WARN), 21);
+        assert_eq!(logged.count(tracing::Level::ERROR), 0);
+        assert_eq!(logged.count(tracing::Level::DEBUG), 281);
+    }
+
+    /// Race: however many threads bring lines, the span's share is given out once.
+    #[test]
+    fn lines_from_several_threads_share_one_limit() {
+        let (burst, start) = (Mutex::default(), std::sync::Barrier::new(8));
+        let logged = std::thread::scope(|scope| {
+            let bring = || {
+                start.wait();
+                (0..500).filter(|_| !is_left_out("warn", &burst)).count()
+            };
+            let threads: Vec<_> = (0..8).map(|_| scope.spawn(bring)).collect();
+            let counts = threads.into_iter().map(|thread| thread.join());
+            counts.map(|count| count.expect("counts")).sum::<usize>()
+        });
+        assert_eq!(logged, 20);
     }
 
     /// mpv names the stream it opens in full, and stream addresses carry signatures and tokens.
