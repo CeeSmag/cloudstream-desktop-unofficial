@@ -133,7 +133,7 @@ impl TitleCache {
     #[tracing::instrument(level = "debug", skip_all)]
     pub fn load(&self, title_key: &str) -> Lookup {
         let path = self.path_of(title_key);
-        let stored = match read_stored(&path, self.limits.max_file_bytes) {
+        let stored = match self.read_settled(&path) {
             Ok(stored) => stored,
             Err(miss) => return self.missed(&path, miss),
         };
@@ -154,6 +154,18 @@ impl TitleCache {
                     age,
                 })
             }
+        }
+    }
+
+    /// Reads the file. While a save puts a new file in the place of the old one, Windows can say for a
+    /// moment that there is none; so a file that is missing is looked for again while nothing is saved.
+    fn read_settled(&self, path: &Path) -> Result<StoredFile, Miss> {
+        match read_stored(path, self.limits.max_file_bytes) {
+            Err(Miss::NotSaved | Miss::Unreadable) => {
+                let _lock = self.write_lock();
+                read_stored(path, self.limits.max_file_bytes)
+            }
+            read => read,
         }
     }
 
