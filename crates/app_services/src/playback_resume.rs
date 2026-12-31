@@ -1,11 +1,12 @@
-//! Where a show resumes after a save: the episode that played, the next one once this one is
-//! (nearly) watched, or nowhere when the last episode or the film is done. Pure, so the rule is
-//! tested without a player or a database.
+//! Which place in a title is stored, and where its show resumes after that: the episode that
+//! played, the next one once this one is (nearly) watched, or nowhere when the last episode or the
+//! film is done. Pure, so the rules are tested without a player or a database.
 
 use core_model::ResumePointer;
 use player_api::{PlaybackState, PlaybackStatus};
 
 use crate::playback_types::PlaybackItem;
+use crate::title_length::{ExpectedLength, WrongLength};
 
 /// Percentage of video watched to advance to the next episode (or mark finished).
 pub const NEXT_WATCH_EPISODE_PERCENTAGE: f64 = 0.90;
@@ -16,6 +17,29 @@ pub fn is_over_watch_threshold(position_ms: i64, duration_ms: i64) -> bool {
         return false;
     }
     (position_ms as f64) / (duration_ms as f64) >= NEXT_WATCH_EPISODE_PERCENTAGE
+}
+
+/// The place in the title the viewer has reached, or `None` when the stream says nothing about it
+/// and what is stored must stay as it is.
+///
+/// Only a stream that really played tells: one that still loads, failed before its first picture,
+/// waits for its jump to the saved place or was opened past its end has no position (or no length)
+/// yet, and storing that would lose the place the viewer left the title at. Nor does a video far
+/// too short for the title: that is another one, such as a notice of the site.
+pub(crate) fn place_reached(expected: ExpectedLength, status: &PlaybackStatus) -> Option<i64> {
+    let has_played =
+        status.state != PlaybackState::Loading && status.position_ms > 0 && status.duration_ms > 0;
+    let is_another_video = status
+        .whole_length_ms()
+        .is_some_and(|length| expected.judge(length) == Some(WrongLength::TooShort));
+    if !has_played || is_another_video {
+        return None;
+    }
+    Some(if status.state == PlaybackState::Ended {
+        status.duration_ms
+    } else {
+        status.position_ms
+    })
 }
 
 /// What to do with a show's resume pointer after its progress was saved.

@@ -634,3 +634,92 @@ fn a_short_video_counts_when_nothing_is_known_about_the_title() {
     tick(&service);
     assert_eq!(place(&progress, &resume), (22_000, "ep2".to_owned()));
 }
+
+/// What the player says between the moment a source is asked for and its first picture, and when
+/// it never gets there.
+fn never_played() -> [(&'static str, PlaybackStatus); 4] {
+    let nothing_yet = |state| PlaybackStatus {
+        state,
+        ..PlaybackStatus::default()
+    };
+    [
+        ("it loads", nothing_yet(PlaybackState::Loading)),
+        (
+            "it failed before it played",
+            nothing_yet(PlaybackState::Failed("mpv error -13".into())),
+        ),
+        (
+            "it is loaded, and the jump to the saved place is on its way",
+            PlaybackStatus {
+                duration_ms: 45 * MINUTE,
+                is_length_known: true,
+                ..status(PlaybackState::Playing, 0)
+            },
+        ),
+        (
+            "it was opened past its end",
+            PlaybackStatus {
+                duration_ms: 35 * MINUTE,
+                is_length_known: true,
+                ..status(PlaybackState::Ended, 0)
+            },
+        ),
+    ]
+}
+
+#[test]
+fn leaving_before_a_source_really_played_keeps_the_saved_place() {
+    for (when, reported) in never_played() {
+        // The source took the place of one that played to 40 minutes.
+        let (service, player, progress, resume) = playing_from_forty_minutes(an_episode());
+        player.report(reported);
+        let kept = (40 * MINUTE, "ep1".to_owned());
+        tick(&service);
+        assert_eq!(place(&progress, &resume), kept, "while {when}");
+        service.stop().expect("stops");
+        assert_eq!(place(&progress, &resume), kept, "left while {when}");
+    }
+}
+
+#[test]
+fn leaving_a_title_that_never_played_leaves_nothing_to_go_on_with() {
+    for (when, reported) in never_played() {
+        let (service, player, progress, resume, _) = setup();
+        service.start(item(), &link(), &[]).expect("starts");
+        player.report(reported);
+        tick(&service);
+        service.stop().expect("stops");
+        assert_eq!(progress.get("P", "ep1").expect("get"), None, "{when}");
+        let pointer = resume.get("P", "https://show/1").expect("get");
+        assert_eq!(pointer, None, "no Continue watching entry: {when}");
+    }
+}
+
+#[test]
+fn a_source_that_really_played_still_moves_the_place() {
+    let at = |state, position_ms| PlaybackStatus {
+        duration_ms: 45 * MINUTE,
+        is_length_known: true,
+        ..status(state, position_ms)
+    };
+    let failed = PlaybackState::Failed("mpv error -13".into());
+    let cases = [
+        (at(PlaybackState::Playing, 32 * MINUTE), 32 * MINUTE, "ep1"),
+        (at(PlaybackState::Paused, 32 * MINUTE), 32 * MINUTE, "ep1"),
+        // It broke off in the middle: the viewer was there.
+        (at(failed, 32 * MINUTE), 32 * MINUTE, "ep1"),
+        (
+            at(PlaybackState::Ended, 45 * MINUTE - 80),
+            45 * MINUTE,
+            "ep2",
+        ),
+    ];
+    for (reported, position_ms, goes_on_with) in cases {
+        let (service, player, progress, resume) = playing_from_forty_minutes(an_episode());
+        let state = reported.state.clone();
+        player.report(reported);
+        service.stop().expect("stops");
+        let moved = (position_ms, goes_on_with.to_owned());
+        assert_eq!(place(&progress, &resume), moved, "{state:?}");
+    }
+}

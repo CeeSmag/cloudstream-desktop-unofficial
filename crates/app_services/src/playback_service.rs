@@ -5,11 +5,11 @@ use player_api::{PlaybackState, PlaybackStatus, PlayerNotice, Seeking, VideoPlay
 use storage::{ResumeStore, WatchProgressStore};
 
 use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
-use crate::playback_resume::{is_over_watch_threshold, resume_change};
+use crate::playback_resume::{is_over_watch_threshold, place_reached, resume_change};
 use crate::playback_types::{build_request, subtitle_sources, PlaybackItem, StreamSelection};
 use crate::progress_writer::{ProgressUpdate, ProgressWriter, StoreSink};
 use crate::subtitle_timing::SubtitleTiming;
-use crate::title_length::{ExpectedLength, WrongLength};
+use crate::title_length::ExpectedLength;
 use crate::video_interception::{NoOpPlaybackLinkHooks, PlaybackLinkHooks};
 use crate::{Clock, ServiceError};
 
@@ -20,20 +20,6 @@ pub(crate) struct ActivePlayback {
     item: PlaybackItem,
     expected_length: ExpectedLength,
     last_saved_ms: i64,
-}
-
-impl ActivePlayback {
-    /// Whether what plays may count as watching the title. A live channel has no place to come
-    /// back to, and a trailer is never remembered. A video far too short for the title is another
-    /// one, such as a notice of the site, and one that ended without a length showed nothing (it
-    /// was opened past its end): the place the viewer left the title at stays as it was.
-    fn counts_as_watching(&self, status: &PlaybackStatus) -> bool {
-        let is_another_video = status.whole_length_ms().is_some_and(|length| {
-            self.expected_length.judge(length) == Some(WrongLength::TooShort)
-        });
-        let showed_nothing = status.state == PlaybackState::Ended && status.duration_ms <= 0;
-        self.item.kind.keeps_progress() && !is_another_video && !showed_nothing
-    }
 }
 
 /// Starts playback, resumes where the user left off and keeps their progress.
@@ -334,13 +320,12 @@ impl PlaybackService {
     }
 
     pub(crate) fn save_progress(&self, current: &mut ActivePlayback, status: &PlaybackStatus) {
-        if !current.counts_as_watching(status) {
+        // A live channel has no place to come back to, and a trailer is never remembered.
+        if !current.item.kind.keeps_progress() {
             return;
         }
-        let position_ms = if status.state == PlaybackState::Ended {
-            status.duration_ms
-        } else {
-            status.position_ms
+        let Some(position_ms) = place_reached(current.expected_length, status) else {
+            return;
         };
         let now_ms = self.clock.now_ms();
         let progress = WatchProgress {
