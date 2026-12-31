@@ -5,11 +5,10 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
 
 use url::Url;
 
-use crate::exchange::{fresh_files, write_named};
+use crate::exchange_folders::ExchangeFolders;
 
 /// Minimum allowed resolve timeout (ms).
 const MIN_TIMEOUT_MS: u64 = 1_000;
@@ -19,6 +18,11 @@ pub const MAX_RESOLVE_TIMEOUT_MS: u64 = 120_000;
 const DEFAULT_TIMEOUT_MS: u64 = 60_000;
 /// Cap on additional URL regexes per resolve request.
 const MAX_ADDITIONAL_URLS: usize = 32;
+
+/// How the files with the end of a resolve begin.
+pub(crate) const RESOLVE_RESULT: &str = "resolveresult-";
+/// How the files of a request begin.
+pub(crate) const RESOLVE: &str = "resolve-";
 
 /// One `WebViewResolver` request written by the sidecar (`resolve-<id>.txt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,26 +150,30 @@ pub fn parse_resolve_request(text: &str) -> Option<ResolveRequest> {
     })
 }
 
-/// Reads new, unexpired `resolve-*.txt` files in `dir`, remembering seen request ids in `seen`.
-pub fn pending_resolves(dir: &Path, seen: &mut HashSet<String>) -> Vec<ResolveRequest> {
-    fresh_files(dir, "resolve-", seen)
+/// Reads new, unexpired `resolve-*.txt` files, remembering seen request ids in `seen`.
+pub fn pending_resolves(
+    exchange: &ExchangeFolders,
+    seen: &mut HashSet<String>,
+) -> Vec<ResolveRequest> {
+    exchange
+        .fresh_files(RESOLVE, seen)
         .into_iter()
-        .filter_map(|(text, file)| {
-            parse_resolve_request(&text)
-                .filter(|request| file == format!("resolve-{}.txt", request.id))
+        .filter_map(|file| {
+            let mut request = parse_resolve_request(&file.text)?;
+            file.hand_over(&mut request.id).then_some(request)
         })
         .filter(|request| seen.insert(request.id.clone()))
         .collect()
 }
 
 /// Loads one `resolve-<id>.txt` file by id (used by `cloudstream-verify` when commanded).
-pub fn read_resolve_request(dir: &Path, id: &str) -> Option<ResolveRequest> {
+pub fn read_resolve_request(exchange: &ExchangeFolders, id: &str) -> Option<ResolveRequest> {
     if !is_safe_id(id) {
         return None;
     }
-    let text = std::fs::read_to_string(dir.join(format!("resolve-{id}.txt"))).ok()?;
-    let request = parse_resolve_request(&text)?;
-    (request.id == id).then_some(request)
+    let file = exchange.read(RESOLVE, id)?;
+    let mut request = parse_resolve_request(&file.text)?;
+    file.hand_over(&mut request.id).then_some(request)
 }
 
 /// Formats `resolveevent-<id>-<n>.txt`.
@@ -196,28 +204,31 @@ pub fn format_resolve_event(event: &ResolveEvent) -> String {
 
 /// Tells the sidecar that the page is open (`resolveopen-<id>.txt`): the plugin's own time runs from
 /// here, not from the request, which may have waited for a free window.
-pub fn write_resolve_open(dir: &Path, id: &str) -> io::Result<()> {
-    write_named(dir, &format!("resolveopen-{id}"), "").map(|_| ())
+pub fn write_resolve_open(exchange: &ExchangeFolders, id: &str) -> io::Result<()> {
+    exchange.write("resolveopen-", id, "").map(|_| ())
 }
 
 /// Atomically writes `resolveevent-<id>-<seq>.txt`.
 pub fn write_resolve_event(
-    dir: &Path,
+    exchange: &ExchangeFolders,
     id: &str,
     seq: usize,
     event: &ResolveEvent,
 ) -> io::Result<()> {
-    write_named(
-        dir,
-        &format!("resolveevent-{id}-{seq}"),
-        &format_resolve_event(event),
-    )
-    .map(|_| ())
+    let id = format!("{id}-{seq}");
+    exchange
+        .write("resolveevent-", &id, &format_resolve_event(event))
+        .map(|_| ())
 }
 
 /// Reads `resolvereply-<id>-<seq>.txt` if present; `None` if not written yet.
-pub fn read_resolve_reply(dir: &Path, id: &str, seq: usize) -> Option<ResolveReply> {
-    let text = std::fs::read_to_string(dir.join(format!("resolvereply-{id}-{seq}.txt"))).ok()?;
+pub fn read_resolve_reply(
+    exchange: &ExchangeFolders,
+    id: &str,
+    seq: usize,
+) -> Option<ResolveReply> {
+    let file = exchange.file("resolvereply-", &format!("{id}-{seq}"));
+    let text = std::fs::read_to_string(file).ok()?;
     let action = text
         .lines()
         .find_map(|line| line.strip_prefix("action="))?
@@ -261,13 +272,14 @@ pub fn format_resolve_result(outcome: &ResolveOutcome) -> String {
 }
 
 /// Atomically writes `resolveresult-<id>.txt`.
-pub fn write_resolve_result(dir: &Path, id: &str, outcome: &ResolveOutcome) -> io::Result<()> {
-    write_named(
-        dir,
-        &format!("resolveresult-{id}"),
-        &format_resolve_result(outcome),
-    )
-    .map(|_| ())
+pub fn write_resolve_result(
+    exchange: &ExchangeFolders,
+    id: &str,
+    outcome: &ResolveOutcome,
+) -> io::Result<()> {
+    exchange
+        .write(RESOLVE_RESULT, id, &format_resolve_result(outcome))
+        .map(|_| ())
 }
 
 fn parse_headers(text: &str) -> Vec<(String, String)> {

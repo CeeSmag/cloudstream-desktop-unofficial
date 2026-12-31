@@ -6,8 +6,11 @@
 use std::time::{Duration, Instant};
 
 use crate::check_times::CheckTimes;
+use crate::exchange::REQUEST;
 use crate::playback_gate::{decide_incoming_verify, IncomingVerifyDecision};
-use crate::{CardPlacement, CloudflareEvent, HelperCommand, Outcome, VerifyRequest};
+use crate::{
+    CardPlacement, CloudflareEvent, ExchangeFolders, HelperCommand, Outcome, VerifyRequest,
+};
 
 use super::watch::{answer, ViewerAction, Watcher};
 
@@ -82,13 +85,11 @@ impl PendingRequest {
         self.request.host == host
     }
 
-    pub(super) fn live(&self, exchange: &std::path::Path) -> bool {
+    pub(super) fn live(&self, exchange: &ExchangeFolders) -> bool {
         Instant::now() < self.expires
             && (self.request.standalone
                 || self.stage == RequestStage::Retry
-                || exchange
-                    .join(format!("request-{}.txt", self.request.id))
-                    .is_file())
+                || exchange.has(REQUEST, &self.request.id))
     }
 }
 
@@ -121,7 +122,7 @@ impl Watcher<'_> {
         }
         if let Some(reason) = self.reason_to_leave_alone(&request, &origin) {
             tracing::debug!(host = %request.host, id = %request.id, %reason, "the site is not checked now");
-            answer(&self.dir, &request.id, &Outcome::Waiting(reason));
+            answer(&self.exchange, &request.id, &Outcome::Waiting(reason));
             return;
         }
         if self.allowed.is_allowed(&request.host) {
@@ -161,7 +162,7 @@ impl Watcher<'_> {
             "{} needs a quick check; press Verify in CloudStream",
             request.host
         );
-        answer(&self.dir, &request.id, &Outcome::Waiting(reason));
+        answer(&self.exchange, &request.id, &Outcome::Waiting(reason));
     }
 
     pub(super) fn viewer_action(&mut self, action: ViewerAction) {
@@ -190,7 +191,7 @@ impl Watcher<'_> {
             self.emit(CloudflareEvent::Dismissed { id: id.to_owned() });
             return;
         };
-        if !entry.live(&self.dir) {
+        if !entry.live(&self.exchange) {
             self.expire(entry);
             return;
         }
@@ -216,7 +217,7 @@ impl Watcher<'_> {
         if let std::collections::hash_map::Entry::Occupied(entry) =
             self.requests.entry(failed.to_owned())
         {
-            if entry.get().stage == RequestStage::Retry && entry.get().live(&self.dir) {
+            if entry.get().stage == RequestStage::Retry && entry.get().live(&self.exchange) {
                 let mut request = entry.remove().request;
                 if let Some(origin) = request.origin_key() {
                     self.skipped.forget(&origin);
@@ -235,7 +236,7 @@ impl Watcher<'_> {
             self.emit(CloudflareEvent::Dismissed { id: id.to_owned() });
             return;
         };
-        if !entry.live(&self.dir) {
+        if !entry.live(&self.exchange) {
             self.dismiss(id);
             return;
         }
@@ -338,7 +339,7 @@ impl Watcher<'_> {
     pub(super) fn refuse(&mut self, request: VerifyRequest, reason: &str, retry: bool) {
         if !request.standalone {
             answer(
-                &self.dir,
+                &self.exchange,
                 &request.id,
                 &Outcome::Declined(reason.to_owned()),
             );

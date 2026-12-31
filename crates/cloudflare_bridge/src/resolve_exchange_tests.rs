@@ -6,7 +6,7 @@ use super::*;
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 
-fn temp_dir(label: &str) -> PathBuf {
+fn temp_exchange(label: &str) -> (PathBuf, ExchangeFolders) {
     let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "cs-resolve-exchange-{label}-{}-{seq}",
@@ -14,7 +14,7 @@ fn temp_dir(label: &str) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    (dir.clone(), dir.into())
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn parse_resolve_request_rejects_unsafe_ids_and_non_http_schemes() {
 
 #[test]
 fn pending_and_read_resolve_request_enforce_filename_and_id_match() {
-    let dir = temp_dir("pending");
+    let (dir, exchange) = temp_exchange("pending");
     let valid = "id=req-1\nurl=https://embed.example/p\ninterceptUrl=\\.m3u8\n";
     std::fs::write(dir.join("resolve-req-1.txt"), valid).expect("write valid");
     std::fs::write(
@@ -84,15 +84,15 @@ fn pending_and_read_resolve_request_enforce_filename_and_id_match() {
     .expect("write mismatch");
 
     let mut seen = HashSet::new();
-    let first = pending_resolves(&dir, &mut seen);
+    let first = pending_resolves(&exchange, &mut seen);
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].id, "req-1");
-    assert!(pending_resolves(&dir, &mut seen).is_empty());
+    assert!(pending_resolves(&exchange, &mut seen).is_empty());
 
-    assert!(read_resolve_request(&dir, "req-1").is_some());
-    assert_eq!(read_resolve_request(&dir, "mismatch"), None);
-    assert_eq!(read_resolve_request(&dir, "../escape"), None);
-    assert_eq!(read_resolve_request(&dir, "missing"), None);
+    assert!(read_resolve_request(&exchange, "req-1").is_some());
+    assert_eq!(read_resolve_request(&exchange, "mismatch"), None);
+    assert_eq!(read_resolve_request(&exchange, "../escape"), None);
+    assert_eq!(read_resolve_request(&exchange, "missing"), None);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -131,31 +131,34 @@ fn format_resolve_event_covers_intercept_additional_and_sanitization() {
 
 #[test]
 fn write_resolve_event_and_read_resolve_reply_round_trip() {
-    let dir = temp_dir("events");
+    let (dir, exchange) = temp_exchange("events");
     let script_event = ResolveEvent::Script {
         value_base64: "aGVsbG8=".into(),
     };
-    write_resolve_event(&dir, "r-1", 0, &script_event).expect("write script event");
+    write_resolve_event(&exchange, "r-1", 0, &script_event).expect("write script event");
     let written = std::fs::read_to_string(dir.join("resolveevent-r-1-0.txt")).expect("read");
     assert_eq!(written, "kind=script\nvalue=aGVsbG8=\n");
 
-    assert_eq!(read_resolve_reply(&dir, "r-1", 0), None);
+    assert_eq!(read_resolve_reply(&exchange, "r-1", 0), None);
     std::fs::write(dir.join("resolvereply-r-1-0.txt"), "action=continue\n").expect("write");
     assert_eq!(
-        read_resolve_reply(&dir, "r-1", 0),
+        read_resolve_reply(&exchange, "r-1", 0),
         Some(ResolveReply::Continue)
     );
     std::fs::write(dir.join("resolvereply-r-1-1.txt"), "action=stop\n").expect("write");
-    assert_eq!(read_resolve_reply(&dir, "r-1", 1), Some(ResolveReply::Stop));
+    assert_eq!(
+        read_resolve_reply(&exchange, "r-1", 1),
+        Some(ResolveReply::Stop)
+    );
     std::fs::write(dir.join("resolvereply-r-1-2.txt"), "action=bogus\n").expect("write");
-    assert_eq!(read_resolve_reply(&dir, "r-1", 2), None);
+    assert_eq!(read_resolve_reply(&exchange, "r-1", 2), None);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn format_and_write_resolve_results_cover_done_gone_and_failed() {
-    let dir = temp_dir("results");
+    let (dir, exchange) = temp_exchange("results");
 
     let done = ResolveOutcome::Done {
         user_agent: Some("UA/1.0".into()),
@@ -165,7 +168,7 @@ fn format_and_write_resolve_results_cover_done_gone_and_failed() {
             headers: vec![("Origin".into(), "https://embed.example".into())],
         }),
     };
-    write_resolve_result(&dir, "done-1", &done).expect("write done");
+    write_resolve_result(&exchange, "done-1", &done).expect("write done");
     let done_text = std::fs::read_to_string(dir.join("resolveresult-done-1.txt")).expect("read");
     assert!(done_text.contains("ok=true\ngone=false\nuserAgent=UA/1.0\n"));
     assert!(done_text.contains("method=GET\nurl=https://cdn.example/stream.m3u8\n"));

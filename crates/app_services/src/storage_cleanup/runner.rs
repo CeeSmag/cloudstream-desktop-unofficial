@@ -20,6 +20,9 @@ use super::hygiene::{
 /// Stale threshold for orphaned Cloudflare exchange files.
 const STALE_TEMP_AGE: Duration = Duration::from_secs(60 * 60);
 
+/// The data folders of untrusted and of trusted plugins (`extension_runtime::PluginFolders`).
+const PLUGIN_FOLDERS: [&str; 2] = ["sidecar", "sidecar_trusted"];
+
 /// Which kind of cleanup pass the scheduler is running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CleanupMode {
@@ -115,11 +118,10 @@ impl StorageCleanupRunner {
         // Plugin downloads (`extensions/*.cs3.part`) are not cleaned here: a change removes its
         // own, and startup recovery removes those a crash left (`plugin_recovery`), under the
         // plugin's claim, so a download in use is never deleted.
-        report.add(clean_stale_cloudflare(
-            &self.deps.data_dir.join("sidecar").join("cloudflare"),
-            STALE_TEMP_AGE,
-            now,
-        ));
+        for folder in PLUGIN_FOLDERS {
+            let exchange = self.deps.data_dir.join(folder).join("cloudflare");
+            report.add(clean_stale_cloudflare(&exchange, STALE_TEMP_AGE, now));
+        }
         report.add(trim_main_log(
             &self.deps.data_dir.join("logs").join("cloudstream.log"),
             MAIN_LOG_MAX_BYTES,

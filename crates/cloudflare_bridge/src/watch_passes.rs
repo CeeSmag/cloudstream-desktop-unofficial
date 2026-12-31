@@ -141,7 +141,7 @@ impl Watcher<'_> {
                 return false;
             }
         };
-        if let Err(error) = write_saved_result(&self.dir, &request.id, &served) {
+        if let Err(error) = write_saved_result(&self.exchange, &request.id, &served) {
             tracing::warn!(%error, id = %request.id, "could not hand a saved pass over; checking the site instead");
             return false;
         }

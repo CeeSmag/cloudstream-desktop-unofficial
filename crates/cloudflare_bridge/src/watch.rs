@@ -8,14 +8,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::exchange::{pending_requests, write_result, Outcome, VerifyRequest};
+use crate::exchange::{pending_requests, write_result, Outcome, VerifyRequest, RESULT};
+use crate::exchange_folders::ExchangeFolders;
 use crate::fetch_exchange::{pending_fetches, write_fetch_result, FetchOutcome};
 use crate::helper_idle::{newest_fetch_file_age, should_stop, IdleInputs};
 use crate::helper_protocol::HelperStatus;
@@ -38,8 +38,8 @@ type WakeUi = Box<dyn Fn() + Send + Sync>;
 
 /// What the watcher needs.
 pub struct WatchConfig {
-    /// The exchange folder (`<data>/sidecar/cloudflare`).
-    pub dir: PathBuf,
+    /// The folders plugins' processes ask in.
+    pub exchange: ExchangeFolders,
     /// Sites the viewer allowed.
     pub allowed: AllowedHosts,
     /// How to start the verification helper; None when this build has none.
@@ -191,7 +191,7 @@ impl Drop for WatchHandle {
     }
 }
 
-/// Starts watching `config.dir`.
+/// Starts watching `config.exchange`.
 pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
     let stop = Arc::new(AtomicBool::new(false));
     let debug_logging = Arc::new(AtomicBool::new(false));
@@ -241,7 +241,7 @@ struct WatcherFlags {
 }
 
 pub(super) struct Watcher<'a> {
-    pub(super) dir: PathBuf,
+    pub(super) exchange: ExchangeFolders,
     pub(super) allowed: AllowedHosts,
     pub(super) helper: Option<VerifyHelper>,
     events: &'a Sender<CloudflareEvent>,
@@ -266,7 +266,7 @@ fn run_loop(
     events: &Sender<CloudflareEvent>,
     commands: &Receiver<ViewerAction>,
 ) {
-    if let Err(error) = std::fs::create_dir_all(&config.dir) {
+    if let Err(error) = config.exchange.create() {
         tracing::warn!(%error, "cannot create the Cloudflare exchange folder");
     }
     let (status_tx, statuses) = mpsc::channel();
@@ -276,7 +276,7 @@ fn run_loop(
             let windows = Arc::clone(&flags.helper_windows);
             VerifyHelper::new(launch, status_tx, Arc::clone(&debug), windows)
         }),
-        dir: config.dir,
+        exchange: config.exchange,
         allowed: config.allowed,
         events,
         seen_requests: HashSet::new(),
@@ -303,13 +303,13 @@ fn run_loop(
 impl<'a> Watcher<'a> {
     /// A watcher without a helper or thread, for tests that drive it step by step.
     pub(super) fn for_tests(
-        dir: PathBuf,
+        exchange: impl Into<ExchangeFolders>,
         allowed: AllowedHosts,
         events: &'a Sender<CloudflareEvent>,
         passes: Option<SavedPasses>,
     ) -> Self {
         Watcher {
-            dir,
+            exchange: exchange.into(),
             allowed,
             helper: None,
             events,
@@ -349,10 +349,10 @@ impl Watcher<'_> {
         for action in commands.try_iter() {
             self.viewer_action(action);
         }
-        for request in pending_requests(&self.dir, &mut self.seen_requests) {
+        for request in pending_requests(&self.exchange, &mut self.seen_requests) {
             self.route(request);
         }
-        for resolve in pending_resolves(&self.dir, &mut self.seen_resolves) {
+        for resolve in pending_resolves(&self.exchange, &mut self.seen_resolves) {
             self.route_resolve(resolve);
         }
         self.answer_orphan_fetches();
@@ -380,7 +380,7 @@ impl Watcher<'_> {
             ttl: (secs > 0).then(|| Duration::from_secs(secs)),
             since_last_command: helper.idle_for(),
             pending_requests,
-            since_last_fetch_file: newest_fetch_file_age(&self.dir),
+            since_last_fetch_file: newest_fetch_file_age(&self.exchange),
         };
         if should_stop(&inputs) {
             tracing::info!(
@@ -396,9 +396,9 @@ impl Watcher<'_> {
         if helper_runs {
             return;
         }
-        for fetch in pending_fetches(&self.dir, &mut self.seen_fetches) {
+        for fetch in pending_fetches(&self.exchange, &mut self.seen_fetches) {
             let outcome = FetchOutcome::gone("no verification window is open");
-            if let Err(error) = write_fetch_result(&self.dir, &fetch.id, &outcome) {
+            if let Err(error) = write_fetch_result(&self.exchange, &fetch.id, &outcome) {
                 tracing::warn!(%error, id = %fetch.id, "could not answer a browser fetch");
             }
         }
@@ -430,8 +430,8 @@ impl Watcher<'_> {
     }
 }
 
-pub(super) fn answer(dir: &Path, id: &str, outcome: &Outcome) {
-    if let Err(error) = write_result(dir, id, outcome) {
+pub(super) fn answer(exchange: &ExchangeFolders, id: &str, outcome: &Outcome) {
+    if let Err(error) = write_result(exchange, id, outcome) {
         tracing::warn!(%error, %id, "could not answer the sidecar");
     }
 }
@@ -439,14 +439,13 @@ pub(super) fn answer(dir: &Path, id: &str, outcome: &Outcome) {
 // The helper publishes the answer before sending its status. If it exits in
 // between, recover the status from the answer without replacing the file.
 pub(super) fn published_status(
-    dir: &Path,
+    exchange: &ExchangeFolders,
     request: &VerifyRequest,
 ) -> io::Result<Option<HelperStatus>> {
     if request.standalone {
         return Ok(None);
     }
-    let path = dir.join(format!("result-{}.txt", request.id));
-    let text = match std::fs::read_to_string(path) {
+    let text = match std::fs::read_to_string(exchange.file(RESULT, &request.id)) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),

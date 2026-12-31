@@ -4,8 +4,9 @@
 //! 100-300 MB. It starts when a site needs a check and used to stay until the app closed. A quiet
 //! helper is now closed after a limit the viewer chooses; the next check starts it again.
 
-use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+
+use crate::exchange_folders::ExchangeFolders;
 
 /// What the decision depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,20 +32,9 @@ pub(crate) fn should_stop(inputs: &IdleInputs) -> bool {
         && inputs.since_last_fetch_file.is_none_or(|age| age >= ttl)
 }
 
-/// Age of the newest `fetch-*` / `fetchresult-*` file in `dir`, if any.
-pub(crate) fn newest_fetch_file_age(dir: &Path) -> Option<Duration> {
-    let now = SystemTime::now();
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name();
-            let text = name.to_string_lossy();
-            text.starts_with("fetch") || text.starts_with("resolve")
-        })
-        .filter_map(|entry| entry.metadata().ok()?.modified().ok())
-        .filter_map(|modified| now.duration_since(modified).ok())
-        .min()
+/// Age of the newest file of a browser fetch or a hidden page, if any.
+pub(crate) fn newest_fetch_file_age(exchange: &ExchangeFolders) -> Option<Duration> {
+    exchange.newest_age(&["fetch", "resolve"])
 }
 
 #[cfg(test)]

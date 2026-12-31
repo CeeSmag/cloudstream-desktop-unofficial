@@ -283,7 +283,7 @@ fn playback_cloudflare_quiet_mode_and_helper_park_follow_layer4_lifecycle() {
     let bridge = TestBridge::new("cf_quiet_lifecycle");
     bridge.ctx.extras.borrow_mut().cloudflare = Some(cloudflare_bridge::spawn_watcher(
         cloudflare_bridge::WatchConfig {
-            dir: dir.clone(),
+            exchange: dir.clone().into(),
             allowed: cloudflare_bridge::AllowedHosts::default(),
             helper: None,
             passes: None,

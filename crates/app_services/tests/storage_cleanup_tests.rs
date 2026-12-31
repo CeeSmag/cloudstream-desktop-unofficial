@@ -303,6 +303,30 @@ fn runner_removes_the_sound_copies_an_earlier_version_left_and_nothing_beside_th
 }
 
 #[test]
+fn runner_clears_old_site_check_files_of_both_kinds_of_plugins() {
+    let dir = TempDir::new("runner_exchange").expect("temp dir");
+    let folders = ["sidecar", "sidecar_trusted"].map(|name| dir.path().join(name));
+    let hours_ago = SystemTime::now() - Duration::from_secs(3 * 60 * 60);
+    for folder in &folders {
+        let left = folder.join("cloudflare/result-1.txt");
+        write_file(&left, b"ok=false").expect("left behind");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&left)
+            .expect("open");
+        file.set_modified(hours_ago).expect("older");
+        write_file(&folder.join("cloudflare/result-2.txt"), b"ok=true").expect("in use");
+        write_file(&folder.join("data/cloudstream.db"), b"settings").expect("settings");
+    }
+    build_runner(dir.path(), Arc::new(AtomicUsize::new(0))).run(CleanupMode::Manual);
+    for folder in &folders {
+        assert!(!folder.join("cloudflare/result-1.txt").exists());
+        assert!(folder.join("cloudflare/result-2.txt").is_file());
+        assert!(folder.join("data/cloudstream.db").is_file());
+    }
+}
+
+#[test]
 fn runner_manual_clears_regenerable_and_browser_cache_while_protecting_core_files() {
     let dir = TempDir::new("runner_manual").expect("temp dir");
     seed_runner_fixture(dir.path()).expect("seed");

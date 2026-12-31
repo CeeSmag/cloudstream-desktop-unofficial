@@ -6,6 +6,8 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
 - `request-<id>.txt` names the effective URL and method of the response that triggered
   verification. `result-<id>.txt` carries the outcome and browser identity on success:
   cookies, or `transport=browser` when the browser was not challenged and has no cookies to give.
+- Untrusted and trusted plugins ask in a folder of their own (`exchange_folders.rs`): requests of the second have
+  `trusted-` before their id inside the app and its helper, and their answers go to that folder only.
 - State is shared by what owns it. Permission belongs to a host. The prompt, the check and the browser
   document belong to an **origin** (`VerifyRequest::origin_key`: scheme, host, port). Only the result
   file, the exact address to open and the terminal status belong to one request.

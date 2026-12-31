@@ -2,10 +2,11 @@
 
 use std::sync::atomic::Ordering;
 
+use crate::exchange::RESULT;
 use crate::playback_gate::{
     decide_in_flight_verify, should_park_helper, InFlightVerifyDecision, PLAYBACK_QUIET_REASON,
 };
-use crate::resolve_exchange::{write_resolve_result, ResolveOutcome};
+use crate::resolve_exchange::{write_resolve_result, ResolveOutcome, RESOLVE_RESULT};
 use crate::{CloudflareEvent, Outcome};
 
 use super::watch::{answer, Watcher};
@@ -101,9 +102,9 @@ impl Watcher<'_> {
     }
 
     pub(super) fn write_quiet_waiting(&self, id: &str) {
-        if !self.dir.join(format!("result-{id}.txt")).is_file() {
+        if !self.exchange.has(RESULT, id) {
             answer(
-                &self.dir,
+                &self.exchange,
                 id,
                 &Outcome::Waiting(PLAYBACK_QUIET_REASON.to_owned()),
             );
@@ -111,12 +112,12 @@ impl Watcher<'_> {
     }
 
     pub(super) fn write_quiet_resolve_done(&self, id: &str) {
-        if !self.dir.join(format!("resolveresult-{id}.txt")).is_file() {
+        if !self.exchange.has(RESOLVE_RESULT, id) {
             let outcome = ResolveOutcome::Done {
                 user_agent: None,
                 fixed: None,
             };
-            if let Err(error) = write_resolve_result(&self.dir, id, &outcome) {
+            if let Err(error) = write_resolve_result(&self.exchange, id, &outcome) {
                 tracing::warn!(%error, %id, "could not write quiet webview resolve outcome");
             }
         }

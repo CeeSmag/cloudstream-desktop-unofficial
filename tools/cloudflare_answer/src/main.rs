@@ -69,7 +69,7 @@ fn parse_args(raw: impl IntoIterator<Item = String>) -> Result<Config, String> {
 fn watch_config(config: &Config) -> WatchConfig {
     let path = |path: &PathBuf| path.to_string_lossy().into_owned();
     WatchConfig {
-        dir: config.exchange.clone(),
+        exchange: config.exchange.clone().into(),
         allowed: AllowedHosts::new(Vec::new()),
         helper: Some(HelperLaunch {
             program: config.helper.clone(),
@@ -169,8 +169,9 @@ fn run() -> Result<(), String> {
     }
     std::fs::create_dir_all(&config.exchange)
         .map_err(|error| format!("cannot create {}: {error}", config.exchange.display()))?;
-    cloudflare_bridge::clear_folder(&config.exchange);
-    let watch = spawn_watcher(watch_config(&config));
+    let watch = watch_config(&config);
+    watch.exchange.clear();
+    let watch = spawn_watcher(watch);
     let closed = watch_stdin();
     serve(&watch, &closed, io::stdout().lock())
         .map_err(|error| format!("cannot write stdout: {error}"))
