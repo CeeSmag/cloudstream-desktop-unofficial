@@ -335,7 +335,12 @@ pub(crate) fn play_stream(
     playback
         .start_at(item, &stream)
         .map_err(|error| error.to_string())?;
-    ctx.session.borrow_mut().look_for_subtitles_of_new_stream();
+    if !is_reopened {
+        let mut session = ctx.session.borrow_mut();
+        session.is_opening = false;
+        session.forget_interruption();
+        session.look_for_subtitles_of_new_stream();
+    }
     Ok(())
 }
 

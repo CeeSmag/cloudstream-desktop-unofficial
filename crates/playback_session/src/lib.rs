@@ -7,6 +7,7 @@
 //! window first.
 #![forbid(unsafe_code)]
 
+mod ask_again;
 mod check_pool;
 mod checked_open;
 mod load_focus;
@@ -18,6 +19,7 @@ mod session;
 mod subtitle_budget;
 mod subtitle_priority;
 
+pub use ask_again::{ask_again, SourcesAnswer, SourcesToAsk};
 pub use checked_open::{check_and_pick, open_with, OpenTarget};
 pub use load_focus::LoadFocus;
 pub use open_gate::{best_source, SeekPolicy};

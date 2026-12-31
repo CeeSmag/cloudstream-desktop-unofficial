@@ -47,7 +47,8 @@ pub(crate) fn react_to_status(ctx: &BridgeContext, ui: &CloudStream, state: &Pla
     }
 }
 
-fn fallback_to_source(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
+/// Leaves the source that plays, which does not work any more, for source `index`.
+pub(crate) fn fallback_to_source(ctx: &BridgeContext, ui: &CloudStream, index: usize) {
     tracing::warn!(index, "the playing source failed; trying the next one");
     ui.set_notice("This source stopped working — trying the next one…".into());
     let next_focus = {

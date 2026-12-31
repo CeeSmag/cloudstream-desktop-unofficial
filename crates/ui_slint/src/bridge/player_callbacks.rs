@@ -18,6 +18,7 @@ use super::player_feedback::show_feedback;
 use super::player_seeking::wire_seeking;
 use super::start_over_confirm::{forget_start_over, pick_source};
 use super::stream_events::{toggle_focus_sources, toggle_focus_subtitles};
+use super::stream_recovery::pause_while_away;
 use super::stream_refresh::refresh_playing;
 
 pub(crate) fn wire_player(ctx: &BridgeContext, ui: &CloudStream) {
@@ -170,14 +171,15 @@ pub(crate) fn flush_single_click(ctx: &BridgeContext) {
 
 fn toggle_pause(ctx: &BridgeContext) {
     if let Some(playback) = &ctx.services.playback {
-        let paused = playback.tick().state == PlaybackState::Paused;
-        tracing::debug!(next_paused = !paused, "player pause toggled");
-        report("pause", playback.set_paused(!paused));
+        let pauses =
+            pause_while_away(ctx).unwrap_or_else(|| playback.tick().state != PlaybackState::Paused);
+        tracing::debug!(next_paused = pauses, "player pause toggled");
+        report("pause", playback.set_paused(pauses));
         if let Some(ui) = ctx.window() {
-            let (icon, text) = if paused {
-                ("play", "Playing")
-            } else {
+            let (icon, text) = if pauses {
                 ("pause", "Paused")
+            } else {
+                ("play", "Playing")
             };
             show_feedback(&ui, icon, text.to_owned(), None);
         }

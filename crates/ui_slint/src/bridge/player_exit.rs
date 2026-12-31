@@ -23,6 +23,7 @@ use super::layer_lifecycle::on_layer4_exit;
 use super::player_callbacks::report;
 use super::player_polling::{clear_video_frame, reset_tracks_ui};
 use super::smoother_switch::withdraw_offer;
+use super::stream_recovery::hide_interruption;
 use super::subtitle_timing::sync_subtitle_timing;
 use super::watched_state::reload_watched_state;
 use super::webview_dialog::maybe_prompt_at_home;
@@ -234,6 +235,7 @@ fn purge_player_caches(ctx: &BridgeContext, source_clear: u64, subtitle_clear: u
 fn reset_player_ui(ctx: &BridgeContext, ui: &CloudStream) {
     clear_video_frame(ctx, ui);
     withdraw_offer(ui);
+    hide_interruption(ui);
     reset_tracks_ui(ctx, ui);
     sync_subtitle_timing(ctx, ui);
     reset_player_opening_ui(ui);

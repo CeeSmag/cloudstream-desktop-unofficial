@@ -19,6 +19,11 @@ if it is missing.
   has had no audio of its own for 2 s and no separate audio file that plays or is still on its way.
 - **Length:** for a stream that does not say how long it is, mpv's `duration` is what it has read so far;
   `length_watch` tells that from a real length (`PlaybackStatus::whole_length_ms`).
+- **A stream that broke off** ends like one that is over (libmpv 0.41 plays out what it has and says "end of file";
+  none of its options helps). `status_tracker` keeps the length known until then, so the app can tell
+  (`app_services::has_ended_early`). `PlaybackRequest.is_reopened`: `kept_tracks` puts the viewer's audio, subtitles
+  and pause back once the stream is loaded again.
+- **Log:** at most 20 of mpv's warnings and errors per 10 s are logged as such, the rest in detail only (`log_burst`).
 - **Late pictures:** while the processor decodes, `late_pictures` lets mpv show pictures that are a little
   late instead of leaving nearly all of them out, until the sound is 0.15 s ahead.
 - **Locating libmpv:** `CS_LIBMPV_PATH`, then the executable's folder, then the working folder, and

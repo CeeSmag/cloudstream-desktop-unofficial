@@ -29,8 +29,10 @@ use super::plugin_startup::{
 use super::repository_discovery::show_discovered_repositories;
 use super::storage_usage_view::show_storage_usage;
 use super::stream_events::{
-    on_open_finished, on_subtitle_ready, show_open_progress, show_open_update, start_ready_stream,
+    on_open_failed, on_open_finished, on_subtitle_ready, show_open_progress, show_open_update,
+    start_ready_stream,
 };
+use super::stream_recovery::take_sources_answer;
 use super::subtitle_line_match::show_lines;
 use super::trailer_playback::show_found_trailers;
 use super::watched_state::show_watched_state;
@@ -89,13 +91,9 @@ fn apply_player_or_system_event(ctx: &BridgeContext, ui: &CloudStream, event: Ui
         UiEvent::OnlineSubtitleFailed(_, address) => on_online_file_failed(ctx, &address),
         UiEvent::OnlineSubtitlesFound(_, answer) => take_answer(ctx, *answer),
         UiEvent::SubtitleLinesRead(_, lines) => show_lines(ctx, ui, lines),
+        UiEvent::SourcesAsked(_, answer) => take_sources_answer(ctx, ui, &answer),
         UiEvent::SkipTimesFound(_, parts) => show_online_parts(ctx, ui, parts),
-        UiEvent::OpenFailed(_, error) => {
-            on_open_finished(ctx, ui);
-            ui.set_open_busy(false);
-            super::player_exit::release_unused_player(ctx, ui);
-            ui.set_notice(error.into());
-        }
+        UiEvent::OpenFailed(_, error) => on_open_failed(ctx, ui, error),
         UiEvent::Notice(text) => ui.set_notice(text.into()),
         UiEvent::UpdateState(state) => apply_update_state(ui, state),
         UiEvent::UpdateDownloadProgress { label, percent } => {

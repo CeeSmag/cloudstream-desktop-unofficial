@@ -4,6 +4,7 @@
 //! (complete playlists with pieces of 4 s), `master.m3u8` (`ts` with a second sound), `film.mkv`,
 //! its first tenth as `cut_film.mkv`, and `one.srt` / `two.srt`:
 //! `CS_LIBMPV_PATH=...\libmpv-2.dll CS_DROP_CLIPS=...\clips cargo test -p app_shell --lib -- --ignored drop --nocapture`
+#![allow(clippy::print_stdout)] // the numbers are worth seeing
 
 use std::path::PathBuf;
 use std::sync::Arc;

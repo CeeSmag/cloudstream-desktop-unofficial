@@ -50,6 +50,8 @@ pub(crate) enum UiEvent {
     OnlineSubtitleFailed(Ticket, String),
     /// What the search for online subtitles in one language came to.
     OnlineSubtitlesFound(Ticket, Box<crate::bridge::OnlineAnswer>),
+    /// What the video's sources said after its stream broke off.
+    SourcesAsked(Ticket, playback_session::SourcesAnswer),
     /// Online skip times for the stream the ticket was issued for.
     SkipTimesFound(Ticket, Vec<crate::skip_segments::Segment>),
     Notice(String),
@@ -122,6 +124,7 @@ impl UiEvent {
             | Self::SubtitleReady(ticket, _)
             | Self::OnlineSubtitleFailed(ticket, _)
             | Self::OnlineSubtitlesFound(ticket, _)
+            | Self::SourcesAsked(ticket, _)
             | Self::SkipTimesFound(ticket, _)
             | Self::PluginSettingsListed(ticket, _)
             | Self::PluginSettingsSaved(ticket, _)

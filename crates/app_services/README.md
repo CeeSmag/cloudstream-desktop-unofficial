@@ -17,7 +17,7 @@ tested with fakes and wired to real implementations only in `app_shell`. The UI-
 | `StreamResolver` | Title/episode → playable links (retry empty/timeout, extractor fallback, best-first sort) |
 | `LinkSearch` | Streaming link-search poll protocol over the gateway |
 | `StreamChecker` / `LinkHealth` | HTTP Range probes (run serially by `playback_session`; `check_worker_count` is exported but unused) |
-| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (only for `PlaybackKind::Title`; none for a live channel or a trailer); a place is stored only from a stream that really played and is not far too short for the title (`playback_resume::place_reached`), `PlaybackLinkHooks` (`getVideoInterceptor` + `extractorVerifierJob`; provider subtitles keep direct download, an approved deviation) |
+| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (only for `PlaybackKind::Title`; none for a live channel or a trailer); a place is stored only from a stream that really played and is not far too short for the title (`playback_resume::place_reached`); a stream that ended below 90 % of its known length was interrupted (`has_ended_early`): it keeps its place and is not watched; `PlaybackLinkHooks` (`getVideoInterceptor` + `extractorVerifierJob`; provider subtitles keep direct download, an approved deviation) |
 | `subtitle_timing` | How far the open video's subtitles are moved (`move_subtitles`, `set_subtitle_delay`); kept for another source or subtitle of that video, gone with the next video and when playback stops, as in the official app |
 | `InterceptedFetcher` | Streams HTTP fetches through an open sidecar `getVideoInterceptor` (RAII body close); used by `StreamChecker` and `app_shell::InterceptedUpstream` |
 | `RoutedPlayer` / `RequestRouter` | Wrap any `VideoPlayer` so a router (e.g. stream proxy) can rewrite each `play` |
@@ -40,7 +40,8 @@ home provider; preferred anime group (`dub_setting.rs`, Subbed by default — ow
 
 `StreamChecker::check` asks the host for the first bytes via `HttpProbe`. `LinkHealth::Working` carries
 the size, embedded subtitle languages and `SeekSupport` (`FromStartOnly` when the host ignored the
-range, so it can only be read from its start; `seek_support.rs`); `Broken` is a log-ready reason.
+range, so it can only be read from its start; `seek_support.rs`); `Broken` is a log-ready reason. `ask` is the same,
+but tells a host that is out of reach apart from one that refuses.
 
 `flaw` says why a stream that works is a bad choice, only when the bytes read prove it: `NoSound`
 (a picture and surely no sound, in the stream or in separate audio files) or `WrongLength`
