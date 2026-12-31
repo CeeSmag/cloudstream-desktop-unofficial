@@ -12,8 +12,9 @@ use crate::{clean_regenerable, CleanupReport};
 
 use super::cap_scan::{enforce_storage_cap, CapScanOptions};
 use super::hygiene::{
-    clean_browser_caches, clean_debug_logs, clean_stale_cloudflare, dir_stats, remove_old_runtimes,
-    trim_main_log, BROWSER_CACHE_THRESHOLD_BYTES, MAIN_LOG_KEEP_BYTES, MAIN_LOG_MAX_BYTES,
+    clean_browser_caches, clean_debug_logs, clean_stale_cloudflare, dir_stats,
+    remove_entry_counted, remove_old_runtimes, trim_main_log, BROWSER_CACHE_THRESHOLD_BYTES,
+    MAIN_LOG_KEEP_BYTES, MAIN_LOG_MAX_BYTES,
 };
 
 /// Stale threshold for orphaned Cloudflare exchange files.
@@ -107,6 +108,10 @@ impl StorageCleanupRunner {
         let mut report =
             remove_old_runtimes(&self.deps.data_dir, self.deps.active_runtime.as_deref());
         report.add(self.run_stale_updates());
+        // An earlier version put copies of a film's sound here; nothing uses the folder now.
+        report.add(remove_entry_counted(
+            &self.deps.data_dir.join("cache").join("sound"),
+        ));
         // Plugin downloads (`extensions/*.cs3.part`) are not cleaned here: a change removes its
         // own, and startup recovery removes those a crash left (`plugin_recovery`), under the
         // plugin's claim, so a download in use is never deleted.

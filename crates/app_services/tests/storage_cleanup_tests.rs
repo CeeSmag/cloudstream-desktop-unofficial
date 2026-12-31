@@ -287,6 +287,22 @@ fn runner_periodic_removes_old_runtime_and_keeps_fresh_caches() {
 }
 
 #[test]
+fn runner_removes_the_sound_copies_an_earlier_version_left_and_nothing_beside_them() {
+    for mode in [CleanupMode::Periodic, CleanupMode::Manual] {
+        let dir = TempDir::new("runner_sound").expect("temp dir");
+        write_file(&dir.path().join("cache/sound/1.mka"), &[0u8; 30]).expect("sound");
+        write_file(&dir.path().join("cache/window_programs.bin"), &[0u8; 8]).expect("programs");
+        let runner = build_runner(dir.path(), Arc::new(AtomicUsize::new(0)));
+
+        let report = runner.run(mode);
+        assert_eq!((report.files, report.bytes), (1, 30), "{mode:?}");
+        assert!(!dir.path().join("cache/sound").exists(), "{mode:?}");
+        assert!(dir.path().join("cache/window_programs.bin").is_file());
+        assert_eq!(runner.run(mode).files, 0, "nothing left to do, {mode:?}");
+    }
+}
+
+#[test]
 fn runner_manual_clears_regenerable_and_browser_cache_while_protecting_core_files() {
     let dir = TempDir::new("runner_manual").expect("temp dir");
     seed_runner_fixture(dir.path()).expect("seed");
