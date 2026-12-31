@@ -23,7 +23,7 @@ const LOOK: Duration = Duration::from_millis(20);
 pub struct PageProgram {
     /// The program.
     pub program: PathBuf,
-    /// The browser's folder. Every plugin has a profile of its own in it.
+    /// Where the browser keeps things. Every plugin has a folder of its own in it.
     pub folder: PathBuf,
 }
 
@@ -47,16 +47,19 @@ impl PageProgram {
 
     /// Deletes the sign-ins and everything else that the pages of a removed plugin stored.
     pub fn forget(&self, plugin_file: &str) -> std::io::Result<()> {
-        // Where WebView2 has the profiles of its folder.
-        let profiles = self.folder.join("EBWebView");
-        match std::fs::remove_dir_all(profiles.join(profile_name(plugin_file))) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
+        // The second one is of versions in which all plugins shared one folder.
+        for shared in [None, Some("EBWebView")] {
+            let folder = shared.map_or_else(|| self.folder.clone(), |it| self.folder.join(it));
+            match std::fs::remove_dir_all(folder.join(profile_name(plugin_file))) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
+        Ok(())
     }
 }
 
-/// File names may have characters that names of profiles may not.
+/// The name of a plugin's folder and profile, which may not have every character of a file name.
 fn profile_name(plugin_file: &str) -> String {
     format!("plugin-{}", core_model::stable_key(plugin_file))
 }

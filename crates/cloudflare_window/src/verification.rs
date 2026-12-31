@@ -133,6 +133,9 @@ pub(crate) enum BrowserEvent {
     /// The viewer pressed in this page. On Windows the keyboard tells it, which goes to the page then:
     /// the card never takes it by itself.
     Pressed(DocumentId),
+    /// A computer in the viewer's own network answered under this public name.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    LedHome(String),
     /// Something for the detailed log alone.
     #[cfg_attr(not(windows), allow(dead_code))]
     Note(PageNote),

@@ -20,6 +20,10 @@ from urllib.parse import urlsplit
 
 
 HOST = "127.0.0.1"
+# The sites of these scripts are on this computer, which plugins' pages and requests may otherwise not
+# reach (`crates/cloudflare_window/src/home_guard`). Every script that starts a helper imports this one.
+ALLOW_HOME = "CS_PAGES_ALLOW_LOCAL"
+os.environ[ALLOW_HOME] = "1"
 
 
 class Page(BaseHTTPRequestHandler):

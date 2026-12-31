@@ -29,7 +29,8 @@ pub fn is_public_page(url: &Url) -> bool {
     }
 }
 
-fn is_public_name(name: &str) -> bool {
+/// Whether this may be the name of a site on the internet, as far as the name itself tells.
+pub fn is_public_name(name: &str) -> bool {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     let is_local = LOCAL_ENDINGS.iter().any(|ending| {
         name.strip_suffix(ending)
@@ -43,12 +44,13 @@ fn is_public_name(name: &str) -> bool {
 pub fn came_from_home(url: &Url, remote_ip: &str, remote_port: u16) -> bool {
     let ip = remote_ip.trim_start_matches('[').trim_end_matches(']');
     let Ok(ip) = ip.parse::<IpAddr>() else {
-        return false; // not told: `pages/documents.rs` keeps such a page out
+        return false; // not told
     };
     url.port_or_known_default() == Some(remote_port) && !is_public(ip)
 }
 
-fn is_public(ip: IpAddr) -> bool {
+/// Whether this is an address of a computer on the internet.
+pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
         IpAddr::V6(ip) => is_public_v6(ip),
@@ -72,9 +74,19 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     if let Some(inner) = ip.to_ipv4_mapped() {
         return is_public_v4(inner);
     }
-    let [first, ..] = ip.segments();
+    let [first, second, third, .., high, low] = ip.segments();
+    // These carry an old address inside, for networks that translate between the two.
+    let inner = match (first, second) {
+        (0x64, 0xff9b) => Some((high, low)),
+        (0x2002, _) => Some((second, third)),
+        _ => None,
+    };
+    if let Some((high, low)) = inner {
+        return is_public_v4(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)));
+    }
     let is_unique_local = first & 0xfe00 == 0xfc00;
-    let is_link_local = first & 0xffc0 == 0xfe80;
+    // The second half was for whole sites, before there were unique local addresses.
+    let is_link_local = first & 0xff80 == 0xfe80;
     !(ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
@@ -97,6 +109,7 @@ mod tests {
             "http://www.site.test:8080/",
             "https://93.184.216.34/",
             "https://[2606:2800:220:1::1]/",
+            "https://[64:ff9b::93.184.216.34]/",
             "https://notlocalhost.test/",
             "https://mylan.test/",
         ] {
@@ -130,6 +143,9 @@ mod tests {
             "http://[::]/",
             "http://[fe80::1]/",
             "http://[fd00::1]/",
+            "http://[fec0::1]/",
+            "http://[64:ff9b::192.168.1.1]/",
+            "http://[2002:c0a8:101::1]/",
             "http://[ff02::1]/",
             "http://[::ffff:192.168.1.1]/",
         ] {

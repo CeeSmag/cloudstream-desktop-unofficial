@@ -9,6 +9,8 @@ use cloudflare_bridge::{
     read_resolve_reply, read_resolve_request, HelperStatus, PassCookie, ResolveOutcome,
     ResolveRequest,
 };
+use cloudflare_window::home_guard::allows_home;
+use cloudflare_window::page_address::is_public_page;
 use cloudflare_window::resolve_base64::{decode_utf8, encode};
 use cloudflare_window::resolve_blacklist::ResolveMatcher;
 use cloudflare_window::resolve_queue::{ResolveSessionState, ResolveStep};
@@ -218,6 +220,12 @@ fn build_launch_spec(
     clearance: Option<PassCookie>,
 ) -> Result<(ResolveLaunchSpec, Option<String>, Duration), String> {
     let url = Url::parse(&request.url).map_err(|_| "invalid resolve URL".to_owned())?;
+    if !is_public_page(&url) && !allows_home() {
+        return Err("the page is not on the internet".to_owned());
+    }
+    let guard = profiles
+        .guard()
+        .map_err(|error| format!("nothing keeps the page out of the viewer's network: {error}"))?;
     let matcher = Arc::new(ResolveMatcher::compile(
         &request.intercept_url,
         &request.additional_urls,
@@ -247,8 +255,8 @@ fn build_launch_spec(
         script: script.clone(),
         matcher,
         profile_dir,
-        #[cfg(windows)]
-        browser_profile: profiles.browser.clone(),
+        browser: profiles.browser(),
+        guard,
     };
     Ok((spec, script, timeout))
 }

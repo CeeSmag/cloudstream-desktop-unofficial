@@ -73,9 +73,11 @@ and talks to it over stdin and stdout.
   reference and data centre. `page_notes.rs` (pure) reduces the
   browser's reports to that; addresses, cookies and answers never get further. Nothing of it is listened to while
   the log is off (`BrowserSource::is_detailed`). The helper follows the switch with its next check (`log_switch.rs`).
-- Both platforms share **one** browser context across checks and resolves (`webview2_environment.rs` on
-  Windows; direct `webkit2gtk::WebContext` in `webkit_environment.rs` on Linux with `DocumentViewer` cache
-  and BFCache off). Active Linux checks stay in separate `WebKitWebProcess`es so slimming frees heavy heaps.
+- All checks share **one** browser context (`webview2_environment.rs` on Windows; direct
+  `webkit2gtk::WebContext` in `webkit_environment.rs` on Linux with `DocumentViewer` cache and BFCache off).
+  Active Linux checks stay in separate `WebKitWebProcess`es so slimming frees heavy heaps. Plugins' hidden
+  pages have a browser of their own on Windows (next section): a check goes straight to its site, over HTTP/3
+  too, as in an ordinary browser.
 - `context_reaper.rs` (pure) releases `browserOnly`/fetched windows after 2 minutes, unused cookie-passed
   windows after 20 s, and excess windows LRU above `--max-windows <n>` (30 s grace); active checks/fetches stay.
 - A passed window soon leaves the site's heavy page (`context_slimming.rs`: after 3 s, or 10 s where the sidecar
@@ -93,6 +95,27 @@ and talks to it over stdin and stdout.
   on: Windows `GPU_OFF_SWITCHES`, Linux `HardwareAccelerationPolicy::Never` + `WEBKIT_DISABLE_DMABUF_RENDERER=1`
   + `GDK_GL=disable`). `CS_WEBVIEW2_EXTRA_ARGS` adds Windows switches (`scripts/measure_verify_window.py`).
 
+## The viewer's own network is out of a plugin's reach
+
+A plugin can steer a hidden page and the pages in its settings, and may ask for more in the window of a site that
+was passed. None of these brings anything from the viewer's own network.
+
+- **The guard** (`src/home_guard`) is the only way out of a browser that a plugin steers: a SOCKS5 server on this
+  computer, in this program. It looks the name up, refuses it when one of its addresses is at home (private,
+  loopback, link-local…, or this computer's own network, `page_address.rs`), and connects to the address it judged.
+  `mod.rs` has the places and threads, `socks.rs` what the browser says, `destination.rs` the decision, `route.rs`
+  the viewer's proxy (`CONNECT`), `relay.rs` the bytes. Judging messages or documents instead always left a way in:
+  a page can ask for something else, and a name can lead elsewhere the next moment.
+- `system_routes.rs` asks the system which proxy is set for a site (Windows: `NetworkInformation`; Linux: GIO), in
+  the connection's own thread, for at most 4 s. The guard's judgement comes first either way.
+- **Hidden pages** use it through a browser of their own (`webview2_environment::guarded_options`), started with the
+  first page and gone with the last; on Linux through the ephemeral view's own network session. A guard for the
+  shared browser would also carry the checks and take HTTP/3 from them, which a site can notice.
+- **Requests in a passed site's window** (`page_fetches.rs`) go straight, like the check. A name that leads home is
+  refused before the request, and an answer that came from an address at home is not handed on. The browser itself
+  names that address; nothing is added to the page.
+- Checked with local pages by `scripts/check_plugin_pages.py` and `scripts/check_resolve_pages.py`.
+
 ## Web pages of plugins (`--pages`, Windows)
 
 The same program shows the web pages in a plugin's settings (`docs/PLUGIN_SETTINGS.md`), started with
@@ -103,11 +126,8 @@ lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the
   `tab_events.rs` what the browser tells; `tab_scripts.rs` the plugin's scripts and objects in it;
   `popup.rs` the windows a page opens after a click; `cookies.rs` the plugin's cookies, read through a
   hidden view of the same profile.
-- Pages of the viewer's own network are kept away from the plugin twice. `documents.rs` and
-  `tab_documents.rs` hold back the answer for every document and refuse one from home before there is a
-  page. `gate.rs` (pure) keeps plugin and page apart from the moment a page is asked for until it is
-  known where it came from; WebView2 keeps a script that comes in between and runs it in the *new* page.
-  `sites.rs` (pure) says whose cookies the plugin is told.
+- Every plugin's browser is started with a guard of its own (above). Its folder is `<profile dir>/<plugin>`, so the
+  browsers of two plugins can run at once.
 - `page_address.rs` (pure) says which addresses are public, `page_identity.rs` (pure) makes the browser
   consistent with the phone a plugin wants to be.
 - Checked by `scripts/check_plugin_pages.py <helper>` with local pages on a stand-in app window.

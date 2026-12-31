@@ -1,12 +1,13 @@
-//! The one WebView2 environment every helper window opens with (Windows).
+//! The WebView2 environments the helper's windows open with (Windows).
 //!
 //! WebView2 shares a browser process tree between environments only when their user data folder
-//! and options are identical, so options are built here and nowhere else: verification windows
-//! and hidden resolves then run in one tree (a resolve keeps its own cookies through a private
-//! named profile, see `webview2_resolve.rs`).
+//! and options are identical, so options are built here and nowhere else: all verification windows
+//! run in one tree, and all hidden pages of plugins in another (each keeps its own cookies through
+//! a private named profile, see `webview2_resolve.rs`).
 
 use std::path::Path;
 
+use cloudflare_window::home_guard::HomeGuard;
 use cloudflare_window::webview_memory::{
     browser_arguments, memory_level, Gpu, MemoryLevel, WindowUse, EXTRA_ARGUMENTS_VARIABLE,
 };
@@ -14,11 +15,22 @@ use windows_webview::{EnvironmentOptions, MemoryUsageTargetLevel, PreferredColor
 
 /// Options for every helper window: the browser profile folder (`--profile`) and the switches.
 pub(crate) fn shared_options(profile: &Path) -> EnvironmentOptions {
+    options(profile, "")
+}
+
+/// Options for a browser that a plugin can steer: a folder of its own, and so processes of its own,
+/// whose every connection goes to the guard. The checks' browser goes straight to its sites, as an
+/// ordinary browser does; it must never be opened with these.
+pub(crate) fn guarded_options(folder: &Path, guard: &HomeGuard) -> EnvironmentOptions {
+    options(folder, &guard.browser_switches())
+}
+
+fn options(folder: &Path, switches: &str) -> EnvironmentOptions {
     let extra = std::env::var(EXTRA_ARGUMENTS_VARIABLE).unwrap_or_default();
-    let gpu = Gpu::from_env();
+    let arguments = browser_arguments(&format!("{extra} {switches}"), Gpu::from_env());
     EnvironmentOptions::new()
-        .user_data_folder(profile.to_string_lossy())
-        .additional_browser_arguments(browser_arguments(&extra, gpu))
+        .user_data_folder(folder.to_string_lossy())
+        .additional_browser_arguments(arguments)
 }
 
 /// Asks pages for their dark version, whatever Windows is set to: the app around them is dark. A

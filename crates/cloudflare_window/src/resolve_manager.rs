@@ -193,8 +193,10 @@ fn sweep_stale_profiles(root: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            let _ = std::fs::remove_dir_all(&path);
+        // Another window of the app may be using it: Windows does not rename a folder that is open.
+        let old = path.with_extension("old");
+        if path.is_dir() && std::fs::rename(&path, &old).is_ok() {
+            let _ = std::fs::remove_dir_all(&old);
         }
     }
 }

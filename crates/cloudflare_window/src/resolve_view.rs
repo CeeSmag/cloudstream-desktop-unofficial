@@ -2,16 +2,20 @@
 //!
 //! Each resolve opens a fresh hidden `tao` window whose cookies and storage are never shared with
 //! the Cloudflare pass profile or other resolves: on Linux through an ephemeral in-memory `WebView`
-//! in the helper's shared `WebKitWebContext`; on Windows through a private named profile in the
-//! helper's one WebView2 browser. The site's own clearance is handed to it, as a new tab of the same
-//! browser would have it (`ResolveLaunchSpec::clearance`).
+//! in the helper's shared `WebKitWebContext`; on Windows through a private named profile in one
+//! browser for all of them, apart from the checks' one. Either way every connection of a page goes
+//! through the guard of the viewer's own network (`home_guard`), and those of the checks do not. The
+//! site's own clearance is handed to it, as a new tab of the same browser would have it
+//! (`ResolveLaunchSpec::clearance`).
 
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use cloudflare_bridge::{MatchedUrl, PassCookie};
+use cloudflare_window::home_guard::HomeGuard;
 use cloudflare_window::resolve_blacklist::ResolveMatcher;
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Window, WindowBuilder};
@@ -19,6 +23,7 @@ use url::Url;
 
 use crate::browser_view::BrowserContext;
 use crate::helper_events::HelperEvent;
+use crate::system_routes::guard_browser;
 
 #[cfg(target_os = "linux")]
 #[path = "webkit_resolve.rs"]
@@ -37,9 +42,30 @@ pub(crate) const RESOLVE_PROFILE_FOLDERS: bool = !cfg!(any(windows, target_os = 
 pub(crate) struct ResolveProfiles {
     /// Root of the per-resolve throwaway folders (`--resolve-profiles`).
     pub(crate) root: PathBuf,
-    /// The helper's browser folder (`--profile`), shared by every window on Windows.
-    #[cfg(windows)]
-    pub(crate) browser: PathBuf,
+    guard: OnceCell<Rc<HomeGuard>>,
+}
+
+impl ResolveProfiles {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            guard: OnceCell::new(),
+        }
+    }
+
+    /// The folder of the one browser for hidden pages (Windows), of this program alone.
+    pub(crate) fn browser(&self) -> PathBuf {
+        self.root.join(format!("browser-{}", std::process::id()))
+    }
+
+    /// Hidden pages reach the internet through it only; it starts with the first of them.
+    pub(crate) fn guard(&self) -> std::io::Result<Rc<HomeGuard>> {
+        if let Some(guard) = self.guard.get() {
+            return Ok(Rc::clone(guard));
+        }
+        let guard = Rc::new(guard_browser(&self.browser())?);
+        Ok(Rc::clone(self.guard.get_or_init(|| guard)))
+    }
 }
 
 /// Parameters needed to open one isolated hidden resolver browser.
@@ -54,8 +80,11 @@ pub(crate) struct ResolveLaunchSpec {
     pub(crate) script: Option<String>,
     pub(crate) matcher: Arc<ResolveMatcher>,
     pub(crate) profile_dir: PathBuf,
-    #[cfg(windows)]
-    pub(crate) browser_profile: PathBuf,
+    /// The folder of the browser it opens in (Windows).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) browser: PathBuf,
+    /// The page's only way out.
+    pub(crate) guard: Rc<HomeGuard>,
 }
 
 /// Events produced by a platform resolver browser and drained on the helper's event loop.

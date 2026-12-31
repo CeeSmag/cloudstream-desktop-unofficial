@@ -157,29 +157,29 @@ WebView, CookieManager, WebStorage (android-stubs)
 - **What a page may do.** Nothing is clicked or typed for the viewer. Downloads, the camera and the
   like, and saved passwords are off. A second window (some sites open one for another account) opens
   only after a click and has the true address in its title.
-- **The viewer's own network is out of reach**, as for every request of a plugin: by address
-  (`page_address::is_public_page`) and by the computer that answered, after a redirect and in a second
-  window too. The answer for a document waits until the browser said which computer gave it, and one
-  from home is refused before there is a page (`pages/documents.rs`). What the browser kept from an
-  earlier visit names its computer only when it is shown, so it is shown only while no script of the
-  plugin is under way; otherwise the site is asked again. From the moment a page is asked for until its
-  computer is known, scripts wait and what the page says is held (`pages/gate.rs`); a page nothing was
-  said about is left. Cookies of a site at home are not told and are deleted (`pages/sites.rs`).
-  `CS_PAGES_ALLOW_LOCAL=1` lifts this, for tests with local pages only.
-- **What is kept.** Every plugin has a browser profile of its own in `<data>/plugin_browser`, which
-  plugins cannot read; removing the plugin deletes it. The browser ends with the visit.
+- **The viewer's own network is out of reach**, whatever asks for it: a page, a frame, a script, a
+  worker, a WebSocket, a call (WebRTC), a redirect, a second window, a page of the plugin's own under any
+  name. It is decided where the connection is made: the browser of a plugin has one way out, a guard in
+  `cloudstream-verify` (`cloudflare_window/src/home_guard`). The guard looks each name up itself, refuses
+  it when one of its addresses is in the viewer's own network, and connects to the very address it
+  judged, so a name that leads elsewhere a moment later changes nothing. Without the guard no page opens.
+  A proxy the viewer has set in the system stays in use behind it. `CS_PAGES_ALLOW_LOCAL=1` lifts this,
+  for tests with local pages only; it is read from the helper's own environment.
+- **What is kept.** Every plugin has a browser folder of its own in `<data>/plugin_browser/<plugin>`,
+  which plugins cannot read; removing the plugin deletes it. The browser ends with the visit.
 - **Cookies.** The browser has the real ones and tells all of them whenever one changed;
   `PluginCookies` answers `CookieManager` from that copy at once. Changes of the plugin carry a
   number, so that an older list from the browser never undoes them.
 
-Known limits: a page may ask its own site for more (`fetch`), and nobody checks again which computer
-that name leads to by then, so a name that leads home later, or a page of the plugin's own shown under
-such a name, can still read there; a value that a plugin's object returns does not reach the page;
+Known limits: a value that a plugin's object returns does not reach the page;
 `postUrl` loads the page without the data; `CookieManager` knows the cookies only from the first web page of a plugin's process
 on, so a plugin that asks for them while it searches gets what it stored itself or nothing;
 `onCreateWindow` is not called, because the browser opens the window itself. On Linux a program cannot
 place its window on another one's, so the pages open in the viewer's browser and the plugin does not
-hear of the sign-in. A site may refuse to sign anybody in inside an app; that is its decision.
+hear of the sign-in. A site may refuse to sign anybody in inside an app; that is its decision. Pages do
+not use HTTP/3. Behind a proxy of the viewer's, sites load only if it takes `CONNECT` without a sign-in
+(no SOCKS), and the proxy looks names up itself, so there a name is judged by what this computer knows of
+it. The same plugin's settings open in two windows of the app at once: the second shows no web page.
 
 Try it with `scripts/check_plugin_pages.py <cloudstream-verify.exe>` (Windows, about 15 s).
 

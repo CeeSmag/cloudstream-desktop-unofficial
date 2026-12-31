@@ -16,6 +16,8 @@ mod response;
 use serde_json::{json, Value};
 
 use super::*;
+use cloudflare_window::page_address::came_from_home;
+
 use crate::page_notes::PageNote;
 use crate::verification::{should_read_cookies, MainResponse, ObservedResponse};
 use response::PausedResponse;
@@ -121,6 +123,21 @@ impl Observer {
             self.loader.replace(None);
             self.forget_next();
             self.source.send(BrowserEvent::Started(document));
+        }
+    }
+
+    /// Looks only at the computer that answered: a fetch for a plugin may not read one at home.
+    fn answered(&self, event: &Value) {
+        let text = |at: &str| event.pointer(at).and_then(Value::as_str);
+        let port = event
+            .pointer("/response/remotePort")
+            .and_then(Value::as_u64);
+        let port = port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0);
+        let url = text("/response/url").and_then(|url| Url::parse(url).ok());
+        let ip = text("/response/remoteIPAddress").unwrap_or_default();
+        let from_home = url.filter(|url| came_from_home(url, ip, port));
+        if let Some(name) = from_home.as_ref().and_then(Url::host_str) {
+            self.source.send(BrowserEvent::LedHome(name.to_owned()));
         }
     }
 
@@ -351,6 +368,7 @@ pub(super) fn subscribe(
     let commit = Rc::clone(observer);
     let paused = Rc::clone(observer);
     let focus = Rc::clone(observer);
+    let answer = Rc::clone(observer);
     native.retain_all([
         native.controller().on_got_focus(move || focus.focused())?,
         native
@@ -358,6 +376,13 @@ pub(super) fn subscribe(
             .on_dev_tools_protocol_event("Network.requestWillBeSent", move |args| {
                 if let Ok(event) = serde_json::from_str(&args.parameter_object_as_json()) {
                     request.request(&event);
+                }
+            })?,
+        native
+            .webview()
+            .on_dev_tools_protocol_event("Network.responseReceived", move |args| {
+                if let Ok(event) = serde_json::from_str(&args.parameter_object_as_json()) {
+                    answer.answered(&event);
                 }
             })?,
         native

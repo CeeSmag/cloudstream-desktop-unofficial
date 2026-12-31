@@ -3,21 +3,16 @@
 //!
 //! - The app says what the plugin wants and where a page is seen, one [`PageOrder`] a line; it is
 //!   told what happens in the pages, one [`PageEvent`] a line.
-//! - Every plugin has a browser profile of its own, so it never sees another one's sign-ins.
-//! - Pages of the viewer's own network are kept away from the plugin, twice: their documents are
-//!   refused before they are there (`documents.rs`), and nothing passes between a page and the
-//!   plugin before the browser said where it came from (`gate.rs`).
+//! - Every plugin has a browser folder of its own, so it never sees another one's sign-ins.
+//! - The browser reaches everything through a guard that keeps it out of the viewer's own network
+//!   (`home_guard`), so no page, script or window of a plugin can bring anything from there.
 //! - Nothing in a page is clicked or typed for the viewer.
 //! - The program ends when its input does.
 
 mod cookies;
-mod documents;
-mod gate;
 mod output;
 mod popup;
-mod sites;
 mod tab;
-mod tab_documents;
 mod tab_events;
 mod tab_scripts;
 
@@ -28,6 +23,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use cloudflare_window::home_guard::{allows_home, HomeGuard};
 use cloudflare_window::page_address::is_public_page;
 use core_model::{PageCommand, PageEvent};
 use plugin_pages::{read_order, PageOrder, PagePlace};
@@ -37,11 +33,11 @@ use tao::window::WindowId;
 use url::Url;
 use windows_webview::{ControllerOptions, EnvironmentOptions, NewWindowRequestedArgs};
 
-use crate::webview2_environment::shared_options;
+use crate::system_routes::guard_browser;
+use crate::webview2_environment::guarded_options;
 use cookies::CookieDesk;
 use output::Output;
 use popup::{Popup, WantedWindow};
-use sites::Sites;
 use tab::Tab;
 
 /// How often a shown page is moved along with the app's window.
@@ -56,13 +52,10 @@ const MOST_PAGES: usize = 8;
 /// Windows the plugin's pages may have open at a time.
 const MOST_POPUPS: usize = 3;
 
-/// For trying pages of this computer (`scripts/check_plugin_pages.py`); never set in the product.
-const ALLOW_HOME: &str = "CS_PAGES_ALLOW_LOCAL";
-
 pub(crate) struct PagesConfig {
-    /// The browser's folder, shared by all plugins.
+    /// Where all plugins have their browser folders.
     pub(crate) folder: PathBuf,
-    /// The plugin's own profile in it.
+    /// The plugin's own folder in it, and the name of the profile there.
     pub(crate) profile: String,
     /// The app's window.
     pub(crate) owner: isize,
@@ -82,12 +75,11 @@ struct Browser {
     environment: EnvironmentOptions,
     profile: String,
     owner: isize,
-    allow_home: bool,
+    guard: HomeGuard,
     out: Output,
     proxy: EventLoopProxy<Wake>,
     /// Windows that pages asked for since the loop looked.
     wanted: RefCell<Vec<WantedWindow>>,
-    sites: Sites,
 }
 
 impl Browser {
@@ -98,7 +90,7 @@ impl Browser {
     /// Whether pages of this address may be loaded.
     fn allows(&self, url: &Url) -> bool {
         let is_web = matches!(url.scheme(), "http" | "https");
-        is_public_page(url) || (is_web && self.allow_home)
+        is_public_page(url) || (is_web && allows_home())
     }
 
     fn want_window(&self, page: u32, args: NewWindowRequestedArgs) {
@@ -134,15 +126,20 @@ pub(crate) fn run(config: PagesConfig) -> ! {
     let event_loop = EventLoopBuilder::<Wake>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     read_orders(proxy.clone());
+    // Of its own, because browsers that share a folder have to share their guard as well.
+    let folder = config.folder.join(&config.profile);
+    let guard = guard_browser(&folder).unwrap_or_else(|error| {
+        tracing::error!(%error, "nothing keeps pages out of the viewer's network, so there are none");
+        std::process::exit(1)
+    });
     let browser = Browser {
-        environment: shared_options(&config.folder),
+        environment: guarded_options(&folder, &guard),
         profile: config.profile,
         owner: config.owner,
-        allow_home: std::env::var_os(ALLOW_HOME).is_some(),
+        guard,
         out: Output,
         proxy,
         wanted: RefCell::default(),
-        sites: Sites::default(),
     };
     let now = Instant::now();
     let mut pages = Pages {

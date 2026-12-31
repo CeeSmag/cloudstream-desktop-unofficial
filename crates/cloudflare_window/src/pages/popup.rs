@@ -1,8 +1,6 @@
 //! A window a plugin's page opened with a click, as signing in through another site does. It belongs
 //! to the app's window and closes with the page; its title is the site's true address, because the
-//! viewer may be asked for a password there. Documents of the viewer's own network are refused here
-//! too (`documents.rs`): the page that opened the window may look into it, and the plugin is told the
-//! cookies of all its windows.
+//! viewer may be asked for a password there.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -14,10 +12,6 @@ use tao::window::{Window, WindowBuilder, WindowId};
 use url::Url;
 use windows_webview::{Deferral, NewWindowRequestedArgs, WebView, WebViewHost};
 
-use super::documents::{
-    forget_answers, hold_answers, listen, when_told, Answer, Source, Sources, Waiting, ANSWERED,
-    TOLD, WAITS,
-};
 use super::tab_events::{harden, report};
 use super::{Browser, Wake};
 use crate::windows_presentation::{client_corner, client_origin};
@@ -69,9 +63,6 @@ struct PopupCore {
     is_over: Cell<bool>,
     /// What the window is for, until it shows it.
     wanted: RefCell<Option<WantedWindow>>,
-    sources: Sources,
-    /// Where the window goes or is.
-    address: RefCell<String>,
 }
 
 impl Popup {
@@ -96,20 +87,19 @@ impl Popup {
             host: RefCell::new(None),
             is_over: Cell::new(false),
             wanted: RefCell::new(Some(wanted)),
-            sources: Sources::default(),
-            address: RefCell::default(),
         });
         let (opened, its_window) = (Rc::clone(&core), Rc::clone(&window));
         WebViewHost::builder()
             .environment_options(browser.environment.clone())
             .controller_options(browser.controller())
             .create_for_hwnd(window.hwnd() as *mut _, move |result| {
-                if opened.is_over.get() {
+                let Some(wanted) = opened.wanted.take() else {
                     return; // closed before its browser was there
-                }
-                match result.and_then(|host| opened.prepare(host, &its_window)) {
-                    Ok(host) => opened.hand_over(&host),
-                    Err(error) => opened.give_up(&error.to_string()),
+                };
+                let ready = result.and_then(|host| opened.prepare(host, &its_window));
+                if let Err(error) = ready.and_then(|host| wanted.show_in(host.webview())) {
+                    tracing::warn!(%error, "could not open a window for a plugin's page");
+                    opened.end();
                 }
             })
             .map_err(|error| error.to_string())?;
@@ -164,12 +154,7 @@ impl PopupCore {
         let leaves = host.webview().on_navigation_starting(move |args| {
             let url = Url::parse(&args.uri());
             // A window starts empty; other addresses that are not for browsers stay unopened.
-            let site = url.as_ref().ok().filter(|url| core.browser.allows(url));
-            if args.uri() == "about:blank" || site.is_some() {
-                if let Some(name) = site.and_then(Url::host_str) {
-                    core.browser.sites.is_asked(name);
-                }
-                core.address.replace(args.uri());
+            if args.uri() == "about:blank" || url.is_ok_and(|url| core.browser.allows(&url)) {
                 title.set_title(&title_of(&args.uri()));
             } else {
                 report("an address", args.set_cancel(true));
@@ -188,87 +173,8 @@ impl PopupCore {
         let more = |args: NewWindowRequestedArgs| report("a window", args.set_handled(true));
         let opens = host.webview().on_new_window_requested(more)?;
         host.retain_all([leaves, shows, closes, opens]);
-        self.listen_to_documents(&host)?;
         self.host.replace(Some(Rc::clone(&host)));
         Ok(host)
-    }
-
-    /// The page gets its window once nothing from the viewer's own network can come into it.
-    fn hand_over(self: &Rc<Self>, host: &Rc<WebViewHost>) {
-        let (core, window) = (Rc::clone(self), Rc::clone(host));
-        hold_answers(host.webview(), move |is_held| {
-            if !is_held {
-                return core.give_up("its documents cannot be held back");
-            }
-            let wanted = core.wanted.take(); // none when the window was closed meanwhile
-            let shown = wanted.map(|wanted| wanted.show_in(window.webview()));
-            if let Some(Err(error)) = shown {
-                core.give_up(&error.to_string());
-            }
-        });
-    }
-
-    fn give_up(&self, error: &str) {
-        tracing::warn!(error, "could not open a window for a plugin's page");
-        drop(self.wanted.take());
-        self.end();
-    }
-
-    fn listen_to_documents(self: &Rc<Self>, host: &WebViewHost) -> windows_webview::Result<()> {
-        let core = Rc::clone(self);
-        let page = host.webview();
-        host.retain(page.on_dev_tools_protocol_event(TOLD, move |args| {
-            core.sources.hear(&args.parameter_object_as_json());
-        })?);
-        let core = Rc::clone(self);
-        listen(host, WAITS, move |waiting| core.waits(waiting))?;
-        let core = Rc::clone(self);
-        listen(host, ANSWERED, move |answer: Answer| core.answered(&answer))
-    }
-
-    fn waits(self: &Rc<Self>, waiting: Waiting) {
-        let Some(host) = self.host.borrow().clone() else {
-            return;
-        };
-        let source = self.sources.of(&waiting);
-        if source == Source::Memory {
-            let core = Rc::clone(self);
-            when_told(host.webview(), move || {
-                let source = core.sources.of(&waiting);
-                core.judge(source, &waiting);
-            });
-        } else {
-            self.judge(source, &waiting);
-        }
-    }
-
-    fn judge(&self, source: Source, waiting: &Waiting) {
-        let Some(host) = self.host.borrow().clone() else {
-            return;
-        };
-        if source == Source::Home && !self.browser.allow_home {
-            self.browser.sites.is_at_home(&waiting.site());
-            waiting.refuse(host.webview());
-            return forget_answers(host.webview());
-        }
-        if source != Source::Memory {
-            self.browser.sites.is_elsewhere(&waiting.site());
-        }
-        waiting.go_on(host.webview());
-    }
-
-    /// The browser names the computer of a page it kept only now, so such a window closes.
-    fn answered(&self, answer: &Answer) {
-        if !answer.is_from_home() || self.browser.allow_home {
-            if answer.is_told() {
-                self.browser.sites.is_elsewhere(&answer.site());
-            }
-            return;
-        }
-        self.browser.sites.is_at_home(&answer.site());
-        if answer.is_page_at(&self.address.borrow()) {
-            self.end();
-        }
     }
 
     fn end(&self) {

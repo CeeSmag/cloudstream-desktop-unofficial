@@ -5,7 +5,9 @@
 One browser window at a time, as on a small PC: another site's page that brings nothing is open when
 a check is passed, and the site's three pages are asked for at once. They must bring their video in
 time, with the site's pass and nothing else, and a page that is asked for a check nobody sees must
-end early. Plays the sidecar's part of the exchange files, with its patience.
+end early. Then a helper as the app starts it: nothing a plugin asks for in these files, a hidden page
+or a request in the window of a site that was passed, brings anything from the viewer's own network.
+Plays the sidecar's part of the exchange files, with its patience.
 
 With `--measure 3` (Windows) it checks nothing but measures, three times, what the site's pages cost
 after its check: processor time and memory of the helper and its browser. `--wait 18` is the patience
@@ -13,6 +15,7 @@ the sidecar had before it knew when a page opens, for a helper from before.
 """
 
 import argparse
+import base64
 import json
 import os
 import subprocess
@@ -20,12 +23,12 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_verify_window import HOST, Helper, Page, read_exchanged  # noqa: E402
+from check_verify_window import ALLOW_HOME, HOST, Helper, Page, read_exchanged  # noqa: E402
 
 SITE = "guarded.localhost"
 TICKET = "ticket-5309"
@@ -33,6 +36,7 @@ PLUGIN_TIMEOUT = 15
 SIDECAR_GRACE = 3
 SIDECAR_WAIT = 30
 VIDEO_AFTER_MS = 1500
+SECRET = "S3CRET"
 
 
 class GuardedPage(Page):
@@ -69,6 +73,21 @@ class GuardedPage(Page):
         fetch('{sibling}', {{mode: 'no-cors', credentials: 'include'}}).catch(() => {{}});
         setTimeout(() => fetch('/video/{name}.m3u8'), {VIDEO_AFTER_MS});
         </script>""")
+
+
+class Home(BaseHTTPRequestHandler):
+    """A computer in the viewer's own network that tells everybody everything."""
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.server.asked.append(self.path)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(f"<title>{SECRET}</title>{SECRET}".encode())
 
 
 class Sidecar:
@@ -148,6 +167,43 @@ def check_group(helper):
     assert helper.server.sibling_cookies == ["", "", ""], "The pass left its host"
 
 
+def check_home_pages(helper):
+    """Pages of the viewer's own network: by address, by a name of this computer, and behind a public name."""
+    port, folder = helper.server.server_port, helper.folder
+    script = base64.b64encode(b"document.documentElement.innerText").decode()
+    names = {"address": HOST, "local": "router.localhost", "public": "shop.example"}
+    for name, host in names.items():
+        pending = folder / f"resolve-{name}.tmp"
+        pending.write_text(f"id={name}\nurl=http://{host}:{port}/hidden\nmethod=GET\ninterceptUrl=\\.m3u8\n"
+                           f"timeoutMs=2500\nscript={script}\n", encoding="utf-8")
+        pending.rename(folder / f"resolve-{name}.txt")
+        helper.send("resolve", name)
+    for name in names:
+        answer = folder / f"resolveresult-{name}.txt"
+        end = time.monotonic() + 25
+        while not answer.is_file():
+            assert time.monotonic() < end, f"the page {name} has no end"
+            for event in folder.glob(f"resolveevent-{name}-*.txt"):
+                reply = folder / event.name.replace("resolveevent", "resolvereply")
+                reply.write_text("action=continue\n", encoding="utf-8")
+            time.sleep(0.02)
+    encoded = (base64.b64decode(line.partition("=")[2]).decode() for event in folder.glob("resolveevent-*.txt")
+               for line in event.read_text(encoding="utf-8").splitlines() if line.startswith("value="))
+    assert not [said for said in encoded if SECRET in said], "a plugin read a page at home"
+    assert not helper.server.asked, f"hidden pages reached a computer at home: {helper.server.asked}"
+
+
+def check_home_fetches(helper):
+    """A site was let in, and its name leads home by the time a plugin asks for more."""
+    port = helper.server.server_port
+    for request, host in (("local", "router.localhost"), ("public", "shop.example")):
+        helper.send("verify", request, host, f"http://{host}:{port}/check", "GET", "0")
+        helper.expect("open", request, timeout=25, host=host)
+        helper.expect("passed", request, timeout=25, host=host)
+        answer = helper.browser_fetch(f"fetch-{request}", host, "/admin", "Accept: text/html")
+        assert "ok=false" in answer and "own network" in answer, f"a plugin read a computer at home: {answer}"
+
+
 def measure_group(helper, wait):
     """What the pages of a site cost once its check is passed."""
     from measure_site_checks import Tree, cycles_per_second
@@ -191,6 +247,7 @@ def main():
                 run_helper(options, server, lambda helper: measure_group(helper, options.wait))
             if not options.measure:
                 run_helper(options, server, check)
+                check_home(options)
                 print("Hidden page checks passed")
         finally:
             server.shutdown()
@@ -202,13 +259,25 @@ def check(helper):
     assert not any(TICKET in line for line in helper.logs), "A pass is in the log"
 
 
-def run_helper(options, server, work):
+def check_home(options):
+    """Without the permission these scripts have; only the name is made up, for the browser and the guard."""
+    names = '--host-resolver-rules="MAP shop.example 127.0.0.1"'
+    environment = {key: value for key, value in os.environ.items() if key != ALLOW_HOME}
+    for work in (check_home_pages, check_home_fetches):
+        with ThreadingHTTPServer((HOST, 0), Home) as server:
+            server.asked = []
+            Thread(target=server.serve_forever, daemon=True).start()
+            run_helper(options, server, work, environment | {"CS_WEBVIEW2_EXTRA_ARGS": names})
+            server.shutdown()
+
+
+def run_helper(options, server, work, environment=None):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         folder = Path(temporary)
         command = [options.helper.resolve(), "--exchange", folder, "--profile", folder / "profile",
                    "--resolve-profiles", folder / "resolve_profiles", "--max-windows", options.windows, "--debug"]
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        with subprocess.Popen(command, cwd=folder, creationflags=flags, stdin=subprocess.PIPE,
+        with subprocess.Popen(command, cwd=folder, env=environment, creationflags=flags, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True, encoding="utf-8") as proc:
             helper = Helper(proc, folder, server)
             try:
