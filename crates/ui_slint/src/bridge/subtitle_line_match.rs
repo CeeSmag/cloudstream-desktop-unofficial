@@ -51,7 +51,7 @@ pub(crate) fn sync_line_match(ctx: &BridgeContext, ui: &CloudStream) {
         let lines = session.line_match.as_ref().map(|choosing| &choosing.lines);
         lines
             .filter(|lines| !lines.is_empty())
-            .map(|lines| line_at(lines, present_delay(ctx), position_ms(ctx)))
+            .map(|lines| line_at(lines, position_in_file(ctx)))
     };
     match at {
         Some(index) => timing.set_line_now(i32::try_from(index).unwrap_or(0)),
@@ -71,15 +71,17 @@ fn shown_file(ctx: &BridgeContext) -> Option<PathBuf> {
         .then(|| PathBuf::from(file.url))
 }
 
-fn position_ms(ctx: &BridgeContext) -> i64 {
+/// Where the video is by the subtitle file's own times.
+fn position_in_file(ctx: &BridgeContext) -> i64 {
     let playback = ctx.services.playback.as_ref();
-    playback.map_or(0, |playback| playback.status().position_ms)
+    let position_ms = playback.map_or(0, |playback| playback.status().position_ms);
+    position_ms.saturating_sub(present_delay(ctx).ms())
 }
 
-/// The last line that shows by `position_ms`, or the first line before that.
-fn line_at(lines: &[SubtitleLine], delay: SubtitleDelay, position_ms: i64) -> usize {
+/// The last line that started by `file_ms`, or the first line before that.
+fn line_at(lines: &[SubtitleLine], file_ms: i64) -> usize {
     lines
-        .partition_point(|line| delay.shown_at(line.start_ms) <= position_ms)
+        .partition_point(|line| line.start_ms <= file_ms)
         .saturating_sub(1)
 }
 
@@ -120,7 +122,7 @@ pub(crate) fn show_lines(ctx: &BridgeContext, ui: &CloudStream, lines: Vec<Subti
     let shown: Vec<SubtitleLineItem> = lines
         .iter()
         .map(|line| SubtitleLineItem {
-            time: format_time(delay.shown_at(line.start_ms).max(0)).into(),
+            time: format_time(line.start_ms.saturating_add(delay.ms()).max(0)).into(),
             text: line.text.clone().into(),
         })
         .collect();
@@ -142,9 +144,9 @@ fn choose(ctx: &BridgeContext, index: i32) {
             .and_then(|index| choosing?.lines.get(index))
             .map(|line| line.start_ms)
     };
-    if let Some(start_ms) = start_ms {
-        let matched = present_delay(ctx).matching(start_ms, position_ms(ctx));
-        set_delay(ctx, matched);
+    if let (Some(start_ms), Some(playback)) = (start_ms, &ctx.services.playback) {
+        let position_ms = playback.status().position_ms;
+        set_delay(ctx, SubtitleDelay::matching(start_ms, position_ms));
     }
     end(ctx);
 }

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use player_api::{CacheLimits, PlaybackRequest, StreamKind};
 
-use super::{apply_cache_limits, ReadAhead};
+use super::{apply_cache_limits, apply_read_ahead};
 use crate::libmpv_locator::locate_libmpv;
 use crate::mpv_api::{MpvApi, MpvHandle};
 use crate::mpv_event::MpvEvent;
@@ -45,9 +45,7 @@ fn loaded_paused(start: CacheLimits) -> MpvHandle {
         kind: StreamKind::Video,
         ..PlaybackRequest::default()
     };
-    ReadAhead::default()
-        .begin_stream(&handle, &request)
-        .expect("read-ahead time");
+    apply_read_ahead(&handle, &request).expect("read-ahead time");
     apply_cache_limits(&handle, start).expect("limits");
     handle.set_property("pause", "yes").expect("paused");
     handle

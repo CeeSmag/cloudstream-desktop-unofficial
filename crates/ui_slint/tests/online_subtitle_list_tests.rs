@@ -381,10 +381,7 @@ fn check_mouse(screen: &Screen) {
 /// The Subtitles panel leads there, with its Timing row above.
 fn check_ways_in(screen: &Screen, closed: &Picture) {
     let width = screen.window.size().width;
-    screen
-        .ui
-        .global::<SubtitleTiming>()
-        .set_available(true);
+    screen.ui.global::<SubtitleTiming>().set_available(true);
     let with = screen.with_panel(SUBTITLES, "subtitles_menu");
     assert!(is_bottom_free(&with, closed, width));
     screen.list().set_available(false);

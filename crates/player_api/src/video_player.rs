@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
-    PlaybackStatus, PlayerError, PlayerNotice, SoundCopy, SubtitleDelay, SubtitleSource, TrackKind,
+    PlaybackStatus, PlayerError, PlayerNotice, SubtitleDelay, SubtitleSource, TrackKind,
     VideoFrame,
 };
 
@@ -80,29 +80,6 @@ pub trait VideoPlayer: Send + Sync {
     /// The separate subtitle file that shows now; `None` for one inside the stream, or for none.
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         None
-    }
-
-    /// Copies the sound the player already holds of the open stream around the playing position:
-    /// none of what comes before `from_ms`, and at most `longest_ms`. Nothing is downloaded and
-    /// what plays is not disturbed. Takes up to a few seconds, so it is for a background thread;
-    /// it ends early with an error once `keep_going` says no.
-    fn copy_sound(
-        &self,
-        from_ms: i64,
-        longest_ms: i64,
-        keep_going: &dyn Fn() -> bool,
-    ) -> Result<SoundCopy, PlayerError> {
-        let _ = (from_ms, longest_ms, keep_going);
-        Err(PlayerError::Unavailable(
-            "this player cannot hand out its sound".to_owned(),
-        ))
-    }
-
-    /// Reads the open stream this many milliseconds ahead instead of the usual, also while paused
-    /// and never past the cache limits; `None` goes back to the usual, and so does the next stream.
-    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
-        let _ = ahead_ms;
-        Ok(())
     }
 
     /// Number of external subtitle files queued or currently attaching to the active stream.
