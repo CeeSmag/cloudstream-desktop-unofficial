@@ -316,6 +316,22 @@ pub(crate) fn focus_details_start(ctx: &BridgeContext, ui: &CloudStream) {
     show_point(ui, start);
 }
 
+/// The title page's buttons changed: the focus stays on the button it was on ([`DetailsButtons`]
+/// `before`), wherever that is now.
+pub(crate) fn keep_details_button(ctx: &BridgeContext, ui: &CloudStream, before: DetailsButtons) {
+    let now = DetailsButtons::of(ui);
+    if now == before {
+        return;
+    }
+    let point = with_grid(ctx, FocusScreen::Details, |grid| {
+        grid.follow_items(0, |col| now.place_of(before, col));
+        grid.point()
+    });
+    if current_screen(ui) == Some(FocusScreen::Details) {
+        show_point(ui, point);
+    }
+}
+
 fn focus_of(ctx: &BridgeContext, screen: FocusScreen) -> FocusGrid {
     ctx.session
         .borrow()

@@ -24,6 +24,7 @@ use super::player_callbacks::report;
 use super::player_polling::{clear_video_frame, reset_tracks_ui};
 use super::smoother_switch::withdraw_offer;
 use super::subtitle_timing::sync_subtitle_timing;
+use super::watched_state::reload_watched_state;
 use super::webview_dialog::maybe_prompt_at_home;
 
 /// Stops playback, drops all per-video UI and session state, detaches GL and releases `libmpv`
@@ -38,6 +39,7 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
     };
     leave_playback_cloudflare_quiet(ctx);
     log_interface_pauses(ctx);
+    let keeps_progress = keeps_progress(ctx);
     let source_clear = ctx.services.title_cache.begin_clear();
     let subtitle_clear = ctx.services.subtitles.begin_clear();
     release_keep_awake(ctx);
@@ -52,11 +54,21 @@ pub(crate) fn exit_player(ctx: &BridgeContext, ui: &CloudStream, reason: Option<
     purge_player_caches(ctx, source_clear, subtitle_clear);
     ui.window().request_redraw();
     on_layer4_exit(ctx, ui);
+    if keeps_progress {
+        reload_watched_state(ctx); // after the stop above, which stored the last place
+    }
     maybe_prompt_at_home(ctx, ui);
     if let Some(reason) = reason {
         tracing::warn!(%reason, "playback gave up");
         ui.set_notice(reason.into());
     }
+}
+
+/// Whether the open video leaves a place to go on from (a trailer or a live channel does not).
+fn keeps_progress(ctx: &BridgeContext) -> bool {
+    let session = ctx.session.borrow();
+    let item = session.target.as_ref();
+    item.is_some_and(|item| item.kind.keeps_progress())
 }
 
 /// Writes how often the interface stood still while the player was open.

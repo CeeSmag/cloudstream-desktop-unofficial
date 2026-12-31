@@ -31,6 +31,7 @@ pub(crate) fn prepare_details_load(ctx: &BridgeContext, target: DetailsTarget) {
     let cleared = {
         let mut session = ctx.session.borrow_mut();
         session.tickets.cancel(RequestKind::Trailers);
+        session.tickets.cancel(RequestKind::WatchedState);
         let cleared = session.clear_details_state();
         session.details = target;
         cleared
@@ -53,6 +54,7 @@ pub(crate) fn teardown_details(ctx: &BridgeContext, ui: &CloudStream) {
         let mut session = ctx.session.borrow_mut();
         session.tickets.cancel(RequestKind::Details);
         session.tickets.cancel(RequestKind::Trailers);
+        session.tickets.cancel(RequestKind::WatchedState);
         if open_busy {
             session.abandon_open();
         }
