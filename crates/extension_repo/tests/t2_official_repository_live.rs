@@ -17,7 +17,7 @@ fn official_repository_lists_installable_plugins() {
     let manifest = client
         .fetch_manifest(&real("CS_TEST_OFFICIAL_REPO_URL"))
         .expect("manifest downloads and parses");
-    let plugins = client.fetch_plugins(&manifest);
+    let plugins = client.fetch_plugins(&manifest).plugins;
     assert!(
         plugins.iter().any(|plugin| plugin.internal_name == wanted),
         "got {:?}",

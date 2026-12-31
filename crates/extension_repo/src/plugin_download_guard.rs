@@ -5,9 +5,11 @@
 //! checks it): repositories publish it from a different build step, and a stale size refused
 //! working updates.
 
-use core_model::PluginListing;
+use core_model::{FileDigest, PluginListing};
 
-use crate::published_digest::{hex_of, read_published_digest, sha256_of, PublishedDigest};
+use crate::plugin_disk::digest_of_bytes;
+use crate::published_digest::{read_published_digest, PublishedDigest};
+use crate::RepoError;
 
 /// ZIP local-file header magic (`.cs3` files are ZIP archives).
 const ZIP_MAGIC: &[u8] = b"PK";
@@ -31,23 +33,36 @@ pub(crate) enum DownloadReject {
     MissingHost,
     /// Download host is not the repository host (or an allowed sibling).
     HostMismatch,
-    /// The downloaded bytes' SHA-256 is not the one the listing publishes (lowercase hex).
-    HashMismatch { expected: String, actual: String },
+    /// The downloaded bytes' SHA-256 is not the one the listing publishes.
+    HashMismatch {
+        listed: FileDigest,
+        downloaded: FileDigest,
+    },
     /// Payload is empty or does not look like a ZIP/`.cs3`.
     NotZipArchive,
 }
 
 impl DownloadReject {
-    /// Short reason for logs and [`crate::RepoError`].
-    pub(crate) fn reason(&self) -> String {
-        match self {
-            Self::NotHttps => "download URL must use https".into(),
-            Self::MissingHost => "download URL has no host".into(),
-            Self::HostMismatch => "download host does not match the repository host".into(),
-            Self::HashMismatch { expected, actual } => {
-                format!("downloaded file's SHA-256 {actual} differs from the listing's {expected}")
+    /// The error for the download of `url`. A file that is not the listed one has a type of its
+    /// own: only then is it worth reading the repository's list again.
+    pub(crate) fn into_error(self, url: &str) -> RepoError {
+        let url = url.to_owned();
+        let reason = match self {
+            Self::NotHttps => "download URL must use https",
+            Self::MissingHost => "download URL has no host",
+            Self::HostMismatch => "download host does not match the repository host",
+            Self::HashMismatch { listed, downloaded } => {
+                return RepoError::NotTheListedFile {
+                    url,
+                    listed,
+                    downloaded,
+                }
             }
-            Self::NotZipArchive => "downloaded bytes are not a ZIP archive".into(),
+            Self::NotZipArchive => "downloaded bytes are not a ZIP archive",
+        };
+        RepoError::Rejected {
+            url,
+            reason: reason.to_owned(),
         }
     }
 }
@@ -103,15 +118,12 @@ fn check_published_digest(
     published: &str,
 ) -> Result<(), DownloadReject> {
     match read_published_digest(published) {
-        PublishedDigest::Sha256(expected) => {
-            let actual = sha256_of(bytes);
-            if actual == expected {
+        PublishedDigest::Sha256(listed) => {
+            let downloaded = digest_of_bytes(bytes);
+            if downloaded == listed {
                 return Ok(());
             }
-            Err(DownloadReject::HashMismatch {
-                expected: hex_of(&expected),
-                actual: hex_of(&actual),
-            })
+            Err(DownloadReject::HashMismatch { listed, downloaded })
         }
         PublishedDigest::UnknownAlgorithm(algorithm) => {
             tracing::warn!(plugin = %listing.internal_name, %algorithm, "the listing's file hash uses an algorithm the app does not check; skipping it");
@@ -247,7 +259,7 @@ mod tests {
 
     #[test]
     fn check_download_bytes_matching_hash_passes() {
-        let hash = format!("sha256:{}", hex_of(&sha256_of(b"PK..")));
+        let hash = format!("sha256:{}", digest_of_bytes(b"PK.."));
         assert_eq!(
             check_download_bytes(b"PK..", &listing(None, Some(hash))),
             Ok(())
@@ -256,12 +268,12 @@ mod tests {
 
     #[test]
     fn check_download_bytes_hash_mismatch_is_rejected() {
-        let expected = "00".repeat(32);
+        let listed = FileDigest::from_bytes([0; 32]);
         assert_eq!(
-            check_download_bytes(b"PK..", &listing(None, Some(expected.clone()))),
+            check_download_bytes(b"PK..", &listing(None, Some(listed.to_hex()))),
             Err(DownloadReject::HashMismatch {
-                expected,
-                actual: hex_of(&sha256_of(b"PK..")),
+                listed,
+                downloaded: digest_of_bytes(b"PK.."),
             })
         );
     }

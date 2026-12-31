@@ -34,6 +34,8 @@ pub(crate) enum RequestKind {
     SubtitleLines,
     /// Looking for the open video's subtitles online.
     OnlineSubtitles,
+    /// Reading the repositories and the plugins they offer.
+    ExtensionsCatalog,
 }
 
 /// Names one request; answers carry it back.
@@ -69,6 +71,7 @@ pub(crate) struct RequestTickets {
     page_preload: u64,
     subtitle_lines: u64,
     online_subtitles: u64,
+    extensions_catalog: u64,
 }
 
 impl RequestTickets {
@@ -90,6 +93,7 @@ impl RequestTickets {
             RequestKind::PagePreload => &mut self.page_preload,
             RequestKind::SubtitleLines => &mut self.subtitle_lines,
             RequestKind::OnlineSubtitles => &mut self.online_subtitles,
+            RequestKind::ExtensionsCatalog => &mut self.extensions_catalog,
         }
     }
 
@@ -111,6 +115,7 @@ impl RequestTickets {
             RequestKind::PagePreload => self.page_preload,
             RequestKind::SubtitleLines => self.subtitle_lines,
             RequestKind::OnlineSubtitles => self.online_subtitles,
+            RequestKind::ExtensionsCatalog => self.extensions_catalog,
         }
     }
 

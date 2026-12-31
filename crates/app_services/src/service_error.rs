@@ -3,6 +3,7 @@ use extension_repo::RepoError;
 use player_api::PlayerError;
 use storage::StorageError;
 
+use crate::plugin_change_run::StaleListing;
 use crate::security_block::SecurityBlock;
 
 /// Why a use case failed. `Display` is written for people; details are logged where they occur.
@@ -40,6 +41,9 @@ pub enum ServiceError {
         /// Why.
         reason: String,
     },
+    /// The plugin's file is not the one its repository's list names, also after that was read again.
+    #[error(transparent)]
+    StaleListing(#[from] StaleListing),
     /// Another change of the same plugin, in this window or another, did not end in time.
     #[error("{0}")]
     Busy(String),

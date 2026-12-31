@@ -2,7 +2,7 @@
 //! rollbacks (`v7 -> v8 -> failed -> v7`).
 
 use crate::plugin_updates::ALWAYS_UPDATE_VERSION;
-use crate::ServiceError;
+use crate::{ServiceError, StaleListing};
 
 /// Details of a failed plugin update and where the previous version stands.
 #[derive(Debug)]
@@ -15,6 +15,18 @@ pub struct UpdateRollback {
     pub cause: Box<ServiceError>,
     /// Where the previous version stands now.
     pub rollback: RollbackOutcome,
+}
+
+impl UpdateRollback {
+    /// An update that failed before anything was touched.
+    pub(crate) fn untouched(from_version: i64, to_version: i64, cause: ServiceError) -> Self {
+        Self {
+            from_version,
+            to_version,
+            cause: Box::new(cause),
+            rollback: RollbackOutcome::Restored,
+        }
+    }
 }
 
 /// Where the previous version stands after a change failed.
@@ -73,6 +85,13 @@ pub fn format_update_failure(plugin: &str, rollback: &UpdateRollback) -> String 
     let from = format_version_tag(rollback.from_version);
     let to = format_version_tag(rollback.to_version);
     let cause = &rollback.cause;
+    if matches!(
+        **cause,
+        ServiceError::StaleListing(_) | ServiceError::NotVideo { .. }
+    ) {
+        // Refused before anything was touched: there is no version to return to.
+        return format!("{plugin} was not updated and stays at {from}: {cause}");
+    }
     match &rollback.rollback {
         RollbackOutcome::Restored => {
             format!("{plugin} update {from} → {to} failed ({cause}); returned to {from}")
@@ -89,11 +108,15 @@ pub fn format_update_failure(plugin: &str, rollback: &UpdateRollback) -> String 
     }
 }
 
-/// Compact inline note shown on the plugin row after an update rolls back.
-pub fn format_update_row_note(rollback: &UpdateRollback) -> String {
+/// Compact inline note shown on the plugin row after an update rolls back; `None` when there is
+/// nothing left to update to, so nothing to note.
+pub fn format_update_row_note(rollback: &UpdateRollback) -> Option<String> {
     let from = format_version_tag(rollback.from_version);
+    if let ServiceError::StaleListing(reason) = &*rollback.cause {
+        return stale_listing_note(*reason, &from);
+    }
     let to = format_version_tag(rollback.to_version);
-    match &rollback.rollback {
+    Some(match &rollback.rollback {
         RollbackOutcome::Restored => format!("Update to {to} failed — kept {from}"),
         RollbackOutcome::RestoredNotLoaded { .. } => {
             format!("Update to {to} failed — reload of {from} failed")
@@ -104,6 +127,18 @@ pub fn format_update_row_note(rollback: &UpdateRollback) -> String {
         RollbackOutcome::NeedsReinstall { .. } => {
             format!("Update to {to} failed — needs reinstalling")
         }
+    })
+}
+
+fn stale_listing_note(reason: StaleListing, from: &str) -> Option<String> {
+    match reason {
+        StaleListing::NotMatchingYet => Some(format!(
+            "New version not ready yet — kept {from}, try again in a few minutes"
+        )),
+        StaleListing::Unreadable => Some(format!(
+            "The list could not be read again — kept {from}, try again later"
+        )),
+        StaleListing::Gone | StaleListing::NotNewer | StaleListing::ChangedSinceWarning => None,
     }
 }
 
@@ -142,7 +177,8 @@ mod tests {
             format_update_failure("DemoPlugin", &ok),
             "DemoPlugin update v7 → v8 failed (bad archive); returned to v7"
         );
-        assert_eq!(format_update_row_note(&ok), "Update to v8 failed — kept v7");
+        let row_note = |rollback| format_update_row_note(rollback).expect("a note");
+        assert_eq!(row_note(&ok), "Update to v8 failed — kept v7");
 
         let broken = sample(RollbackOutcome::RestoredNotLoaded {
             reason: "file locked".into(),
@@ -150,7 +186,7 @@ mod tests {
         assert!(format_update_failure("DemoPlugin", &broken)
             .contains("v7 is back but did not load (file locked)"));
         assert_eq!(
-            format_update_row_note(&broken),
+            row_note(&broken),
             "Update to v8 failed — reload of v7 failed"
         );
 
@@ -160,7 +196,7 @@ mod tests {
         assert!(format_update_failure("DemoPlugin", &pending)
             .contains("v7 will be restored at the next start (disk full)"));
         assert_eq!(
-            format_update_row_note(&pending),
+            row_note(&pending),
             "Update to v8 failed — v7 returns at the next start"
         );
 
@@ -169,9 +205,6 @@ mod tests {
         });
         assert!(format_update_failure("DemoPlugin", &lost)
             .contains("DemoPlugin needs reinstalling (its file is missing)"));
-        assert_eq!(
-            format_update_row_note(&lost),
-            "Update to v8 failed — needs reinstalling"
-        );
+        assert_eq!(row_note(&lost), "Update to v8 failed — needs reinstalling");
     }
 }

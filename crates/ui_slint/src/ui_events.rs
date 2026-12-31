@@ -72,7 +72,8 @@ pub(crate) enum UiEvent {
         hit: Option<Box<app_services::PluginHit>>,
         block: Box<app_services::SecurityBlock>,
     },
-    ExtensionsLoaded(Box<ExtensionsCatalog>),
+    /// The repositories and the plugins they offer were read.
+    ExtensionsLoaded(Ticket, Box<ExtensionsCatalog>),
     /// Repositories discovered asynchronously by an aggregator plugin.
     RepositoriesDiscovered {
         added: usize,
@@ -130,6 +131,7 @@ impl UiEvent {
             | Self::WatchedStateRead(ticket, _)
             | Self::PagePreloaded(ticket, _)
             | Self::SubtitleLinesRead(ticket, _)
+            | Self::ExtensionsLoaded(ticket, _)
             | Self::Live(ticket, _) => Some(*ticket),
             _ => None,
         }

@@ -10,7 +10,7 @@ use extension_repo::{plugin_file_name, plugin_path_in, ExtensionInstaller, HttpF
 use storage::InstalledExtensionStore;
 
 use crate::clock::Clock;
-use crate::content_support::{judge_by_providers, judge_installed, judge_listing, listing_label};
+use crate::content_support::{judge_by_providers, judge_installed, require_video};
 use crate::extension_on_demand::LoadPlace;
 use crate::extension_update::build_install_record;
 use crate::plugin_change_claims::{ChangeClaim, ChangeClaims, ClaimWaits};
@@ -137,14 +137,9 @@ impl ExtensionService {
         repository_url: &str,
         trusted: bool,
     ) -> Result<Vec<ProviderInfo>, ServiceError> {
-        let verdict = judge_listing(&self.policy, repository_url, listing);
-        if let Verdict::NotVideo(refusal) = &verdict {
-            tracing::info!(plugin = %listing.internal_name, %refusal, "install refused");
-            return Err(ServiceError::NotVideo {
-                plugin: listing_label(listing).to_owned(),
-                reason: refusal.to_string(),
-            });
-        }
+        let verdict = require_video(&self.policy, repository_url, listing).inspect_err(
+            |refusal| tracing::info!(plugin = %listing.internal_name, %refusal, "install refused"),
+        )?;
         let file_name = plugin_file_name(&listing.internal_name)?;
         let _claim = self.claim(&file_name)?;
         let path = plugin_path_in(self.installer.extensions_dir(), &file_name)?;

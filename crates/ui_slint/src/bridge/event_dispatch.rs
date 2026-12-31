@@ -120,7 +120,7 @@ fn apply_extension_or_settings_event(ctx: &BridgeContext, ui: &CloudStream, even
         UiEvent::ExtensionSecurityBlocked { hit, block } => {
             show_security_blocked(ctx, ui, hit.map(|h| *h), *block);
         }
-        UiEvent::ExtensionsLoaded(catalog) => show_catalog(ctx, ui, *catalog),
+        UiEvent::ExtensionsLoaded(_, catalog) => show_catalog(ctx, ui, *catalog),
         UiEvent::RepositoriesDiscovered {
             added,
             repositories,

@@ -2,7 +2,8 @@
 
 use app_services::{
     format_update_failure, format_update_row_note, format_version_tag, outdated_plugins,
-    plugin_update, PluginHit, PluginUpdate, SecurityBlock, ServiceError, UiServices,
+    plugin_update, PluginChangeRun, PluginHit, PluginUpdate, SecurityBlock, ServiceError,
+    UiServices,
 };
 use core_model::InstalledExtension;
 
@@ -70,10 +71,10 @@ pub(crate) fn install_plugin(ctx: &BridgeContext, key: &str) {
         &busy,
         true,
         Box::new(move |services| {
-            match services
-                .extensions
-                .install(&hit.plugin, &hit.repository_url)
-            {
+            let attempt = change_run(services).install(&hit);
+            // The entry it was tried with last: the one to trust, if the viewer decides to.
+            let hit = attempt.hit;
+            match attempt.result {
                 Ok(providers) => ChangeOutcome::done(format!(
                     "Installed {} ({} providers)",
                     hit.plugin.name,
@@ -102,11 +103,8 @@ pub(crate) fn install_plugin_trusted(ctx: &BridgeContext, hit: PluginHit) {
         ctx,
         &busy,
         true,
-        Box::new(move |services| {
-            match services
-                .extensions
-                .install_trusted(&hit.plugin, &hit.repository_url)
-            {
+        Box::new(
+            move |services| match change_run(services).install_trusted(&hit) {
                 Ok(providers) => ChangeOutcome::done(format!(
                     "Installed {} as trusted ({} providers)",
                     hit.plugin.name,
@@ -119,8 +117,8 @@ pub(crate) fn install_plugin_trusted(ctx: &BridgeContext, hit: PluginHit) {
                     "{} could not be installed: {error}",
                     hit.plugin.name
                 )),
-            }
-        }),
+            },
+        ),
     );
 }
 
@@ -225,14 +223,14 @@ pub(crate) fn update_plugin(ctx: &BridgeContext, file: &str) {
         false,
         Box::new(move |services| {
             let file_name = extension.file_name.clone();
-            match run_update(services, &extension, &hit) {
+            match run_update(&mut change_run(services), &extension, &hit) {
                 Ok(message) => ChangeOutcome::Done {
                     message,
                     notes: vec![(file_name, None)],
                 },
                 Err((message, row_note)) => ChangeOutcome::Failed {
                     message,
-                    notes: vec![(file_name, Some(row_note))],
+                    notes: vec![(file_name, row_note)],
                 },
             }
         }),
@@ -311,15 +309,17 @@ fn run_update_all(
     services: &UiServices,
     pending: &[(InstalledExtension, PluginHit)],
 ) -> ChangeOutcome {
+    // One run for them all: a repository's list is read again at most once.
+    let mut run = change_run(services);
     let mut failures = Vec::new();
     let mut notes = Vec::with_capacity(pending.len());
     for (extension, hit) in pending {
         let file = extension.file_name.clone();
-        match run_update(services, extension, hit) {
+        match run_update(&mut run, extension, hit) {
             Ok(_) => notes.push((file, None)),
             Err((message, row_note)) => {
                 failures.push(message);
-                notes.push((file, Some(row_note)));
+                notes.push((file, row_note));
             }
         }
     }
@@ -341,17 +341,24 @@ fn outdated_plugin(ctx: &BridgeContext, file: &str) -> Option<(InstalledExtensio
     }
 }
 
+fn change_run(services: &UiServices) -> PluginChangeRun<'_> {
+    PluginChangeRun::new(&services.extensions, &services.repositories)
+}
+
 /// Runs one update; returns the success notice or `(failure_notice, inline_row_note)`.
 fn run_update(
-    services: &UiServices,
+    run: &mut PluginChangeRun<'_>,
     extension: &InstalledExtension,
     hit: &PluginHit,
-) -> Result<String, (String, String)> {
+) -> Result<String, (String, Option<String>)> {
     let name = &extension.internal_name;
     let from = format_version_tag(extension.version);
-    let to = format_version_tag(hit.plugin.version);
-    match services.extensions.update_checked(extension, hit) {
-        Ok(_) => Ok(format!("Updated {name} ({from} → {to})")),
+    match run.update(extension, hit) {
+        // Not always the version that was offered: the author may have published another since.
+        Ok(version) => {
+            let to = format_version_tag(version);
+            Ok(format!("Updated {name} ({from} → {to})"))
+        }
         Err(rollback) => {
             let notice = format_update_failure(name, &rollback);
             let row_note = format_update_row_note(&rollback);
@@ -443,6 +450,8 @@ pub(crate) fn show_security_blocked(
     ui.set_extensions_busy("".into());
     refresh_plugins(ctx, ui);
     refresh_providers(ctx, ui);
+    // The install may have had the list read again.
+    load_extensions_catalog(ctx);
     open_security_blocked(ctx, ui, hit, block);
 }
 
@@ -476,3 +485,7 @@ fn installed_by_file(services: &UiServices, file: &str) -> Result<InstalledExten
         .find(|known| known.file_name == file)
         .ok_or_else(|| "that plugin is no longer installed".to_owned())
 }
+
+#[cfg(test)]
+#[path = "extension_changes_window_tests.rs"]
+mod window_tests;

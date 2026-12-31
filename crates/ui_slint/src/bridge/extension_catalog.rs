@@ -13,6 +13,7 @@ use crate::layer_stack::MainTab;
 use crate::plugin_filter::format_file_size;
 use crate::plugin_rows::{plugin_rows_with_extras, PluginRowExtras};
 use crate::posters::string_model;
+use crate::request_tickets::RequestKind;
 use crate::text_sanitize::clean_display_text;
 use crate::ui_events::UiEvent;
 use crate::{AvailablePlugin, CloudStream, HomeActions, PluginUpdates};
@@ -78,6 +79,8 @@ fn load_catalog(ctx: &BridgeContext, reason: CatalogLoad) {
     }
     let services = ctx.owned_services();
     let sender = ctx.sender();
+    // A list may be read again while an earlier look at it is still on its way here.
+    let ticket = ctx.issue_ticket(RequestKind::ExtensionsCatalog);
     spawn_work("extensions-catalog", move || {
         let started = Instant::now();
         let mut catalog = ExtensionsCatalog {
@@ -107,7 +110,7 @@ fn load_catalog(ctx: &BridgeContext, reason: CatalogLoad) {
         services.extensions.remember_icons(&offered);
         catalog.installed_times = installed_times(&services);
         catalog.elapsed_ms = started.elapsed().as_millis();
-        sender.send(UiEvent::ExtensionsLoaded(Box::new(catalog)));
+        sender.send(UiEvent::ExtensionsLoaded(ticket, Box::new(catalog)));
     });
 }
 

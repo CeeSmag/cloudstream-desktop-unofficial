@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use core_model::FileDigest;
+
 /// Why a repository or download operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
@@ -37,5 +39,16 @@ pub enum RepoError {
         url: String,
         /// Short reason.
         reason: String,
+    },
+    /// The downloaded file is not the one the listing names: its SHA-256 is another one. The list
+    /// may be older than the file (its author published a new version since it was read).
+    #[error("rejected plugin download from {url}: downloaded file's SHA-256 {downloaded} differs from the listing's {listed}")]
+    NotTheListedFile {
+        /// Download URL.
+        url: String,
+        /// The SHA-256 the listing publishes.
+        listed: FileDigest,
+        /// The SHA-256 of what was downloaded.
+        downloaded: FileDigest,
     },
 }

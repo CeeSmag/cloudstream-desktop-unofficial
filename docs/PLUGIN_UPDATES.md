@@ -31,6 +31,50 @@ The count is computed again from the current installed list every time the rows 
 the catalog, an install, an update, a removal). A catalog answer that arrives late can therefore
 never bring back a plugin that was just updated (`outdated_plugins_late_catalog_after_update_reports_nothing`).
 
+## A new build while the app is open
+
+The lists are read once per run of the app (and again when a repository is added or removed). When an
+author publishes a new build meanwhile, the download is the new file and the fingerprint in memory
+the old one. The file is refused, as it must be, and before this every further press of Update failed
+the same way until the app was restarted.
+
+A download whose SHA-256 is not the listed one is an error of its own
+(`RepoError::NotTheListedFile`). It is the only one `app_services::PluginChangeRun` answers: it reads
+that repository's list again and tries once more with the plugin's entry there.
+
+- **Once.** One press of Install, Update or Update all is one run. It reads a repository's list again
+  at most once, also when that fails, and tries a plugin at most twice. There is no timer.
+- **As strict as before.** The entry goes through every rule again: video plugins only, address and
+  size, the newer-version rule, a list that marks the plugin as down. An entry with the same
+  fingerprint is not downloaded again, and neither is one without a fingerprint: nothing would show
+  that its file is the right one now.
+- **Install as trusted never takes another file by itself.** The viewer agreed to the file they were
+  warned about. The list is read again, and they are asked to press Install again.
+- **Update all** goes on with the new list: the other plugins of that repository are tried with
+  their entry there at once.
+- No claim or lock is held while the list is read.
+
+| What the list says now | What the viewer reads after "X was not updated and stays at v1:" |
+|---|---|
+| another file, and it fits | (it is updated: "Updated X (v1 → v3)") |
+| it still does not fit, or names the same file | the file in its repository does not match the list yet. Its author has probably just published a new version; try again in a few minutes |
+| it cannot be read | the file in its repository is not the one on the list, and the list could not be read again. Try again later |
+| the plugin is gone | its repository no longer offers it |
+| nothing newer, or down | its repository no longer offers a newer version |
+| not a video plugin any more | X is not a video plugin (and why) |
+
+An install says "X could not be installed:" and the same reason. "Try again in a few minutes" is for
+hosts that serve the list and the file from caches of different age (GitHub: about five minutes).
+Fingerprints and addresses are only in the log, where one line says that the list was read again and
+why.
+
+The tiles, the "outdated" marks and the top bar show the list read again. Lists are read on several
+threads, so `PluginCatalog` numbers when each was asked for and answered: a reading replaces the one
+in place only when it was asked for after that one was in. A slow reading therefore never brings an
+older list back, and neither does one of all repositories that a change of them has overtaken. A list
+that cannot be read keeps the plugins it had. On screen, `RequestKind::ExtensionsCatalog` drops a late
+look at the lists.
+
 ## What the viewer sees
 
 - **Top bar:** "1 plugin update" or "N plugin updates" (just the count in a narrow window), while any
@@ -167,6 +211,11 @@ no stamp (made before this change) is converted again on its next load.
 
 ## Difference from the official app
 
+The official app reads the lists again whenever it looks for updates (its HTTP cache keeps each for 15
+minutes). A file that does not match its `fileHash` is refused there too, without another try and
+without telling the viewer why. Reading the list again and trying once more, the messages above, and
+asking again before another file is trusted are our own.
+
 The official app updates outdated plugins by itself at launch (setting `auto_update_plugins`, on by
 default) and posts a quiet notification. Here the viewer is told and presses Update. The owner chose
 this so that a plugin never changes without the viewer knowing. It is an intentional deviation
@@ -185,6 +234,10 @@ could go stale. Our stamp check only keeps the desktop conversion in step with t
 
 - `app_services`:
   - `plugin_updates_tests.rs`: the rule.
+  - `plugin_change_run_tests.rs`: a build published while the app runs, every row of the table above,
+    what is not tried again, and a race test (an author who keeps publishing, two updaters, two
+    viewers). `plugin_catalog_tests.rs` and `repository_service_tests.rs`: a slow, older reading
+    never replaces a newer one (race tests).
   - `plugin_change_tests.rs`: every kind of change (update, Revert, reinstall, install), broken by a
     disk error and by a simulated power cut at **every** disk write (`FaultyDisk`), then recovered
     in a fresh service, with I1–I5 checked each time. Also: an archive failure after the commit does
@@ -200,3 +253,4 @@ could go stale. Our stamp check only keeps the desktop conversion in step with t
   - `plugin_rows_tests.rs`: outdated plugins listed first, nothing marked without a catalog, the
     "Needs reinstalling" row.
   - `tests/plugin_update_render_tests.rs`: the rows, Update all, and the top-bar notice.
+  - `bridge/extension_changes_window_tests.rs`: what is on screen after a list was read again.

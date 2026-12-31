@@ -34,12 +34,13 @@ pub use http_probe::{
 pub use plugin_disk::{digest_of_bytes, PluginDisk, RealDisk, MAX_PLUGIN_FILE_BYTES};
 pub use plugin_paths::{PluginPaths, BACKUP_EXTENSION, JOURNAL_DIR, STAGED_EXTENSION};
 pub use plugin_replacement::StagedPlugin;
+pub use published_digest::listed_digest;
 pub use recovery_plan::{
     plan_recovery, QuarantineReason, RecoveryFacts, RecoveryOutcome, RecoveryPlan, RecoveryStep,
 };
 pub use recovery_steps::{read_disk_facts, run_recovery_steps, DiskFacts};
 pub use repo_error::RepoError;
-pub use repository_client::RepositoryClient;
+pub use repository_client::{OfferedPlugins, RepositoryClient};
 pub use repository_manifest::RepositoryManifest;
 pub use rollback_store::RollbackStore;
 pub use safe_file_name::{plugin_file_name, plugin_path_in};
