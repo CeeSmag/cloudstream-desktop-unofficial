@@ -3,10 +3,12 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::dash_template::DashTemplate;
 use crate::entry_kind::EntryKind;
 use crate::header_policy::HeaderPolicy;
+use crate::patience::Patience;
 use crate::stream_spec::{ManifestHint, StreamSpec};
 use crate::upstream::Upstream;
 use crate::url_table::{Entry, UrlTable};
@@ -19,6 +21,7 @@ pub(crate) const FIRST_PLAYLIST_ID: usize = 0;
 pub(crate) struct StreamSession {
     token: String,
     revoked: AtomicBool,
+    patience: Patience,
     headers: HeaderPolicy,
     upstream: Option<Arc<dyn Upstream>>,
     table: Mutex<UrlTable>,
@@ -36,12 +39,14 @@ impl fmt::Debug for StreamSession {
 
 impl StreamSession {
     /// Starts a session whose first address (number 0) is the stream's own manifest or playlist.
-    pub(crate) fn new(token: String, spec: &StreamSpec) -> Self {
+    /// `patience` is how long it waits for a lost connection once it has played.
+    pub(crate) fn new(token: String, spec: &StreamSpec, patience: Duration) -> Self {
         let mut table = UrlTable::default();
         table.register(&spec.url, root_entry_kind(spec));
         Self {
             token,
             revoked: AtomicBool::new(false),
+            patience: Patience::new(patience),
             headers: HeaderPolicy::new(spec),
             upstream: spec.upstream.clone(),
             table: Mutex::new(table),
@@ -68,6 +73,17 @@ impl StreamSession {
 
     pub(crate) fn revoke(&self) {
         self.revoked.store(true, Ordering::SeqCst);
+        self.patience.end();
+    }
+
+    /// Another stream took this one's place: it is still served, but waits for nobody any more.
+    pub(crate) fn replaced(&self) {
+        self.patience.end();
+    }
+
+    /// How the stream takes a lost connection.
+    pub(crate) fn patience(&self) -> &Patience {
+        &self.patience
     }
 
     /// Numbers an address the stream's playlists named; `None` when the stream has too many.

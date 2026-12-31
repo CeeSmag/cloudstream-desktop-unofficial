@@ -8,6 +8,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::proxy_error::ProxyError;
 use crate::session_token::new_token;
@@ -25,6 +26,12 @@ impl StreamGroup {
     fn revoke(&self) {
         for session in &self.sessions {
             session.revoke();
+        }
+    }
+
+    fn replaced(&self) {
+        for session in &self.sessions {
+            session.replaced();
         }
     }
 
@@ -49,13 +56,30 @@ pub(crate) struct OpenedGroup {
 }
 
 /// The open streams. Opening, closing and looking up are each one step under one lock.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SessionRegistry {
     slots: Mutex<Slots>,
     opened: AtomicU64,
+    /// How long a stream waits for a lost connection.
+    patience: Duration,
+}
+
+#[cfg(test)]
+impl Default for SessionRegistry {
+    fn default() -> Self {
+        Self::new(Duration::from_secs(30))
+    }
 }
 
 impl SessionRegistry {
+    pub(crate) fn new(patience: Duration) -> Self {
+        Self {
+            slots: Mutex::default(),
+            opened: AtomicU64::default(),
+            patience,
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Slots> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -97,12 +121,15 @@ impl SessionRegistry {
             oldest.revoke();
         }
         slots.previous = slots.current.replace(group);
+        if let Some(replaced) = &slots.previous {
+            replaced.replaced();
+        }
         Ok(opened)
     }
 
     fn new_session(&self, spec: &StreamSpec) -> Arc<StreamSession> {
         let counter = self.opened.fetch_add(1, Ordering::Relaxed);
-        Arc::new(StreamSession::new(new_token(counter), spec))
+        Arc::new(StreamSession::new(new_token(counter), spec, self.patience))
     }
 
     /// The live stream with this token, if there is one.

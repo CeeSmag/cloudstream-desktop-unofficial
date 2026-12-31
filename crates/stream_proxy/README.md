@@ -16,6 +16,12 @@ and referer, resolves relative addresses like the player would, and rewrites pla
   ranges cannot be played directly; through the proxy it plays. Headers on every piece and segments named `.jpg` are
   *not* a problem for libmpv, so they are no reason to proxy. A playlist is always read whole and the player's range
   is answered over the rewritten text.
+- **A lost connection is waited out** (`patience.rs`, `ProxyConfig::patience`, 30 s): once a stream has worked, a
+  request whose lookup, connect or answer fails is asked again with growing pauses, and an answer that breaks off in
+  the middle goes on where it stopped (`resumed_body.rs`). libmpv only waits; asked for less it skips pieces (holes)
+  or decodes half of one ("Invalid NAL unit size"). A dead host at opening fails as fast as ever, an answer (404,
+  500) is final, and closing or replacing the stream ends the wait at once. When the time is over a recorded stream
+  fails until it is opened again, so the player cannot skip into a hole; a live one is asked anew each time.
 - **Dependencies:** std sockets and threads, `ureq` for upstream requests, `quick-xml` for DASH MPD rewriting.
 - **Not here:** DASH-to-HLS transcoding, CENC decryption (HLS AES-128 needs nothing: the player decrypts, the proxy only
   carries the key request with the right headers).

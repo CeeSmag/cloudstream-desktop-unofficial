@@ -43,12 +43,22 @@ pub trait Upstream: Send + Sync {
 /// Why a stream's host could not be asked.
 #[derive(Debug, thiserror::Error)]
 pub enum UpstreamError {
-    /// The connection, the sending or the waiting failed (the host is named, never the whole address).
+    /// The connection, the sending or the waiting failed (the host is named, never the whole
+    /// address). A stream that has played waits for the connection to come back.
     #[error("the request to {host} failed: {reason}")]
     Request {
         /// Host that was asked.
         host: String,
         /// What went wrong, as the HTTP client says.
+        reason: String,
+    },
+    /// Whoever asks for the stream failed for a reason of its own (a plugin's code); it says
+    /// nothing about the connection.
+    #[error("{host} could not be asked: {reason}")]
+    NotAsked {
+        /// Host that should have been asked.
+        host: String,
+        /// What went wrong.
         reason: String,
     },
     /// The host kept redirecting.

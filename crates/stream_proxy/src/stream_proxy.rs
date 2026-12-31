@@ -46,7 +46,7 @@ impl StreamProxy {
         config: ProxyConfig,
         upstream: Arc<dyn Upstream>,
     ) -> Result<Self, ProxyError> {
-        let registry = Arc::new(SessionRegistry::default());
+        let registry = Arc::new(SessionRegistry::new(config.patience));
         let for_handler = Arc::clone(&registry);
         let server = ProxyServer::start(
             move |port| Handler::new(for_handler, upstream, port),
@@ -138,6 +138,10 @@ mod tests;
 #[cfg(test)]
 #[path = "stream_proxy_refusal_tests.rs"]
 mod refusal_tests;
+
+#[cfg(test)]
+#[path = "stream_proxy_drop_tests.rs"]
+mod drop_tests;
 
 #[cfg(test)]
 #[path = "stream_proxy_race_tests.rs"]

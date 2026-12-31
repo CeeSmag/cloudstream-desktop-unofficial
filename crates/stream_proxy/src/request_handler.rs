@@ -6,12 +6,13 @@ use std::sync::Arc;
 use crate::entry_kind::EntryKind;
 use crate::http_request::HttpRequest;
 use crate::http_response::write_message;
-use crate::origin_fetch::{fetch, OriginResponse};
+use crate::origin_fetch::{Origin, OriginResponse};
 use crate::playlist_response::{
     answer_dash, answer_playlist, looks_like_dash, looks_like_playlist, sniff, PlaylistJob,
 };
 use crate::proxy_url::{parse_path, ProxiedRoute};
 use crate::relay_body::{relay, RelayJob};
+use crate::resumed_body::Source;
 use crate::session_registry::SessionRegistry;
 use crate::stream_session::StreamSession;
 use crate::upstream::Upstream;
@@ -105,11 +106,18 @@ impl Handler {
         })
     }
 
+    /// How the target's stream asks its hosts.
+    fn origin<'a>(&'a self, target: &'a Target) -> Origin<'a> {
+        Origin {
+            upstream: target.session.upstream().unwrap_or(&*self.upstream),
+            headers: target.session.headers(),
+            patience: target.session.patience(),
+        }
+    }
+
     /// Asks the stream's host; a failure is logged (host only, never the whole address).
     fn fetch_logged(&self, target: &Target, range: Option<&str>) -> Option<OriginResponse> {
-        let upstream = target.session.upstream().unwrap_or(&*self.upstream);
-        let fetched = fetch(upstream, target.session.headers(), &target.entry.url, range);
-        match fetched {
+        match self.origin(target).fetch(&target.entry.url, range) {
             Ok(response) => {
                 tracing::debug!(
                     status = response.status,
@@ -120,13 +128,20 @@ impl Handler {
             }
             Err(error) => {
                 let host = host_of(&target.entry.url).unwrap_or_default();
-                tracing::warn!(%error, %host, "the stream's host did not answer");
+                if target.session.patience().is_known_to_be_lost() {
+                    tracing::debug!(%error, %host, "the lost stream's host did not answer");
+                } else {
+                    tracing::warn!(%error, %host, "the stream's host did not answer");
+                }
                 None
             }
         }
     }
 
     fn answer(&self, target: &Target, out: &mut impl Write) -> std::io::Result<()> {
+        if target.session.patience().has_given_up() {
+            return write_message(out, 502, "The connection to the stream's host is lost.");
+        }
         let manifest = matches!(
             target.entry.kind,
             EntryKind::Playlist | EntryKind::DashManifest
@@ -147,7 +162,7 @@ impl Handler {
         if manifest && (200..300).contains(&response.status) {
             return self.answer_playlist_entry(target, response, out);
         }
-        relay(out, &relay_job(target), response, &[])
+        relay(out, &self.relay_job(target), response, &[])
     }
 
     /// An address that should be an HLS playlist or DASH manifest. One that turns out to be
@@ -175,20 +190,26 @@ impl Handler {
         }
         tracing::debug!("the address is neither HLS nor DASH; passing it on as it is");
         let Some(range) = target.range.as_deref() else {
-            return relay(out, &relay_job(target), response, &first);
+            return relay(out, &self.relay_job(target), response, &first);
         };
         drop(response);
         match self.fetch_logged(target, Some(range)) {
-            Some(ranged) => relay(out, &relay_job(target), ranged, &[]),
+            Some(ranged) => relay(out, &self.relay_job(target), ranged, &[]),
             None => write_message(out, 502, "The stream's host did not answer."),
         }
     }
-}
 
-fn relay_job(target: &Target) -> RelayJob<'_> {
-    RelayJob {
-        session: &target.session,
-        kind: target.entry.kind,
-        head_only: target.head_only,
+    fn relay_job<'a>(&'a self, target: &'a Target) -> RelayJob<'a> {
+        let kind = target.entry.kind;
+        RelayJob {
+            session: &target.session,
+            source: Source {
+                origin: self.origin(target),
+                url: &target.entry.url,
+                is_piece: !matches!(kind, EntryKind::Playlist | EntryKind::DashManifest),
+            },
+            kind,
+            head_only: target.head_only,
+        }
     }
 }

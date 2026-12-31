@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::*;
 use crate::fake_upstream::{answer, failure, redirect, FakeUpstream};
@@ -13,6 +14,22 @@ fn policy() -> HeaderPolicy {
         referer: "https://site.test/".to_owned(),
         ..StreamSpec::default()
     })
+}
+
+/// Fetches as a stream that is being opened does.
+fn fetch(
+    upstream: &FakeUpstream,
+    headers: &HeaderPolicy,
+    url: &str,
+    range: Option<&str>,
+) -> Result<OriginResponse, UpstreamError> {
+    let patience = Patience::new(Duration::from_secs(30));
+    let origin = Origin {
+        upstream,
+        headers,
+        patience: &patience,
+    };
+    origin.fetch(url, range)
 }
 
 fn body_of(mut response: OriginResponse) -> String {

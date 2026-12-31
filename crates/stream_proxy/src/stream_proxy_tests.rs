@@ -228,7 +228,7 @@ impl crate::Upstream for HookUpstream {
         use std::sync::atomic::Ordering;
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.fail.load(Ordering::SeqCst) {
-            return Err(crate::UpstreamError::Request {
+            return Err(crate::UpstreamError::NotAsked {
                 host: "hook.test".to_owned(),
                 reason: "interceptor closed".to_owned(),
             });

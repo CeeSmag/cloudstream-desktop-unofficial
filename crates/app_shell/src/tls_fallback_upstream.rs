@@ -13,6 +13,8 @@ use core_model::redact_url;
 use extension_api::{GatewayError, InterceptedRequest, ProviderGateway, VideoInterceptorId};
 use stream_proxy::{Hop, HopResponse, Upstream, UpstreamError};
 
+use crate::gateway_upstream_error::upstream_error;
+
 /// Upper bound on remembered TLS-fallback hosts per proxy session so memory stays bounded.
 const MAX_TLS_HOSTS: usize = 128;
 
@@ -142,18 +144,7 @@ impl TlsFallbackUpstream {
         match self.fetch_via_tls(hop) {
             Ok(Some(response)) => Ok(response),
             Ok(None) => self.primary.get(hop),
-            Err(error) => {
-                let target = redact_url(&hop.url);
-                tracing::warn!(
-                    target = %target,
-                    %error,
-                    "browser-TLS upstream request failed"
-                );
-                Err(UpstreamError::Request {
-                    host: target,
-                    reason: error.to_string(),
-                })
-            }
+            Err(error) => Err(upstream_error(&hop.url, &error)),
         }
     }
 }

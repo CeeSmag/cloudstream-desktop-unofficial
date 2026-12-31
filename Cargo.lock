@@ -6107,6 +6107,7 @@ name = "stream_proxy"
 version = "0.6.9"
 dependencies = [
  "criterion",
+ "log_capture",
  "proptest",
  "quick-xml",
  "thiserror 2.0.21",
