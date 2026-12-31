@@ -206,7 +206,8 @@ fn a_proxy_that_refuses_is_followed_by_the_next_way() {
     });
     assert_eq!(ask(port, "127.0.0.1", site).0, 0);
     assert!(told.recv_timeout(LONG).is_ok());
-    assert_eq!(visits.load(Ordering::SeqCst), 1);
+    // The system connects before the site's own thread takes the visitor in.
+    until("the site is visited", || visits.load(Ordering::SeqCst) == 1);
 }
 
 #[test]
