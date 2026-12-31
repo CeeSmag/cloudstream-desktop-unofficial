@@ -28,7 +28,9 @@ pub use extension_installer::ExtensionInstaller;
 #[cfg(any(test, feature = "test-support"))]
 pub use faulty_disk::{DiskFault, FaultyDisk};
 pub use http_fetcher::{HttpFetcher, UreqFetcher};
-pub use http_probe::{names_byte_ranges, HttpProbe, ProbeResponse, RangeAnswer, UreqProbe};
+pub use http_probe::{
+    names_byte_ranges, HttpProbe, ProbeResponse, RangeAnswer, UreqProbe, PROBE_BYTES,
+};
 pub use plugin_disk::{digest_of_bytes, PluginDisk, RealDisk, MAX_PLUGIN_FILE_BYTES};
 pub use plugin_paths::{PluginPaths, BACKUP_EXTENSION, JOURNAL_DIR, STAGED_EXTENSION};
 pub use plugin_replacement::StagedPlugin;

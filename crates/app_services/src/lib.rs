@@ -29,12 +29,14 @@ mod library_service;
 mod link_search;
 mod live_content;
 mod matroska_head;
+mod mp4_head;
 mod online_subtitle_setting;
 mod performance_settings;
 mod playback_hooks_state;
 mod playback_resume;
 mod playback_service;
 mod playback_types;
+mod playlist_head;
 mod plugin_change;
 mod plugin_change_claims;
 mod plugin_index;
@@ -56,6 +58,7 @@ mod seek_source_setting;
 mod seek_support;
 mod service_error;
 mod settings_service;
+mod source_flaw;
 mod storage_cap_setting;
 mod storage_cleanup;
 mod storage_usage;
@@ -67,6 +70,7 @@ mod subtitle_scan;
 mod subtitle_timing;
 #[cfg(test)]
 mod test_support;
+mod title_length;
 mod trailer_service;
 mod trailer_setting;
 mod ui_services;
@@ -125,6 +129,7 @@ pub use security_block::{classify_violations, SecurityBlock, SecurityConcern, Se
 pub use seek_support::SeekSupport;
 pub use service_error::ServiceError;
 pub use settings_service::SettingsService;
+pub use source_flaw::SourceFlaw;
 pub use storage_cleanup::{
     clean_browser_caches, clean_debug_logs, clean_stale_cloudflare, enforce_storage_cap,
     plan_evictions, remove_old_runtimes, trim_main_log, CapScanOptions, CleanupDependencies,
@@ -138,6 +143,7 @@ pub use stream_label::{describe_link, full_label, source_label, stream_kind};
 pub use stream_resolver::{
     is_audio_only_url, link_rank, playable_links_best_first, StreamResolver,
 };
+pub use title_length::{ExpectedLength, WrongLength};
 pub use trailer_service::TrailerService;
 pub use ui_services::UiServices;
 pub use video_cache_setting::{VideoCache, VIDEO_CACHE_AHEAD_PERCENTS, VIDEO_CACHE_SIZES_MB};

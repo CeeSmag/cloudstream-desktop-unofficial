@@ -10,7 +10,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 /// How much of the start of the file is read: enough to tell a video or playlist from a web page
 /// and to read the track list at the start of a Matroska file. Only this much is read; the rest of the
 /// body is never downloaded.
-const PROBE_BYTES: u64 = 32 * 1024;
+pub const PROBE_BYTES: u64 = 32 * 1024;
 /// The range libmpv asks for on every request. The probe asks for exactly this, not for a small bounded
 /// range: some hosts serve a bounded range and refuse an open-ended one (403), so a bounded probe would
 /// call a source "working" that the player then cannot open.
