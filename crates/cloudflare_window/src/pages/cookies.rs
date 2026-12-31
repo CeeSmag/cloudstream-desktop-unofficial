@@ -12,7 +12,7 @@ use core_model::{PageCookie, PageEvent};
 use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder};
-use windows_webview::{Cookie, WebViewHost};
+use windows_webview::{Cookie, CookieManager, WebViewHost};
 
 use super::{Browser, Wake};
 
@@ -79,6 +79,8 @@ impl CookieDesk {
             }
         };
         self.host.replace(Some(Rc::clone(&host)));
+        // What an earlier visit left is told before any page is asked for: see `Sites::sort`.
+        self.tell_then(|| {});
         let desk = Rc::clone(self);
         let named = host
             .webview()
@@ -105,13 +107,18 @@ impl CookieDesk {
     }
 
     pub(super) fn set(&self, revision: u64, cookie: &PageCookie) {
+        if has_ended(cookie) {
+            self.browser.sites.deleted(Some(cookie));
+        } else {
+            self.browser.sites.made(cookie);
+        }
+        self.put(revision, cookie);
+    }
+
+    fn put(&self, revision: u64, cookie: &PageCookie) {
         self.change(revision, |manager| {
             if has_ended(cookie) {
-                manager.delete_cookies_with_domain_and_path(
-                    &cookie.name,
-                    &cookie.domain,
-                    &cookie.path,
-                )
+                delete(manager, cookie)
             } else {
                 manager.add_or_update_cookie(&to_browser(cookie))
             }
@@ -119,13 +126,14 @@ impl CookieDesk {
     }
 
     pub(super) fn clear(&self, revision: u64) {
+        self.browser.sites.deleted(None);
         self.change(revision, |manager| manager.delete_all_cookies());
     }
 
     fn change(
         &self,
         revision: u64,
-        change: impl FnOnce(&windows_webview::CookieManager) -> windows_webview::Result<()>,
+        change: impl FnOnce(&CookieManager) -> windows_webview::Result<()>,
     ) {
         self.revision.set(revision);
         let Some(host) = self.host() else {
@@ -156,7 +164,7 @@ impl CookieDesk {
                 let revision = again.revision.get();
                 cookies
                     .iter()
-                    .for_each(|cookie| again.set(revision, cookie));
+                    .for_each(|cookie| again.put(revision, cookie));
                 again.be_free();
             };
             let profile = desk.host().map(|host| host.webview().profile());
@@ -196,7 +204,7 @@ impl CookieDesk {
         let desk = Rc::clone(self);
         self.read(move |cookies| {
             desk.settled.set(revision);
-            let now = cookies.map(|cookies| (revision, cookies));
+            let now = cookies.map(|cookies| (revision, desk.sort(cookies)));
             if now.is_some() && *desk.told.borrow() != now {
                 desk.told.replace(now.clone());
                 if let Some((revision, cookies)) = now {
@@ -206,6 +214,16 @@ impl CookieDesk {
             }
             next();
         });
+    }
+
+    /// The cookies the plugin may know. Those of sites in the viewer's own network are deleted.
+    fn sort(&self, cookies: Vec<PageCookie>) -> Vec<PageCookie> {
+        let sorted = self.browser.sites.sort(cookies);
+        let revision = self.revision.get();
+        for cookie in &sorted.home {
+            self.change(revision, |manager| delete(manager, cookie));
+        }
+        sorted.may_know
     }
 
     fn read(&self, done: impl FnOnce(Option<Vec<PageCookie>>) + 'static) {
@@ -232,6 +250,10 @@ impl CookieDesk {
     fn host(&self) -> Option<Rc<WebViewHost>> {
         self.host.borrow().clone()
     }
+}
+
+fn delete(manager: &CookieManager, cookie: &PageCookie) -> windows_webview::Result<()> {
+    manager.delete_cookies_with_domain_and_path(&cookie.name, &cookie.domain, &cookie.path)
 }
 
 fn has_ended(cookie: &PageCookie) -> bool {

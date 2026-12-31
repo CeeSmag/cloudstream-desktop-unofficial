@@ -43,7 +43,7 @@ fn is_public_name(name: &str) -> bool {
 pub fn came_from_home(url: &Url, remote_ip: &str, remote_port: u16) -> bool {
     let ip = remote_ip.trim_start_matches('[').trim_end_matches(']');
     let Ok(ip) = ip.parse::<IpAddr>() else {
-        return false; // from the browser's memory, checked when it was loaded
+        return false; // not told: `pages/documents.rs` keeps such a page out
     };
     url.port_or_known_default() == Some(remote_port) && !is_public(ip)
 }
@@ -163,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn a_proxy_at_home_and_a_kept_page_are_fine() {
+    fn a_proxy_at_home_is_fine_and_without_an_address_nothing_is_known() {
         let page = url("https://site.test/");
         assert!(!came_from_home(&page, "127.0.0.1", 7890));
         assert!(!came_from_home(&page, "192.168.1.2", 3128));

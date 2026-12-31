@@ -4,15 +4,22 @@
 //! - The app says what the plugin wants and where a page is seen, one [`PageOrder`] a line; it is
 //!   told what happens in the pages, one [`PageEvent`] a line.
 //! - Every plugin has a browser profile of its own, so it never sees another one's sign-ins.
+//! - Pages of the viewer's own network are kept away from the plugin, twice: their documents are
+//!   refused before they are there (`documents.rs`), and nothing passes between a page and the
+//!   plugin before the browser said where it came from (`gate.rs`).
 //! - Nothing in a page is clicked or typed for the viewer.
 //! - The program ends when its input does.
 
 mod cookies;
+mod documents;
 mod gate;
 mod output;
 mod popup;
+mod sites;
 mod tab;
+mod tab_documents;
 mod tab_events;
+mod tab_scripts;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -34,6 +41,7 @@ use crate::webview2_environment::shared_options;
 use cookies::CookieDesk;
 use output::Output;
 use popup::{Popup, WantedWindow};
+use sites::Sites;
 use tab::Tab;
 
 /// How often a shown page is moved along with the app's window.
@@ -79,6 +87,7 @@ struct Browser {
     proxy: EventLoopProxy<Wake>,
     /// Windows that pages asked for since the loop looked.
     wanted: RefCell<Vec<WantedWindow>>,
+    sites: Sites,
 }
 
 impl Browser {
@@ -133,6 +142,7 @@ pub(crate) fn run(config: PagesConfig) -> ! {
         out: Output,
         proxy,
         wanted: RefCell::default(),
+        sites: Sites::default(),
     };
     let now = Instant::now();
     let mut pages = Pages {
@@ -253,8 +263,7 @@ impl Pages {
         self.popups.retain(|popup| !popup.is_over());
         for wanted in self.browser.wanted.take() {
             if self.popups.len() >= MOST_POPUPS || !self.tabs.contains_key(&wanted.page) {
-                wanted.refuse();
-                continue;
+                continue; // letting go of it refuses it
             }
             match Popup::open(wanted, target, &self.browser) {
                 Ok(popup) => self.popups.push(popup),
