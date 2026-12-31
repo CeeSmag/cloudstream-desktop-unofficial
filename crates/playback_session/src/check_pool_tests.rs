@@ -777,8 +777,8 @@ fn timed_out_pool_stops_claiming_when_working_exists_and_fails_empty_search() {
 }
 
 /// Hosts named `whole-<bytes>.mp4` ignore ranges (the file can only be read from its start); hosts
-/// named `part-<bytes>.mp4` serve them, `silent-<bytes>.mp4` a playlist of a stream without sound
-/// and `notice-<bytes>.mp4` one of 22 seconds. Every probe is counted per address.
+/// named `part-<bytes>.mp4` serve them, `silent-<number>.mp4` a playlist of a stream without sound
+/// and `notice-<number>.mp4` one of 22 seconds. Every probe is counted per address.
 struct SeekProbe {
     calls: Mutex<std::collections::HashMap<String, usize>>,
     /// How long a host that serves ranges takes to answer (0 for the stress run).
@@ -819,9 +819,13 @@ impl HttpProbe for SeekProbe {
             "notice" => NOTICE_PLAYLIST.as_bytes().to_vec(),
             _ => vec![0; 8],
         };
-        let size = number
-            .strip_suffix(".mp4")
-            .and_then(|digits| digits.parse::<u64>().ok());
+        let size = match kind {
+            // The whole playlist: only that proves what it leaves out.
+            "silent" | "notice" => Some(head.len() as u64),
+            _ => number
+                .strip_suffix(".mp4")
+                .and_then(|digits| digits.parse::<u64>().ok()),
+        };
         if whole {
             std::thread::yield_now();
         } else if kind == "part" && !self.partial_delay.is_zero() {
@@ -944,9 +948,9 @@ fn a_seekable_source_answering_after_one_that_cant_skip_ahead_still_wins() {
 fn race_concurrent_checks_never_choose_a_flawed_source_while_another_one_works() {
     use crate::open_gate::SeekPolicy;
     let mut links = vec![
-        link(2160, "https://seek.test/silent-60.mp4"),
-        link(2160, "https://seek.test/notice-45.mp4"),
-        link(1080, "https://seek.test/silent-70.mp4"),
+        link(2160, "https://seek.test/silent-1.mp4"),
+        link(2160, "https://seek.test/notice-1.mp4"),
+        link(1080, "https://seek.test/silent-2.mp4"),
         link(360, "https://seek.test/whole-10.mp4"),
     ];
     for _ in 0..100 {
@@ -964,14 +968,15 @@ fn race_concurrent_checks_never_choose_a_flawed_source_while_another_one_works()
 #[test]
 fn a_notice_that_answers_first_plays_only_when_nothing_else_works() {
     let policy = crate::open_gate::SeekPolicy::AllowFromStartOnly;
-    let notice = link(2160, "https://seek.test/notice-45.mp4");
-    let film = link(720, "https://seek.test/part-1200.mp4");
+    let notice = link(2160, "https://seek.test/notice-1.mp4");
+    // Smaller than the notice, so only the flaw decides.
+    let film = link(720, "https://seek.test/part-10.mp4");
     let probe = Arc::new(SeekProbe::new(Duration::from_millis(40)));
     let (opened, announced, _) = open_with_seek_rules(vec![notice.clone(), film], &probe, policy);
-    assert_eq!(chosen_url(&opened), "https://seek.test/part-1200.mp4");
+    assert_eq!(chosen_url(&opened), "https://seek.test/part-10.mp4");
     assert_eq!(announced, vec![1]);
     let (opened, announced, _) = open_with_seek_rules(vec![notice], &probe, policy);
-    assert_eq!(chosen_url(&opened), "https://seek.test/notice-45.mp4");
+    assert_eq!(chosen_url(&opened), "https://seek.test/notice-1.mp4");
     assert_eq!(announced, vec![0]);
 }
 

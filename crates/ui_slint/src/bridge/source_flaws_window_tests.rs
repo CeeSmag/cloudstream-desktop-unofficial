@@ -302,10 +302,14 @@ fn save_forty_minutes(rig: &Rig) {
 }
 
 #[test]
-fn a_file_of_a_whole_season_is_left_and_when_alone_it_is_explained() {
+fn a_file_of_a_whole_season_is_left_for_the_episode() {
     let rig = Rig::playing("flaw_season", open_of(&["season", "episode"]));
     rig.sees(PlaybackState::Playing, 3_000, 380 * MINUTE);
     assert_eq!(rig.names(), ["season", "episode"]);
+}
+
+#[test]
+fn a_file_of_a_whole_season_that_is_the_only_source_is_explained() {
     let rig = Rig::playing("flaw_season_only", open_of(&["season"]));
     rig.sees(PlaybackState::Playing, 3_000, 380 * MINUTE);
     assert_eq!(rig.names(), ["season"]);
@@ -343,19 +347,24 @@ fn a_source_the_check_took_for_silent_stays_while_the_player_hears_sound() {
     assert_eq!(rig.told(), "");
 }
 
+/// A video of this kind may be short, and stays although another source works.
+fn assert_only_told(label: &str, kind: PlaybackKind) {
+    let rig = Rig::playing_kind(label, open_of(&["a", "b"]), kind);
+    rig.sees(PlaybackState::Playing, 1_000, 30_000);
+    assert_eq!(rig.told(), "", "a short one is fine");
+    rig.is_silent_at(3_000);
+    assert_eq!(rig.names(), ["a"]);
+    assert_eq!(rig.told(), "This source has no sound");
+}
+
 #[test]
-fn trailers_and_channels_are_told_about_and_never_changed_or_judged_by_length() {
-    for (label, kind) in [
-        ("flaw_trailer", PlaybackKind::Trailer),
-        ("flaw_channel", PlaybackKind::LiveChannel),
-    ] {
-        let rig = Rig::playing_kind(label, open_of(&["a", "b"]), kind);
-        rig.sees(PlaybackState::Playing, 1_000, 30_000);
-        assert_eq!(rig.told(), "", "{label}: a short one is fine");
-        rig.is_silent_at(3_000);
-        assert_eq!(rig.names(), ["a"], "{label}");
-        assert_eq!(rig.told(), "This source has no sound", "{label}");
-    }
+fn a_silent_trailer_is_told_about_and_never_changed_or_judged_by_length() {
+    assert_only_told("flaw_trailer", PlaybackKind::Trailer);
+}
+
+#[test]
+fn a_silent_channel_is_told_about_and_never_changed_or_judged_by_length() {
+    assert_only_told("flaw_channel", PlaybackKind::LiveChannel);
 }
 
 #[test]
