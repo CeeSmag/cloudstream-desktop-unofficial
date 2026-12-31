@@ -41,6 +41,27 @@ POPUP = """<title>Not my address</title>
 <button style="width:100vw;height:100vh" onclick="opener.postMessage('signed in', '*'); window.close()">done</button>"""
 
 
+# A page of the home network in which everything a plugin could get hold of is marked.
+SECRET = "S3CRET"
+HOME = f"""<title>{SECRET}</title>{SECRET}<script>
+  history.replaceState(null, '', '/{SECRET}');
+  try {{ Android.onToken('{SECRET}'); }} catch (nobody) {{}}
+</script>"""
+# What a script of a plugin does there: it reads the page's text, or asks the same computer for more.
+SPY = """(() => {
+  const at = location.href, text = document.body?.innerText;
+  try {
+    const more = new XMLHttpRequest();
+    more.open('GET', '/more', false);
+    more.send();
+    return [at, text, more.responseText];
+  } catch (error) {
+    return [at, text, error.name];
+  }
+})()"""
+OPENER = """<button style="width:100vw;height:100vh" onclick="window.other = window.open('/window')">open</button>"""
+
+
 class Site(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -49,6 +70,8 @@ class Site(BaseHTTPRequestHandler):
         self.server.requests.append((self.path, dict(self.headers)))
         if self.path == "/go":
             return self.send_on()
+        if self.path == "/slow":
+            time.sleep(3)
         cookies = {
             "/login": ["session=s3cret; Path=/; HttpOnly", "lasting=1; Path=/; Max-Age=9999"],
             "/popup": ["popup=1; Path=/"],
@@ -57,10 +80,15 @@ class Site(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
+        if self.path == "/kept":
+            self.send_header("Cache-Control", "max-age=600")
         for cookie in cookies:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except ConnectionError:
+            pass  # the browser went on to another page
 
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
@@ -73,6 +101,27 @@ class Site(BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", "signed=in; Path=/; HttpOnly")
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+
+class Home(BaseHTTPRequestHandler):
+    """A device in the viewer's own network."""
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.server.requests.append((self.path, dict(self.headers)))
+        moves, is_kept = self.path.startswith("/move"), self.path in ("/kept", "/moved")
+        self.send_response(301 if moves else 200)
+        if moves:
+            self.send_header("Location", f"/{SECRET}")
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(HOME)))
+        self.send_header("Cache-Control", "max-age=600" if is_kept else "no-store")
+        if not is_kept:
+            self.send_header("Set-Cookie", f"device={SECRET}; Path=/; Max-Age=9999")
+        self.end_headers()
+        self.wfile.write(HOME.encode())
 
 
 class Pages:
@@ -96,12 +145,21 @@ class Pages:
         for line in self.proc.stdout:
             self.lines.put(line)
 
-    def order(self, order):
-        self.proc.stdin.write(json.dumps(order) + "\n")
+    def order(self, *orders):
+        self.proc.stdin.write("".join(json.dumps(order) + "\n" for order in orders))
         self.proc.stdin.flush()
 
     def plugin(self, kind, **details):
         self.order({"plugin": {"kind": kind, **details}})
+
+    def leave_under_scripts(self, url, script, times, page=1):
+        """The page in the view goes there by itself, and the scripts come in one go with that: the
+        browser starts on the next page while it is still being handed them. Returns the calls."""
+        calls = range(self.calls + 1, self.calls + 1 + times)
+        self.calls += times
+        scripts = [(0, f"void (location.href = '{url}')"), *((call, script) for call in calls)]
+        self.order(*({"plugin": {"kind": "evaluate", "page": page, "call": call, "script": text}} for call, text in scripts))
+        return calls
 
     def load(self, url, page=1, **more):
         self.plugin("load", page=page, url=url, **more)
@@ -305,6 +363,44 @@ def check_navigation(pages, app, site):
     pages.until(app, "history", back=True, forward=True)
 
 
+def check_early_scripts(pages, app, site, server):
+    """What a plugin asks for right after a page is meant for that page, and comes in its order."""
+    pages.load(f"{site}/welcome")
+    assert pages.value(app, "document.title") == "Welcome"
+    kinds = [event["kind"] for event in pages.events]
+    assert kinds.index("called") < len(kinds) - 1 - kinds[::-1].index("evaluated"), kinds
+    pages.load(f"{site}/welcome#place")  # the same page: nothing is loaded
+    assert pages.value(app, "location.hash") == "#place"
+    pages.until(app, "moved", url=f"{site}/welcome#place")
+
+    started = time.monotonic()
+    pages.load(f"{site}/slow")
+    pages.calls += 1
+    pages.plugin("evaluate", page=1, call=pages.calls, script="document.title")
+    pages.until(app, "progress", percent=10)
+    pages.load(f"{site}/kept")
+    title = pages.until(app, "evaluated", call=pages.calls)["value"]
+    pages.until(app, "finished", url=f"{site}/kept")
+    assert title == '"/kept"' and time.monotonic() - started < 2, f"a slow page holds the next one up: {title}"
+
+    pages.load(f"{site}/plain")
+    pages.until(app, "finished", url=f"{site}/plain")
+    pages.load(f"{site}/kept")
+    assert pages.value(app, "document.title") == "/kept"
+    pages.until(app, "finished", url=f"{site}/kept")
+    asked = [path for path, _ in server.requests].count("/kept")
+    assert asked == 1, "the browser did not take the page from its memory"
+
+    for _ in range(5):
+        pages.load(f"{site}/plain")
+        pages.until(app, "finished", url=f"{site}/plain")
+        calls = pages.leave_under_scripts(f"{site}/kept", "document.title", 50)
+        pages.until(app, "finished", url=f"{site}/kept")
+        assert pages.value(app, "document.title") == "/kept"
+        answers = [event["value"] for event in pages.events if event.get("call") in calls]
+        assert len(answers) == 50 and set(answers) <= {'"/plain"', '"/kept"'}, f"scripts were lost: {answers}"
+
+
 def check_cookies(pages, app, site):
     host = "localhost"
     made = {"name": "made", "value": "1", "domain": host, "path": "/"}
@@ -383,6 +479,94 @@ def check_home_is_refused(helper, folder, app, port):
     pages.close(app)
 
 
+def serve(kind):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), kind)
+    server.requests = []
+    Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def check_home_gives_nothing(helper, folder, app):
+    """A public name leads home. Whatever the plugin tries and whenever, no script of it runs in such
+    a page, and nothing of the page gets through. Several rounds, because it is about who is first."""
+    server = serve(Home)
+    home = f"http://shop.example:{server.server_port}"
+    pages = Pages(helper, folder, app.handle, home=False, switches='--host-resolver-rules="MAP shop.example 127.0.0.1"')
+
+    def own(page, script="", **more):
+        pages.plugin("showHtml", page=page, html=f"<title>Mine</title>mine<script>{script}</script>", **more)
+
+    def lead_home(page, path, by_itself, script=SPY):
+        """Goes there, or lets the page in the view do so, while scripts are on their way."""
+        if by_itself:
+            pages.leave_under_scripts(f"{home}/{path}", script, 50, page=page)
+        else:
+            pages.load(f"{home}/{path}", page=page)
+            for number in range(25):
+                pages.calls += 1
+                pages.plugin("evaluate", page=page, call=pages.calls, script=script)
+                time.sleep(0.001 * (number % 3))
+        pages.until(app, "failed", page=page)
+        pages.until(app, "evaluated", call=pages.calls)
+        assert pages.value(app, "location.href", page=page) is None, "the plugin looks into what is there instead"
+
+    pages.plugin("expose", page=1, object="Android", methods=["onToken"])
+    for round_ in range(12):
+        path = "moves" if round_ % 3 == 1 else "page"
+        own(1)
+        pages.until(app, "finished", page=1)
+        assert pages.value(app, "document.title") == "Mine", "the plugin's own page is shut out"
+        lead_home(1, path, by_itself=round_ % 2 == 0)
+
+    # What the browser kept, a page or where it has moved to: only at the last moment it says from whom.
+    def keep(path):
+        own(1, f"fetch('{home}/{path}').then(done => done.text()).then(() => Android.onToken('kept'))", baseUrl=f"{home}/own")
+        pages.until(app, "called")
+
+    for path in ("kept", "moved"):
+        keep(path)
+        lead_home(1, path, by_itself=False)
+    asked = [path for path, _ in server.requests]
+    assert asked.count("/kept") == asked.count("/moved") == 1, f"not taken from the browser's memory: {[path for path in asked if path != '/more']}"
+
+    for _ in range(3):
+        keep("kept")
+        lead_home(1, "kept", by_itself=True, script="document.title")
+
+    # A window that the plugin's own page opens there, and looks into.
+    pages.plugin("showHtml", page=1, html=OPENER, baseUrl=f"{home}/own", opensWindows=True)
+    pages.until(app, "finished", page=1)
+    pages.order({"show": PLACE})
+    app.until("a page on the app", lambda: page_windows(pages.proc.pid))
+    window, = page_windows(pages.proc.pid)
+    app.pump(0.3)
+    click(window, 60, 60)
+    app.until("its window", lambda: len(page_windows(pages.proc.pid)) == 2)
+    app.until("the window's page", lambda: "/window" in dict(server.requests))
+    app.pump(0.5)
+    looked = pages.value(app, "(() => { try { return other.document.body.innerText; } catch (error) { return error.name; } })()")
+    pages.close(app)
+
+    told = [json.dumps(event) for event in pages.events]
+    assert not [event for event in told if SECRET in event], "the plugin was told something of a page at home"
+    inside = [event for event in told if '"evaluated"' in event and f"{home}/" in event]
+    assert not inside, f"{len(inside)} scripts of the plugin ran in a page at home: {inside[:2]}"
+    assert looked == "SecurityError", f"the plugin's page looked into a window: {looked}"
+    server.shutdown()
+
+
+def check_proxy(helper, folder, app):
+    """Whoever goes out through a program on this computer still sees sites on the internet."""
+    server = serve(Site)
+    switches = f"--proxy-server=127.0.0.1:{server.server_port}"
+    pages = Pages(helper, folder, app.handle, home=False, switches=switches)
+    pages.load("http://site.example/login")
+    pages.until(app, "finished", url="http://site.example/login")
+    assert pages.value(app, "location.host") == "site.example"
+    pages.close(app)
+    server.shutdown()
+
+
 def title_of(handle):
     title = ctypes.create_unicode_buffer(256)
     USER32.GetWindowTextW(ctypes.c_void_p(handle), title, 256)
@@ -442,9 +626,7 @@ def main():
     parser.add_argument("helper", type=Path)
     helper = str(parser.parse_args().helper.resolve())
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
-    server.requests = []
-    Thread(target=server.serve_forever, daemon=True).start()
+    server = serve(Site)
     port = server.server_port
     site = f"http://localhost:{port}"
     app = AppWindow()
@@ -459,6 +641,8 @@ def main():
         print("windows of a page: ok")
         check_navigation(pages, app, site)
         print("addresses: ok")
+        check_early_scripts(pages, app, site, server)
+        print("scripts asked for early, slow and kept pages: ok")
         check_cookies(pages, app, site)
         print("cookies and stored data: ok")
         check_own_page(pages, app, site)
@@ -477,6 +661,11 @@ def main():
         # Other browser switches need a folder of their own.
         check_home_is_refused(helper, str(Path(folder) / "home"), app, port)
         print("nothing from the home network: ok")
+        started = time.monotonic()
+        check_home_gives_nothing(helper, str(Path(folder) / "name"), app)
+        print(f"nothing behind a public name that leads home: ok ({time.monotonic() - started:.1f} s)")
+        check_proxy(helper, str(Path(folder) / "proxy"), app)
+        print("through a proxy: ok")
     server.shutdown()
 
 
