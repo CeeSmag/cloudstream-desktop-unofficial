@@ -186,6 +186,7 @@ impl SiteWindow {
                 self.need.pressed(document, Instant::now());
                 self.tell_need(out);
             }
+            BrowserEvent::LedHome(name) => self.fetches.led_home(name),
             BrowserEvent::Response(response) => self.response(response, out),
             BrowserEvent::Unavailable(reason) => self.fail_pending(&reason, out),
             _ => {}

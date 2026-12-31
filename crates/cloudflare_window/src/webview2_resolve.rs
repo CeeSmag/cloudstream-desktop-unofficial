@@ -1,10 +1,11 @@
 //! Windows WebView2 hidden isolated resolver powered by CDP `Fetch.enable`.
 //!
-//! Opens in the helper's one WebView2 browser (`webview2_environment`) with a private named profile
-//! per resolve (own cookies and storage, nothing on disk), at the low memory level since nobody
-//! sees the page. The site's clearance is put there before the page loads. Blocks blacklisted
-//! sub-resources via `Fetch.fulfillRequest`, injects initial request headers on the first document
-//! navigation, and reports `interceptUrl` / `additionalUrls` matches plus optional `script` results.
+//! Opens in the one browser for hidden pages, whose connections all pass the guard of the viewer's
+//! own network (`webview2_environment::guarded_options`), with a private named profile per resolve
+//! (own cookies and storage, nothing on disk), at the low memory level since nobody sees the page.
+//! The site's clearance is put there before the page loads. Blocks blacklisted sub-resources via
+//! `Fetch.fulfillRequest`, injects initial request headers on the first document navigation, and
+//! reports `interceptUrl` / `additionalUrls` matches plus optional `script` results.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -23,7 +24,7 @@ use windows_webview::{ControllerOptions, WebViewHost};
 
 use crate::browser_view::BrowserContext;
 use crate::verification::is_challenge_header;
-use crate::webview2_environment::{set_memory_use, shared_options};
+use crate::webview2_environment::{guarded_options, set_memory_use};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
 
@@ -40,7 +41,7 @@ impl ResolveView {
     ) -> Result<Self, (bool, String)> {
         let slot = Rc::new(RefCell::new(None));
         let weak_slot = Rc::downgrade(&slot);
-        let env = shared_options(&spec.browser_profile);
+        let env = guarded_options(&spec.browser, &spec.guard);
         let private = ControllerOptions::new()
             .profile_name(resolve_profile_name(&spec.id))
             .in_private_mode(true);

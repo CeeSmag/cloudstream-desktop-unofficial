@@ -87,11 +87,7 @@ pub(crate) fn run(config: HelperConfig, log: LogSwitch) -> ! {
         card: CardDesk::default(),
         context: BrowserContext::new(&config.profile),
         resolves: ResolveManager::new(
-            ResolveProfiles {
-                root: config.resolve_profiles,
-                #[cfg(windows)]
-                browser: config.profile.clone(),
-            },
+            ResolveProfiles::new(config.resolve_profiles),
             config.max_windows,
         ),
         outbox: Outbox {

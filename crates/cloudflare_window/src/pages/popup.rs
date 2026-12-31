@@ -10,7 +10,7 @@ use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder, WindowId};
 use url::Url;
-use windows_webview::{Deferral, NewWindowRequestedArgs, WebViewHost};
+use windows_webview::{Deferral, NewWindowRequestedArgs, WebView, WebViewHost};
 
 use super::tab_events::{harden, report};
 use super::{Browser, Wake};
@@ -19,22 +19,34 @@ use crate::windows_presentation::{client_corner, client_origin};
 /// Room for the sign-in pages of large sites.
 const SIZE: LogicalSize<f64> = LogicalSize::new(480.0, 640.0);
 
-/// A page asked for a window; it waits for the answer.
+/// A page asked for a window. The page stands still until it has an answer, so letting go of this
+/// refuses the window.
 pub(super) struct WantedWindow {
     pub(super) page: u32,
     args: NewWindowRequestedArgs,
-    answer: Deferral,
+    answer: Option<Deferral>,
 }
 
 impl WantedWindow {
     pub(super) fn new(page: u32, args: NewWindowRequestedArgs) -> windows_webview::Result<Self> {
-        let answer = args.defer()?;
+        let answer = Some(args.defer()?);
         Ok(Self { page, args, answer })
     }
 
-    pub(super) fn refuse(self) {
-        report("a window", self.args.set_handled(true));
-        report("a window", self.answer.complete());
+    fn show_in(mut self, window: &WebView) -> windows_webview::Result<()> {
+        self.args.set_new_window(window)?;
+        self.answer
+            .take()
+            .map_or(Ok(()), |answer| answer.complete())
+    }
+}
+
+impl Drop for WantedWindow {
+    fn drop(&mut self) {
+        if let Some(answer) = self.answer.take() {
+            report("a window", self.args.set_handled(true));
+            report("a window", answer.complete());
+        }
     }
 }
 
@@ -49,6 +61,8 @@ struct PopupCore {
     browser: Rc<Browser>,
     host: RefCell<Option<Rc<WebViewHost>>>,
     is_over: Cell<bool>,
+    /// What the window is for, until it shows it.
+    wanted: RefCell<Option<WantedWindow>>,
 }
 
 impl Popup {
@@ -67,28 +81,25 @@ impl Popup {
             .map_err(|error| error.to_string())?;
         put_over_the_app(&window, browser.owner);
         window.set_visible(true);
+        let page = wanted.page;
         let core = Rc::new(PopupCore {
             browser: Rc::clone(browser),
             host: RefCell::new(None),
             is_over: Cell::new(false),
+            wanted: RefCell::new(Some(wanted)),
         });
-        let page = wanted.page;
         let (opened, its_window) = (Rc::clone(&core), Rc::clone(&window));
         WebViewHost::builder()
             .environment_options(browser.environment.clone())
             .controller_options(browser.controller())
             .create_for_hwnd(window.hwnd() as *mut _, move |result| {
-                if opened.is_over.get() {
-                    return wanted.refuse(); // closed before its browser was there
-                }
+                let Some(wanted) = opened.wanted.take() else {
+                    return; // closed before its browser was there
+                };
                 let ready = result.and_then(|host| opened.prepare(host, &its_window));
-                match ready.and_then(|host| wanted.args.set_new_window(host.webview())) {
-                    Ok(()) => report("a window", wanted.answer.complete()),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not open a window for a plugin's page");
-                        wanted.refuse();
-                        opened.end();
-                    }
+                if let Err(error) = ready.and_then(|host| wanted.show_in(host.webview())) {
+                    tracing::warn!(%error, "could not open a window for a plugin's page");
+                    opened.end();
                 }
             })
             .map_err(|error| error.to_string())?;
@@ -121,6 +132,7 @@ impl Popup {
 impl Drop for Popup {
     fn drop(&mut self) {
         self.core.is_over.set(true);
+        drop(self.core.wanted.take());
         self.window.set_visible(false);
         // The callbacks hold the core and the core holds the browser; this parts them.
         if let Some(host) = self.core.host.take() {

@@ -15,8 +15,8 @@ use url::Url;
 use windows_webview::{MoveFocusReason, NavigationRequest, WebViewHost};
 
 use super::cookies::CookieDesk;
-use super::gate::{Gate, Trust};
 use super::tab_events::{self, report};
+use super::tab_scripts::Scripts;
 use super::{Browser, Wake};
 use crate::windows_presentation::{client_origin, hide, show};
 
@@ -54,7 +54,7 @@ pub(super) struct TabCore {
     identity: RefCell<Option<String>>,
     /// The objects the plugin put into its pages.
     pub(super) objects: RefCell<Vec<String>>,
-    pub(super) gate: Gate,
+    pub(super) scripts: Scripts,
     /// The next navigation is the plugin's own wish, not the page's.
     pub(super) is_asked_for: Cell<bool>,
     pub(super) own_page: RefCell<Option<OwnPage>>,
@@ -93,7 +93,7 @@ impl Tab {
             steps: Cell::new(0),
             identity: RefCell::new(None),
             objects: RefCell::default(),
-            gate: Gate::open(),
+            scripts: Scripts::default(),
             is_asked_for: Cell::new(false),
             own_page: RefCell::new(None),
             address: RefCell::default(),
@@ -228,8 +228,6 @@ impl TabCore {
         match prepared {
             Ok(host) => {
                 self.host.replace(Some(host));
-                // The browser tells only then where its pages come from.
-                self.step("Network.enable", "{}");
                 self.browser.wake();
             }
             Err(error) => {
@@ -259,26 +257,22 @@ impl TabCore {
             return;
         };
         if let Some(address) = self.next.take() {
-            report("the same view", host.webview().navigate(&address));
+            let shown = self.go(|| host.webview().navigate(&address));
+            report("the same view", shown);
         }
         loop {
             let next = self.waiting.borrow_mut().pop_front();
             let Some(command) = next else {
                 return;
             };
-            if !self.can_do(&command) {
+            // A script waits for nothing; pages wait until the browser is as they need it.
+            let is_script = matches!(command, PageCommand::Evaluate { .. });
+            if !is_script && self.steps.get() > 0 {
                 return self.waiting.borrow_mut().push_front(command);
             }
             if let Err(error) = self.act(&host, command) {
                 tracing::warn!(%error, page = self.page, "a plugin's page did not do its bidding");
             }
-        }
-    }
-
-    fn can_do(&self, command: &PageCommand) -> bool {
-        match command {
-            PageCommand::Evaluate { .. } => self.gate.trust() != Trust::Unknown,
-            _ => self.steps.get() == 0,
         }
     }
 
@@ -314,15 +308,19 @@ impl TabCore {
                     Ok(())
                 }
             }
-            PageCommand::Evaluate { call, script, .. } => self.evaluate(host, call, &script),
+            PageCommand::Evaluate { call, script, .. } => {
+                self.scripts.add((call, script));
+                self.run_scripts();
+                Ok(())
+            }
             PageCommand::Expose {
                 object, methods, ..
             } => self.expose(host, object, &methods),
             PageCommand::Act { action, .. } => match action {
                 PageAction::Stop => host.webview().stop(),
-                PageAction::Reload => host.webview().reload(),
-                PageAction::Back => host.webview().go_back(),
-                PageAction::Forward => host.webview().go_forward(),
+                PageAction::Reload => self.go(|| host.webview().reload()),
+                PageAction::Back => self.go(|| host.webview().go_back()),
+                PageAction::Forward => self.go(|| host.webview().go_forward()),
             },
             _ => Ok(()),
         }
@@ -346,7 +344,7 @@ impl TabCore {
     }
 
     fn load(
-        &self,
+        self: &Rc<Self>,
         host: &WebViewHost,
         address: &str,
         headers: &[(String, String)],
@@ -361,14 +359,14 @@ impl TabCore {
         self.own_page.replace(None);
         self.is_asked_for.set(true);
         if headers.is_empty() {
-            return host.webview().navigate(url.as_str());
+            return self.go(|| host.webview().navigate(url.as_str()));
         }
         let request = headers
             .iter()
             .fold(NavigationRequest::new(url.as_str()), |request, header| {
                 request.header(&header.0, &header.1)
             });
-        host.webview().navigate_with_request(&request)
+        self.go(|| host.webview().navigate_with_request(&request))
     }
 
     fn show_own_page(
@@ -379,40 +377,17 @@ impl TabCore {
     ) -> windows_webview::Result<()> {
         self.is_asked_for.set(true);
         let address = base.and_then(|base| Url::parse(base).ok());
-        let Some(address) = address.filter(|url| self.browser.allows(url)) else {
-            return host.webview().navigate_to_string(html);
+        let Some(mut address) = address.filter(|url| self.browser.allows(url)) else {
+            return self.go(|| host.webview().navigate_to_string(html));
         };
         let start = address.clone();
+        address.set_fragment(None); // the browser does not ask for it
         let html = html.to_owned();
         self.own_page.replace(Some(OwnPage { address, html }));
         // The browser asks for this page and gets the plugin's, so that it belongs to that site.
         let documents = r#"{"patterns":[{"resourceType":"Document"}]}"#;
         self.step("Fetch.enable", documents);
-        host.webview().navigate(start.as_str())
-    }
-
-    fn evaluate(
-        self: &Rc<Self>,
-        host: &WebViewHost,
-        call: u64,
-        script: &str,
-    ) -> windows_webview::Result<()> {
-        let core = Rc::clone(self);
-        let answer = move |value: Option<String>| {
-            if call != 0 {
-                core.send(&PageEvent::Evaluated {
-                    page: core.page,
-                    call,
-                    value: value.unwrap_or_else(|| "null".to_owned()),
-                });
-            }
-        };
-        if self.gate.trust() == Trust::Barred {
-            answer(None);
-            return Ok(());
-        }
-        host.webview()
-            .execute_script(script, move |result| answer(result.ok()))
+        self.go(|| host.webview().navigate(start.as_str()))
     }
 
     /// The object is there before the scripts of the pages loaded from now on, as on Android. Its
@@ -442,22 +417,37 @@ impl TabCore {
 
     /// Asks the browser for something the next page depends on.
     fn step(self: &Rc<Self>, method: &'static str, details: &str) {
-        let Some(host) = self.host() else {
-            return;
-        };
         self.steps.set(self.steps.get() + 1);
         let core = Rc::clone(self);
-        let asked = host
-            .webview()
-            .call_dev_tools_protocol_method(method, details, move |result| {
-                if let Err(error) = result {
-                    tracing::warn!(%error, method, "the page browser refused a step");
-                }
-                core.step_is_done();
-            });
-        if let Err(error) = asked {
-            tracing::warn!(%error, method, "the page browser refused a step");
-            self.step_is_done();
+        self.call(method, details, move |_| core.step_is_done());
+    }
+
+    /// Asks the browser; `done` gets no answer when it refused.
+    pub(super) fn call(
+        &self,
+        method: &'static str,
+        details: &str,
+        done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        let done = Rc::new(Cell::new(Some(done)));
+        let later = Rc::clone(&done);
+        let answered = move |answer: windows_webview::Result<String>| {
+            if let Err(error) = &answer {
+                tracing::warn!(%error, method, "the page browser refused a step");
+            }
+            if let Some(done) = later.take() {
+                done(answer.ok());
+            }
+        };
+        let page = self.host();
+        let asked = page.map(|host| {
+            host.webview()
+                .call_dev_tools_protocol_method(method, details, answered)
+        });
+        if !matches!(asked, Some(Ok(()))) {
+            if let Some(done) = done.take() {
+                done(None);
+            }
         }
     }
 
@@ -468,31 +458,24 @@ impl TabCore {
 
     /// Finds out whether there are pages before and after this one.
     pub(super) fn notice_history(self: &Rc<Self>) {
-        let Some(host) = self.host() else {
-            return;
-        };
         let core = Rc::clone(self);
-        let method = "Page.getNavigationHistory";
-        let asked = host
-            .webview()
-            .call_dev_tools_protocol_method(method, "{}", move |answer| {
-                let Some(now) = answer.ok().and_then(|text| neighbours(&text)) else {
-                    return;
-                };
-                if core.history.replace(now) != now {
-                    core.send(&PageEvent::History {
-                        page: core.page,
-                        back: now.0,
-                        forward: now.1,
-                    });
-                }
-            });
-        report("the history", asked);
+        self.call("Page.getNavigationHistory", "{}", move |answer| {
+            let Some(now) = answer.and_then(|text| neighbours(&text)) else {
+                return;
+            };
+            if core.history.replace(now) != now {
+                core.send(&PageEvent::History {
+                    page: core.page,
+                    back: now.0,
+                    forward: now.1,
+                });
+            }
+        });
     }
 
     /// Scripts change a page's address without loading one.
     fn notice_move(self: &Rc<Self>) {
-        let Some(host) = self.host().filter(|_| self.gate.trust() == Trust::Open) else {
+        let Some(host) = self.host() else {
             return;
         };
         let now = host.webview().source();

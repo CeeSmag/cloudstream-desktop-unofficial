@@ -1126,6 +1126,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "webkit2gtk",
+ "windows",
  "windows-webview",
  "winsafe",
 ]

@@ -35,6 +35,7 @@ mod pages;
 mod resolve_manager;
 mod resolve_view;
 mod site_window;
+mod system_routes;
 mod verification;
 mod viewer_need;
 mod waiters;

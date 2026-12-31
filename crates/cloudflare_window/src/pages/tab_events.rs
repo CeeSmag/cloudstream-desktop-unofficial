@@ -2,16 +2,16 @@
 
 use std::rc::Rc;
 
-use cloudflare_window::page_address::came_from_home;
 use cloudflare_window::resolve_base64;
 use core_model::PageEvent;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use url::Url;
 use windows_webview::{
-    NavigationStartingArgs, NewWindowRequestedArgs, PermissionState, WebViewHost,
+    NavigationCompletedArgs, NavigationStartingArgs, NewWindowRequestedArgs, PermissionState,
+    WebViewHost,
 };
 
-use super::gate::{PageCall, Trust};
 use super::tab::TabCore;
 use crate::webview2_environment::prefer_dark;
 
@@ -19,6 +19,16 @@ use crate::webview2_environment::prefer_dark;
 const ASKED_FOR: u8 = 10;
 const SHOWING: u8 = 60;
 const LOADED: u8 = 100;
+
+const FROM_HOME: &str = "The page leads to your own network, which plugins may not see";
+
+/// A call of one of the plugin's objects, as `tab::EXPOSE` sends it.
+#[derive(Debug, Deserialize)]
+struct PageCall {
+    object: String,
+    method: String,
+    arguments: Vec<Value>,
+}
 
 /// Sets the browser up and listens to it.
 pub(super) fn prepare(core: &Rc<TabCore>, host: &Rc<WebViewHost>) -> windows_webview::Result<()> {
@@ -37,21 +47,13 @@ fn listen_to_loading(core: &Rc<TabCore>, host: &WebViewHost) -> windows_webview:
     let (c, shown) = (Rc::clone(core), Rc::clone(&showing));
     host.retain(page.on_content_loading(move |args| {
         shown.set(Some(args.navigation_id()));
-        c.starts_to_show();
+        c.starts_to_show(args.navigation_id());
     })?);
     let c = Rc::clone(core);
     host.retain(page.on_navigation_completed(move |args| {
         // A download, or an address that is not for a browser, leaves the page as it was.
-        c.loaded(showing.get() == Some(args.navigation_id()));
+        c.loaded(&args, showing.get() == Some(args.navigation_id()));
     })?);
-    let c = Rc::clone(core);
-    host.retain(
-        page.on_dev_tools_protocol_event("Network.responseReceived", move |args| {
-            if let Ok(event) = serde_json::from_str(&args.parameter_object_as_json()) {
-                c.answered(&event);
-            }
-        })?,
-    );
     let c = Rc::clone(core);
     host.retain(
         page.on_dev_tools_protocol_event("Fetch.requestPaused", move |args| {
@@ -157,9 +159,7 @@ impl TabCore {
         }
         let is_allowed = url.as_ref().is_some_and(|url| self.browser.allows(url));
         if is_allowed || (is_asked_for && !is_web) {
-            // The plugin's own page comes from nowhere; one of a site has to say where it is from.
-            let trust = if is_web { Trust::Unknown } else { Trust::Open };
-            self.gate.begin(trust);
+            self.scripts.starts(args.navigation_id());
             self.address.replace(address);
             self.send(&PageEvent::Progress {
                 page: self.page,
@@ -169,14 +169,15 @@ impl TabCore {
         }
         if let Err(error) = args.set_cancel(true) {
             tracing::warn!(%error, "could not stop a page that is not for plugins");
-            self.gate.bar();
         }
         if is_web {
-            self.fail("The page leads to your own network, which plugins may not see");
+            self.fail(FROM_HOME);
         }
     }
 
-    fn starts_to_show(self: &Rc<Self>) {
+    fn starts_to_show(self: &Rc<Self>, page: u64) {
+        self.scripts.is_there(page);
+        self.run_scripts();
         self.notice_history();
         if let Some(host) = self.host() {
             let url = host.webview().source();
@@ -192,10 +193,11 @@ impl TabCore {
         });
     }
 
-    fn loaded(self: &Rc<Self>, has_page: bool) {
-        if self.gate.trust() == Trust::Unknown {
-            self.let_in();
-        }
+    fn loaded(self: &Rc<Self>, args: &NavigationCompletedArgs, has_page: bool) {
+        let page = args.navigation_id();
+        self.scripts.is_there(page);
+        self.run_scripts();
+        let is_refused = !args.is_success() && self.scripts.is_latest(page) && self.leads_home();
         let core = Rc::clone(self);
         self.cookies.tell_then(move || {
             core.send(&PageEvent::Progress {
@@ -203,7 +205,9 @@ impl TabCore {
                 percent: LOADED,
             });
             let url = core.address.borrow().clone();
-            if has_page && core.gate.trust() == Trust::Open {
+            if is_refused {
+                core.fail(FROM_HOME);
+            } else if has_page {
                 core.send(&PageEvent::Finished {
                     page: core.page,
                     url,
@@ -213,38 +217,11 @@ impl TabCore {
         });
     }
 
-    /// A site answered. The page itself is the document at the address the browser went to.
-    fn answered(&self, event: &Value) {
-        let text = |at: &str| {
-            event
-                .pointer(at)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        };
+    /// Whether the guard kept the browser from the page it was going to.
+    fn leads_home(&self) -> bool {
         let page = Url::parse(&self.address.borrow()).ok();
-        let answer = Url::parse(text("/response/url")).ok();
-        let (Some(mut page), Some(answer)) = (page, answer) else {
-            return;
-        };
-        page.set_fragment(None);
-        if text("/type") != "Document" || page != answer || self.gate.trust() != Trust::Unknown {
-            return;
-        }
-        let port = event
-            .pointer("/response/remotePort")
-            .and_then(Value::as_u64);
-        let port = port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0);
-        let is_home = came_from_home(&page, text("/response/remoteIPAddress"), port);
-        if !is_home || self.browser.allow_home {
-            self.let_in();
-            return self.browser.wake();
-        }
-        self.gate.bar();
-        self.fail("The page leads to your own network, which plugins may not see");
-        if let Some(Err(error)) = self.host().map(|host| host.webview().stop()) {
-            tracing::warn!(%error, "could not stop a page from the viewer's own network");
-        }
-        self.browser.wake();
+        let name = page.as_ref().and_then(Url::host_str);
+        name.is_some_and(|name| self.browser.guard.has_refused(name))
     }
 
     /// The browser asks for a document: the plugin's own page, or one that goes on as usual.
@@ -261,7 +238,6 @@ impl TabCore {
         let own = self.own_page.take();
         let (method, details) = match own {
             Some(own) if is_it(&own.address) => {
-                self.let_in();
                 let kind = json!([{"name": "Content-Type", "value": "text/html; charset=utf-8"}]);
                 let body = resolve_base64::encode(own.html.as_bytes());
                 let answer = json!({"requestId": request, "responseCode": 200, "responseHeaders": kind, "body": body});
@@ -272,33 +248,13 @@ impl TabCore {
                 ("Fetch.continueRequest", json!({"requestId": request}))
             }
         };
-        let Some(host) = self.host() else {
-            return;
-        };
-        let asked =
-            host.webview()
-                .call_dev_tools_protocol_method(method, &details.to_string(), |_| {});
-        if let Err(error) = asked {
-            tracing::warn!(%error, method, "the page browser refused a step");
-        }
-    }
-
-    /// The page is not from the viewer's own network, or the plugin's.
-    fn let_in(&self) {
-        let calls = self.gate.let_in();
-        calls.into_iter().for_each(|call| self.tell_call(call));
+        self.call(method, &details.to_string(), |_| {});
     }
 
     fn called(&self, call: PageCall) {
         if !self.objects.borrow().contains(&call.object) {
             return;
         }
-        if let Some(call) = self.gate.pass(call) {
-            self.tell_call(call);
-        }
-    }
-
-    fn tell_call(&self, call: PageCall) {
         self.send(&PageEvent::Called {
             page: self.page,
             object: call.object,

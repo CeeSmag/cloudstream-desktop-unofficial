@@ -4,10 +4,15 @@ use std::collections::HashSet;
 use std::io::BufRead;
 use std::time::{Duration, Instant};
 
-use cloudflare_bridge::{parse_command, pending_fetches, ExchangeFolders};
+use cloudflare_bridge::{
+    parse_command, pending_fetches, write_fetch_result, ExchangeFolders, FetchOutcome, FetchRequest,
+};
+use cloudflare_window::home_guard::{allows_home, leads_home};
 use tao::event_loop::EventLoopProxy;
+use url::Url;
 
 use crate::helper_events::HelperEvent;
+use crate::page_fetches::FROM_HOME;
 
 /// How often the exchange folder is looked at for browser fetches when quiet.
 const FETCH_POLL_IDLE: Duration = Duration::from_millis(150);
@@ -57,11 +62,34 @@ fn watch_fetches(proxy: &EventLoopProxy<HelperEvent>, exchange: &ExchangeFolders
             active_until = Some(Instant::now() + FETCH_ACTIVE_WINDOW);
         }
         for request in batch {
-            if proxy.send_event(HelperEvent::Fetch(request)).is_err() {
-                return;
+            let (proxy, exchange) = (proxy.clone(), exchange.clone());
+            // Finding out where a name leads may take a while, which must not hold up the others.
+            let passed_on = std::thread::Builder::new()
+                .name("helper-fetch".into())
+                .spawn(move || pass_on(request, &proxy, &exchange));
+            if let Err(error) = passed_on {
+                tracing::warn!(%error, "a browser fetch could not be looked at");
             }
         }
         std::thread::sleep(fetch_poll_delay(Instant::now(), active_until));
+    }
+}
+
+/// Hands the request to the site's window, unless the name leads to the viewer's own network by now:
+/// then nothing is sent there at all.
+fn pass_on(request: FetchRequest, proxy: &EventLoopProxy<HelperEvent>, exchange: &ExchangeFolders) {
+    let url = Url::parse(&request.url).ok();
+    let site = url.as_ref().and_then(|url| {
+        let port = url.port_or_known_default()?;
+        Some((url.host_str()?, port))
+    });
+    if !allows_home() && site.is_none_or(|(host, port)| leads_home(host, port)) {
+        let refused = FetchOutcome::failed(FROM_HOME);
+        if let Err(error) = write_fetch_result(exchange, &request.id, &refused) {
+            tracing::warn!(%error, "could not refuse a browser fetch");
+        }
+    } else if proxy.send_event(HelperEvent::Fetch(request)).is_err() {
+        tracing::debug!("the helper closed before a browser fetch began");
     }
 }
 

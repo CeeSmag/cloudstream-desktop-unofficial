@@ -1,10 +1,11 @@
 //! Memory rules for the helper's browser (pure, tested on every platform).
 //!
 //! WebView2 runs one browser process tree (browser, GPU, network, utility and renderer processes)
-//! per user data folder and set of options. Every window of the helper therefore opens with the
-//! same folder and the same [`browser_arguments`], so they all share one tree; a hidden resolve
-//! keeps its own cookies and storage through a private named profile ([`resolve_profile_name`])
-//! instead of a folder of its own, which used to start a whole tree per resolve.
+//! per user data folder and set of options. All site checks therefore open with the same folder and
+//! the same [`browser_arguments`] and share one tree. Plugins' hidden pages share a second one,
+//! which runs only while there are any: its connections go through the guard (`home_guard`), and a
+//! check's must not. A hidden page keeps its own cookies and storage through a private named profile
+//! ([`resolve_profile_name`]) instead of a folder of its own, which used to start a tree per page.
 //!
 //! On Linux (WebKitGTK 4.1), the rules here choose the shared context's cache model
 //! ([`webkit_cache_mode`]), GPU hardware acceleration policy ([`webkit_gpu_policy`]), pre-init

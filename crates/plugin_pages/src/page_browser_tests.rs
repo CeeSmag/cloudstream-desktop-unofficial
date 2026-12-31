@@ -129,13 +129,22 @@ fn every_plugin_has_a_browser_profile_of_its_own_that_can_be_forgotten() {
     let profile = |file: &str| pages.launch(file, 7).args.get(4).cloned();
     let (one, other) = (profile("One.cs3"), profile("Other.cs3"));
     assert_ne!(one, other);
-    let kept = |name: &Option<String>| folder.join("EBWebView").join(name.as_ref().expect("name"));
-    for name in [&one, &other] {
-        std::fs::create_dir_all(kept(name).join("Network")).expect("a profile");
+    // In the plugin's own folder, and in the shared one of older versions.
+    let kept = |name: &Option<String>| {
+        let name = name.clone().expect("a name");
+        let shared = folder.join("EBWebView");
+        [
+            folder.join(&name),
+            shared.join(format!("WV2Profile_{name}")),
+        ]
+    };
+    for place in [kept(&one), kept(&other)].iter().flatten() {
+        std::fs::create_dir_all(place.join("Network")).expect("a profile");
     }
     pages.forget("One.cs3").expect("it is gone");
     pages.forget("One.cs3").expect("it was gone already");
-    assert!(!kept(&one).exists() && kept(&other).exists());
+    assert!(kept(&one).iter().all(|place| !place.exists()));
+    assert!(kept(&other).iter().all(|place| place.exists()));
     std::fs::remove_dir_all(folder).expect("tidy up");
 }
 

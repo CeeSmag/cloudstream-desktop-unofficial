@@ -34,6 +34,8 @@ soup3 = "=0.5.0"
 [target.'cfg(windows)'.dependencies]
 plugin_pages = { path = "../plugin_pages" }
 winsafe = { version = "=0.0.19", features = ["user"] }
+# Which proxy the viewer has set, also by a script or found by Windows itself; the version Slint uses.
+windows = { version = "0.62", default-features = false, features = ["std", "Foundation", "Networking_Connectivity"] }
 # The published 0.100.0 API needs an unsafe HWND attachment. This revision provides a checked,
 # asynchronous host constructor while keeping native navigation and protocol subscriptions.
 windows-webview = { git = "https://github.com/microsoft/windows-rs", rev = "d1ee6f58a8d713edf908d68538b54b7c61ab97b2", default-features = false }

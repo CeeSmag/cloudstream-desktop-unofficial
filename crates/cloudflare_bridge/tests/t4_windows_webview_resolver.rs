@@ -9,12 +9,13 @@
 //! - `additionalUrl` (`.vtt`) and `interceptUrl` (`.m3u8`) events arrive in strict `0, 1, 2...`
 //!   order and respect `continue` / `stop` replies;
 //! - no profile folder is left for the resolve: on Windows it runs in a private named profile of
-//!   the helper's one browser and never creates `--resolve-profiles/<id>` (a folder per resolve
+//!   the browser all hidden pages share and never creates `--resolve-profiles/<id>` (a folder per resolve
 //!   started a whole WebView2 browser process tree each).
 //!
 //! Run with:
 //!   `cargo build -p cloudflare_window`
 //!   `cargo test -p cloudflare_bridge --test t4_windows_webview_resolver -- --ignored --nocapture`
+//!   with `CS_PAGES_ALLOW_LOCAL=1`: hidden pages may otherwise not come from this computer.
 #![cfg(windows)]
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
@@ -140,7 +141,7 @@ fn atomic_write(dir: &Path, name: &str, body: &str) {
 }
 
 #[test]
-#[ignore = "needs Windows WebView2 runtime and built cloudstream-verify.exe"]
+#[ignore = "needs Windows WebView2 runtime, built cloudstream-verify.exe and CS_PAGES_ALLOW_LOCAL=1 (its page is on this computer)"]
 fn windows_webview2_resolver_intercepts_m3u8_silently_and_cleans_throwaway_profile() {
     let server = ResolveServer::start();
     let root = std::env::temp_dir().join(format!("cs_t4_win_resolve_{}", std::process::id()));

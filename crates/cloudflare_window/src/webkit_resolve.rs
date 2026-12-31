@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use cloudflare_bridge::{CookieExpiry, MatchedUrl, PassCookie};
+use cloudflare_window::home_guard::HomeGuard;
 use cloudflare_window::resolve_blacklist::{ResolveMatcher, UrlDisposition};
 use tao::platform::unix::WindowExtUnix;
 use tao::window::Window;
@@ -18,9 +19,9 @@ use url::Url;
 use webkit2gtk::glib::prelude::*;
 use webkit2gtk::{
     gio::Cancellable, CookieManagerExt, NavigationPolicyDecision, NavigationPolicyDecisionExt,
-    PolicyDecision, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, SettingsExt, URIRequest, URIRequestExt, URIResponseExt, WebView,
-    WebViewExt, WebsiteDataManagerExt,
+    NetworkProxyMode, NetworkProxySettings, PolicyDecision, PolicyDecisionExt, PolicyDecisionType,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, URIRequest, URIRequestExt,
+    URIResponseExt, WebView, WebViewExt, WebsiteDataManagerExt,
 };
 
 use crate::browser_view::BrowserContext;
@@ -49,6 +50,11 @@ impl ResolveView {
             .ok_or_else(|| (false, "resolve window has no GTK container".to_owned()))?
             .clone();
         let view = open_ephemeral_gtk_view(context.raw(), &container);
+        if !send_through(&view, &spec.guard) {
+            detach_view(&container, &view);
+            let reason = "nothing keeps the page out of the viewer's network";
+            return Err((false, reason.to_owned()));
+        }
         configure_user_agent(&view, spec.user_agent.as_deref(), &source);
         install_observers(&view, spec.matcher, spec.script.is_some(), source);
         let request = initial_request(&spec.url, spec.referer.as_deref(), &spec.headers);
@@ -59,6 +65,20 @@ impl ResolveView {
     pub(crate) fn evaluate(&self, script: &str, done: impl Fn(String) + Send + 'static) {
         eval_javascript(&self.view, script, done);
     }
+}
+
+/// Leads every connection of this page to the guard of the viewer's own network. The page's data are
+/// its own, so the checks go on as they were.
+fn send_through(view: &WebView, guard: &HomeGuard) -> bool {
+    let Some(data) = view
+        .website_data_manager()
+        .filter(|data| data.is_ephemeral())
+    else {
+        return false;
+    };
+    let mut way_out = NetworkProxySettings::new(Some(&guard.address()), &[]);
+    data.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut way_out));
+    true
 }
 
 impl Drop for ResolveView {
