@@ -58,7 +58,7 @@ pub(crate) fn start_in_app_container(
     grant_sidecar_paths(&data_dir, &sid)?;
     let paths = prepare_readable_paths(config, &sid, &data_dir)?;
     let command_line = java_command_line(&paths.java, &paths.app_home, config)?;
-    launch_command_line(&command_line, &sid, paths.java.parent())
+    launch_command_line(&command_line, &sid, Some(&paths.app_home))
 }
 
 /// Sidecar sandbox (`…/sidecar`) needs modify; host `.cs3` files live in sibling `…/extensions`.

@@ -15,14 +15,15 @@ def _make_repo(root: Path) -> None:
     (root / "scripts").mkdir(parents=True)
     (root / "scripts" / "patch_extension_loader.py").write_text("pass\n", encoding="utf-8")
     (root / "scripts" / "setup_sidecar.ps1").write_text("# setup\n", encoding="utf-8")
+    (root / "scripts" / "sidecar_runtime.py").write_text("pass\n", encoding="utf-8")
 
 
 def _make_install(install_dir: Path, classes: list[str]) -> None:
-    """Create a minimal sidecar install directory with lib/plugin-runtime.jar."""
+    """Create a minimal sidecar install directory with lib/main.jar."""
     lib_dir = install_dir / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
     (install_dir / "bin").mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(lib_dir / "plugin-runtime.jar", "w") as jar:
+    with zipfile.ZipFile(lib_dir / "main.jar", "w") as jar:
         for entry in classes:
             jar.writestr(entry, b"bytecode")
 
@@ -123,10 +124,10 @@ class SidecarStampTests(unittest.TestCase):
             sidecar_stamp.write_stamp(repo, install)
 
             missing_problems = sidecar_stamp.verify_install(repo, install)
-            self.assertTrue(any("plugin-runtime.jar" in p for p in missing_problems))
+            self.assertTrue(any("main.jar" in p for p in missing_problems))
 
             (install / "lib").mkdir()
-            (install / "lib" / "plugin-runtime.jar").write_bytes(b"not a zip")
+            (install / "lib" / "main.jar").write_bytes(b"not a zip")
             corrupt_problems = sidecar_stamp.verify_install(repo, install)
             self.assertTrue(any("not a valid zip" in p.lower() for p in corrupt_problems))
 

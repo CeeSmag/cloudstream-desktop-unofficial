@@ -81,21 +81,32 @@ pub(crate) fn data_dir_from_config(config: &SidecarLaunchConfig) -> Result<PathB
     Ok(path)
 }
 
-/// `java.exe [JAVA_OPTS] -classpath "jars" sidecar.SidecarMainKt`
+/// `java.exe [@java.options] [JAVA_OPTS] -classpath "jars" sidecar.SidecarMainKt`, to be started in
+/// `app_home`: the class archive only fits a class path written like the one it was made with.
 pub(crate) fn java_command_line(
     java: &Path,
     app_home: &Path,
     config: &SidecarLaunchConfig,
 ) -> Result<String, GatewayError> {
     Ok(format!(
-        "\"{}\" {} -classpath \"{}\" {MAIN_CLASS}",
+        "\"{}\" {} {} -classpath \"{}\" {MAIN_CLASS}",
         java.display(),
+        packed_options(app_home).unwrap_or_default(),
         java_opts(config),
-        classpath_for(app_home, app_home)?
+        classpath_for(app_home)?
     ))
 }
 
 const MAIN_CLASS: &str = "sidecar.SidecarMainKt";
+
+/// What the sidecar's own folder asks of Java: where its native libraries and its class archive are
+/// (`scripts/sidecar_runtime.py`). None for a sidecar that was not packed.
+fn packed_options(app_home: &Path) -> Option<&'static str> {
+    app_home
+        .join("java.options")
+        .is_file()
+        .then_some("@java.options")
+}
 
 /// Builds the direct process launch for an installed worker or a custom test executable.
 pub(crate) fn plain_command(
@@ -108,19 +119,16 @@ pub(crate) fn plain_command(
             || PathBuf::from("java.exe"),
             |home| PathBuf::from(home).join("bin").join("java.exe"),
         );
+        let home = sidecar_home(config)?;
         let mut java = Command::new(executable);
+        java.args(packed_options(&home));
         for key in ["JAVA_OPTS", "CS_SIDECAR_OPTS"] {
             if let Some(options) = launch_env(config, key) {
                 java.raw_arg(options);
             }
         }
-        let home = sidecar_home(config)?;
         java.current_dir(&home);
-        java.args([
-            "-classpath",
-            &classpath_for(&home, Path::new(""))?,
-            MAIN_CLASS,
-        ]);
+        java.args(["-classpath", &classpath_for(&home)?, MAIN_CLASS]);
         java
     } else {
         Command::new(&config.program)
@@ -139,7 +147,8 @@ fn java_opts(config: &SidecarLaunchConfig) -> &str {
         .unwrap_or("")
 }
 
-fn classpath_for(app_home: &Path, prefix: &Path) -> Result<String, GatewayError> {
+/// The JARs in `<app_home>/lib`, by name, as seen from `app_home`.
+fn classpath_for(app_home: &Path) -> Result<String, GatewayError> {
     let lib = app_home.join("lib");
     let mut jars = std::fs::read_dir(&lib)
         .map_err(|source| {
@@ -149,7 +158,7 @@ fn classpath_for(app_home: &Path, prefix: &Path) -> Result<String, GatewayError>
             ))
         })?
         .filter_map(|entry| entry.ok())
-        .map(|entry| prefix.join("lib").join(entry.file_name()))
+        .map(|entry| Path::new("lib").join(entry.file_name()))
         .filter(|path| {
             path.extension()
                 .and_then(OsStr::to_str)
@@ -182,6 +191,30 @@ mod tests {
             java_home_dir(&java).expect("home"),
             PathBuf::from(r"C:\jre")
         );
+    }
+
+    #[test]
+    fn a_packed_sidecar_is_started_the_way_its_class_archive_was_made() {
+        let home = std::env::temp_dir().join(format!("cs_cmdline_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("lib")).expect("lib");
+        for name in ["lib/ui.jar", "lib/main.jar", "lib/readme.txt"] {
+            fs::write(home.join(name), b"").expect("file");
+        }
+        let mut config = SidecarLaunchConfig::for_install(&home, None);
+        config.add_java_option("-Xmx512m");
+        let line = |config| java_command_line(Path::new("java.exe"), &home, config).expect("line");
+
+        assert_eq!(
+            line(&config),
+            r#""java.exe"  -Xmx512m -classpath "lib\main.jar;lib\ui.jar" sidecar.SidecarMainKt"#
+        );
+        fs::write(home.join("java.options"), b"-Dx=1").expect("options");
+        assert_eq!(
+            line(&config),
+            r#""java.exe" @java.options -Xmx512m -classpath "lib\main.jar;lib\ui.jar" sidecar.SidecarMainKt"#
+        );
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

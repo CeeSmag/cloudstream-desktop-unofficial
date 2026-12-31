@@ -126,6 +126,10 @@ try {
 } finally { Pop-Location }
 
 $InstallDir = Join-Path $Target "build\install\cs-sidecar"
+Write-Step "packing the libraries, with the guards of the plugin sandbox"
+& $Python (Join-Path $ProjectRoot "scripts\sidecar_runtime.py") pack $env:JAVA_HOME $InstallDir
+if ($LASTEXITCODE -ne 0) { throw "sidecar_runtime.py pack failed" }
+
 Write-Step "recording sidecar source fingerprint"
 & $Python (Join-Path $ProjectRoot "scripts\sidecar_stamp.py") --write $InstallDir
 if ($LASTEXITCODE -ne 0) { throw "sidecar_stamp.py --write failed" }

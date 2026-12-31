@@ -24,8 +24,9 @@ INPUT_PATHS = (
     Path("sidecar"),
     Path("scripts/patch_extension_loader.py"),
     Path("scripts/setup_sidecar.ps1"),
+    Path("scripts/sidecar_runtime.py"),
 )
-REQUIRED_JAR = Path("lib/plugin-runtime.jar")
+REQUIRED_JAR = Path("lib/main.jar")
 REQUIRED_CLASS = "com/lagradost/runtime/loader/stubs/CloudflareExchangeFormat.class"
 
 

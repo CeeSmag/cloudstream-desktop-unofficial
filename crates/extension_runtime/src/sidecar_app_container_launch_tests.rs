@@ -5,7 +5,7 @@
 //! source file, which needs the JDK's compiler, so `CS_SIDECAR_JAVA_HOME` must point at a JDK, not a JRE).
 //! Run: `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... cargo test -p extension_runtime --lib -- --ignored`
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -183,6 +183,27 @@ public class StampInSandbox {
     }
 }
 "#;
+
+/// Java says nothing about an archive it cannot use, but the sidecar does, on its log.
+#[test]
+#[ignore = "needs CS_SIDECAR_HOME with classes.jsa and as CS_SIDECAR_JAVA_HOME the runtime it was made with"]
+fn a_sandboxed_sidecar_uses_its_class_archive() {
+    assert!(sidecar_home().join("classes.jsa").is_file());
+    let data = data_dir("archive");
+    let mut started = start_in_app_container(&config(&data)).expect("sandboxed sidecar");
+    let (mut reply, mut log) = (String::new(), String::new());
+    started
+        .stdin
+        .write_all(b"{\"id\":1,\"method\":\"ping\",\"params\":{}}\n")
+        .expect("request");
+    let _ = BufReader::new(started.stdout).read_line(&mut reply);
+    drop(started.stdin); // The sidecar ends with its input.
+    let _ = started.stderr.read_to_string(&mut log);
+    drop(started.process);
+    remove(&data);
+    assert!(reply.contains("pong"), "{reply}\n{log}");
+    assert!(!log.contains("class archive"), "{log}");
+}
 
 #[test]
 #[ignore = "needs CS_SIDECAR_HOME and a JDK 21 home"]

@@ -86,7 +86,7 @@ SIDECAR_STAMP="$CACHE_DIR/cs-sidecar-dist.stamp"
 sidecar_sources_stamp() {
     (
         cd "$REPO_ROOT"
-        find sidecar scripts/prepare_sidecar_repo.sh scripts/patch_extension_loader.py -type f \
+        find sidecar scripts/prepare_sidecar_repo.sh scripts/patch_extension_loader.py scripts/sidecar_runtime.py -type f \
             -not -path '*/.gradle/*' -not -path '*/build/*' -print0 \
             | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1
     )
@@ -155,13 +155,20 @@ ensure_sidecar() {
     run_gradle_sidecar "$repo" "$jdk"
     rm -rf "$SIDECAR_DIST"
     cp -Rf "$repo/cs-sidecar/build/install/cs-sidecar" "$SIDECAR_DIST"
+    python3 "$REPO_ROOT/scripts/sidecar_runtime.py" pack "$jdk" "$SIDECAR_DIST"
     chmod +x "$SIDECAR_DIST/bin/cs-sidecar"
     printf '%s\n' "$stamp" > "$SIDECAR_STAMP"
 }
 
-# Temurin 21 JRE that ships inside the AppImage. Prints the folder.
+# The Java runtime that ships inside the AppImage. Prints the folder. Linked from a JDK 21 of this PC with only
+# the parts a sidecar uses; without such a JDK the whole Temurin 21 JRE is downloaded, once.
 get_jre() {
-    local folder="$CACHE_DIR/jre-linux-$ADOPTIUM_ARCH"
+    local folder="$CACHE_DIR/java-runtime" result=0
+    python3 "$REPO_ROOT/scripts/sidecar_runtime.py" java "$SIDECAR_DIST" "$folder" >&2 || result=$?
+    if [ "$result" -eq 0 ]; then echo "$folder"; return; fi
+    [ "$result" -eq 3 ] || die "making the Java runtime failed."
+    echo "Shipping the whole Temurin runtime instead: about 75 MB more on disk." >&2
+    folder="$CACHE_DIR/jre-linux-$ADOPTIUM_ARCH"
     if [ ! -f "$folder/bin/java" ]; then
         step "Java runtime (Temurin 21, $ADOPTIUM_ARCH)" >&2
         local url file unpacked="$CACHE_DIR/jre-unpacked"
@@ -182,6 +189,8 @@ ensure_sidecar
 
 step "Compiling app_shell (cloudstream) and the Cloudflare helper (cloudstream-verify)"
 (cd "$REPO_ROOT" && cargo build --release -p app_shell -p cloudflare_window)
+
+JRE="$(get_jre)"
 
 APPDIR="$STAGE_DIR/CloudStream-$IMAGE_ARCH.AppDir"
 ICONS="$STAGE_DIR/icons"
@@ -205,7 +214,7 @@ cp "$REPO_ROOT/target/release/cloudstream-verify" "$APPDIR/usr/bin/cloudstream-v
 strip "$APPDIR/usr/bin/cloudstream-verify" 2>/dev/null || true
 cp -Rf "$SIDECAR_DIST" "$APPDIR/usr/bin/sidecar"
 chmod +x "$APPDIR/usr/bin/sidecar/bin/cs-sidecar"
-cp -Rf "$(get_jre)" "$APPDIR/usr/jre"
+cp -Rf "$JRE" "$APPDIR/usr/jre"
 ln -s ../jre "$APPDIR/usr/bin/jre"
 # A system monitor names a process after the file it was started as, and a symlink keeps its own name:
 # start the plugin JVM through "cloudstream-jvm" so every CloudStream process starts with "cloudstream"
@@ -214,6 +223,8 @@ ln -s java "$APPDIR/usr/jre/bin/cloudstream-jvm"
 # The start script must keep the literal text $JAVA_HOME (it expands when the sidecar starts), hence \$.
 sed -i "s|\\\$JAVA_HOME/bin/java|\$JAVA_HOME/bin/cloudstream-jvm|" "$APPDIR/usr/bin/sidecar/bin/cs-sidecar"
 grep -q 'bin/cloudstream-jvm' "$APPDIR/usr/bin/sidecar/bin/cs-sidecar" || die "the sidecar start script does not name the JVM as expected."
+# Last, as it only fits these very files: the classes every plugin loads, ready to use.
+python3 "$REPO_ROOT/scripts/sidecar_runtime.py" archive "$APPDIR/usr/jre" "$APPDIR/usr/bin/sidecar"
 MPV_DIR=""
 for d in "/usr/lib/$GNU_DIR" /usr/lib /usr/lib64; do [ -f "$d/libmpv.so.2" ] && MPV_DIR="$d" && break; done
 [ -n "$MPV_DIR" ] || die "libmpv.so.2 not found (install libmpv2)."

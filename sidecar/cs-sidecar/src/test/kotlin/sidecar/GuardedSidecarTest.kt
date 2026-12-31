@@ -2,9 +2,12 @@ package sidecar
 
 import com.example.guards.ProbePlugin
 import com.fasterxml.jackson.databind.JsonNode
+import com.lagradost.runtime.library.LibraryPacker
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.file.FileSystems
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
@@ -18,8 +21,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * The guards inside the shared libraries in the real program: started as the app starts it, in a
- * process of its own, and asked to load a plugin whose providers say what the plugin got.
+ * The guards inside the shared libraries in the real program: packed as the build packs it, started as
+ * the app starts it, in a process of its own, and asked to load a plugin whose providers say what the
+ * plugin got.
  */
 class GuardedSidecarTest {
     private val appData = createTempDirectory("guarded-sidecar").toFile()
@@ -34,20 +38,46 @@ class GuardedSidecarTest {
 
     @Test
     fun `an untrusted plugin gets no further through a script than by itself`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: refused", NO_REQUESTS, "members handed to libraries: refused"), providersOf(load("sidecar.SidecarMainKt", isTrusted = false)))
+        assertEquals(listOf("ordinary: 1+2", "closed: refused", NO_REQUESTS, "members handed to libraries: refused"), providersOf(load(packed, isTrusted = false)))
 
     @Test
     fun `a trusted plugin has scripts as before`() =
-        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load("sidecar.SidecarMainKt", isTrusted = true)))
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load(packed, isTrusted = true)))
 
-    /** `serve` without the guarded loader is what is left when the guards cannot be set. */
+    /** The libraries as they come, which is how the program would run if the build had not packed them. */
     @Test
     fun `without the guards only trusted plugins load`() {
-        val refusal = load(UnguardedSidecar::class.java.name, isTrusted = false)
+        assertRefused(load(unpacked, isTrusted = false), "the libraries were not packed with guards")
+        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load(unpacked, isTrusted = true)))
+    }
 
-        assertEquals("SecurityException", refusal["error"]["type"].asText())
-        assertTrue(refusal["error"]["message"].asText().contains("guards inside the shared libraries are not in place"))
-        assertEquals(listOf("ordinary: 1+2", "closed: true", NO_REQUESTS, "members handed to libraries: called"), providersOf(load(UnguardedSidecar::class.java.name, isTrusted = true)))
+    @Test
+    fun `a changed, swapped, added or missing library lets no untrusted plugin in`() {
+        val lib = File(appData, "lib")
+        val (main, ui) = packed.map { File(lib, it.name) }
+        val before = File(lib, "a-library.jar")
+        fun assertNoticed(reasonInTheLog: String, change: () -> List<File>) {
+            packed.first().parentFile.copyRecursively(lib, overwrite = true)
+            assertRefused(load(change(), isTrusted = false), reasonInTheLog)
+        }
+
+        assertNoticed("[main.jar] is not as it was built") { listOf(main, ui).also { putUnguardedClass(main) } }
+        assertNoticed("[ui.jar] is not as it was built") { listOf(main, ui).also { unpacked.first { it.extension == "jar" }.copyTo(ui, overwrite = true) } }
+        assertNoticed("the libraries are [a-library.jar, main.jar, ui.jar]") { listOf(before, main, ui).also { putUnguardedClass(before) } }
+        assertNoticed("the libraries are [main.jar] and should be [main.jar, ui.jar]") { listOf(main) }
+    }
+
+    /** One of the guarded classes as its library has it. */
+    private fun putUnguardedClass(jar: File) = FileSystems.newFileSystem(jar.toPath(), mapOf("create" to "true")).use {
+        val place = it.getPath("org/mozilla/javascript/MemberBox.class")
+        Files.createDirectories(place.parent)
+        Files.write(place, checkNotNull(javaClass.classLoader.getResourceAsStream("$place")).use { type -> type.readBytes() })
+    }
+
+    private fun assertRefused(reply: JsonNode, reasonInTheLog: String) {
+        assertEquals("SecurityException", reply["error"]["type"].asText())
+        assertTrue(reply["error"]["message"].asText().contains("guards inside the shared libraries are not in place"))
+        assertTrue(File(appData, "log.txt").readText().contains(reasonInTheLog))
     }
 
     /**
@@ -76,7 +106,7 @@ class GuardedSidecarTest {
         assertEquals(CLIENTS.map { "$it: refused" }, outcomesOf(address, isTrusted = false))
 
         val load = call("load", "provider" to "ordinary: 1+2", "url" to address)
-        val said = ask("sidecar.SidecarMainKt", call("load_extension", "path" to plugin.absolutePath, "trusted" to false), load).last()["error"]["message"].asText()
+        val said = ask(packed, call("load_extension", "path" to plugin.absolutePath, "trusted" to false), load).last()["error"]["message"].asText()
         assertTrue("address '0.0.0.0' for 'blocked.example.test' is blocked!" in said && "DNS blocker" in said, said)
     }
 
@@ -89,7 +119,7 @@ class GuardedSidecarTest {
 
     private fun outcomesOf(address: String, isTrusted: Boolean): List<String> {
         val search = call("search", "provider" to "ordinary: 1+2", "query" to address, "page" to 1)
-        val found = ask("sidecar.SidecarMainKt", call("load_extension", "path" to plugin.absolutePath, "trusted" to isTrusted), search).last()
+        val found = ask(packed, call("load_extension", "path" to plugin.absolutePath, "trusted" to isTrusted), search).last()
         return checkNotNull(found["result"]) { "no answer but $found" }.findValuesAsText("name")
     }
 
@@ -107,19 +137,19 @@ class GuardedSidecarTest {
     private fun providersOf(reply: JsonNode): List<String> =
         checkNotNull(reply["result"]) { "no answer but $reply" }.map { it["name"].asText() }
 
-    private fun load(mainClass: String, isTrusted: Boolean): JsonNode =
-        ask(mainClass, call("load_extension", "path" to plugin.absolutePath, "trusted" to isTrusted)).single()
+    private fun load(classPath: List<File>, isTrusted: Boolean): JsonNode =
+        ask(classPath, call("load_extension", "path" to plugin.absolutePath, "trusted" to isTrusted)).single()
 
     private fun call(method: String, vararg parameters: Pair<String, Any>) = mapOf("id" to 1, "method" to method, "params" to mapOf(*parameters))
 
     /** Starts the sidecar and gives its answers to [calls], made one after the other. */
-    private fun ask(mainClass: String, vararg calls: Map<String, Any>): List<JsonNode> {
+    private fun ask(classPath: List<File>, vararg calls: Map<String, Any>): List<JsonNode> {
         val java = File(System.getProperty("java.home"), "bin/java").path
         val names = if (hosts.exists()) arrayOf("-Djdk.net.hosts.file=${hosts.absolutePath}") else emptyArray()
         val process = ProcessBuilder(
             java, *names, "-Xmx512m", "-Djava.awt.headless=true", "-Dcloudstream.data.dir=${data.absolutePath}",
             "-Djava.util.prefs.PreferencesFactory=sidecar.NoOpPreferencesFactory",
-            "-cp", System.getProperty("java.class.path"), mainClass,
+            "-cp", classPath.joinToString(File.pathSeparator), "sidecar.SidecarMainKt",
         ).redirectError(File(appData, "log.txt")).start()
         try {
             val requests = process.outputStream.bufferedWriter()
@@ -155,10 +185,16 @@ class GuardedSidecarTest {
         const val NO_REQUESTS = "requests of the app: none"
         const val EXIT_SECONDS = 20L
         const val LOG_TAIL = 2000
-    }
-}
 
-object UnguardedSidecar {
-    @JvmStatic
-    fun main(arguments: Array<String>) = serve()
+        val unpacked = System.getProperty("java.class.path").split(File.pathSeparator).map(::File).filter(File::exists)
+
+        /** Packed once for all tests here, without the tests themselves. */
+        val packed: List<File> by lazy {
+            val home = createTempDirectory("packed-sidecar").toFile()
+            Runtime.getRuntime().addShutdownHook(Thread { home.deleteRecursively() })
+            val tests = File(GuardedSidecarTest::class.java.protectionDomain.codeSource.location.toURI())
+            assertEquals(emptySet(), LibraryPacker.pack(unpacked - tests, home))
+            listOf("main.jar", "ui.jar").map { File(home, "lib/$it") }
+        }
+    }
 }

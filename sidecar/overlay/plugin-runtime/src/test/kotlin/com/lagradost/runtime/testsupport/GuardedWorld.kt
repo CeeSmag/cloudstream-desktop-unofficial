@@ -1,20 +1,28 @@
 package com.lagradost.runtime.testsupport
 
 import com.lagradost.common.logging.LogBuffer
-import com.lagradost.runtime.library.GuardedLibraryLoader
+import com.lagradost.runtime.library.LibraryPacker
 import com.lagradost.runtime.loader.ExtensionLoader
 import com.lagradost.runtime.loader.stubs.PluginFileSecurityStub
 import java.io.File
 import java.lang.reflect.InvocationTargetException
+import java.net.URLClassLoader
+import kotlin.io.path.createTempDirectory
 
 /**
- * The program's classes once more, in a class loader of their own, with the guards inside the
- * libraries set first, as at the start of the sidecar. (The test's own copies of the libraries are
- * in use long before any test runs.) Only types of the JDK can be handed in and out.
+ * The program's classes once more, in a class loader of their own, with the libraries packed the way
+ * the build packs them: with their guards. (The test's own copies of the libraries have none.) Only
+ * types of the JDK can be handed in and out.
  */
 class GuardedWorld : AutoCloseable {
 
-    val loader = GuardedLibraryLoader.ofThisProgram()
+    private val home = createTempDirectory("guarded-world").toFile()
+
+    val loader = run {
+        LibraryPacker.pack(System.getProperty("java.class.path").split(File.pathSeparator).map(::File).filter(File::exists), home)
+        val libraries = listOf("main.jar", "ui.jar").map { File(home, "lib/$it").toURI().toURL() }
+        URLClassLoader(libraries.toTypedArray(), ClassLoader.getPlatformClassLoader())
+    }
 
     /** Calls a function of an `object` by name. */
     fun call(owner: String, function: String, vararg arguments: Any?): Any? {
@@ -31,11 +39,14 @@ class GuardedWorld : AutoCloseable {
     @Suppress("UNCHECKED_CAST")
     fun plugins(function: String, vararg arguments: Any?): List<String> = call(PluginRuns::class.java.name, function, *arguments) as List<String>
 
-    override fun close() = loader.close()
+    override fun close() {
+        loader.close()
+        home.deleteRecursively()
+    }
 
     companion object {
-        /** One for all tests that only need the guards to be there; it lasts as long as the test process. */
-        val shared: GuardedWorld by lazy { GuardedWorld() }
+        /** One for all tests; it lasts as long as the test process. */
+        val shared: GuardedWorld by lazy { GuardedWorld().also { Runtime.getRuntime().addShutdownHook(Thread(it::close)) } }
     }
 }
 

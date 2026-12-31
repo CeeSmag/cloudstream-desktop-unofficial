@@ -11,8 +11,8 @@
 #
 # Needs: the Rust MSVC toolchain, NSIS (makensis; for -Kind installer|all), and the extension
 # sidecar built once with scripts\setup_sidecar.ps1. Every package carries what the app needs to
-# run on a clean PC: libmpv, vulkan-1.dll, WebView2Loader.dll, ANGLE, the sidecar and a Java runtime (downloaded
-# once into target\bundle-cache). Results land in .\dist.
+# run on a clean PC: libmpv, vulkan-1.dll, WebView2Loader.dll, ANGLE, the sidecar and a Java runtime (linked from
+# a JDK 21 of this PC). What is downloaded lies in target\bundle-cache. Results land in .\dist.
 param(
     [ValidateSet('all', 'installer', 'portable')][string]$Kind = 'all',
     [string]$SidecarHome = 'C:\cs3d\repo\cs-sidecar\build\install\cs-sidecar',
@@ -28,6 +28,9 @@ param(
     # behind it; when absent they are taken from the pinned Electron release (checked against
     # $electronSha256 below).
     [string]$AngleFolder = '',
+    # The JDK 21 the shipped Java runtime is linked from. Default: JAVA_HOME, or the newest one under
+    # Program Files.
+    [string]$Jdk21 = '',
     [string]$OutDir = ''
 )
 
@@ -126,10 +129,28 @@ function Get-Download([string]$url, [string]$file) {
     Move-Item "$file.part" $file
 }
 
+# Runs scripts\sidecar_runtime.py, shows what it says and gives its exit code.
+function Invoke-SidecarRuntime([string[]]$arguments) {
+    # What it prints on stderr is for reading; the exit code says whether it worked.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & (Find-Python) (Join-Path $PSScriptRoot 'sidecar_runtime.py') @arguments 2>&1 | ForEach-Object { Write-Host "    $_" } }
+    finally { $ErrorActionPreference = $previous }
+    return $LASTEXITCODE
+}
+
+# The Java runtime that ships: linked from a JDK 21 of this PC with only the parts a sidecar uses. Without such a
+# JDK, the whole runtime of Temurin 21, downloaded once.
 function Get-Jre {
+    Write-Step 'Java runtime'
+    $small = Join-Path $cache 'java-runtime-x64'
+    $arguments = @('java', $SidecarHome, $small) + @($Jdk21 | Where-Object { $_ })
+    $exitCode = Invoke-SidecarRuntime $arguments
+    if ($exitCode -eq 0) { return $small }
+    if ($exitCode -ne 3) { throw 'Making the Java runtime failed.' }
+    Write-Warning 'Shipping the whole Temurin runtime instead: about 75 MB more on disk. Install a JDK 21 or pass -Jdk21.'
     $folder = Join-Path $cache 'jre-x64'
     if (Test-Path (Join-Path $folder 'bin\java.exe')) { return $folder }
-    Write-Step 'Java runtime (Temurin 21)'
     $api = 'https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jre&os=windows'
     $release = (Invoke-RestMethod -Uri $api -UseBasicParsing) | Select-Object -First 1
     $zip = Join-Path $cache (Split-Path $release.binary.package.link -Leaf)
@@ -163,22 +184,6 @@ function Get-LibMpv {
     Copy-Item $dll.FullName $file
     Remove-Item $unpacked -Recurse -Force
     return $file
-}
-
-# Gradle's start script puts the full path of each of the 77 jars on one line, and cmd.exe stops at
-# 8191 characters ("The input line is too long") once the install folder has a longer name. The
-# shipped copy lists the jars relative to the sidecar folder instead and starts in that folder.
-function Repair-SidecarScript([string]$script) {
-    $lines = Get-Content $script
-    $fixed = foreach ($line in $lines) {
-        if ($line -like 'set CLASSPATH=*') { $line.Replace('%APP_HOME%\lib\', 'lib\') }
-        elseif ($line -like '"%JAVA_EXE%"*') { 'pushd "%APP_HOME%"'; $line }
-        else { $line }
-    }
-    if (-not ($fixed -contains 'pushd "%APP_HOME%"') -or -not ($fixed | Where-Object { $_ -like 'set CLASSPATH=lib\*' })) {
-        throw "The sidecar start script has a layout this build does not know: $script"
-    }
-    Set-Content $script $fixed -Encoding ASCII
 }
 
 # The Vulkan loader libmpv-2.dll imports; shipped beside it so a PC without a GPU driver can load libmpv.
@@ -282,8 +287,11 @@ function New-Stage {
     $angle = Get-AngleFolder
     foreach ($name in $angleDlls) { Copy-Item (Join-Path $angle $name) $stage }
     Copy-Item $SidecarHome (Join-Path $stage 'sidecar') -Recurse
-    Repair-SidecarScript (Join-Path $stage 'sidecar\bin\cs-sidecar.bat')
     Copy-Item (Get-Jre) (Join-Path $stage 'jre') -Recurse
+    # Last, as it only fits these very files: the classes every plugin loads, ready to use.
+    if ((Invoke-SidecarRuntime @('archive', (Join-Path $stage 'jre'), (Join-Path $stage 'sidecar'))) -ne 0) {
+        throw 'Making the class archive failed.'
+    }
     return $stage
 }
 
@@ -378,7 +386,7 @@ function Find-Python {
             if ($LASTEXITCODE -eq 0) { return $cmd.Source }
         }
     }
-    throw 'Python 3 not found on PATH (needed to verify sidecar freshness).'
+    throw 'Python 3 not found on PATH (needed for the sidecar).'
 }
 
 function Assert-SidecarFresh([string]$installDir) {
@@ -386,7 +394,7 @@ function Assert-SidecarFresh([string]$installDir) {
     $stampScript = Join-Path $PSScriptRoot 'sidecar_stamp.py'
     & $python $stampScript --verify $installDir
     if ($LASTEXITCODE -ne 0) {
-        throw "Sidecar at '$installDir' is stale or incomplete. Rebuild with: powershell -File scripts\setup_sidecar.ps1"
+        throw "Sidecar at '$installDir' is stale or incomplete. Rebuild with: powershell -File scripts\setup_sidecar.ps1 (or pack a hand-made one: scripts\sidecar_runtime.py)"
     }
 }
 
