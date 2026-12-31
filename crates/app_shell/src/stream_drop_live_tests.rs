@@ -17,7 +17,7 @@ use player_api::{
 };
 use player_mpv::{locate_libmpv, MpvPlayer, PlayerOptions};
 
-use crate::dropping_host::DroppingHost;
+use crate::dropping_host::{Bad, DroppingHost};
 use crate::stream_proxy_router::StreamProxyRouter;
 
 /// How often the player is looked at.
@@ -303,4 +303,68 @@ fn a_drop_is_not_what_ends_a_file_that_is_cut_short() {
         println!("again: {again:?}");
         assert!(again.position_ms <= end.position_ms + 1_000, "{again:?}");
     }
+}
+
+/// One piece never comes from a host that answers everything else: the player goes on without its
+/// 4 s, soon, and the film does not break off.
+fn play_past_a_bad_piece(path: &str, bad: Bad) {
+    let host = DroppingHost::serving(clips());
+    let how = format!("{bad:?}");
+    host.never_gives(bad);
+    // Little is kept ahead, so a long wait for the piece is a wait for the viewer.
+    let player = player(2_000_000);
+    player
+        .play(&PlaybackRequest {
+            url: host.url(path),
+            kind: StreamKind::Hls,
+            ..PlaybackRequest::default()
+        })
+        .expect("accepted");
+    wait_until_playing(&player, 1_000);
+    let started = Instant::now();
+    let mut waited = Duration::ZERO;
+    while player.status().position_ms < 32_000 && started.elapsed() < Duration::from_secs(75) {
+        std::thread::sleep(LOOK_EVERY);
+        let status = player.status();
+        if status.is_buffering {
+            waited += LOOK_EVERY;
+        }
+        if status.state == PlaybackState::Ended {
+            break;
+        }
+    }
+    let end = player.status();
+    println!(
+        "{path} {how}: after {:?} at {} ms, {:?}, waited {waited:?}",
+        started.elapsed(),
+        end.position_ms,
+        end.state
+    );
+    player.stop().expect("stops");
+    assert_eq!(end.state, PlaybackState::Playing);
+    assert!(end.position_ms >= 32_000, "it did not get past the piece");
+}
+
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and clips (CS_DROP_CLIPS)"]
+fn a_drop_is_not_a_piece_that_is_reset_every_time() {
+    play_past_a_bad_piece("ts/index.m3u8", Bad::Reset("seg0005.ts"));
+}
+
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and clips (CS_DROP_CLIPS)"]
+fn a_drop_is_not_a_piece_that_is_reset_every_time_beside_a_separate_sound() {
+    play_past_a_bad_piece("master.m3u8", Bad::Reset("ts/seg0005.ts"));
+}
+
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and clips (CS_DROP_CLIPS)"]
+fn a_drop_is_not_a_piece_that_breaks_off_every_time() {
+    play_past_a_bad_piece("ts/index.m3u8", Bad::BreaksOff("seg0005.ts", 300_000));
+}
+
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and clips (CS_DROP_CLIPS)"]
+fn a_drop_is_not_a_piece_the_host_stays_silent_about() {
+    play_past_a_bad_piece("ts/index.m3u8", Bad::Silent("seg0005.ts"));
 }

@@ -154,7 +154,7 @@ fn read_a_host_that_gives_nothing_more_is_asked_a_limited_number_of_times() {
     });
     let asked = read_all(&upstream, true);
     assert!(asked.outcome.is_err());
-    assert!(asked.ranges.len() <= MAX_TRIES + 1, "{:?}", asked.ranges);
+    assert!(asked.ranges.len() <= 6, "{:?}", asked.ranges);
 }
 
 #[test]

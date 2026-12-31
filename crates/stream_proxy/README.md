@@ -22,6 +22,9 @@ and referer, resolves relative addresses like the player would, and rewrites pla
   or decodes half of one ("Invalid NAL unit size"). A dead host at opening fails as fast as ever, an answer (404,
   500) is final, and closing or replacing the stream ends the wait at once. When the time is over a recorded stream
   fails until it is opened again, so the player cannot skip into a hole; a live one is asked anew each time.
+  Before each new try the host is asked for the first byte of something it gave before: when it answers that for 3 s
+  and still not the piece, only that piece is bad and the player skips it. The official app has no such wait: an
+  owner-approved deviation.
 - **Dependencies:** std sockets and threads, `ureq` for upstream requests, `quick-xml` for DASH MPD rewriting.
 - **Not here:** DASH-to-HLS transcoding, CENC decryption (HLS AES-128 needs nothing: the player decrypts, the proxy only
   carries the key request with the right headers).

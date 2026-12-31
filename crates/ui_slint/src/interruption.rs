@@ -9,7 +9,7 @@
 //!
 //! Pure, so every case is tested without a player, a window or a clock; `bridge/stream_recovery.rs`
 //! carries it out. The official app has nothing like it: there a lost connection is a player error,
-//! which goes on to the next source.
+//! which goes on to the next source (an owner-approved deviation).
 
 use std::time::{Duration, Instant};
 

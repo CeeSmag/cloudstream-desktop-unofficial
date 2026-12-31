@@ -139,13 +139,17 @@ impl Handler {
     }
 
     fn answer(&self, target: &Target, out: &mut impl Write) -> std::io::Result<()> {
-        if target.session.patience().has_given_up() {
+        let patience = target.session.patience();
+        if patience.has_given_up() {
             return write_message(out, 502, "The connection to the stream's host is lost.");
         }
         let manifest = matches!(
             target.entry.kind,
             EntryKind::Playlist | EntryKind::DashManifest
         );
+        if !manifest && patience.is_bad_piece(&target.entry.url, target.range.as_deref()) {
+            return write_message(out, 502, "The stream's host does not give this piece.");
+        }
         // A playlist or manifest is always read whole, whatever the player asks: the player asks
         // for `bytes=0-` on every request, and what it needs is that range of the *rewritten* text.
         let range = if manifest {

@@ -4,7 +4,7 @@
 use std::io::Read;
 
 use crate::header_policy::HeaderPolicy;
-use crate::patience::Patience;
+use crate::patience::{Failing, Patience};
 use crate::resolve_reference::resolve_reference;
 use crate::upstream::{Hop, HopResponse, Upstream, UpstreamError};
 use crate::url_parts::{host_of, is_http};
@@ -39,6 +39,9 @@ fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
+/// What is asked of a host to see whether it is there: hardly anything.
+const FIRST_BYTE: &str = "bytes=0-0";
+
 /// How one stream asks its hosts.
 #[derive(Clone, Copy)]
 pub(crate) struct Origin<'a> {
@@ -56,7 +59,7 @@ impl Origin<'_> {
         url: &str,
         range: Option<&str>,
     ) -> Result<OriginResponse, UpstreamError> {
-        let mut tries = 0;
+        let mut failing = None;
         loop {
             let error = match self.ask(url, range) {
                 Ok(response) => return Ok(response),
@@ -68,12 +71,31 @@ impl Origin<'_> {
                 UpstreamError::NotAsked { .. } => "",
                 _ => return Err(error),
             };
-            tracing::debug!(%error, tries, "a request to the stream's host failed");
-            if !self.patience.wait_to_ask_again(lost_host, tries) {
+            tracing::debug!(%error, "a request to the stream's host failed");
+            let failing = failing.get_or_insert_with(Failing::new);
+            if !self.may_ask_again(lost_host, failing) {
+                if failing.is_only_this_piece(self.patience) {
+                    self.patience.note_bad_piece(url, range);
+                }
                 return Err(error);
             }
-            tries += 1;
         }
+    }
+
+    /// Waits until `host` is there again; false when nobody waits any more, or when it has been
+    /// there all along.
+    fn may_ask_again(&self, host: &str, failing: &mut Failing) -> bool {
+        while self.patience.wait(host, failing) {
+            let Some(known) = self.patience.known_address(host) else {
+                return true;
+            };
+            if self.hop(&known, Some(FIRST_BYTE)).is_ok() {
+                failing.host_is_there();
+                return !failing.is_only_this_piece(self.patience);
+            }
+            self.patience.lost(host, failing);
+        }
+        false
     }
 
     fn ask(&self, url: &str, range: Option<&str>) -> Result<OriginResponse, UpstreamError> {
@@ -112,10 +134,11 @@ impl Origin<'_> {
         };
         match self.upstream.get(&hop) {
             Ok(response) => {
-                self.patience.answered(&host);
+                self.patience.answered(&host, url);
                 Ok(response)
             }
             Err(UpstreamError::Request { reason, .. }) => {
+                self.patience.failed(&host, url);
                 Err(UpstreamError::Request { host, reason })
             }
             Err(other) => Err(other),

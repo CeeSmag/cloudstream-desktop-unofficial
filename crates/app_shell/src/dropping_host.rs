@@ -17,8 +17,21 @@ const CHUNK_PAUSE: Duration = Duration::from_millis(50);
 struct Line {
     is_down: AtomicBool,
     next: AtomicUsize,
+    /// A file that is never answered, although everything else is.
+    bad: Mutex<Option<Bad>>,
     /// What is being served, to cut it off.
     open: Mutex<HashMap<usize, TcpStream>>,
+}
+
+/// How one file of a host that works fails, every time.
+#[derive(Clone, Debug)]
+pub(crate) enum Bad {
+    /// The connection is closed without an answer.
+    Reset(&'static str),
+    /// Nothing comes, and the connection stays open.
+    Silent(&'static str),
+    /// The answer breaks off after this many bytes of the file.
+    BreaksOff(&'static str, usize),
 }
 
 pub(crate) struct DroppingHost {
@@ -43,6 +56,10 @@ impl DroppingHost {
 
     pub(crate) fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}/{path}", self.port)
+    }
+
+    pub(crate) fn never_gives(&self, bad: Bad) {
+        *self.line.bad.lock().unwrap_or_else(PoisonError::into_inner) = Some(bad);
     }
 
     /// The connection is gone: what is being sent breaks off and every request fails at once.
@@ -70,16 +87,32 @@ fn serve(mut stream: TcpStream, folder: &Path, line: &Line) {
         open.insert(id, copy);
     }
     if !line.is_down.load(Ordering::SeqCst) {
-        let _ = answer(&mut stream, folder);
+        // Copied: a lock that is held on would keep everybody waiting while one is.
+        let bad = line
+            .bad
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let _ = answer(&mut stream, folder, bad.as_ref());
     }
     let mut open = line.open.lock().unwrap_or_else(PoisonError::into_inner);
     open.remove(&id);
 }
 
 /// Answers one request, ranges included.
-fn answer(stream: &mut TcpStream, folder: &Path) -> std::io::Result<()> {
+fn answer(stream: &mut TcpStream, folder: &Path, bad: Option<&Bad>) -> std::io::Result<()> {
     let head = read_head(stream)?;
     let path = head.split(' ').nth(1).unwrap_or_default();
+    let mut ends_at = usize::MAX;
+    match bad {
+        Some(Bad::Reset(name)) if path.ends_with(name) => return Ok(()),
+        Some(Bad::Silent(name)) if path.ends_with(name) => {
+            std::thread::sleep(Duration::from_secs(90));
+            return Ok(());
+        }
+        Some(Bad::BreaksOff(name, at)) if path.ends_with(name) => ends_at = *at,
+        _ => {}
+    }
     let Ok(file) = std::fs::read(folder.join(path.trim_start_matches('/'))) else {
         return stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
     };
@@ -102,7 +135,8 @@ fn answer(stream: &mut TcpStream, folder: &Path) -> std::io::Result<()> {
         "HTTP/1.1 {status}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
-    for chunk in body.chunks(CHUNK_BYTES) {
+    let sent = body.get(..ends_at.saturating_sub(from)).unwrap_or(body);
+    for chunk in sent.chunks(CHUNK_BYTES) {
         stream.write_all(chunk)?;
         std::thread::sleep(CHUNK_PAUSE);
     }

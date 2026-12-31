@@ -7,10 +7,8 @@
 use std::io::{ErrorKind, Read};
 
 use crate::origin_fetch::{Origin, OriginResponse};
+use crate::patience::Failing;
 use crate::url_parts::host_of;
-
-/// How often the rest is asked for without getting a single byte of it.
-const MAX_TRIES: usize = 5;
 
 /// The most that is read again to reach the place where the answer broke off, when the host sends
 /// only whole files.
@@ -77,7 +75,8 @@ pub(crate) struct ResumedBody<'a> {
     body: Box<dyn Read + Send>,
     /// How much of the part has been read.
     read: u64,
-    tries: usize,
+    /// The rest has been asked for since then, and not a byte of it came.
+    failing: Option<Failing>,
 }
 
 impl<'a> ResumedBody<'a> {
@@ -88,7 +87,7 @@ impl<'a> ResumedBody<'a> {
             part: Part::of(&response),
             body: response.body,
             read: already_read as u64,
-            tries: 0,
+            failing: None,
         }
     }
 
@@ -100,22 +99,29 @@ impl<'a> ResumedBody<'a> {
 
     /// Asks for the rest; false when it cannot be had.
     fn resume(&mut self) -> bool {
-        let Some(part) = self.part.filter(|_| self.tries < MAX_TRIES) else {
+        let Some(part) = self.part else {
             return false;
         };
         let patience = self.source.origin.patience;
         let host = host_of(self.source.url).unwrap_or_default();
-        if !patience.wait_to_ask_again(&host, self.tries) {
-            return false;
-        }
-        self.tries += 1;
         let from = part.first + self.read;
         let last = part.end.map(|end| (end - 1).to_string());
         let range = format!("bytes={from}-{}", last.unwrap_or_default());
+        let failing = self.failing.get_or_insert_with(Failing::new);
+        if failing.is_only_this_piece(patience) {
+            patience.note_bad_piece(self.source.url, Some(&range));
+            return false;
+        }
+        if !patience.wait(&host, failing) {
+            return false;
+        }
         tracing::debug!(%host, from, "an answer broke off; asking for the rest");
         let Ok(rest) = self.source.origin.fetch(self.source.url, Some(&range)) else {
             return false;
         };
+        if let Some(failing) = &mut self.failing {
+            failing.host_is_there();
+        }
         self.take_rest(part, from, rest)
     }
 
@@ -162,7 +168,9 @@ impl Read for ResumedBody<'_> {
                 Ok(0) if self.is_cut_short() && self.resume() => {}
                 Ok(count) => {
                     self.read += count as u64;
-                    self.tries = if count > 0 { 0 } else { self.tries };
+                    if count > 0 {
+                        self.failing = None;
+                    }
                     return Ok(count);
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
