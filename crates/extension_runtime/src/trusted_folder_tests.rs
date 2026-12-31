@@ -193,6 +193,16 @@ fn reached_besides(output: &str, allowed: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// What the processes of all plugins read of a packed sidecar before anything else (`scripts/sidecar_runtime.py`):
+/// Java's options, the class archive, the libraries with the guards, the list that proves them, native code.
+const PACKED: [&str; 5] = [
+    "java.options",
+    "classes.jsa",
+    "lib/main.jar",
+    "lib/library-seals",
+    "native/sqlitejdbc.dll",
+];
+
 /// Untrusted plugins run Java and the sidecar from a folder opened to them: the installed one, which for the
 /// portable program lies in the app's data folder and for others may be the viewer's own, or a copy of it when
 /// the installed one cannot be opened. All of them run it, so none may change it. The same for the plugins.
@@ -205,37 +215,44 @@ fn the_sandbox_runs_java_but_cannot_change_it() {
     let cannot_open = app.0.join("program files").join("jre");
     let plugin = app.0.join("extensions").join("SampleCine.cs3");
     let beside_the_copy = folders.runtime_copy().join("beside the copy");
+    let sidecar = installed.with_file_name("sidecar");
+    let packed = PACKED.map(|name| sidecar.join(name));
     let java = |home: &Path| home.join("bin").join("java.exe");
-    for file in [
-        &java(&installed),
-        &java(&cannot_open),
-        &plugin,
-        &beside_the_copy,
-    ] {
+    let mut made = vec![
+        java(&installed),
+        java(&cannot_open),
+        plugin.clone(),
+        beside_the_copy.clone(),
+    ];
+    made.extend_from_slice(&packed);
+    for file in &made {
         std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
         std::fs::write(file, "a program").expect("file");
     }
-    ensure_readable(&installed, &sid, Path::new("unused")).expect("opened to the sandbox");
+    for home in [&installed, &sidecar] {
+        ensure_readable(home, &sid, Path::new("unused")).expect("opened to the sandbox");
+    }
     let copy = folders.runtime_copy().join("jre");
     ensure_readable_with(&cannot_open, &sid, &copy, |_, _| {
         Err(GatewayError::Unavailable("denied".into()))
     })
     .expect("copied for the sandbox");
     let stamp = copy.join(".cs_mirror_source");
-    let targets = [
+    let mut targets = vec![
         java(&installed),
         java(&copy),
         stamp,
         beside_the_copy,
         plugin,
     ];
+    targets.extend(packed);
     let launches = app.launches(SidecarLaunchConfig::for_install(Path::new("h"), None));
     let output = in_the_sandbox(
         &folder_of(&launches, Side::Untrusted),
         "changing_files_as_a_plugin_would",
         &targets,
     );
-    assert!(output.contains("tried 5"), "{output}");
+    assert!(output.contains("tried 10"), "{output}");
     for file in &targets {
         let read = format!("reached read {}", file.display());
         assert!(output.contains(&read), "not even readable: {output}");

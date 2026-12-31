@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use extension_api::GatewayError;
 
@@ -34,18 +35,39 @@ impl AppContainerSid {
     }
 }
 
+/// The sidecar's profile once this run of the app has asked Windows for it. Asked twice at the same moment,
+/// Windows undoes the profile that is there, and nothing starts in the container until somebody asks again.
+static KNOWN: Mutex<Option<AppContainerSid>> = Mutex::new(None);
+
+fn known() -> MutexGuard<'static, Option<AppContainerSid>> {
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Creates the sidecar AppContainer profile or returns its existing SID.
 pub(crate) fn get_or_create_sidecar_container() -> Result<AppContainerSid, GatewayError> {
-    get_or_create_container(
+    let mut known = known();
+    if let Some(sid) = &*known {
+        return Ok(sid.clone());
+    }
+    let sid = get_or_create_container(
         SIDECAR_CONTAINER_NAME,
         "CloudStream plugin sidecar",
         "Isolates the CloudStream JVM extension sidecar",
-    )
+    )?;
+    *known = Some(sid.clone());
+    Ok(sid)
+}
+
+/// Nothing started in the container: the profile may be gone, so the next start asks Windows again.
+pub(crate) fn forget_sidecar_container() {
+    *known() = None;
 }
 
 /// Removes the sidecar AppContainer profile from the current Windows user profile.
 /// Succeeds when the profile does not exist.
 pub(crate) fn delete_sidecar_container() -> Result<(), GatewayError> {
+    let mut known = known();
+    *known = None;
     delete_container(SIDECAR_CONTAINER_NAME)
 }
 

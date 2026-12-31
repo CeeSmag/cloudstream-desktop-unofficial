@@ -20,7 +20,9 @@ use crate::sidecar_app_container_ffi::{
     SetHandleInformation, StartupInfoExW, StartupInfoW, TerminateProcess,
 };
 use crate::sidecar_app_container_mirror::ensure_readable;
-use crate::sidecar_app_container_profile::{get_or_create_sidecar_container, AppContainerSid};
+use crate::sidecar_app_container_profile::{
+    forget_sidecar_container, get_or_create_sidecar_container, AppContainerSid,
+};
 use crate::sidecar_child_programs::{judge, PolicyRequest, PROCESS_CHILD_PROCESS_POLICY};
 use crate::sidecar_job_object::{ProcessLimit, SidecarJobObject};
 use crate::sidecar_process_mitigation::{
@@ -133,6 +135,9 @@ fn launch_command_line(
     unsafe {
         LocalFree(app_sid);
         LocalFree(cap_sid);
+    }
+    if outcome.is_err() {
+        forget_sidecar_container();
     }
     outcome
 }

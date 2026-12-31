@@ -284,6 +284,36 @@ fn a_sandboxed_program_cannot_start_another() {
     );
 }
 
+/// A launch or a search over all plugins starts several at the same moment. Windows breaks the container's
+/// profile when two callers ask for it at once, and then starts nothing in it.
+#[test]
+fn programs_started_at_the_same_time_in_the_sandbox_all_start() {
+    let data = data_dir("together");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let starts: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let start = || start_program_in_app_container(&data, &hostname_exe(), &[]);
+                    (0..40).filter_map(|_| start().err()).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        starts
+            .into_iter()
+            .flat_map(|start| start.join().expect("thread"))
+            .map(|error| error.to_string())
+            .collect()
+    });
+    remove(&data);
+    assert!(
+        failures.is_empty(),
+        "{} of 160 starts failed, as {:?}",
+        failures.len(),
+        failures.first()
+    );
+}
+
 /// Asks the JVM for a program the plain way; the refusal comes from Windows, not from the JVM.
 const PROGRAM_FROM_JAVA: &str = r#"
 public class ProgramFromJava {
