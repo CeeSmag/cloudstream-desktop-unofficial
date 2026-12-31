@@ -22,7 +22,6 @@ use super::cloudflare_drain::drain_cloudflare;
 use super::cursor_sync::sync_cursor;
 use super::debug_logging::apply_saved_debug_logging;
 use super::event_dispatch::drain_events;
-use super::focus_screens::follow_window_width;
 use super::gl_video::{install as install_gl_video, GlVideoState};
 use super::initial_settings::apply_settings_to_ui;
 use super::keep_awake_sync::release_keep_awake;
@@ -30,6 +29,7 @@ use super::player_exit::{tick_playback_helper_parker, tick_playback_plugin_parke
 use super::player_polling::{poll_player, show_latest_frame};
 use super::plugin_startup::{start_extensions, stop_waiting_when_late};
 use super::session::Session;
+use super::surface_registry::follow_columns;
 
 /// How often the UI thread reads the player's status, and picks up background results whose wake
 /// did not reach it.
@@ -156,7 +156,7 @@ fn ui_tick(ctx: &BridgeContext) {
     tick_playback_helper_parker(ctx, &ui);
     sync_cursor(ctx, &ui);
     drain_cloudflare(ctx, &ui);
-    follow_window_width(&ui);
+    follow_columns(ctx, &ui);
     stop_waiting_when_late(ctx, &ui, Instant::now());
 }
 

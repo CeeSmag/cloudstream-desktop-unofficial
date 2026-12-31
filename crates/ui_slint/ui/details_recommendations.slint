@@ -4,6 +4,11 @@ import { TitlePageExtras } from "title_page_extras.slint";
 import { ViewportEvents } from "viewport_events.slint";
 
 /// "Recommended": the provider's titles that go with this one, as a poster row.
+///
+/// Rust loads the posters in view from the width told here. It is the page's own width that is
+/// told and the same one that is watched: while `init` runs the row inside has no place yet (it
+/// is 20px wide, its own edges), and watching another width than the one told would leave that
+/// first answer standing.
 export component DetailsRecommendations inherits VerticalLayout {
     /// The poster the remote's focus is on, or -1.
     in property <int> focused-index: -1;
@@ -25,18 +30,22 @@ export component DetailsRecommendations inherits VerticalLayout {
         }
     }
 
-    recs-row := PosterRow {
+    PosterRow {
         items: TitlePageExtras.recommendations;
+        start-x: TitlePageExtras.recommendations-x;
         focused-index: root.focused-index;
         open-at(index) => { TitlePageExtras.open-recommendation(index); }
-        scrolled-to(x) => { ViewportEvents.details-recommendations(x, self.width); }
+        scrolled-to(x) => {
+            TitlePageExtras.recommendations-x = x;
+            root.tell-place();
+        }
     }
 
-    init => {
-        ViewportEvents.details-recommendations(0px, recs-row.width);
+    function tell-place() {
+        ViewportEvents.details-recommendations(TitlePageExtras.recommendations-x, root.width);
     }
 
-    changed width => {
-        ViewportEvents.details-recommendations(recs-row.content-x, recs-row.width);
-    }
+    init => { root.tell-place(); }
+
+    changed width => { root.tell-place(); }
 }

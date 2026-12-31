@@ -234,7 +234,7 @@ impl Session {
         self.online.forget_title();
         self.episodes = Vec::new();
         self.all_episodes = Vec::new();
-        self.viewports.details.reset();
+        self.viewports.details.go_to_start();
         counts
     }
 

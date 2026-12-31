@@ -12,6 +12,9 @@ export global TitlePageExtras {
     in property <image> logo;
     /// Titles of the same provider recommended with this one.
     in property <[PosterItem]> recommendations: [];
+    /// How far the recommended row is moved sideways. It outlives the page's parts, which are made
+    /// anew after the player, so the row is where it was left; 0 for every new title.
+    in-out property <length> recommendations-x: 0px;
     /// Trailer streams were found for the title (looked for in the background when the page
     /// opens, as the official TV page does), so the Trailer button shows.
     in property <bool> has-trailer: false;

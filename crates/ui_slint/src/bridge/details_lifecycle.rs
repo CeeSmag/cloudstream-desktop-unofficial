@@ -140,6 +140,7 @@ fn reset_details_episodes_and_extras_ui(ui: &CloudStream) {
     extras.set_has_trailer(false);
     extras.set_logo(Image::default());
     extras.set_recommendations(ModelRc::default());
+    extras.set_recommendations_x(0.0);
 }
 
 #[cfg(test)]

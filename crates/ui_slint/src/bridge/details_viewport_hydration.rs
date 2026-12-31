@@ -22,9 +22,15 @@ pub(crate) struct DetailsViewportState {
 }
 
 impl DetailsViewportState {
-    /// Resets scroll offsets and cached visibility when Details closes or switches titles.
-    pub(crate) fn reset(&mut self) {
-        *self = Self::default();
+    /// Back to the start of the page with nothing shown yet, when Details closes or switches
+    /// titles. The sizes stay: the page tells them once and then only when they change, and it is
+    /// already on screen while a title loads and from one title to the next.
+    pub(crate) fn go_to_start(&mut self) {
+        *self = Self {
+            viewport_height: self.viewport_height,
+            rec_viewport_width: self.rec_viewport_width,
+            ..Self::default()
+        };
     }
 
     /// Clears only the cached visibility window so the next sync re-hydrates from disk
@@ -149,3 +155,7 @@ fn apply_details_visibility(ctx: &BridgeContext, ui: &CloudStream, vis: DetailsV
 #[cfg(test)]
 #[path = "details_viewport_hydration_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pictures_in_view_window_tests.rs"]
+mod pictures_in_view_tests;

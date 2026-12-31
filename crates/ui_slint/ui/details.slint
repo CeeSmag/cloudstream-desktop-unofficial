@@ -88,9 +88,18 @@ export component DetailsOverlay inherits Rectangle {
     background: Theme.bg;
     accessible-role: AccessibleRole.main;
 
-    changed title => {
+    function go-to-top() {
         root.scroll-y = 0px;
         page-scroll.content-y = 0px;
+    }
+
+    changed title => { root.go-to-top(); }
+
+    // A recommended title may have the same name as this one (a remake).
+    changed loading => {
+        if root.loading {
+            root.go-to-top();
+        }
     }
 
     changed focus-row => {

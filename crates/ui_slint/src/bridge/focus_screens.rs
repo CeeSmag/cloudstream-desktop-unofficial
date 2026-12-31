@@ -54,18 +54,19 @@ pub(crate) fn logical_width(ui: &CloudStream) -> f32 {
 }
 
 /// Follows the window's width: grid columns, episode card columns, and top-bar width class.
-pub(crate) fn follow_window_width(ui: &CloudStream) {
+/// Returns whether a grid has another number of columns now.
+pub(crate) fn follow_window_width(ui: &CloudStream) -> bool {
     let width = logical_width(ui);
     let columns = columns_for_width(width);
-    if ui.get_grid_columns() != columns {
-        ui.set_grid_columns(columns);
-    }
     let ep_columns = episode_columns_for_width(width);
-    if ui.get_episode_columns() != ep_columns {
+    let changed = ui.get_grid_columns() != columns || ui.get_episode_columns() != ep_columns;
+    if changed {
+        ui.set_grid_columns(columns);
         ui.set_episode_columns(ep_columns);
     }
     ui.set_narrow_window(width < NARROW_WIDTH);
     ui.set_wide_window(width > WIDE_WIDTH);
+    changed
 }
 
 pub(crate) fn columns_for_width(logical_width: f32) -> i32 {

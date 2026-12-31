@@ -23,7 +23,7 @@ use player_api::VideoPlayer;
 use poster_artwork::{ArtworkLoader, ArtworkLoaderConfig, UreqArtworkFetcher};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
-use slint::{ComponentHandle, PhysicalSize, PlatformError};
+use slint::{ComponentHandle, PhysicalSize, PlatformError, Rgb8Pixel};
 use storage::{
     BookmarkStore, Database, DubChoiceStore, InstalledExtensionStore, RepositoryStore, ResumeStore,
     SettingsStore, WatchProgressStore,
@@ -42,6 +42,7 @@ use super::asset_store::SharedAssetStore;
 use super::bridge_context::BridgeContext;
 use super::gl_video::GlVideoState;
 use super::session::Session;
+use super::surface_registry::follow_columns;
 
 /// Picture pool for tests: far above what they show.
 const TEST_POOL_BYTES: usize = 1 << 20;
@@ -95,6 +96,7 @@ pub(crate) struct TestBridge {
     pub(crate) ctx: BridgeContext,
     /// The in-memory database behind the services (to plant saved progress).
     pub(crate) database: Arc<Database>,
+    window: Rc<MinimalSoftwareWindow>,
     folder: PathBuf,
 }
 
@@ -146,6 +148,25 @@ impl TestBridge {
         self.folder.join("extensions")
     }
 
+    /// Gives the window another size, in logical pixels (its scale factor is 1).
+    pub(crate) fn resize(&self, width: u32, height: u32) {
+        self.window.set_size(PhysicalSize::new(width, height));
+        follow_columns(&self.ctx, &self.ui);
+    }
+
+    /// Lays the window out and paints it, as a frame of the running app does: this is what makes
+    /// the `if` and `for` parts of a page, runs their `init` and tells of changed sizes.
+    pub(crate) fn draw(&self) -> Vec<Rgb8Pixel> {
+        slint::platform::update_timers_and_animations();
+        self.window.request_redraw();
+        let size = self.window.size();
+        let mut frame = vec![Rgb8Pixel::default(); (size.width * size.height) as usize];
+        self.window.draw_if_needed(|renderer| {
+            renderer.render(&mut frame, size.width as usize);
+        });
+        frame
+    }
+
     fn build(
         label: &str,
         player: Option<Arc<dyn VideoPlayer>>,
@@ -155,7 +176,8 @@ impl TestBridge {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         window.set_size(PhysicalSize::new(1280, 800));
         // Slint's platform is per thread, and each test runs on its own thread.
-        slint::platform::set_platform(Box::new(HeadlessPlatform(window))).expect("headless");
+        slint::platform::set_platform(Box::new(HeadlessPlatform(window.clone())))
+            .expect("headless");
         let ui = CloudStream::new().expect("app window");
         let folder =
             std::env::temp_dir().join(format!("cs_ui_bridge_{label}_{}", std::process::id()));
@@ -187,6 +209,7 @@ impl TestBridge {
             ui,
             ctx,
             database,
+            window,
             folder,
         }
     }
