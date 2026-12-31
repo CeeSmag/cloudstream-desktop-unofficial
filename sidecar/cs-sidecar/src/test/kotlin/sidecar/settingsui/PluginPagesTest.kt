@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 /** Web views in a plugin's settings, whose pages another program shows; the tests play that program. */
 class PluginPagesTest {
     private val heard = Collections.synchronizedList(mutableListOf<String>())
-    private val orders = mutableListOf<Map<String, Any?>>()
+    private val orders get() = checkNotNull(opened).orders
     private var opened: OpenSettings? = null
     private lateinit var web: WebView
 
@@ -49,8 +49,7 @@ class PluginPagesTest {
     private fun open(showsPages: Boolean = true, prepare: (WebView) -> Unit): OpenSettings {
         val settings = OpenSettings({ context -> dialogWith(context, prepare) }, showsPages = showsPages)
         opened = settings
-        collect(settings.last)
-        return settings
+        return settings.untilShown()
     }
 
     private lateinit var dialog: Dialog
@@ -63,10 +62,10 @@ class PluginPagesTest {
         dialog.show()
     }
 
-    private fun collect(update: SettingsUiUpdate) = update.also { orders += it.pages }
-
-    private fun OpenSettings.tell(vararg events: String) =
-        collect(send(SettingsUiInput(kind = "pages", events = json.readTree(events.joinToString(",", "[", "]")))))
+    private fun OpenSettings.tell(vararg events: String): SettingsUiUpdate {
+        send(SettingsUiInput(kind = "pages", events = json.readTree(events.joinToString(",", "[", "]"))))
+        return settle()
+    }
 
     private fun kinds() = orders.map { it["kind"] }
 
@@ -141,8 +140,7 @@ class PluginPagesTest {
             android.webkit.WebStorage.getInstance().deleteAllData()
             web.destroy()
         }
-        val last = collect(settings.poll())
-        assertNull(last.pageView)
+        assertNull(settings.settle().pageView)
         val all = SettingsUiUpdate(
             sessionId = "ui-1", mode = "views", open = true, pages = orders,
             pageView = PageView(1, x = 100, y = 80, width = 200, height = 160, zoom = 1.5f),
@@ -161,11 +159,11 @@ class PluginPagesTest {
             view.loadUrl("https://site.test/login")
         }
         for (event in told) settings.tell(event.toString())
-        settings.until { "token (tök, 7)" in heard }
         val expected = setOf(
             "leaving https://site.test/next", "started https://site.test/next", "finished https://site.test/next with session=s",
             "token (tök, 7)", "answer \"Next\"", "error no connection",
         )
+        settings.until { heard.containsAll(expected) }
         assertEquals(expected, heard.toSet())
         onMain { assertEquals("Next" to "https://site.test/next#in", web.title to web.url) }
     }
@@ -258,8 +256,8 @@ class PluginPagesTest {
             web.invalidate()
             web.loadUrl("https://site.test/one")
         }
-        assertEquals("waiting", collect(settings.poll()).mode)
-        repeat(4) { collect(settings.poll()) }
+        assertEquals("waiting", settings.poll().mode)
+        settings.settle()
         assertEquals(listOf<Any?>("https://site.test/", "https://site.test/one"), orders.map { it["url"] })
     }
 
@@ -267,17 +265,18 @@ class PluginPagesTest {
     fun withoutABrowserThePageIsOfferedToTheViewersOwn() {
         val settings = open { view -> view.loadUrl("https://site.test/login") }
         val last = settings.tell("""{"kind":"failed","page":null,"reason":"there is none"}""")
-        assertEquals("https://site.test/login", last.externalUrl)
+        assertEquals("https://site.test/login", settings.offeredAddress)
         assertNull(last.pageView)
         // Later pages, too.
         onMain { web.loadUrl("https://site.test/again") }
-        assertEquals("https://site.test/again", settings.poll().externalUrl)
+        settings.settle()
+        assertEquals("https://site.test/again", settings.offeredAddress)
     }
 
     @Test
     fun anAppWithoutABrowserIsAskedToOpenThePage() {
         val settings = open(showsPages = false) { view -> view.loadUrl("https://site.test/login") }
-        assertEquals("https://site.test/login", settings.last.externalUrl)
+        assertEquals("https://site.test/login", settings.offeredAddress)
         assertTrue(orders.isEmpty())
     }
 
