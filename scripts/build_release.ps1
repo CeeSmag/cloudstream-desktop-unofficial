@@ -37,6 +37,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $iconDir = Join-Path $repoRoot 'crates\app_shell\icons'
 $cache = Join-Path $repoRoot 'target\bundle-cache'
 $stageRoot = Join-Path $repoRoot 'target\bundle-stage'
+# Windows' own, by its full path: started from Git Bash, `tar` is Git's, which takes the G of G:\ for a computer.
+$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 if (-not $OutDir) { $OutDir = Join-Path $repoRoot 'dist' }
 $cargoToml = Get-Content (Join-Path $repoRoot 'Cargo.toml') -Raw
 if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
@@ -154,7 +156,7 @@ function Get-LibMpv {
     Get-Download $asset.browser_download_url $archive
     $unpacked = Join-Path $cache 'libmpv-x86_64-unpacked'
     New-Item -ItemType Directory -Force $unpacked | Out-Null
-    Invoke-Native 'Unpacking libmpv' 'tar' @('-xf', $archive, '-C', $unpacked)
+    Invoke-Native 'Unpacking libmpv' $tar @('-xf', $archive, '-C', $unpacked)
     $dll = Get-ChildItem $unpacked -Recurse -Filter 'libmpv-2.dll' | Select-Object -First 1
     if (-not $dll) { throw "libmpv-2.dll is not in $($asset.name)." }
     New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
@@ -262,7 +264,7 @@ function Get-AngleFolder {
 }
 
 function Assert-InPayload([string]$archive, [string]$name) {
-    $listing = & tar -tzf $archive
+    $listing = & $tar -tzf $archive
     if (-not ($listing | Where-Object { $_ -match "(^|/)$([regex]::Escape($name))$" })) {
         throw "$name is missing from the portable payload ($archive); the build is not safe to ship."
     }
@@ -357,7 +359,7 @@ function New-Portable([string]$stage) {
 
     $archive = Join-Path $stageRoot 'payload-x64.tar.gz'
     if (Test-Path $archive) { Remove-Item $archive }
-    Invoke-Native 'Archiving the payload' 'tar' @('-czf', $archive, '-C', $payloadFolder, '.')
+    Invoke-Native 'Archiving the payload' $tar @('-czf', $archive, '-C', $payloadFolder, '.')
 
     foreach ($name in $shippedDlls + 'cloudstream.exe' + 'cloudstream-verify.exe') { Assert-InPayload $archive $name }
     $env:CS_PAYLOAD_ARCHIVE = $archive
