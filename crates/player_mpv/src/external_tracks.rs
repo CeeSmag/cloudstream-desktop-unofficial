@@ -43,6 +43,8 @@ struct Catalog {
     active_subtitle: Option<usize>,
     audio: Vec<AudioSource>,
     active_audio: Option<usize>,
+    /// The last separate audio file that was asked for could not be added.
+    has_audio_failed: bool,
 }
 
 /// Thread-safe lazy external track catalog shared between `MpvPlayer`, `EventWorker`, and
@@ -75,6 +77,7 @@ impl ExternalTracks {
         cat.active_subtitle = None;
         cat.audio = audio;
         cat.active_audio = None;
+        cat.has_audio_failed = false;
         self.dirty.store(true, Ordering::Release);
         next
     }
@@ -90,6 +93,7 @@ impl ExternalTracks {
         cat.audio.clear();
         cat.audio.shrink_to_fit();
         cat.active_audio = None;
+        cat.has_audio_failed = false;
         self.dirty.store(true, Ordering::Release);
         next
     }
@@ -208,8 +212,26 @@ impl ExternalTracks {
             return false;
         }
         cat.active_audio = index;
+        if index.is_some() {
+            // Another file is on its way.
+            cat.has_audio_failed = false;
+        }
         self.dirty.store(true, Ordering::Release);
         true
+    }
+
+    /// Records that external audio `index` could not be added, if it is still the wanted one.
+    pub(crate) fn note_audio_failed(&self, generation: u64, index: usize) {
+        let mut cat = self.lock();
+        if cat.generation == generation && cat.active_audio == Some(index) {
+            cat.has_audio_failed = true;
+        }
+    }
+
+    /// Whether a separate audio file gives stream `generation` its sound, or still may.
+    pub(crate) fn may_bring_sound(&self, generation: u64) -> bool {
+        let cat = self.lock();
+        cat.generation != generation || (!cat.audio.is_empty() && !cat.has_audio_failed)
     }
 
     /// True if `generation` is still current and `index` is still the requested external audio.

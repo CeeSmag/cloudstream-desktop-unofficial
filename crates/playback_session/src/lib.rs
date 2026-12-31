@@ -20,7 +20,7 @@ mod subtitle_priority;
 
 pub use checked_open::{check_and_pick, open_with, OpenTarget};
 pub use load_focus::LoadFocus;
-pub use open_gate::SeekPolicy;
+pub use open_gate::{best_source, SeekPolicy};
 pub use open_types::{
     cached_title_from_open, save_open_kept, title_key, CheckedOpen, OpenCache, OpenError,
     OpenHooks, OpenProgress,

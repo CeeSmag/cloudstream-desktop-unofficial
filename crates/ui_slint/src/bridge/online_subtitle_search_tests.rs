@@ -558,6 +558,7 @@ fn with_a_simpler_source(rig: &OnlineRig, second: SeekSupport) {
             subtitles: Vec::new(),
             seek,
             decoding,
+            flaw: None,
         };
         (link, Some(health))
     });

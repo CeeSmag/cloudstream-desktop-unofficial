@@ -45,9 +45,14 @@ pub(crate) fn show_from_start_feedback(
 /// notice once; the newest replaces an older one still on screen.
 pub(crate) fn show_notices(ctx: &BridgeContext, ui: &CloudStream, notices: &[PlayerNotice]) {
     for notice in notices {
-        if *notice == PlayerNotice::CannotKeepUp {
-            offer_smoother_source(ctx, ui);
-            continue;
+        match notice {
+            PlayerNotice::CannotKeepUp => {
+                offer_smoother_source(ctx, ui);
+                continue;
+            }
+            // `source_flaws` goes on to a source with sound, or tells.
+            PlayerNotice::NoSound => continue,
+            PlayerNotice::AudioFilesLeftOut { .. } => {}
         }
         let (icon, text) = notice_feedback(notice);
         tracing::info!(?notice, "telling the viewer about the stream");

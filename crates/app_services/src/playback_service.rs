@@ -5,10 +5,11 @@ use player_api::{PlaybackState, PlaybackStatus, PlayerNotice, Seeking, VideoPlay
 use storage::{ResumeStore, WatchProgressStore};
 
 use crate::playback_hooks_state::{ActiveHooksState, PreparedHooks};
-use crate::playback_resume::{is_over_watch_threshold, resume_change};
+use crate::playback_resume::{is_over_watch_threshold, place_reached, resume_change};
 use crate::playback_types::{build_request, subtitle_sources, PlaybackItem, StreamSelection};
 use crate::progress_writer::{ProgressUpdate, ProgressWriter, StoreSink};
 use crate::subtitle_timing::SubtitleTiming;
+use crate::title_length::ExpectedLength;
 use crate::video_interception::{NoOpPlaybackLinkHooks, PlaybackLinkHooks};
 use crate::{Clock, ServiceError};
 
@@ -17,6 +18,7 @@ const SAVE_EVERY_MS: i64 = 5_000;
 
 pub(crate) struct ActivePlayback {
     item: PlaybackItem,
+    expected_length: ExpectedLength,
     last_saved_ms: i64,
 }
 
@@ -97,6 +99,7 @@ impl PlaybackService {
                 subtitles,
                 start_position_ms,
                 seeking: Seeking::Anywhere,
+                expected_length: ExpectedLength::Any,
             },
         )
     }
@@ -132,6 +135,7 @@ impl PlaybackService {
         }
         *self.active.lock().unwrap_or_else(PoisonError::into_inner) = Some(ActivePlayback {
             item,
+            expected_length: stream.expected_length,
             last_saved_ms: start_position_ms,
         });
         Ok(())
@@ -316,14 +320,12 @@ impl PlaybackService {
     }
 
     pub(crate) fn save_progress(&self, current: &mut ActivePlayback, status: &PlaybackStatus) {
+        // A live channel has no place to come back to, and a trailer is never remembered.
         if !current.item.kind.keeps_progress() {
-            // A live channel has no place to come back to, and a trailer is never remembered.
             return;
         }
-        let position_ms = if status.state == PlaybackState::Ended {
-            status.duration_ms
-        } else {
-            status.position_ms
+        let Some(position_ms) = place_reached(current.expected_length, status) else {
+            return;
         };
         let now_ms = self.clock.now_ms();
         let progress = WatchProgress {

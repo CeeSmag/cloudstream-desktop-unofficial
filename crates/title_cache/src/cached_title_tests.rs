@@ -10,8 +10,9 @@ fn urls(title: &CachedTitle) -> Vec<&str> {
 }
 
 #[test]
-fn working_links_come_first_then_unchecked_then_broken_each_by_quality() {
+fn working_links_come_first_then_unchecked_flawed_and_broken_each_by_quality() {
     let title = title(vec![
+        cached("silent-2160", 2160, LinkHealth::Flawed),
         cached("broken-1080", 1080, LinkHealth::Broken),
         cached("unchecked-720", 720, LinkHealth::Unchecked),
         cached("working-480", 480, LinkHealth::Working),
@@ -25,6 +26,7 @@ fn working_links_come_first_then_unchecked_then_broken_each_by_quality() {
             "working-480",
             "unchecked-1080",
             "unchecked-720",
+            "silent-2160",
             "broken-1080"
         ]
     );
@@ -41,13 +43,15 @@ fn the_link_that_played_well_last_time_goes_first_even_against_better_quality() 
 }
 
 #[test]
-fn a_last_good_link_that_was_found_broken_since_is_not_put_first() {
-    let mut title = title(vec![
-        cached("working-720", 720, LinkHealth::Working),
-        cached("was-good-1080", 1080, LinkHealth::Broken),
-    ]);
-    title.last_good = Some("was-good-1080".to_owned());
-    assert_eq!(urls(&title), ["working-720", "was-good-1080"]);
+fn a_last_good_link_that_was_found_broken_or_flawed_since_is_not_put_first() {
+    for health in [LinkHealth::Broken, LinkHealth::Flawed] {
+        let mut title = title(vec![
+            cached("working-720", 720, LinkHealth::Working),
+            cached("was-good-1080", 1080, health),
+        ]);
+        title.last_good = Some("was-good-1080".to_owned());
+        assert_eq!(urls(&title), ["working-720", "was-good-1080"]);
+    }
 }
 
 #[test]

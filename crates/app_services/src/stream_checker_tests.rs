@@ -30,7 +30,8 @@ fn a_video_file_reports_its_size_but_a_playlist_does_not() {
             size_bytes: Some(1_400_000_000),
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
-            decoding: Decoding::default()
+            decoding: Decoding::default(),
+            flaw: None,
         }
     );
     let mut playlist = answer(200, "application/x-mpegurl", b"#EXTM3U\n");
@@ -41,7 +42,8 @@ fn a_video_file_reports_its_size_but_a_playlist_does_not() {
             size_bytes: None,
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
-            decoding: Decoding::default()
+            decoding: Decoding::default(),
+            flaw: None,
         }
     );
 }
@@ -213,6 +215,38 @@ fn stream_check_broken_logs_reason_and_redacts_url() {
     assert!(logged.text.contains("stream check broken"), "{logged:?}");
     assert!(logged.text.contains("HTTP 403"), "{logged:?}");
     assert!(!logged.text.contains("secret_ep_token"), "{logged:?}");
+}
+
+/// The verdict on a playlist whose one variant has only a picture, checked for this title.
+fn flaw_of_answer(playlist: &[u8], expected: ExpectedLength) -> Option<SourceFlaw> {
+    let probe = Arc::new(StubProbe(answer(200, "application/x-mpegurl", playlist)));
+    let checker = StreamChecker::new(probe).with_expected_length(expected);
+    let health = checker.check(&mut sample_secret_link());
+    assert!(health.is_working(), "a bad choice still works: {health:?}");
+    health.flaw()
+}
+
+#[test]
+fn a_check_tells_that_a_stream_has_no_sound() {
+    let silent = b"#EXTM3U\n#EXT-X-STREAM-INF:CODECS=\"avc1.4d401f\"\na.m3u8\n";
+    let flaw = flaw_of_answer(silent, ExpectedLength::Any);
+    assert_eq!(flaw, Some(SourceFlaw::NoSound));
+    let usual = b"#EXTM3U\n#EXT-X-STREAM-INF:CODECS=\"avc1.4d401f,mp4a.40.2\"\na.m3u8\n";
+    assert_eq!(flaw_of_answer(usual, ExpectedLength::Any), None);
+}
+
+#[test]
+fn a_check_tells_that_a_stream_is_another_video_than_the_title() {
+    let notice = b"#EXTM3U\n#EXTINF:22,\na.ts\n#EXT-X-ENDLIST\n";
+    let film = ExpectedLength::of_title("Movie", false, None);
+    let flaw = flaw_of_answer(notice, film);
+    assert_eq!(flaw, Some(SourceFlaw::WrongLength));
+    assert_eq!(flaw_of_answer(notice, ExpectedLength::Any), None);
+}
+
+#[test]
+fn a_broken_stream_has_no_flaw() {
+    assert_eq!(LinkHealth::Broken("HTTP 404".to_owned()).flaw(), None);
 }
 
 struct DirectTlsStubGateway {

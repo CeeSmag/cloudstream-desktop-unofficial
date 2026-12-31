@@ -105,6 +105,7 @@ fn title_extras(details: &LoadDetails) -> TitleExtras {
         poster_headers,
         recommendations: same_source_recommendations(&details.recommendations),
         trailers: details.trailers.clone(),
+        run_time_minutes: details.duration,
     }
 }
 

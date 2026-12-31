@@ -8,8 +8,8 @@ pub(crate) type Sources = [(PlayableLink, Option<LinkHealth>)];
 
 /// The place of a source that is easier to play than `playing`: one the graphics card decodes when
 /// it does not decode this one, else one with a smaller picture. The best picture among those,
-/// and the smallest file of that; only sources that were checked, work and can skip ahead, since
-/// the viewer keeps their place.
+/// and the smallest file of that; only sources that were checked, work, have no known flaw and can
+/// skip ahead, since the viewer keeps their place.
 pub(crate) fn smoother_source(sources: &Sources, playing: usize) -> Option<usize> {
     let (now, health) = sources.get(playing)?;
     let is_heavy_now = health.as_ref().is_some_and(LinkHealth::is_heavy);
@@ -41,7 +41,9 @@ pub(crate) fn smoother_source(sources: &Sources, playing: usize) -> Option<usize
 }
 
 fn can_replace(link: &PlayableLink, health: &LinkHealth) -> bool {
-    health.seek() == Some(SeekSupport::Seekable) && !is_audio_only_url(&link.url)
+    health.seek() == Some(SeekSupport::Seekable)
+        && health.flaw().is_none()
+        && !is_audio_only_url(&link.url)
 }
 
 /// The size of the file; one nobody told counts as the largest.
@@ -78,6 +80,7 @@ mod tests {
             subtitles: Vec::new(),
             seek: SeekSupport::Seekable,
             decoding,
+            flaw: None,
         };
         (link, Some(health))
     }
@@ -127,8 +130,13 @@ mod tests {
         broken.1 = Some(LinkHealth::Broken("HTTP 404".to_owned()));
         let mut audio = source(720, GraphicsCard, None);
         audio.0.url = "https://host.test/sound.mp3".to_owned();
+        let mut silent = source(720, GraphicsCard, None);
+        if let Some(LinkHealth::Working { flaw, .. }) = &mut silent.1 {
+            *flaw = Some(app_services::SourceFlaw::NoSound);
+        }
         let sources = [
             source(1080, GraphicsCard, None),
+            silent,
             from_start,
             unchecked,
             broken,

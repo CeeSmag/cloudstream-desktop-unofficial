@@ -127,6 +127,7 @@ impl Rig {
             subtitles: &[],
             start_position_ms: 0,
             seeking: Seeking::Anywhere,
+            expected_length: app_services::ExpectedLength::Any,
         };
         let playback = ctx.services.playback.as_ref().expect("player");
         ctx.session.borrow_mut().target = Some(item.clone());

@@ -36,6 +36,7 @@ fn working(size: u64) -> Option<LinkHealth> {
         subtitles: Vec::new(),
         seek: app_services::SeekSupport::Seekable,
         decoding: Decoding::default(),
+        flaw: None,
     })
 }
 

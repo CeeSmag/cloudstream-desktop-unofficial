@@ -3,7 +3,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use app_services::{Decoding, PreferredResolution, SeekSupport, StreamResolver};
+use app_services::{
+    Decoding, ExpectedLength, PreferredResolution, SeekSupport, SourceFlaw, StreamResolver,
+};
 use core_model::PlayableLink;
 
 use crate::checked_open::{open_with_seed, OpenSeed, OpenTarget, PlayingSeed};
@@ -113,6 +115,8 @@ pub struct OpenRequest<'a> {
     pub preferred_resolution: PreferredResolution,
     /// Whether sources that can't skip ahead may be played.
     pub seek_policy: SeekPolicy,
+    /// How long the title is, to tell its streams from other videos.
+    pub expected_length: ExpectedLength,
     /// Progress / update / ready hooks.
     pub on_progress: &'a (dyn Fn(OpenProgress) + Sync),
     /// Full snapshot after each batch or check.
@@ -142,6 +146,7 @@ pub fn run_open(request: OpenRequest<'_>) -> Result<CheckedOpen, OpenError> {
         data: request.data,
         preferred_resolution: request.preferred_resolution,
         seek_policy: request.seek_policy,
+        expected_length: request.expected_length,
     };
     let seed = open_cache.as_ref().map_or(OpenSeed::None, OpenSeed::Cache);
     open_with_seed(&target, seed, &hooks, &request.control.check_gate)
@@ -163,6 +168,10 @@ pub struct RefreshRequest<'a> {
     pub playing_seek: SeekSupport,
     /// What decodes the playing stream.
     pub playing_decoding: Decoding,
+    /// Why the playing stream is a bad choice, when it is one.
+    pub playing_flaw: Option<SourceFlaw>,
+    /// How long the title is, to tell its streams from other videos.
+    pub expected_length: ExpectedLength,
     /// Optional disk cache.
     pub cache: Option<&'a Arc<TitleCache>>,
     /// Live source list to publish into.
@@ -210,12 +219,14 @@ pub fn refresh_sources(request: RefreshRequest<'_>) -> Result<CheckedOpen, OpenE
         preferred_resolution: PreferredResolution::Any,
         // A refresh keeps the playing stream; the viewer's filter applies to the menu.
         seek_policy: SeekPolicy::AllowFromStartOnly,
+        expected_length: request.expected_length,
     };
     let seed = request.playing_link.map_or(OpenSeed::None, |link| {
         OpenSeed::Playing(PlayingSeed {
             link,
             seek: request.playing_seek,
             decoding: request.playing_decoding,
+            flaw: request.playing_flaw,
         })
     });
     let opened = open_with_seed(&target, seed, &hooks, &request.control.check_gate)?;

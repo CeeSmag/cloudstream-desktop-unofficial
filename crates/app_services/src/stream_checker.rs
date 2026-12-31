@@ -12,7 +12,9 @@ use player_api::{Decoding, VideoDecoders};
 
 use crate::intercepted_probe::{probe_via_direct_tls, probe_via_interceptor};
 use crate::seek_support::{seek_support, SeekSupport};
+use crate::source_flaw::{flaw_of, SourceFlaw};
 use crate::subtitle_scan::subtitle_languages;
+use crate::title_length::ExpectedLength;
 use crate::video_format::video_format;
 
 /// Upper bound on parallel stream checks.
@@ -41,6 +43,8 @@ pub enum LinkHealth {
         seek: SeekSupport,
         /// What decodes its video on this PC.
         decoding: Decoding,
+        /// Why it is a bad choice although it works; `None` also when nothing tells.
+        flaw: Option<SourceFlaw>,
     },
     /// The host did not answer properly; the reason is fit for a log line.
     Broken(String),
@@ -68,6 +72,14 @@ impl LinkHealth {
         }
     }
 
+    /// Why a working stream is a bad choice; `None` for a good or a broken one.
+    pub fn flaw(&self) -> Option<SourceFlaw> {
+        match self {
+            Self::Working { flaw, .. } => *flaw,
+            Self::Broken(_) => None,
+        }
+    }
+
     /// True for a working stream that only the processor can decode here.
     pub fn is_heavy(&self) -> bool {
         self.decoding() == Some(Decoding::Processor)
@@ -81,6 +93,8 @@ pub struct StreamChecker {
     gateway: Option<Arc<dyn ProviderGateway>>,
     /// What this PC can decode; without it every stream counts as decodable.
     decoders: Option<Arc<dyn VideoDecoders>>,
+    /// How long the title is whose streams are checked.
+    expected_length: ExpectedLength,
 }
 
 impl StreamChecker {
@@ -90,6 +104,7 @@ impl StreamChecker {
             probe,
             gateway: None,
             decoders: None,
+            expected_length: ExpectedLength::Any,
         }
     }
 
@@ -99,6 +114,7 @@ impl StreamChecker {
             probe,
             gateway: Some(gateway),
             decoders: None,
+            expected_length: ExpectedLength::Any,
         }
     }
 
@@ -106,6 +122,15 @@ impl StreamChecker {
     #[must_use]
     pub fn with_decoders(self, decoders: Option<Arc<dyn VideoDecoders>>) -> Self {
         Self { decoders, ..self }
+    }
+
+    /// Also tells which streams are far too short or too long for a title of this length.
+    #[must_use]
+    pub fn with_expected_length(self, expected_length: ExpectedLength) -> Self {
+        Self {
+            expected_length,
+            ..self
+        }
     }
 
     /// Asks the host of one stream for its first bytes.
@@ -160,8 +185,9 @@ impl StreamChecker {
             Err(error) => return LinkHealth::Broken(error.to_string()),
         };
         let mut health = classify(&link.link_type, &response);
-        if let LinkHealth::Working { decoding, .. } = &mut health {
+        if let LinkHealth::Working { decoding, flaw, .. } = &mut health {
             *decoding = self.decoding_of(link, &response.head);
+            *flaw = flaw_of(link, &response, self.expected_length);
         }
         health
     }
@@ -203,6 +229,7 @@ fn log_check_verdict(link: &PlayableLink, health: &LinkHealth) {
             subtitles,
             seek,
             decoding,
+            flaw,
         } => tracing::debug!(
             source = %link.source,
             name = %link.name,
@@ -211,6 +238,7 @@ fn log_check_verdict(link: &PlayableLink, health: &LinkHealth) {
             %url,
             ?seek,
             ?decoding,
+            ?flaw,
             ?size_bytes,
             embedded_subs = subtitles.len(),
             "stream check working"
@@ -323,6 +351,7 @@ fn working(size_bytes: Option<u64>, response: &ProbeResponse) -> LinkHealth {
         subtitles: subtitle_languages(&response.head),
         seek: seek_support(false, response),
         decoding: Decoding::default(),
+        flaw: None,
     }
 }
 
@@ -333,6 +362,7 @@ fn working_playlist(response: &ProbeResponse) -> LinkHealth {
         subtitles: subtitle_languages(&response.head),
         seek: seek_support(true, response),
         decoding: Decoding::default(),
+        flaw: None,
     }
 }
 

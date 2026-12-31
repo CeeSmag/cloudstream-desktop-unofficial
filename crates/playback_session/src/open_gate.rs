@@ -1,15 +1,16 @@
 //! When a checked open may start playback: full scan, skip, or time cap — best working by
-//! whether it can skip ahead, preferred resolution and file size (with `link_rank` and index as
-//! tie-breakers).
+//! whether it is surely a bad choice, whether it can skip ahead, preferred resolution and file
+//! size (with `link_rank` and index as tie-breakers).
 //!
-//! Seekable first is a deliberate deviation from the official app (which ranks by quality only):
-//! a source whose host ignores HTTP ranges can be resumed only by reading everything before the
-//! resume point, so a smaller seekable file is the better pick. So is, at the same resolution, a
-//! stream the graphics card can decode: the largest file is often the one it cannot.
+//! The first two are deliberate deviations from the official app (which ranks by quality only). A
+//! source without sound, or whose length shows that it is another video, plays only when nothing
+//! better works. A source whose host ignores HTTP ranges can be resumed only by reading everything
+//! before the resume point, so a smaller seekable file is the better pick. So is, at the same
+//! resolution, a stream the graphics card can decode: the largest file is often the one it cannot.
 
 use std::cmp::Reverse;
 
-use app_services::{link_rank, LinkHealth, PreferredResolution, SeekSupport};
+use app_services::{link_rank, LinkHealth, PreferredResolution, SeekSupport, SourceFlaw};
 use core_model::PlayableLink;
 
 /// Whether sources that can only be read from their start may be played (Settings > Playback >
@@ -49,6 +50,14 @@ fn is_seekable(health: Option<&LinkHealth>) -> bool {
         .is_some_and(SeekSupport::is_seekable)
 }
 
+/// How surely a stream is a good choice, the better the greater: nothing known against it, then
+/// one without sound, then another video than the title.
+type Soundness = Reverse<Option<SourceFlaw>>;
+
+fn soundness(health: Option<&LinkHealth>) -> Soundness {
+    Reverse(health.and_then(LinkHealth::flaw))
+}
+
 fn size_of(health: Option<&LinkHealth>) -> Option<u64> {
     match health {
         Some(LinkHealth::Working { size_bytes, .. }) => *size_bytes,
@@ -62,7 +71,16 @@ pub(crate) struct CheckPriorityKey(bool, bool, i32, Reverse<usize>);
 
 /// Comparison key for a working stream (newtype avoids tuple mutation explosion).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct WorkingScore(bool, bool, bool, bool, Option<u64>, i32, Reverse<usize>);
+struct WorkingScore(
+    Soundness,
+    bool,
+    bool,
+    bool,
+    bool,
+    Option<u64>,
+    i32,
+    Reverse<usize>,
+);
 
 /// Priority for probing an unchecked stream: video first, preferred resolution first, then higher
 /// `link_rank`, with earlier index breaking ties.
@@ -80,8 +98,8 @@ pub(crate) fn check_priority_key(
     )
 }
 
-/// Comparison key for a working stream: video over audio-only, seekable first, preferred
-/// resolution first, one the graphics card can decode, largest known file size first, then higher
+/// Comparison key for a working stream: one without a known flaw first, video over audio-only,
+/// seekable first, preferred resolution first, one the graphics card can decode, largest known file size first, then higher
 /// `link_rank`, then earlier index.
 fn working_score(
     link: &PlayableLink,
@@ -91,6 +109,7 @@ fn working_score(
 ) -> WorkingScore {
     let rank = link_rank(link);
     WorkingScore(
+        soundness(health),
         rank >= 0,
         is_seekable(health),
         preferred.matches_quality(link.quality),
@@ -125,6 +144,19 @@ pub(crate) fn best_after_working(
             .map(|(link, health)| working_score(link, health.as_ref(), slot, rules.resolution))
     };
     [current, index].into_iter().max_by_key(|&slot| score(slot))
+}
+
+/// The place of the checked source an open with these rules would start now; `None` when nothing
+/// works.
+pub fn best_source(
+    links: &[(PlayableLink, Option<LinkHealth>)],
+    resolution: PreferredResolution,
+    seek: SeekPolicy,
+) -> Option<usize> {
+    let rules = PickRules { resolution, seek };
+    (0..links.len()).fold(None, |best, index| {
+        best_after_working(best, index, links, rules)
+    })
 }
 
 /// Flags that decide whether playback may start.
@@ -189,6 +221,7 @@ mod tests {
             subtitles: Vec::new(),
             seek: app_services::SeekSupport::Seekable,
             decoding: Decoding::default(),
+            flaw: None,
         })
     }
 
@@ -317,12 +350,70 @@ mod tests {
         assert_eq!(best, 1);
     }
 
+    fn flawed(found: SourceFlaw, size_bytes: Option<u64>) -> Option<LinkHealth> {
+        let mut health = working(size_bytes);
+        if let Some(LinkHealth::Working { flaw, .. }) = &mut health {
+            *flaw = Some(found);
+        }
+        health
+    }
+
+    /// The best source, found from both ends of the list: the order never decides.
+    fn best_either_way(links: &[(PlayableLink, Option<LinkHealth>)]) -> usize {
+        let any = PreferredResolution::Any;
+        let best = best_source(links, any, SeekPolicy::AllowFromStartOnly).expect("one works");
+        let backwards: Vec<_> = links.iter().rev().cloned().collect();
+        let other = best_source(&backwards, any, SeekPolicy::AllowFromStartOnly);
+        assert_eq!(other, Some(links.len() - 1 - best));
+        best
+    }
+
+    #[test]
+    fn best_source_leaves_a_silent_one_for_any_other_that_works() {
+        let silent = flawed(SourceFlaw::NoSound, Some(9_000_000_000));
+        let links = [
+            (link(2160, "https://a/silent-4k.mp4"), silent),
+            (link(360, "https://a/low.mkv"), from_start_only(Some(1))),
+        ];
+        assert_eq!(best_either_way(&links), 1);
+        assert_eq!(best_either_way(&links[..1]), 0, "the only one plays");
+    }
+
+    #[test]
+    fn best_source_takes_another_video_than_the_title_only_as_the_last_choice() {
+        let links = [
+            (
+                link(1080, "https://a/season.mp4"),
+                flawed(SourceFlaw::WrongLength, Some(9_000_000_000)),
+            ),
+            (
+                link(480, "https://a/silent.mp4"),
+                flawed(SourceFlaw::NoSound, None),
+            ),
+        ];
+        assert_eq!(best_either_way(&links), 1);
+        assert_eq!(best_either_way(&links[..1]), 0);
+    }
+
+    #[test]
+    fn best_source_never_takes_an_unchecked_or_broken_one() {
+        let broken = Some(LinkHealth::Broken("HTTP 404".to_owned()));
+        let links = [
+            (link(1080, "https://a/new.mp4"), None),
+            (link(1080, "https://a/gone.mp4"), broken),
+        ];
+        let best = |links| best_source(links, PreferredResolution::Any, SeekPolicy::default());
+        assert_eq!(best(&links), None);
+        assert_eq!(best(&[]), None);
+    }
+
     fn from_start_only(size_bytes: Option<u64>) -> Option<LinkHealth> {
         Some(LinkHealth::Working {
             size_bytes,
             subtitles: Vec::new(),
             seek: SeekSupport::FromStartOnly,
             decoding: Decoding::default(),
+            flaw: None,
         })
     }
 
@@ -377,6 +468,7 @@ mod tests {
             subtitles: Vec::new(),
             seek: SeekSupport::FromStartOnly,
             decoding: Decoding::default(),
+            flaw: None,
         };
         assert!(rules(SeekPolicy::AllowFromStartOnly).can_play(&whole));
         assert!(!rules(SeekPolicy::SeekableOnly).can_play(&whole));

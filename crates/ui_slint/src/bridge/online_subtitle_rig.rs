@@ -313,6 +313,7 @@ impl OnlineRig {
                 subtitles: Vec::new(),
                 seek: SeekSupport::Seekable,
                 decoding: Decoding::GraphicsCard,
+                flaw: None,
             };
             (link, Some(health))
         };

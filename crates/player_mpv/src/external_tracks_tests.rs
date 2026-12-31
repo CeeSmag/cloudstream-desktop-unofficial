@@ -208,3 +208,54 @@ fn join_within(handle: std::thread::JoinHandle<()>, limit: Duration) {
         .expect("worker finished in time")
         .expect("worker did not panic");
 }
+
+#[test]
+fn a_separate_audio_file_may_bring_sound_until_it_fails() {
+    let (tracks, generation) = (ExternalTracks::default(), AtomicU64::new(0));
+    let silent = tracks.reset_for_stream(&generation, Vec::new(), Vec::new());
+    assert!(!tracks.may_bring_sound(silent), "there is no file");
+    let files = vec![audio("https://a.test/1"), audio("https://a.test/2")];
+    let playing = tracks.reset_for_stream(&generation, Vec::new(), files);
+    assert!(tracks.may_bring_sound(playing), "on its way");
+    assert!(tracks.set_active_audio(playing, Some(0)));
+    tracks.note_audio_failed(playing, 1);
+    assert!(tracks.may_bring_sound(playing), "that one is not wanted");
+    tracks.note_audio_failed(playing, 0);
+    assert!(!tracks.may_bring_sound(playing));
+    assert!(tracks.set_active_audio(playing, Some(1)));
+    assert!(tracks.may_bring_sound(playing), "the viewer tries another");
+}
+
+#[test]
+fn a_file_that_fails_late_says_nothing_about_the_next_stream() {
+    let (tracks, generation) = (ExternalTracks::default(), AtomicU64::new(0));
+    let files = || vec![audio("https://a.test/1")];
+    let first = tracks.reset_for_stream(&generation, Vec::new(), files());
+    assert!(tracks.set_active_audio(first, Some(0)));
+    let second = tracks.reset_for_stream(&generation, Vec::new(), files());
+    assert!(tracks.set_active_audio(second, Some(0)));
+    tracks.note_audio_failed(first, 0);
+    assert!(tracks.may_bring_sound(second));
+    assert!(
+        tracks.may_bring_sound(first),
+        "nobody asks about it any more"
+    );
+}
+
+/// Race test: files of one stream fail on background threads while streams follow each other. A
+/// failure is never put down to a stream whose own file has not failed.
+#[test]
+fn race_failures_of_old_streams_never_silence_the_new_one() {
+    let (tracks, generation) = (ExternalTracks::default(), AtomicU64::new(0));
+    let (tracks, generation) = (&tracks, &generation);
+    std::thread::scope(|scope| {
+        for _ in 0..500 {
+            let files = vec![audio("https://a.test/1")];
+            let playing = tracks.reset_for_stream(generation, Vec::new(), files);
+            tracks.set_active_audio(playing, Some(0));
+            assert!(tracks.may_bring_sound(playing), "stream {playing}");
+            // Fails at any moment, often only once the next stream plays.
+            scope.spawn(move || tracks.note_audio_failed(playing, 0));
+        }
+    });
+}

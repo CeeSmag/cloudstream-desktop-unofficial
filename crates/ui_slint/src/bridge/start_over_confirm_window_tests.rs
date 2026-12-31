@@ -74,6 +74,7 @@ fn working(seek: SeekSupport) -> Option<LinkHealth> {
         subtitles: Vec::new(),
         seek,
         decoding: Decoding::default(),
+        flaw: None,
     })
 }
 

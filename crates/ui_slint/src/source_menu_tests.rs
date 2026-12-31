@@ -19,6 +19,7 @@ fn working(size: Option<u64>, subtitles: &[&str]) -> Option<LinkHealth> {
         subtitles: subtitles.iter().map(|code| (*code).to_owned()).collect(),
         seek: app_services::SeekSupport::Seekable,
         decoding: Decoding::default(),
+        flaw: None,
     })
 }
 
@@ -268,6 +269,7 @@ fn from_start_only(size: Option<u64>) -> Option<LinkHealth> {
         subtitles: Vec::new(),
         seek: app_services::SeekSupport::FromStartOnly,
         decoding: Decoding::default(),
+        flaw: None,
     })
 }
 

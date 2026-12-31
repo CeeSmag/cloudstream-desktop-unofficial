@@ -200,6 +200,8 @@ pub(crate) struct TitleExtras {
     pub recommendations: Vec<core_model::SearchResult>,
     /// The title's trailers, in the provider's order.
     pub trailers: Vec<core_model::Trailer>,
+    /// Running time in minutes, to tell the film from other videos.
+    pub run_time_minutes: Option<i32>,
 }
 
 /// One episode line of a title page.

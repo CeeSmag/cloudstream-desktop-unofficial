@@ -84,3 +84,54 @@ fn resume_change_without_title_page_leaves_the_pointer_alone() {
     let change = resume_change(&loose, &status(PlaybackState::Ended, 100_000), 7);
     assert_eq!(change, ResumeChange::Nothing);
 }
+
+#[test]
+fn place_reached_is_known_only_from_a_stream_that_really_played() {
+    let episode = ExpectedLength::of_title("TvSeries", true, None);
+    let told = |state: PlaybackState, position_ms, duration_ms| {
+        let status = PlaybackStatus {
+            state,
+            position_ms,
+            duration_ms,
+            is_length_known: true,
+            ..PlaybackStatus::default()
+        };
+        place_reached(episode, &status)
+    };
+    let failed = || PlaybackState::Failed("mpv error -13".into());
+    const HOUR: i64 = 3_600_000;
+    let cases = [
+        // It played.
+        (told(PlaybackState::Playing, 5_000, HOUR), Some(5_000)),
+        (told(PlaybackState::Paused, 1, HOUR), Some(1)),
+        (told(failed(), 5_000, HOUR), Some(5_000)),
+        (told(PlaybackState::Ended, HOUR - 80, HOUR), Some(HOUR)),
+        // Nothing was seen of it yet.
+        (told(PlaybackState::Loading, 0, 0), None),
+        (told(PlaybackState::Loading, 5_000, HOUR), None),
+        (told(PlaybackState::Playing, 0, HOUR), None),
+        (told(PlaybackState::Playing, 5_000, 0), None),
+        (told(PlaybackState::Idle, 0, 0), None),
+        (told(failed(), 0, 0), None),
+        (told(PlaybackState::Ended, 0, 0), None),
+        (told(PlaybackState::Ended, 0, HOUR), None),
+        // Another video than the title.
+        (told(PlaybackState::Playing, 5_000, 22_000), None),
+        (told(PlaybackState::Ended, 21_900, 22_000), None),
+    ];
+    for (row, (place, expected)) in cases.into_iter().enumerate() {
+        assert_eq!(place, expected, "row {row}");
+    }
+}
+
+#[test]
+fn place_reached_believes_a_short_length_only_when_it_is_certain() {
+    let growing = PlaybackStatus {
+        state: PlaybackState::Playing,
+        position_ms: 8_000,
+        duration_ms: 30_000,
+        ..PlaybackStatus::default()
+    };
+    let film = ExpectedLength::of_title("Movie", false, None);
+    assert_eq!(place_reached(film, &growing), Some(8_000));
+}

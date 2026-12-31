@@ -22,6 +22,7 @@ mod episode_identity;
 mod episode_pickers;
 mod feedback_text;
 mod flag_font;
+mod flaw_watch;
 mod focus_grid;
 mod from_start_plan;
 pub mod home_scroll;

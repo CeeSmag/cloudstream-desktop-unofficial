@@ -24,6 +24,7 @@ use super::player_callbacks::flush_single_click;
 use super::player_feedback::show_notices;
 use super::player_seeking::{send_due_seek, shown_position};
 use super::player_timeline::show_timeline;
+use super::source_flaws::watch_flaws;
 use super::subtitle_timing::sync_subtitle_timing;
 
 /// Updates position, times, pause, buffering, tracks and the video surface size.
@@ -57,10 +58,14 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     show_online_list(ctx, ui);
     sync_subtitles_indicator(ctx, ui);
     sync_subtitle_timing(ctx, ui);
-    show_notices(ctx, ui, &playback.take_notices());
+    let notices = playback.take_notices();
+    show_notices(ctx, ui, &notices);
     show_timeline(ctx, ui, &status);
     follow_window_size(ctx, ui);
     sync_keep_awake(ctx, ui.get_player_open(), &status.state);
+    if watch_flaws(ctx, ui, &status, &notices) {
+        return;
+    }
     react_to_status(ctx, ui, &status.state);
 }
 

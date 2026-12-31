@@ -25,6 +25,7 @@ pub(crate) fn plant_playing(
             subtitles: Vec::new(),
             seek: playing.seek,
             decoding: playing.decoding,
+            flaw: playing.flaw,
         }),
     ));
     state.checked = 1;
@@ -95,15 +96,25 @@ fn saved_seeds(
     (!usable.is_empty()).then_some((hit.freshness, usable))
 }
 
+/// Whether a saved source plays before the search is done: only when the search can hardly find a
+/// better one, so never one that can't skip ahead or that is known to be a bad choice.
+fn may_start_at_once(
+    link: &PlayableLink,
+    health: &LinkHealth,
+    wanted: PreferredResolution,
+) -> bool {
+    wanted.matches_quality(link.quality)
+        && health.seek().is_some_and(SeekSupport::is_seekable)
+        && health.flaw().is_none()
+}
+
 fn check_trusted_seed(state: &mut OpenState, checker: &StreamChecker, hooks: &OpenHooks<'_>) {
     let Some((link, slot)) = state.ordered.first_mut() else {
         return;
     };
-    let matches_preferred = state.rules.resolution.matches_quality(link.quality);
     let health = checker.check(link);
     let playable = state.rules.can_play(&health);
-    // A saved source that can't skip ahead never starts at once: the search may find one that can.
-    let starts_at_once = matches_preferred && health.seek().is_some_and(SeekSupport::is_seekable);
+    let starts_at_once = may_start_at_once(link, &health, state.rules.resolution);
     *slot = Some(health);
     state.checked = 1;
     state.next_to_check = 1;
@@ -126,13 +137,8 @@ fn check_stale_seeds(state: &mut OpenState, checker: &StreamChecker, hooks: &Ope
         let ready_matches = state
             .play_index
             .and_then(|idx| state.ordered.get(idx))
-            .is_some_and(|(link, health)| {
-                state.rules.resolution.matches_quality(link.quality)
-                    && health
-                        .as_ref()
-                        .and_then(LinkHealth::seek)
-                        .is_some_and(SeekSupport::is_seekable)
-            });
+            .and_then(|(link, health)| Some((link, health.as_ref()?)))
+            .is_some_and(|(link, health)| may_start_at_once(link, health, state.rules.resolution));
         if ready_matches {
             state.announce_ready(hooks);
             break;

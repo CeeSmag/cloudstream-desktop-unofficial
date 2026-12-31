@@ -6,12 +6,10 @@ use std::sync::Arc;
 
 use core_model::{redact_url, PlayableLink};
 use extension_api::{GatewayError, InterceptedRequest, ProviderGateway, VideoInterceptorId};
-use extension_repo::{names_byte_ranges, ProbeResponse, RangeAnswer, RepoError};
+use extension_repo::{names_byte_ranges, ProbeResponse, RangeAnswer, RepoError, PROBE_BYTES};
 
 use crate::video_interception::InterceptedFetcher;
 
-/// Same initial byte cap as `extension_repo::UreqProbe`.
-const PROBE_BYTES: u64 = 32 * 1024;
 /// Same open-ended range libmpv and `UreqProbe` ask for.
 const PLAYER_RANGE: &str = "bytes=0-";
 /// Statuses with which hosts refuse a `Range` header.

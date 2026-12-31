@@ -15,6 +15,7 @@ use super::online_subtitle_panel::on_online_file_ready;
 use super::player_exit::{arm_playback_plugin_parker, enter_playback_cloudflare_quiet};
 use super::player_polling::sync_subtitles_indicator;
 use super::session::resolve_selected_index;
+use super::source_flaws::leave_flawed_source;
 use super::source_picker::show_sources;
 use super::stream_opening::start_selected;
 
@@ -79,27 +80,25 @@ pub(crate) fn show_open_update(ctx: &BridgeContext, ui: &CloudStream, open: Chec
         } else if let Some(index) = open.play_index {
             session.selected = index;
         }
-        let open = session.player_failures.apply(open);
-        session.source_checks = open
-            .links
-            .iter()
-            .map(
-                |(_, health)| match health.as_ref().map(app_services::LinkHealth::seek) {
-                    Some(Some(app_services::SeekSupport::Seekable)) => SourceCheck::Working,
-                    Some(Some(app_services::SeekSupport::FromStartOnly)) => {
-                        SourceCheck::FromStartOnly
-                    }
-                    Some(None) => SourceCheck::Broken,
-                    None => SourceCheck::Unchecked,
-                },
-            )
-            .collect();
-        let mut published = open;
+        let mut published = session.player_failures.apply(open);
         published.subtitles.clone_from(&session.provider_subtitles);
+        session.source_checks = checks_of(&published);
         session.live.publish(published);
     }
     show_sources(ctx);
     sync_subtitles_indicator(ctx, ui);
+    if ui.get_player_open() {
+        // This may be the first source that is better than a flawed one that plays.
+        leave_flawed_source(ctx, ui);
+    }
+}
+
+/// What is known about each source, for the fallback after a failure.
+pub(crate) fn checks_of(open: &CheckedOpen) -> Vec<SourceCheck> {
+    open.links
+        .iter()
+        .map(|(_, health)| SourceCheck::of(health.as_ref()))
+        .collect()
 }
 
 /// Attaches a newly downloaded/normalized local subtitle file to the active stream (or keeps it

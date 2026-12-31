@@ -4,8 +4,11 @@
 //! and auto-advance was an empty stub. This is the rule, kept free of the player and the window so
 //! every case can be tested: on failure try the next source that is not known to be broken, at most
 //! [`MAX_FALLBACKS`] times per opened video, preferring sources that can skip ahead and never one
-//! that can't when the viewer turned those off; when an episode ends, play the next one once (when
+//! that can't when the viewer turned those off, and one without sound or of another video than the
+//! title only when nothing else is left; when an episode ends, play the next one once (when
 //! "Autoplay next episode" is on), else close the player.
+
+use app_services::{LinkHealth, SeekSupport, SourceFlaw};
 
 use player_api::PlaybackState;
 
@@ -18,8 +21,47 @@ pub(crate) enum SourceCheck {
     Working,
     /// Works, but its host sends it only from its start: the player can't skip ahead in it.
     FromStartOnly,
+    /// Works, but is a bad choice.
+    Flawed {
+        flaw: SourceFlaw,
+        is_from_start: bool,
+    },
     Broken,
     Unchecked,
+}
+
+impl SourceCheck {
+    /// What the check (and the player) found out about a source.
+    pub(crate) fn of(health: Option<&LinkHealth>) -> Self {
+        let Some(health) = health else {
+            return Self::Unchecked;
+        };
+        match (health.seek(), health.flaw()) {
+            (None, _) => Self::Broken,
+            (Some(seek), Some(flaw)) => Self::Flawed {
+                flaw,
+                is_from_start: seek == SeekSupport::FromStartOnly,
+            },
+            (Some(SeekSupport::Seekable), None) => Self::Working,
+            (Some(SeekSupport::FromStartOnly), None) => Self::FromStartOnly,
+        }
+    }
+
+    /// How late a fallback comes to it (the lowest first); `None` when it never does.
+    fn fallback_rank(self, allow_from_start: bool) -> Option<u8> {
+        match self {
+            Self::Working | Self::Unchecked => Some(0),
+            Self::FromStartOnly if allow_from_start => Some(1),
+            Self::Flawed {
+                flaw,
+                is_from_start,
+            } if allow_from_start || !is_from_start => match flaw {
+                SourceFlaw::NoSound => Some(2),
+                SourceFlaw::WrongLength => Some(3),
+            },
+            Self::FromStartOnly | Self::Flawed { .. } | Self::Broken => None,
+        }
+    }
 }
 
 /// What the screen knows when a status arrives.
@@ -117,23 +159,19 @@ pub(crate) fn mark_selected_broken(sources: &mut [SourceCheck], selected: usize)
 }
 
 /// The first source after `selected` (wrapping) that works or is unchecked; when there is none,
-/// the first that can't skip ahead, if `allow_from_start`.
+/// the first that can't skip ahead, if `allow_from_start`; when there is none either, a flawed one.
 pub(crate) fn next_usable_source(
     sources: &[SourceCheck],
     selected: usize,
     allow_from_start: bool,
 ) -> Option<usize> {
     let count = sources.len();
-    let first = |wanted: &dyn Fn(SourceCheck) -> bool| {
-        (1..count)
-            .map(|step| (selected + step) % count)
-            .find(|index| sources.get(*index).is_some_and(|check| wanted(*check)))
-    };
-    first(&|check| matches!(check, SourceCheck::Working | SourceCheck::Unchecked)).or_else(|| {
-        allow_from_start
-            .then(|| first(&|check| check == SourceCheck::FromStartOnly))
-            .flatten()
-    })
+    (1..count)
+        .map(|step| (selected + step) % count)
+        .filter_map(|index| Some((sources.get(index)?.fallback_rank(allow_from_start)?, index)))
+        // The first of the lowest rank: the order of the list decides among equals.
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, index)| index)
 }
 
 #[cfg(test)]
@@ -193,6 +231,56 @@ mod tests {
             watch.on_status(&input(&failed, &sources)),
             WatchAction::TrySource(2)
         );
+    }
+
+    fn flawed(flaw: SourceFlaw) -> SourceCheck {
+        SourceCheck::Flawed {
+            flaw,
+            is_from_start: false,
+        }
+    }
+
+    #[test]
+    fn next_usable_source_takes_a_flawed_one_only_when_nothing_else_is_left() {
+        let (silent, other) = (flawed(SourceFlaw::NoSound), flawed(SourceFlaw::WrongLength));
+        assert_eq!(
+            next_usable_source(&[Broken, other, silent, FromStartOnly, Unchecked], 0, true),
+            Some(4)
+        );
+        let sources = [Broken, other, silent, FromStartOnly];
+        assert_eq!(next_usable_source(&sources, 0, true), Some(3));
+        assert_eq!(next_usable_source(&sources, 0, false), Some(2));
+        assert_eq!(next_usable_source(&[Broken, other], 0, false), Some(1));
+        let from_start = SourceCheck::Flawed {
+            flaw: SourceFlaw::NoSound,
+            is_from_start: true,
+        };
+        assert_eq!(next_usable_source(&[Broken, from_start], 0, false), None);
+        assert_eq!(next_usable_source(&[Broken, from_start], 0, true), Some(1));
+    }
+
+    #[test]
+    fn source_check_says_what_the_check_and_the_player_found() {
+        let working = |seek, flaw| LinkHealth::Working {
+            size_bytes: None,
+            subtitles: Vec::new(),
+            seek,
+            decoding: app_services::Decoding::default(),
+            flaw,
+        };
+        let cases = [
+            (working(SeekSupport::Seekable, None), Working),
+            (working(SeekSupport::FromStartOnly, None), FromStartOnly),
+            (
+                working(SeekSupport::Seekable, Some(SourceFlaw::NoSound)),
+                flawed(SourceFlaw::NoSound),
+            ),
+            (LinkHealth::Broken("HTTP 404".to_owned()), Broken),
+        ];
+        for (health, expected) in cases {
+            assert_eq!(SourceCheck::of(Some(&health)), expected);
+        }
+        assert_eq!(SourceCheck::of(None), Unchecked);
     }
 
     #[test]

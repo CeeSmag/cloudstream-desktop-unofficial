@@ -16,7 +16,7 @@ tested with fakes and wired to real implementations only in `app_shell`. The UI-
 | `StreamResolver` | Title/episode → playable links (retry empty/timeout, extractor fallback, best-first sort) |
 | `LinkSearch` | Streaming link-search poll protocol over the gateway |
 | `StreamChecker` / `LinkHealth` | HTTP Range probes (run serially by `playback_session`; `check_worker_count` is exported but unused) |
-| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (only for `PlaybackKind::Title`; none for a live channel or a trailer), `PlaybackLinkHooks` (`getVideoInterceptor` + `extractorVerifierJob`; provider subtitles keep direct download, an approved deviation) |
+| `PlaybackService` | Start/pause/seek/volume/cache limits, resume position, progress every 5 s, resume-pointer rules (only for `PlaybackKind::Title`; none for a live channel or a trailer); a place is stored only from a stream that really played and is not far too short for the title (`playback_resume::place_reached`), `PlaybackLinkHooks` (`getVideoInterceptor` + `extractorVerifierJob`; provider subtitles keep direct download, an approved deviation) |
 | `subtitle_timing` | How far the open video's subtitles are moved (`move_subtitles`, `set_subtitle_delay`); kept for another source or subtitle of that video, gone with the next video and when playback stops, as in the official app |
 | `InterceptedFetcher` | Streams HTTP fetches through an open sidecar `getVideoInterceptor` (RAII body close); used by `StreamChecker` and `app_shell::InterceptedUpstream` |
 | `RoutedPlayer` / `RequestRouter` | Wrap any `VideoPlayer` so a router (e.g. stream proxy) can rewrite each `play` |
@@ -40,6 +40,14 @@ home provider; preferred anime group (`dub_setting.rs`, Subbed by default — ow
 `StreamChecker::check` asks the host for the first bytes via `HttpProbe`. `LinkHealth::Working` carries
 the size, embedded subtitle languages and `SeekSupport` (`FromStartOnly` when the host ignored the
 range, so it can only be read from its start; `seek_support.rs`); `Broken` is a log-ready reason.
+
+`flaw` says why a stream that works is a bad choice, only when the bytes read prove it: `NoSound`
+(a picture and surely no sound, in the stream or in separate audio files) or `WrongLength`
+(`source_flaw.rs`, which reads `mp4_head.rs`, `matroska_head.rs` and `playlist_head.rs`). How long a
+title should be is `ExpectedLength` (`title_length.rs`): too short is under half the runtime with 5
+minutes missing, or under 90 s when it is unknown; too long is over 3 times the runtime and an hour
+more, or an episode over 4 h. Only films and episodes are judged, by a runtime of 1 to 300 minutes.
+The official app plays whatever ranks first by quality: an owner-approved deviation.
 
 `check` takes the link mutably. When the host answers HTTP 403 to the browser User-Agent and the
 link names none of its own, it asks once more as a media player (`FALLBACK_STREAM_USER_AGENT`);

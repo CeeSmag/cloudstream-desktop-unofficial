@@ -60,7 +60,11 @@ fn run_attach(request: ExternalAudioRequest) {
         return;
     }
     remove_external_tracks(&request.handle, TrackKind::Audio);
-    add_one(&request.handle, request.index, &request.file);
+    if !add_one(&request.handle, request.index, &request.file) {
+        request
+            .external_tracks
+            .note_audio_failed(request.generation, request.index);
+    }
     request.external_tracks.mark_dirty();
 }
 
@@ -71,18 +75,21 @@ fn is_still_wanted(request: &ExternalAudioRequest) -> bool {
             .is_active_audio(request.generation, request.index)
 }
 
-fn add_one(handle: &MpvHandle, index: usize, file: &AudioSource) {
+/// Adds the file and selects it; returns whether mpv took it.
+fn add_one(handle: &MpvHandle, index: usize, file: &AudioSource) -> bool {
     let started = Instant::now();
     let title = audio_title(index);
     let outcome = handle.command(&["audio-add", &file.url, "select", &title]);
     let elapsed_ms = started.elapsed().as_millis();
     let address = redact_url(&file.url);
+    let is_added = outcome.is_ok();
     match outcome {
         Ok(()) => tracing::info!(%address, index, elapsed_ms, "external audio file attached"),
         Err(error) => {
             tracing::warn!(%address, index, elapsed_ms, %error, "external audio file could not be added")
         }
     }
+    is_added
 }
 
 #[cfg(test)]

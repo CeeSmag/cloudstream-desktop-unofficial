@@ -128,6 +128,10 @@ pub(crate) struct Session {
     pub(crate) source_checks: Vec<SourceCheck>,
     /// The sources that failed in the player for the open video (kept across check results).
     pub(crate) player_failures: crate::player_failures::PlayerFailures,
+    /// How long the opened film or episode should be.
+    pub(crate) expected_length: app_services::ExpectedLength,
+    /// What the player found wrong with the source that plays.
+    pub(crate) flaws: crate::flaw_watch::FlawWatch,
     /// The saved repositories, in the database's order.
     pub(crate) repositories: Vec<core_model::RepositoryEntry>,
     /// The plugins the repositories offer, in the repositories' order.
@@ -254,6 +258,8 @@ impl Session {
         self.source_checks.clear();
         self.source_checks.shrink_to_fit();
         self.player_failures.clear();
+        self.expected_length = app_services::ExpectedLength::Any;
+        self.flaws = crate::flaw_watch::FlawWatch::default();
         self.shown_tracks.clear();
         self.shown_tracks.shrink_to_fit();
         self.timeline = Timeline::default();
@@ -295,6 +301,7 @@ impl Session {
         self.timeline = Timeline::default();
         self.source_checks.clear();
         self.player_failures.clear();
+        self.flaws = crate::flaw_watch::FlawWatch::default();
         self.shown_tracks.clear();
     }
 
@@ -323,6 +330,15 @@ impl Session {
             .and_then(|(_, health)| health.as_ref())
             .and_then(LinkHealth::decoding)
             .unwrap_or_default()
+    }
+
+    /// Why source `index` of the open video is a bad choice, as far as is known.
+    pub(crate) fn flaw_of(&self, index: usize) -> Option<app_services::SourceFlaw> {
+        let seen = self.sources_seen();
+        seen.links
+            .get(index)
+            .and_then(|(_, health)| health.as_ref())
+            .and_then(LinkHealth::flaw)
     }
 
     /// Stops the in-flight open/refresh and starts a new one under a fresh ticket and control.

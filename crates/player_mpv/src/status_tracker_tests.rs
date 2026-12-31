@@ -86,6 +86,13 @@ fn end_events_map_to_ended_idle_and_failed() {
 }
 
 #[test]
+fn failure_text_explains_a_video_that_is_over_before_the_place_it_was_opened_at() {
+    let plain = "there is nothing to play from this point on, so the video may be too short";
+    assert_eq!(failure_text(NOTHING_TO_PLAY), plain);
+    assert_eq!(failure_text(-13), "mpv error -13");
+}
+
+#[test]
 fn a_pause_shows_at_once_and_keeps_the_position() {
     let tracker = playing_tracker();
     tracker.update_progress(fresh(&tracker, 4_000, 9_000, false));
@@ -263,4 +270,28 @@ fn a_playing_stream_without_a_position_can_be_marked_as_waiting() {
         !tracker.snapshot().is_buffering,
         "an ended stream does not wait"
     );
+}
+
+#[test]
+fn a_stream_opened_past_its_end_still_has_its_length() {
+    let tracker = playing_tracker();
+    tracker.set_length(22_000, false);
+    tracker.apply(MpvEvent::EndFile(EndReason::Finished));
+    assert_eq!(tracker.snapshot().whole_length_ms(), Some(22_000));
+    tracker.begin_loading();
+    tracker.set_length(22_000, true);
+    assert_eq!(tracker.snapshot().whole_length_ms(), None, "the next one");
+}
+
+#[test]
+fn a_length_that_still_grows_is_not_told_as_the_whole_length() {
+    let tracker = playing_tracker();
+    tracker.update_progress(fresh(&tracker, 1_000, 30_000, false));
+    assert_eq!(tracker.snapshot().whole_length_ms(), None);
+    let known = Reading {
+        is_length_known: true,
+        ..fresh(&tracker, 2_000, 5_400_000, false)
+    };
+    tracker.update_progress(known);
+    assert_eq!(tracker.snapshot().whole_length_ms(), Some(5_400_000));
 }

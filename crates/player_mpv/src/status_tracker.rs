@@ -9,6 +9,8 @@ use crate::mpv_event::{EndReason, MpvEvent};
 pub(crate) struct Reading {
     pub(crate) position_ms: i64,
     pub(crate) duration_ms: i64,
+    /// `duration_ms` is the whole length, not only how far mpv has read.
+    pub(crate) is_length_known: bool,
     pub(crate) paused: bool,
     pub(crate) buffered_ms: i64,
     pub(crate) is_buffering: bool,
@@ -124,7 +126,7 @@ impl StatusTracker {
             MpvEvent::EndFile(EndReason::Stopped) => status.state = PlaybackState::Idle,
             MpvEvent::EndFile(EndReason::Failed(code)) => {
                 tracing::warn!(code, "mpv could not play the stream");
-                status.state = PlaybackState::Failed(format!("mpv error {code}"));
+                status.state = PlaybackState::Failed(failure_text(code));
             }
             MpvEvent::Shutdown => status.state = PlaybackState::Idle,
             // The event thread logs a hardware problem itself; the stream keeps playing.
@@ -152,11 +154,23 @@ impl StatusTracker {
         }
         status.position_ms = reading.position_ms;
         status.duration_ms = reading.duration_ms;
+        status.is_length_known = reading.is_length_known;
         status.buffered_ms = reading.buffered_ms;
         status.is_buffering = reading.is_buffering;
         status.buffer_percent = reading.buffer_percent;
         status.downloaded = reading.downloaded;
         status.state = paused_state(reading.paused);
+    }
+
+    /// Records the length of a loaded stream before it has a position, while its first jump is on
+    /// its way: a stream far too short for the title is known then, before the jump fails.
+    pub(crate) fn set_length(&self, duration_ms: i64, is_known: bool) {
+        let mut tracked = self.lock();
+        let status = &mut tracked.status;
+        if matches!(status.state, PlaybackState::Playing | PlaybackState::Paused) {
+            status.duration_ms = duration_ms;
+            status.is_length_known = is_known;
+        }
     }
 
     /// Records that the stream is (not) waiting for its first data, while no position is known
@@ -173,6 +187,19 @@ impl StatusTracker {
     /// Replaces a generic failure with a more specific message.
     pub(crate) fn fail(&self, reason: String) {
         self.lock().status.state = PlaybackState::Failed(reason);
+    }
+}
+
+/// mpv's `MPV_ERROR_NOTHING_TO_PLAY`: the stream was read, and it holds no picture and no sound
+/// from the place it was opened at. A clip opened at the place an episode was left at ends so.
+const NOTHING_TO_PLAY: i32 = -16;
+
+/// Why a stream failed, for the viewer.
+fn failure_text(code: i32) -> String {
+    if code == NOTHING_TO_PLAY {
+        "there is nothing to play from this point on, so the video may be too short".to_owned()
+    } else {
+        format!("mpv error {code}")
     }
 }
 
