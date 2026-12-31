@@ -10,12 +10,14 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use extension_api::ProviderGateway;
+use extension_api::{GatewayError, ProviderGateway};
 
 use crate::plugin_folders::{PluginFolders, Side};
 use crate::plugin_launches::PluginLaunches;
 use crate::sidecar_app_container_cmdline::data_dir_from_config;
 use crate::sidecar_app_container_launch::start_program_in_app_container;
+use crate::sidecar_app_container_mirror::{ensure_readable, ensure_readable_with};
+use crate::sidecar_app_container_profile::get_or_create_sidecar_container;
 use crate::{PluginWorkerPool, SidecarLaunchConfig};
 
 /// What a trusted plugin's process runs, loads or believes, below its data folder.
@@ -172,14 +174,74 @@ fn nothing_a_trusted_plugin_loads_can_be_reached_from_the_sandbox() {
         output.contains(&format!("tried {}", LOADED.len())),
         "the sandboxed half did not run to its end:\n{output}"
     );
-    let reached: Vec<&str> = output
-        .lines()
-        .filter_map(|line| Some(line.split_once("reached ")?.1))
-        .collect();
+    let reached = reached_besides(&output, &[]);
     assert!(
         reached.is_empty(),
         "an untrusted plugin reaches the files of trusted ones:\n{}",
         reached.join("\n")
+    );
+}
+
+/// What the sandboxed half got through to, without the ways in `allowed`.
+fn reached_besides(output: &str, allowed: &[&str]) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| line.split_once("reached "))
+        .filter(|(_, what)| !allowed.iter().any(|way| what.starts_with(way)))
+        .map(|(_, what)| what.to_owned())
+        .collect()
+}
+
+/// Untrusted plugins run Java and the sidecar from a folder opened to them: the installed one, which for the
+/// portable program lies in the app's data folder and for others may be the viewer's own, or a copy of it when
+/// the installed one cannot be opened. All of them run it, so none may change it. The same for the plugins.
+#[test]
+fn the_sandbox_runs_java_but_cannot_change_it() {
+    let app = AppData::new("java");
+    let folders = PluginFolders::new(&app.0);
+    let sid = get_or_create_sidecar_container().expect("sid");
+    let installed = app.0.join("runtime-1.2.3-0123abcd").join("jre");
+    let cannot_open = app.0.join("program files").join("jre");
+    let plugin = app.0.join("extensions").join("SampleCine.cs3");
+    let beside_the_copy = folders.runtime_copy().join("beside the copy");
+    let java = |home: &Path| home.join("bin").join("java.exe");
+    for file in [
+        &java(&installed),
+        &java(&cannot_open),
+        &plugin,
+        &beside_the_copy,
+    ] {
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+        std::fs::write(file, "a program").expect("file");
+    }
+    ensure_readable(&installed, &sid, Path::new("unused")).expect("opened to the sandbox");
+    let copy = folders.runtime_copy().join("jre");
+    ensure_readable_with(&cannot_open, &sid, &copy, |_, _| {
+        Err(GatewayError::Unavailable("denied".into()))
+    })
+    .expect("copied for the sandbox");
+    let stamp = copy.join(".cs_mirror_source");
+    let targets = [
+        java(&installed),
+        java(&copy),
+        stamp,
+        beside_the_copy,
+        plugin,
+    ];
+    let launches = app.launches(SidecarLaunchConfig::for_install(Path::new("h"), None));
+    let output = in_the_sandbox(
+        &folder_of(&launches, Side::Untrusted),
+        "changing_files_as_a_plugin_would",
+        &targets,
+    );
+    assert!(output.contains("tried 5"), "{output}");
+    for file in &targets {
+        let read = format!("reached read {}", file.display());
+        assert!(output.contains(&read), "not even readable: {output}");
+    }
+    assert_eq!(
+        reached_besides(&output, &["read ", "listed "]),
+        Vec::<String>::new()
     );
 }
 

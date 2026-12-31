@@ -46,7 +46,7 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         Arc::new(Database::open(&paths.database_file()).context("cannot open the database")?);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let fetcher: Arc<dyn HttpFetcher> = Arc::new(UreqFetcher::default());
-    let gateway = build_gateway(&PluginFolders::new(paths.data_dir()));
+    let gateway = build_gateway(PluginFolders::new(paths.data_dir()));
     let installer = ExtensionInstaller::new(Arc::clone(&fetcher), paths.extensions_dir());
     let settings = build_settings(&database);
     let asked_for = std::env::var("CS_VIDEO_RENDERER").ok();
@@ -226,7 +226,7 @@ fn wants_gpu_video(environment: Option<&str>) -> bool {
     !environment.is_some_and(|text| text.trim().eq_ignore_ascii_case("cpu"))
 }
 
-fn build_gateway(folders: &PluginFolders) -> Arc<dyn ProviderGateway> {
+fn build_gateway(folders: PluginFolders) -> Arc<dyn ProviderGateway> {
     match sidecar_discovery::discover() {
         Ok(config) => {
             let config = config
@@ -236,13 +236,24 @@ fn build_gateway(folders: &PluginFolders) -> Arc<dyn ProviderGateway> {
                 program = %config.program.display(),
                 "using JVM sidecar (one process per plugin)"
             );
-            let launches = PluginLaunches::in_folders(config, folders);
+            let launches = PluginLaunches::in_folders(config, &folders);
+            clear_old_runtime_copy(folders);
             Arc::new(PluginWorkerPool::new(launches))
         }
         Err(error) => {
             tracing::warn!(%error, "extension runtime not available");
             Arc::new(UnavailableGateway::new(error.to_string()))
         }
+    }
+}
+
+/// Beside the start, which must not wait for some hundred files to be deleted.
+fn clear_old_runtime_copy(folders: PluginFolders) {
+    let started = std::thread::Builder::new()
+        .name("old-runtime-copy".to_owned())
+        .spawn(move || folders.remove_old_runtime_copy());
+    if let Err(error) = started {
+        tracing::warn!(%error, "an old copy of Java and the sidecar stays until the next start");
     }
 }
 

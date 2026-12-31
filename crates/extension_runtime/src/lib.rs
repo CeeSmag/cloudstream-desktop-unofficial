@@ -14,6 +14,7 @@ pub mod fake_search_runtime;
 mod jvm_crash_report;
 mod jvm_profile;
 mod load_reply_audit;
+mod old_runtime_copy;
 mod plugin_data_move;
 mod plugin_data_process;
 mod plugin_folders;

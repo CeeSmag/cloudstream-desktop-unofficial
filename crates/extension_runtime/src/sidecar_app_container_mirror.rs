@@ -1,7 +1,8 @@
-//! Mirrors JDK / sidecar trees into the data dir when AppContainer ACLs cannot be set.
+//! Mirrors JDK / sidecar trees into the app's data folder when AppContainer ACLs cannot be set.
 //!
 //! `icacls` needs write-DAC on the target. Installs under Program Files deny that for a
-//! normal user, so we copy into `<data>/appcontainer/...` (already granted modify) instead.
+//! normal user, so we copy into `<data>/sidecar_runtime/...`, which the container may read and run but
+//! never change: every untrusted plugin runs what lies there.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ pub(crate) fn ensure_readable(
     ensure_readable_with(source, sid, staging, grant_read_execute)
 }
 
-fn ensure_readable_with<F>(
+pub(crate) fn ensure_readable_with<F>(
     source: &Path,
     sid: &AppContainerSid,
     staging: &Path,
@@ -47,6 +48,10 @@ where
     let _guard = MIRROR_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The folder around the copies: they get its rights as they are made.
+    let parent = staging_parent(staging)?;
+    fs::create_dir_all(&parent).map_err(|error| io_error(&parent, error))?;
+    grant_read_execute(&parent, sid)?;
     mirror_tree(source, staging)?;
     Ok(staging.to_path_buf())
 }
@@ -62,9 +67,7 @@ fn mirror_tree(source: &Path, staging: &Path) -> Result<(), GatewayError> {
     if stamp_matches(staging, &stamp) {
         return Ok(());
     }
-    let parent = staging_parent(staging)?;
-    fs::create_dir_all(&parent).map_err(|error| io_error(&parent, error))?;
-    let work = work_dir(&parent);
+    let work = work_dir(&staging_parent(staging)?);
     let _ = fs::remove_dir_all(&work);
     copy_dir(source, &work)?;
     fs::write(work.join(STAMP_NAME), &stamp).map_err(|error| io_error(&work, error))?;
