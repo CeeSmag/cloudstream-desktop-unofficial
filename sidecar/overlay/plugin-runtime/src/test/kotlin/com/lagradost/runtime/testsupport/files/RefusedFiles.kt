@@ -1,5 +1,6 @@
 @file:JvmName("RefusedFiles")
-@file:Suppress("DEPRECATION")
+// Plugins made with an older Kotlin still call `createTempDir` and `createTempFile`.
+@file:Suppress("DEPRECATION", "DEPRECATION_ERROR")
 
 package com.example.files.refused
 
@@ -146,7 +147,7 @@ fun jsoup(): Any? = Jsoup.parse(outside(), "UTF-8").text()
 
 fun requestBody(): Any? = okio.Buffer().also { outside().asRequestBody().writeTo(it) }.readUtf8()
 
-fun httpCache(): Any? = Cache(outside("cache"), 1000).run { initialize(); directory.name }
+fun httpCache(): Any? = Cache(outside("cache"), 1000).use { it.initialize(); it.directory.name }
 
 fun shiftyRead(): Any? = readTwice { it.readText() }
 

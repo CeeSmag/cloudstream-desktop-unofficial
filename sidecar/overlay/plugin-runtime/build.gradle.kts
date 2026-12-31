@@ -61,6 +61,10 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
     // Comes with dex-tools; tests make plugins with it.
     testImplementation("de.femtopedia.dex2jar:dex-writer:2.4.38")
+    // What made-up plugins in the tests use, in the versions the sidecar is shipped with.
+    testImplementation("com.google.code.gson:gson:2.11.0")
+    testImplementation(libs.json)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     pitestRuntime("org.pitest:pitest-command-line:1.30.2")
     pitestRuntime("org.pitest:pitest-junit5-plugin:1.2.3")

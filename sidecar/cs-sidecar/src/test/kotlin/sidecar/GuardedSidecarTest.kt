@@ -186,14 +186,13 @@ class GuardedSidecarTest {
         const val EXIT_SECONDS = 20L
         const val LOG_TAIL = 2000
 
-        val unpacked = System.getProperty("java.class.path").split(File.pathSeparator).map(::File).filter(File::exists)
+        val unpacked = ShippedProgram.classPath
 
-        /** Packed once for all tests here, without the tests themselves. */
+        /** Packed once for all tests here. */
         val packed: List<File> by lazy {
             val home = createTempDirectory("packed-sidecar").toFile()
             Runtime.getRuntime().addShutdownHook(Thread { home.deleteRecursively() })
-            val tests = File(GuardedSidecarTest::class.java.protectionDomain.codeSource.location.toURI())
-            assertEquals(emptySet(), LibraryPacker.pack(unpacked - tests, home))
+            assertEquals(emptySet(), LibraryPacker.pack(unpacked, home))
             listOf("main.jar", "ui.jar").map { File(home, "lib/$it") }
         }
     }

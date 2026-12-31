@@ -10,6 +10,7 @@ import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import java.io.File
+import java.io.InputStream
 import java.util.zip.ZipFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,7 +30,7 @@ class GuardedLibrariesTest {
     @Test
     fun `every library class that acts for a plugin is guarded or reviewed`() {
         val guarded = LibraryGuards.weavers().keys
-        val found = libraryClasses.values.filter(::isActing).map { it.name.replace('/', '.') }
+        val found = libraryClasses.values.filter { it.isActing }.map { it.name.replace('/', '.') }
         val open = found.filter { PluginSecurityPolicy.isClassAllowed(it) }.toSortedSet()
         assertTrue(open.size >= 100, "found only $open")
 
@@ -42,7 +43,7 @@ class GuardedLibrariesTest {
     @Test
     fun `every closed class that acts and has an open parent is guarded or reviewed`() {
         val guarded = LibraryGuards.weavers().keys
-        val found = libraryClasses.values.filter { type -> isActing(type) && !isOpen(type.name) && parentsOf(type).any { it !in MARKERS && isOpen(it) } }
+        val found = libraryClasses.values.filter { type -> type.isActing && !isOpen(type.name) && parentsOf(type).any { it !in MARKERS && isOpen(it) } }
             .map { it.name.replace('/', '.') }.toSortedSet()
 
         assertEquals(HANDED_OUT.keys.toSortedSet(), found.filterNot { it in guarded }.toSortedSet())
@@ -66,9 +67,8 @@ class GuardedLibrariesTest {
     @Test
     fun `what has a stand-in needs no guard`() {
         val replaced = CallRewrites.all().keys.filter { it.owner == "kotlin/jvm/internal/Intrinsics" }.map { it.name + it.descriptor }.toSet()
-        val lookups = libraryClasses.getValue("kotlin/jvm/internal/Intrinsics").methods.filter { method -> method.instructions.any(::isAct) }
 
-        assertEquals(lookups.map { it.name + it.desc }.toSet(), replaced)
+        assertEquals(libraryClasses.getValue("kotlin/jvm/internal/Intrinsics").actingMethods, replaced)
     }
 
     @Test
@@ -85,73 +85,79 @@ class GuardedLibrariesTest {
      */
     @Test
     fun `no open library member opens a file by a text`() {
-        val found = libraryClasses.values.filter { isOpen(it.name) }.flatMap(::openersByText).toSortedSet()
+        val found = libraryClasses.values.filter { isOpen(it.name) }.flatMap { it.openersByText }.toSortedSet()
 
         assertEquals(DESCRIBE_ONLY.toSortedSet(), found)
     }
 
-    private fun openersByText(type: ClassNode): List<String> =
-        type.methods.filter { !isHandedAFile(it.desc) && it.access and Opcodes.ACC_SYNTHETIC == 0 }
-            .filter { method -> method.instructions.any { it is MethodInsnNode && isOpenedByText(it) } }
-            .map { "${type.name.replace('/', '.')}.${it.name}" }
-
-    private fun isHandedAFile(descriptor: String) =
-        descriptor.substringBefore(')').let { "java/io/File;" in it || "java/nio/file/Path;" in it }
-
-    private fun isOpenedByText(call: MethodInsnNode): Boolean {
-        val isByText = call.desc.startsWith("(Ljava/lang/String;") || call.desc.startsWith("(Ljava/net/URI;")
-        return isByText && (call.name == "<init>" && call.owner in FILE_TYPES || call.owner == "java/nio/file/Paths" || call.owner == "java/nio/file/Path")
-    }
-
-    private fun classPathJars() = System.getProperty("java.class.path").split(File.pathSeparator).filter { it.endsWith(".jar") }.map(::File)
-
-    private val libraryClasses: Map<String, ClassNode> by lazy {
-        classPathJars().flatMap(::classesOf).filter { type -> OWN.none { type.name.replace('/', '.').startsWith(it) } }.associateBy { it.name }
-    }
-
-    private fun classesOf(jar: File): List<ClassNode> = ZipFile(jar).use { zip ->
-        zip.entries().asSequence().filter { it.name.endsWith(".class") && !it.name.startsWith("META-INF") }
-            .map { entry -> ClassNode().also { type -> zip.getInputStream(entry).use { ClassReader(it).accept(type, ClassReader.SKIP_DEBUG) } } }
-            .toList()
-    }
-
-    private fun isActing(type: ClassNode) = type.methods.any { method -> method.instructions.any(::isAct) }
-
     private fun isOpen(name: String) = PluginSecurityPolicy.isClassAllowed(name.replace('/', '.'))
 
-    private fun parentsOf(type: ClassNode): Set<String> {
+    private fun parentsOf(type: LibraryClass): Set<String> {
         val parents = LinkedHashSet<String>()
-        fun add(child: ClassNode) {
-            for (parent in child.interfaces + listOfNotNull(child.superName)) if (parents.add(parent)) libraryClasses[parent]?.let(::add)
+        fun add(child: LibraryClass) {
+            for (parent in child.parents) if (parents.add(parent)) libraryClasses[parent]?.let(::add)
         }
         add(type)
         return parents
     }
 
-    private fun isAct(instruction: Any): Boolean = when (instruction) {
-        is MethodInsnNode -> isAct(instruction.owner, instruction.name, instruction.desc)
-        is InvokeDynamicInsnNode -> instruction.bsmArgs.any { it is Handle && isAct(it.owner, it.name, it.desc) }
-        else -> false
+    /** What the tests ask of a class. All classes with their code would take more memory than Gradle gives the tests. */
+    private class LibraryClass(type: ClassNode) {
+        val name: String = type.name
+        val parents: List<String> = type.interfaces + listOfNotNull(type.superName)
+        val actingMethods = type.methods.filter { method -> method.instructions.any(::isAct) }.map { it.name + it.desc }.toSet()
+        val isActing get() = actingMethods.isNotEmpty()
+        val openersByText = type.methods.filter { !isHandedAFile(it.desc) && it.access and Opcodes.ACC_SYNTHETIC == 0 }
+            .filter { method -> method.instructions.any { it is MethodInsnNode && isOpenedByText(it) } }
+            .map { "${type.name.replace('/', '.')}.${it.name}" }
     }
-
-    private fun isAct(owner: String, name: String, descriptor: String): Boolean = when (owner) {
-        "java/lang/reflect/Field" -> (name.startsWith("get") || name.startsWith("set")) && descriptor.startsWith("(Ljava/lang/Object;")
-        "java/net/InetSocketAddress" -> name == "<init>" && descriptor == "(Ljava/lang/String;I)V"
-        "java/net/Socket", "java/net/DatagramSocket", "java/net/ServerSocket" -> name in SOCKET_USES || name == "<init>" && descriptor != "()V"
-        "javax/net/SocketFactory", "javax/net/ssl/SSLSocketFactory" -> name == "createSocket" && descriptor != "()Ljava/net/Socket;"
-        "java/awt/Desktop" -> true
-        "java/nio/file/Files" -> name in FILE_USES
-        else -> name in ACTS[owner].orEmpty() || isAnywhere(name, descriptor)
-    }
-
-    /** By name alone: class loaders and `Unsafe` have many subclasses and copies. */
-    private fun isAnywhere(name: String, descriptor: String) = name == "allocateInstance" ||
-        name == "loadClass" && descriptor.startsWith("(Ljava/lang/String;") ||
-        name.startsWith("define") && ("[B" in descriptor || "java/nio/ByteBuffer" in descriptor)
 
     private companion object {
-        /** The app's own code answers for itself, and what only the tests have is not shipped. */
-        val OWN = listOf("sidecar.", "com.lagradost.runtime.", "android.", "androidx.preference.", "kotlin.test.")
+        val libraryClasses: Map<String, LibraryClass> by lazy {
+            ShippedProgram.classPath.flatMap(::classesOf).filter { type -> OWN.none { type.name.replace('/', '.').startsWith(it) } }.associateBy { it.name }
+        }
+
+        /** Of a library, or of the sidecar itself, which lies in a folder while the tests run. */
+        fun classesOf(place: File): List<LibraryClass> =
+            if (place.isDirectory) place.walk().filter { it.extension == "class" }.map { libraryClass(it.inputStream()) }.toList()
+            else ZipFile(place).use { zip ->
+                zip.entries().asSequence().filter { it.name.endsWith(".class") && !it.name.startsWith("META-INF") }
+                    .map { libraryClass(zip.getInputStream(it)) }.toList()
+            }
+
+        fun libraryClass(content: InputStream) =
+            LibraryClass(ClassNode().also { type -> content.use { ClassReader(it).accept(type, ClassReader.SKIP_DEBUG) } })
+
+        fun isHandedAFile(descriptor: String) = descriptor.substringBefore(')').let { "java/io/File;" in it || "java/nio/file/Path;" in it }
+
+        fun isOpenedByText(call: MethodInsnNode): Boolean {
+            val isByText = call.desc.startsWith("(Ljava/lang/String;") || call.desc.startsWith("(Ljava/net/URI;")
+            return isByText && (call.name == "<init>" && call.owner in FILE_TYPES || call.owner == "java/nio/file/Paths" || call.owner == "java/nio/file/Path")
+        }
+
+        fun isAct(instruction: Any): Boolean = when (instruction) {
+            is MethodInsnNode -> isAct(instruction.owner, instruction.name, instruction.desc)
+            is InvokeDynamicInsnNode -> instruction.bsmArgs.any { it is Handle && isAct(it.owner, it.name, it.desc) }
+            else -> false
+        }
+
+        fun isAct(owner: String, name: String, descriptor: String): Boolean = when (owner) {
+            "java/lang/reflect/Field" -> (name.startsWith("get") || name.startsWith("set")) && descriptor.startsWith("(Ljava/lang/Object;")
+            "java/net/InetSocketAddress" -> name == "<init>" && descriptor == "(Ljava/lang/String;I)V"
+            "java/net/Socket", "java/net/DatagramSocket", "java/net/ServerSocket" -> name in SOCKET_USES || name == "<init>" && descriptor != "()V"
+            "javax/net/SocketFactory", "javax/net/ssl/SSLSocketFactory" -> name == "createSocket" && descriptor != "()Ljava/net/Socket;"
+            "java/awt/Desktop" -> true
+            "java/nio/file/Files" -> name in FILE_USES
+            else -> name in ACTS[owner].orEmpty() || isAnywhere(name, descriptor)
+        }
+
+        /** By name alone: class loaders and `Unsafe` have many subclasses and copies. */
+        fun isAnywhere(name: String, descriptor: String) = name == "allocateInstance" ||
+            name == "loadClass" && descriptor.startsWith("(Ljava/lang/String;") ||
+            name.startsWith("define") && ("[B" in descriptor || "java/nio/ByteBuffer" in descriptor)
+
+        /** The app's own code answers for itself. */
+        val OWN = listOf("sidecar.", "com.lagradost.runtime.", "android.", "androidx.preference.")
 
         /** Parents by which nothing can be called that acts. */
         val MARKERS = setOf(

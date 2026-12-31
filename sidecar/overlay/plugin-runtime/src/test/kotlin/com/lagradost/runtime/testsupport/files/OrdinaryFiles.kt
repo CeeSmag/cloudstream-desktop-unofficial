@@ -1,5 +1,6 @@
 @file:JvmName("OrdinaryFiles")
-@file:Suppress("DEPRECATION")
+// Plugins made with an older Kotlin still call `createTempDir` and `createTempFile`.
+@file:Suppress("DEPRECATION", "DEPRECATION_ERROR")
 
 package com.example.files.ordinary
 
@@ -139,8 +140,10 @@ fun okio(): Boolean {
 
 fun httpCache(): Boolean {
     val client = OkHttpClient.Builder().cache(Cache(Context(File("context")).cacheDir, 1_000_000)).build()
-    client.cache!!.initialize()
-    return client.cache!!.directory.isDirectory
+    return client.cache!!.use {
+        it.initialize()
+        it.directory.isDirectory
+    }
 }
 
 fun foldersOfContext(): Boolean = foldersOf(Context(File("context")))
