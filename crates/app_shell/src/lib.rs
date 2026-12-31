@@ -7,6 +7,9 @@ mod cleanup_wiring;
 mod cloudflare_wiring;
 mod data_wipe;
 mod debug_logs;
+#[cfg(test)]
+mod dropping_host;
+mod gateway_upstream_error;
 mod intercepted_upstream;
 mod log_category;
 mod log_file;

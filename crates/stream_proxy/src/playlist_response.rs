@@ -85,7 +85,12 @@ pub(crate) fn answer_playlist(
         ))
     };
     match rewrite_playlist(&text, &response.final_url, &mut register) {
-        Ok(rewritten) => send_range_of(out, job, rewritten.as_bytes(), EntryKind::Playlist),
+        Ok(rewritten) => {
+            if rewritten.contains("#EXT-X-ENDLIST") {
+                job.session.patience().note_recorded();
+            }
+            send_range_of(out, job, rewritten.as_bytes(), EntryKind::Playlist)
+        }
         Err(error) => {
             tracing::warn!(%error, "a playlist of the stream could not be used");
             write_message(out, 502, "The stream's playlist could not be used.")
@@ -134,7 +139,12 @@ pub(crate) fn answer_dash(
         port: job.port,
     };
     match rewrite_mpd(&text, &response.final_url, &mut registrar) {
-        Ok(rewritten) => send_range_of(out, job, rewritten.as_bytes(), EntryKind::DashManifest),
+        Ok(rewritten) => {
+            if !rewritten.contains("type=\"dynamic\"") {
+                job.session.patience().note_recorded();
+            }
+            send_range_of(out, job, rewritten.as_bytes(), EntryKind::DashManifest)
+        }
         Err(error) => {
             tracing::warn!(%error, "a DASH manifest of the stream could not be used");
             write_message(out, 502, "The stream's manifest could not be used.")

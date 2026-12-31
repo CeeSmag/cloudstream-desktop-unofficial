@@ -104,7 +104,9 @@ pub use library_service::LibraryService;
 pub use link_search::{LinkBatch, LinkSearch};
 pub use live_content::{is_live_media, is_live_provider};
 pub use performance_settings::PerformanceSummary;
-pub use playback_resume::{is_over_watch_threshold, NEXT_WATCH_EPISODE_PERCENTAGE};
+pub use playback_resume::{
+    has_ended_early, is_over_watch_threshold, NEXT_WATCH_EPISODE_PERCENTAGE,
+};
 pub use playback_service::PlaybackService;
 pub use playback_types::{NextEpisode, PlaybackItem, PlaybackKind, StreamSelection};
 pub use player_api::Decoding;

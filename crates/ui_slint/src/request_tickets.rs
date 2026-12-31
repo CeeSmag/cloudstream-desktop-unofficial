@@ -36,6 +36,8 @@ pub(crate) enum RequestKind {
     OnlineSubtitles,
     /// Reading the repositories and the plugins they offer.
     ExtensionsCatalog,
+    /// Asking the open video's sources whether they answer again (`stream_recovery`).
+    AskSources,
 }
 
 /// Names one request; answers carry it back.
@@ -72,6 +74,7 @@ pub(crate) struct RequestTickets {
     subtitle_lines: u64,
     online_subtitles: u64,
     extensions_catalog: u64,
+    ask_sources: u64,
 }
 
 impl RequestTickets {
@@ -94,6 +97,7 @@ impl RequestTickets {
             RequestKind::SubtitleLines => &mut self.subtitle_lines,
             RequestKind::OnlineSubtitles => &mut self.online_subtitles,
             RequestKind::ExtensionsCatalog => &mut self.extensions_catalog,
+            RequestKind::AskSources => &mut self.ask_sources,
         }
     }
 
@@ -116,6 +120,7 @@ impl RequestTickets {
             RequestKind::SubtitleLines => self.subtitle_lines,
             RequestKind::OnlineSubtitles => self.online_subtitles,
             RequestKind::ExtensionsCatalog => self.extensions_catalog,
+            RequestKind::AskSources => self.ask_sources,
         }
     }
 

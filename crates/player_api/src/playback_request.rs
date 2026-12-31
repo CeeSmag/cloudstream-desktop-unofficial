@@ -86,4 +86,7 @@ pub struct PlaybackRequest {
     pub interceptor_id: Option<String>,
     /// How far the player may jump in this stream.
     pub seeking: Seeking,
+    /// The stream that just broke off, opened once more: the audio and subtitles that were chosen
+    /// for it and a pause stay as they are.
+    pub is_reopened: bool,
 }

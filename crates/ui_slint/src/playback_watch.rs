@@ -119,6 +119,16 @@ impl PlaybackWatch {
         }
     }
 
+    /// How many more sources may be tried for this video.
+    pub(crate) fn fallbacks_left(&self) -> usize {
+        MAX_FALLBACKS.saturating_sub(self.fallbacks) as usize
+    }
+
+    /// Another source is tried because this one stays out of reach: counts towards the limit.
+    pub(crate) fn note_fallback(&mut self) {
+        self.fallbacks += 1;
+    }
+
     fn on_failure(&mut self, input: &WatchInput<'_>, reason: &str) -> WatchAction {
         if self.failure_handled {
             return WatchAction::Nothing;
@@ -165,13 +175,25 @@ pub(crate) fn next_usable_source(
     selected: usize,
     allow_from_start: bool,
 ) -> Option<usize> {
+    usable_sources(sources, selected, allow_from_start)
+        .first()
+        .copied()
+}
+
+/// Every source a fallback may come to, in that order.
+pub(crate) fn usable_sources(
+    sources: &[SourceCheck],
+    selected: usize,
+    allow_from_start: bool,
+) -> Vec<usize> {
     let count = sources.len();
-    (1..count)
+    let mut usable: Vec<(u8, usize)> = (1..count)
         .map(|step| (selected + step) % count)
         .filter_map(|index| Some((sources.get(index)?.fallback_rank(allow_from_start)?, index)))
-        // The first of the lowest rank: the order of the list decides among equals.
-        .min_by_key(|(rank, _)| *rank)
-        .map(|(_, index)| index)
+        .collect();
+    // A stable sort: the order of the list decides among equals.
+    usable.sort_by_key(|(rank, _)| *rank);
+    usable.into_iter().map(|(_, index)| index).collect()
 }
 
 #[cfg(test)]

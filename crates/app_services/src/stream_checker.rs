@@ -139,13 +139,21 @@ impl StreamChecker {
     /// changed to send it, so the player and stream proxy send what the check sent.
     #[tracing::instrument(level = "debug", skip_all, fields(host = link.url.split('/').nth(2).unwrap_or_default()))]
     pub fn check(&self, link: &mut PlayableLink) -> LinkHealth {
-        let first = self.probe_link(link, &request_headers(link, DEFAULT_STREAM_USER_AGENT));
-        let health = match self.retry_with_player_agent(link, &first) {
-            Some(rescued) => rescued,
-            None => self.judge(link, first),
-        };
+        let health = self
+            .ask(link)
+            .unwrap_or_else(|error| LinkHealth::Broken(error.to_string()));
         log_check_verdict(link, &health);
         health
+    }
+
+    /// Like [`Self::check`], telling a host that refuses the stream (a broken [`LinkHealth`]) from
+    /// one that could not be reached at all (an error).
+    pub fn ask(&self, link: &mut PlayableLink) -> Result<LinkHealth, extension_repo::RepoError> {
+        let first = self.probe_link(link, &request_headers(link, DEFAULT_STREAM_USER_AGENT));
+        if let Some(rescued) = self.retry_with_player_agent(link, &first) {
+            return Ok(rescued);
+        }
+        Ok(self.judge(link, &first?))
     }
 
     /// When the host refused the browser User-Agent and the link names none of its own, asks
@@ -162,7 +170,7 @@ impl StreamChecker {
         }
         let url = core_model::redact_url(&link.url);
         let retry = self.probe_link(link, &request_headers(link, FALLBACK_STREAM_USER_AGENT));
-        let health = self.judge(link, retry);
+        let health = self.judge(link, &retry.ok()?);
         if !health.is_working() {
             tracing::debug!(%url, "the host refused the player User-Agent too");
             return None;
@@ -178,16 +186,12 @@ impl StreamChecker {
         Some(health)
     }
 
-    /// Judges a probe's outcome for `link`.
-    fn judge(&self, link: &PlayableLink, outcome: ProbeOutcome) -> LinkHealth {
-        let response = match outcome {
-            Ok(response) => response,
-            Err(error) => return LinkHealth::Broken(error.to_string()),
-        };
-        let mut health = classify(&link.link_type, &response);
+    /// Judges a host's answer for `link`.
+    fn judge(&self, link: &PlayableLink, response: &ProbeResponse) -> LinkHealth {
+        let mut health = classify(&link.link_type, response);
         if let LinkHealth::Working { decoding, flaw, .. } = &mut health {
             *decoding = self.decoding_of(link, &response.head);
-            *flaw = flaw_of(link, &response, self.expected_length);
+            *flaw = flaw_of(link, response, self.expected_length);
         }
         health
     }

@@ -176,6 +176,7 @@ fn start_at_uses_the_given_position_instead_of_the_saved_one() {
         start_position_ms: 77_000,
         seeking: player_api::Seeking::Anywhere,
         expected_length: crate::ExpectedLength::Any,
+        is_reopened: false,
     };
     service.start_at(item(), &stream).expect("starts");
     assert_eq!(
@@ -193,6 +194,7 @@ fn start_at_hands_the_player_how_far_it_may_jump() {
         start_position_ms: 0,
         seeking: player_api::Seeking::WithinDownloaded,
         expected_length: crate::ExpectedLength::Any,
+        is_reopened: false,
     };
     service.start_at(item(), &stream).expect("starts");
     assert_eq!(
@@ -411,6 +413,7 @@ fn resuming_partway_saves_again_only_once_it_moved_enough_from_there() {
         start_position_ms: 30_000,
         seeking: player_api::Seeking::Anywhere,
         expected_length: crate::ExpectedLength::Any,
+        is_reopened: false,
     };
     service.start_at(item(), &stream).expect("starts");
     clock.set(2_000);
@@ -546,12 +549,50 @@ fn playing_from_forty_minutes(
         start_position_ms: 40 * MINUTE,
         seeking: Seeking::Anywhere,
         expected_length,
+        is_reopened: false,
     };
     service.start_at(item(), &stream).expect("starts");
     (service, player, progress, resume)
 }
 
 const MINUTE: i64 = 60_000;
+
+/// The connection was lost: mpv says the film ended, and stays there while it is reopened.
+#[test]
+fn an_interrupted_stream_keeps_its_place_and_writes_it_once() {
+    let (service, player, progress, resume) = playing_from_forty_minutes(an_episode());
+    let broke_off = PlaybackStatus {
+        duration_ms: 45 * MINUTE,
+        is_length_known: true,
+        ..status(PlaybackState::Ended, 30 * MINUTE)
+    };
+    player.report(broke_off);
+    tick(&service);
+    let kept = (30 * MINUTE, "ep1".to_owned());
+    assert_eq!(place(&progress, &resume), kept);
+    // Nothing is written again while it stays there.
+    progress.remove("P", "ep1").expect("removes");
+    tick(&service);
+    assert_eq!(progress.get("P", "ep1").expect("get"), None);
+}
+
+#[test]
+fn start_at_tells_the_player_that_a_stream_is_opened_once_more() {
+    let (service, player, ..) = setup();
+    for is_reopened in [false, true] {
+        let stream = StreamSelection {
+            link: &link(),
+            subtitles: &[],
+            start_position_ms: 7_000,
+            seeking: Seeking::Anywhere,
+            expected_length: crate::ExpectedLength::Any,
+            is_reopened,
+        };
+        service.start_at(item(), &stream).expect("starts");
+        let requests = player.requests.lock().expect("lock");
+        assert_eq!(requests.last().map(|r| r.is_reopened), Some(is_reopened));
+    }
+}
 
 fn an_episode() -> crate::ExpectedLength {
     crate::ExpectedLength::of_title("TvSeries", true, None)

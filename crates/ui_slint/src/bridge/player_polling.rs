@@ -4,7 +4,7 @@
 //! Frames used to be copied only on the 200 ms UI tick, so video played at 5 frames per second.
 //! They now have their own 16 ms timer and are copied only when a new one exists.
 
-use player_api::{MediaTrack, PlaybackState, TrackKind};
+use player_api::{MediaTrack, PlaybackState, PlaybackStatus, TrackKind};
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::check_text::subtitles_loading_text;
@@ -12,7 +12,7 @@ use crate::feedback_text::{audio_only, waiting_text};
 use crate::online_subtitle_text::FINDING_ONLINE_TEXT;
 use crate::seek_bar::format_time;
 use crate::track_menu::{track_rows, TrackRow};
-use crate::{CloudStream, TrackChoice};
+use crate::{CloudStream, StreamInterruption, TrackChoice};
 
 use super::bridge_context::BridgeContext;
 use super::direct_video::{hide_direct_video, show_direct_video};
@@ -25,6 +25,7 @@ use super::player_feedback::show_notices;
 use super::player_seeking::{send_due_seek, shown_position};
 use super::player_timeline::show_timeline;
 use super::source_flaws::watch_flaws;
+use super::stream_recovery::{follow_interruption, show_interruption};
 use super::subtitle_timing::sync_subtitle_timing;
 
 /// Updates position, times, pause, buffering, tracks and the video surface size.
@@ -35,23 +36,9 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     if !ui.get_player_open() {
         return;
     }
-    let status = playback.tick();
-    let position_ms = shown_position(ctx, status.position_ms);
-    ui.set_position_ms(position_ms as f32);
-    ui.set_duration_ms(status.duration_ms.max(1) as f32);
-    ui.set_position_text(format_time(position_ms).into());
-    ui.set_duration_text(format_time(status.duration_ms).into());
-    let is_live = ctx
-        .session
-        .borrow()
-        .target
-        .as_ref()
-        .is_some_and(|item| item.kind.is_live());
-    ui.set_player_live(is_live);
-    ui.set_paused(status.state == PlaybackState::Paused);
-    ui.set_player_waiting(waiting_text(&status).into());
-    ui.set_player_audio_only(audio_only(&status));
-    ui.set_fullscreen(ui.window().is_fullscreen());
+    let told = playback.tick();
+    let status = show_interruption(ctx, ui, &told);
+    show_status(ctx, ui, &status);
     let tracks = playback.tracks();
     show_tracks_if_changed(ctx, ui, &tracks);
     find_missing_subtitles(ctx, &status, &tracks);
@@ -63,10 +50,38 @@ pub(crate) fn poll_player(ctx: &BridgeContext, ui: &CloudStream) {
     show_timeline(ctx, ui, &status);
     follow_window_size(ctx, ui);
     sync_keep_awake(ctx, ui.get_player_open(), &status.state);
-    if watch_flaws(ctx, ui, &status, &notices) {
+    if ctx.session.borrow().is_opening || watch_flaws(ctx, ui, &status, &notices) {
         return;
     }
-    react_to_status(ctx, ui, &status.state);
+    if !follow_interruption(ctx, ui, &told) {
+        react_to_status(ctx, ui, &told.state);
+    }
+}
+
+/// Position, times, pause and what the picture waits for.
+fn show_status(ctx: &BridgeContext, ui: &CloudStream, status: &PlaybackStatus) {
+    let position_ms = shown_position(ctx, status.position_ms);
+    ui.set_position_ms(position_ms as f32);
+    ui.set_duration_ms(status.duration_ms.max(1) as f32);
+    ui.set_position_text(format_time(position_ms).into());
+    ui.set_duration_text(format_time(status.duration_ms).into());
+    let session = ctx.session.borrow();
+    let is_live = session
+        .target
+        .as_ref()
+        .is_some_and(|item| item.kind.is_live());
+    ui.set_player_live(is_live);
+    ui.set_paused(status.state == PlaybackState::Paused);
+    // The card says it when the connection was lost.
+    let is_away = ui.global::<StreamInterruption>().get_shown();
+    let waiting = if is_away {
+        String::new()
+    } else {
+        waiting_text(status)
+    };
+    ui.set_player_waiting(waiting.into());
+    ui.set_player_audio_only(audio_only(status));
+    ui.set_fullscreen(ui.window().is_fullscreen());
 }
 
 /// Clears cached track menus immediately when switching sources so stale tracks never linger.

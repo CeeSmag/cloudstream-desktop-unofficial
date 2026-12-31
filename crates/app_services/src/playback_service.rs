@@ -100,6 +100,7 @@ impl PlaybackService {
                 start_position_ms,
                 seeking: Seeking::Anywhere,
                 expected_length: ExpectedLength::Any,
+                is_reopened: false,
             },
         )
     }
@@ -127,6 +128,7 @@ impl PlaybackService {
         );
         request.interceptor_id = interceptor_id;
         request.seeking = stream.seeking;
+        request.is_reopened = stream.is_reopened;
         self.subtitle_timing.begin_video(&*self.player, &item);
         if let Err(error) = self.player.play(&request) {
             self.hook_state
@@ -312,7 +314,9 @@ impl PlaybackService {
 
     fn save_if_due(&self, current: &mut ActivePlayback, status: &PlaybackStatus) {
         let watching = matches!(status.state, PlaybackState::Playing | PlaybackState::Paused);
-        let finished = status.state == PlaybackState::Ended;
+        // The player may stay at an end for minutes, when the stream was interrupted.
+        let finished = status.state == PlaybackState::Ended
+            && place_reached(current.expected_length, status) != Some(current.last_saved_ms);
         let moved = (status.position_ms - current.last_saved_ms).abs() >= SAVE_EVERY_MS;
         if finished || (watching && moved) {
             self.save_progress(current, status);

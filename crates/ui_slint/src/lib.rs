@@ -30,6 +30,7 @@ mod home_timing;
 mod icon_address;
 mod installed_filter;
 mod interface_pauses;
+mod interruption;
 mod keep_awake_policy;
 mod language_country;
 mod language_flag;

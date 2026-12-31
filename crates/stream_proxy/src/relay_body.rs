@@ -6,18 +6,22 @@ use std::time::{Duration, Instant};
 use crate::entry_kind::EntryKind;
 use crate::http_response::write_head;
 use crate::origin_fetch::OriginResponse;
+use crate::resumed_body::{ResumedBody, Source};
 use crate::stream_session::StreamSession;
 
 /// How much is copied at a time.
 const CHUNK_BYTES: usize = 64 * 1024;
 
 /// The longest one answer may take to pass on. A piece of a stream is a few seconds of video; one
-/// that takes longer than this has stalled, and the player asks again.
-const RELAY_DEADLINE: Duration = Duration::from_secs(180);
+/// that takes longer than this has stalled, and the player asks again. A stream that is one file is
+/// read for as long as it plays: cut there, a host that sends only whole files could not go on.
+const PIECE_DEADLINE: Duration = Duration::from_secs(180);
 
 /// What is being relayed and for whom.
 pub(crate) struct RelayJob<'a> {
     pub(crate) session: &'a StreamSession,
+    /// Where the rest comes from when the answer breaks off.
+    pub(crate) source: Source<'a>,
     pub(crate) kind: EntryKind,
     /// Answer a `HEAD` request: the head only.
     pub(crate) head_only: bool,
@@ -43,22 +47,24 @@ fn relay_headers(response: &OriginResponse, kind: EntryKind) -> Vec<(&'static st
     headers
 }
 
-/// Copies `body` to `out` until it ends, the stream is revoked or the deadline passes. A body that
-/// breaks off is logged and ends the answer; the player sees a short answer and asks again.
+/// Copies `body` to `out` until it ends, the stream is revoked or `deadline` passes. A body that
+/// breaks off for good ends the answer; the player sees a short answer and asks again.
 fn copy_body(
     out: &mut impl Write,
     body: &mut dyn Read,
     session: &StreamSession,
+    deadline: Option<Duration>,
 ) -> std::io::Result<()> {
     let mut chunk = vec![0u8; CHUNK_BYTES];
     let started = Instant::now();
-    while !session.is_revoked() && started.elapsed() < RELAY_DEADLINE {
+    let is_late = || deadline.is_some_and(|deadline| started.elapsed() >= deadline);
+    while !session.is_revoked() && !is_late() {
         let count = match body.read(&mut chunk) {
             Ok(0) => return Ok(()),
             Ok(count) => count,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(error) => {
-                tracing::warn!(%error, "the stream's host stopped sending in the middle of a piece");
+                log_broken_off(session, &error);
                 return Ok(());
             }
         };
@@ -68,12 +74,25 @@ fn copy_body(
     Ok(())
 }
 
+fn log_broken_off(session: &StreamSession, error: &std::io::Error) {
+    if session.patience().is_known_to_be_lost() {
+        tracing::debug!(%error, "a piece of the lost stream stays short");
+    } else {
+        tracing::warn!(%error, "the stream's host stopped sending in the middle of a piece");
+    }
+}
+
+/// Whether passing this on means that the stream plays: a key or a file's head does not.
+fn is_media(status: u16, kind: EntryKind) -> bool {
+    (200..300).contains(&status) && !matches!(kind, EntryKind::Key | EntryKind::Init)
+}
+
 /// Writes the head of `response` and then its body, preceded by `prefix` (bytes already taken
 /// from the body to look at them).
 pub(crate) fn relay(
     out: &mut impl Write,
     job: &RelayJob<'_>,
-    mut response: OriginResponse,
+    response: OriginResponse,
     prefix: &[u8],
 ) -> std::io::Result<()> {
     write_head(out, response.status, &relay_headers(&response, job.kind))?;
@@ -81,7 +100,12 @@ pub(crate) fn relay(
         return Ok(());
     }
     out.write_all(prefix)?;
-    copy_body(out, &mut *response.body, job.session)
+    if is_media(response.status, job.kind) {
+        job.session.patience().note_played();
+    }
+    let deadline = job.source.is_piece.then_some(PIECE_DEADLINE);
+    let mut body = ResumedBody::new(job.source, response, prefix.len());
+    copy_body(out, &mut body, job.session, deadline)
 }
 
 #[cfg(test)]
@@ -97,7 +121,11 @@ mod tests {
             url: "https://h.test/p.m3u8".to_owned(),
             ..StreamSpec::default()
         };
-        Arc::new(StreamSession::new("ab".to_owned(), &spec))
+        Arc::new(StreamSession::new(
+            "ab".to_owned(),
+            &spec,
+            Duration::from_secs(30),
+        ))
     }
 
     /// A body that never ends and revokes the stream when it is read for the third time.
@@ -125,7 +153,7 @@ mod tests {
             reads: 0,
         };
         let mut sink = Vec::new();
-        copy_body(&mut sink, &mut body, &session).expect("a cut answer is not an error");
+        copy_body(&mut sink, &mut body, &session, None).expect("a cut answer is not an error");
         assert_eq!(body.reads, 3, "no read after the revoke");
         assert_eq!(sink, b"xxx");
     }
@@ -135,7 +163,13 @@ mod tests {
         let session = session();
         session.revoke();
         let mut sink = Vec::new();
-        copy_body(&mut sink, &mut Cursor::new(b"data".to_vec()), &session).expect("no error");
+        copy_body(
+            &mut sink,
+            &mut Cursor::new(b"data".to_vec()),
+            &session,
+            None,
+        )
+        .expect("no error");
         assert!(sink.is_empty());
     }
 
@@ -152,7 +186,7 @@ mod tests {
             }
         }
         let mut sink = Vec::new();
-        copy_body(&mut sink, &mut BreaksOff(false), &session()).expect("no error");
+        copy_body(&mut sink, &mut BreaksOff(false), &session(), None).expect("no error");
         assert_eq!(sink, b"abc");
     }
 
@@ -167,7 +201,12 @@ mod tests {
                 Ok(())
             }
         }
-        let result = copy_body(&mut Closed, &mut Cursor::new(b"data".to_vec()), &session());
+        let result = copy_body(
+            &mut Closed,
+            &mut Cursor::new(b"data".to_vec()),
+            &session(),
+            None,
+        );
         assert_eq!(result.expect_err("fails").kind(), ErrorKind::BrokenPipe);
     }
 
@@ -189,7 +228,7 @@ mod tests {
             }
         }
         let mut sink = Vec::new();
-        copy_body(&mut sink, &mut Interrupted(0), &session()).expect("no error");
+        copy_body(&mut sink, &mut Interrupted(0), &session(), None).expect("no error");
         assert_eq!(
             sink, b"firstsecond",
             "an interrupted read is not the end of the piece"

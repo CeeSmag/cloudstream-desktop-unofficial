@@ -13,6 +13,7 @@ use crate::audio_attacher::{attach_external_audio_in_background, ExternalAudioRe
 use crate::event_worker::EventWorker;
 use crate::external_tracks::{remove_external_tracks, virtual_index, ExternalTracks};
 use crate::frame_renderer::wants_embedding;
+use crate::kept_tracks::{KeptSubtitle, KeptTracks};
 use crate::load_gate::LoadGate;
 use crate::loadfile_log::log_loadfile;
 use crate::mpv_api::{MpvApi, MpvHandle};
@@ -39,6 +40,7 @@ pub struct MpvPlayer {
     stream_generation: Arc<AtomicU64>,
     audio_preference: Arc<AudioPreference>,
     subtitle_preference: Arc<SubtitlePreference>,
+    kept_tracks: Arc<KeptTracks>,
     event_thread: Option<JoinHandle<()>>,
     outputs: VideoOutputs,
     notice: Arc<StreamNotice>,
@@ -109,6 +111,7 @@ impl MpvPlayer {
         let stream_generation = Arc::new(AtomicU64::new(0));
         let audio_preference = Arc::new(AudioPreference::default());
         let subtitle_preference = Arc::new(SubtitlePreference::default());
+        let kept_tracks = Arc::new(KeptTracks::default());
         let event_thread = start_event_thread(EventWorker {
             handle: Arc::clone(&handle),
             tracker: Arc::clone(&tracker),
@@ -117,6 +120,7 @@ impl MpvPlayer {
             stream_generation: Arc::clone(&stream_generation),
             audio_preference: Arc::clone(&audio_preference),
             subtitle_preference: Arc::clone(&subtitle_preference),
+            kept_tracks: Arc::clone(&kept_tracks),
             reported_subtitle_tracks: std::sync::atomic::AtomicUsize::new(0),
             direct: outputs.direct().map(Arc::clone),
             notice: Arc::clone(&notice),
@@ -129,6 +133,7 @@ impl MpvPlayer {
             stream_generation,
             audio_preference,
             subtitle_preference,
+            kept_tracks,
             event_thread: Some(event_thread),
             outputs,
             notice,
@@ -146,6 +151,9 @@ impl MpvPlayer {
 
     fn select_subtitle_track(&self, generation: u64, id: Option<i64>) -> Result<(), PlayerError> {
         self.subtitle_preference.mark_changed_by_viewer(generation);
+        if let Some(chosen) = self.subtitle_of(generation, id) {
+            self.kept_tracks.change_subtitle(generation, chosen);
+        }
         let _guard = self.external_tracks.lock_subtitle_switch();
         remove_external_tracks(&self.handle, TrackKind::Subtitle);
         match id {
@@ -179,7 +187,22 @@ impl MpvPlayer {
         Ok(())
     }
 
+    /// The subtitle that `id` stands for; `None` for a file that is not there any more.
+    fn subtitle_of(&self, generation: u64, id: Option<i64>) -> Option<KeptSubtitle> {
+        let Some(id) = id else {
+            return Some(KeptSubtitle::Off);
+        };
+        match virtual_index(id) {
+            None => Some(KeptSubtitle::Own(id)),
+            Some(index) => {
+                let file = self.external_tracks.subtitle_at(generation, index)?;
+                Some(KeptSubtitle::File(file))
+            }
+        }
+    }
+
     fn select_audio_track(&self, generation: u64, id: Option<i64>) -> Result<(), PlayerError> {
+        self.kept_tracks.change_audio(generation, id);
         if let Some(index) = id.and_then(virtual_index) {
             let Some(file) = self.external_tracks.audio_at(generation, index) else {
                 tracing::warn!(
@@ -241,12 +264,18 @@ impl VideoPlayer for MpvPlayer {
         apply_request_options(&self.handle, request)?;
         // Register external subtitles and separate audio metadata under one lock with the new
         // stream generation: only the active track of each kind is ever attached to libmpv.
-        let _generation = self.external_tracks.reset_for_stream(
+        let before = self.stream_generation.load(Ordering::SeqCst);
+        let generation = self.external_tracks.reset_for_stream(
             &self.stream_generation,
             request.subtitles.clone(),
             request.audio_files.clone(),
         );
-        self.unpause_before_new_stream();
+        if request.is_reopened {
+            self.kept_tracks.hand_on(before, generation);
+            self.subtitle_preference.hand_on(before, generation);
+        } else {
+            self.unpause_before_new_stream();
+        }
         self.tracker.begin_loading();
         log_loadfile(request);
         let outcome = self.gate.load(&request.url);

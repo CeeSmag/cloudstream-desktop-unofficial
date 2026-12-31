@@ -132,6 +132,14 @@ pub(crate) struct Session {
     pub(crate) expected_length: app_services::ExpectedLength,
     /// What the player found wrong with the source that plays.
     pub(crate) flaws: crate::flaw_watch::FlawWatch,
+    /// A video was opened and its stream has not started: the player still speaks of the one
+    /// before, whose end says nothing about this one.
+    pub(crate) is_opening: bool,
+    /// The interruption of the stream that plays, while its connection is lost.
+    pub(crate) interruption: crate::interruption::Interruption,
+    /// Held while the video's sources are being asked whether they answer again; letting go of it
+    /// stops the asking.
+    pub(crate) asking_sources: Option<Arc<()>>,
     /// The saved repositories, in the database's order.
     pub(crate) repositories: Vec<core_model::RepositoryEntry>,
     /// The plugins the repositories offer, in the repositories' order.
@@ -220,8 +228,10 @@ impl Session {
         self.load_focus = LoadFocus::Auto;
         self.tickets.cancel(RequestKind::Open);
         self.open_ticket = None;
+        self.is_opening = false;
         self.tickets.cancel(RequestKind::Skips);
         self.forget_online_subtitles();
+        self.forget_interruption();
         self.seeks.cancel();
         self.clicks = ClickSorter::default();
     }
@@ -274,6 +284,12 @@ impl Session {
         self.last_frame = 0;
     }
 
+    /// Another stream starts, or none: whatever the last one was waiting for is over.
+    pub(crate) fn forget_interruption(&mut self) {
+        self.interruption = crate::interruption::Interruption::default();
+        self.asking_sources = None;
+    }
+
     /// Puts the subtitle's lines away, with the answer of a file still being read.
     pub(crate) fn forget_line_match(&mut self) -> Option<super::subtitle_line_match::LineMatch> {
         self.tickets.cancel(RequestKind::SubtitleLines);
@@ -283,6 +299,7 @@ impl Session {
     /// Clears per-stream UI state when a different video starts opening.
     pub(crate) fn reset_for_new_open(&mut self) {
         self.check_card.reset_for_video();
+        self.is_opening = true;
         self.start_over = None;
         self.forget_line_match();
         self.forget_online_subtitles();
@@ -297,6 +314,7 @@ impl Session {
         self.sources_refreshing = false;
         self.load_focus = LoadFocus::Auto;
         self.tickets.cancel(RequestKind::Skips);
+        self.forget_interruption();
         self.seeks.cancel();
         self.timeline = Timeline::default();
         self.source_checks.clear();

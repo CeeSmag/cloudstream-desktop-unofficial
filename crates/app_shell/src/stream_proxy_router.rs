@@ -581,5 +581,9 @@ mod tests {
 mod live_tests;
 
 #[cfg(test)]
+#[path = "stream_drop_live_tests.rs"]
+mod drop_live_tests;
+
+#[cfg(test)]
 #[path = "stream_proxy_router_notice_tests.rs"]
 mod notice_tests;

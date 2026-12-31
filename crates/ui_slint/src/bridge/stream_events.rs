@@ -1,6 +1,7 @@
 //! Shows how the opening of a video goes, delivers ready subtitles, and starts the picked stream.
 
 use playback_session::{CheckedOpen, LoadFocus, OpenProgress};
+use player_api::PlaybackState;
 
 use crate::check_text::{
     can_skip_check, check_detail, check_fraction, check_title, sources_loading_text,
@@ -12,7 +13,9 @@ use crate::CloudStream;
 use super::bridge_context::BridgeContext;
 use super::layer_lifecycle::on_layer4_enter;
 use super::online_subtitle_panel::on_online_file_ready;
-use super::player_exit::{arm_playback_plugin_parker, enter_playback_cloudflare_quiet};
+use super::player_exit::{
+    arm_playback_plugin_parker, enter_playback_cloudflare_quiet, exit_player, release_unused_player,
+};
 use super::player_polling::sync_subtitles_indicator;
 use super::session::resolve_selected_index;
 use super::source_flaws::leave_flawed_source;
@@ -143,6 +146,25 @@ pub(crate) fn on_open_finished(ctx: &BridgeContext, ui: &CloudStream) {
     if ui.get_player_open() {
         enter_playback_cloudflare_quiet(ctx);
         arm_playback_plugin_parker(ctx);
+    }
+}
+
+/// No stream was found. When it was the next episode and the one before is over, there is nothing
+/// left to show and the player closes; one that still plays goes on.
+pub(crate) fn on_open_failed(ctx: &BridgeContext, ui: &CloudStream, error: String) {
+    on_open_finished(ctx, ui);
+    ui.set_open_busy(false);
+    release_unused_player(ctx, ui);
+    let was_opening = std::mem::take(&mut ctx.session.borrow_mut().is_opening);
+    let playback = ctx.services.playback.as_ref();
+    let is_over = playback.is_some_and(|playback| {
+        let state = playback.status().state;
+        !matches!(state, PlaybackState::Playing | PlaybackState::Paused)
+    });
+    if was_opening && is_over && ui.get_player_open() {
+        exit_player(ctx, ui, Some(error));
+    } else {
+        ui.set_notice(error.into());
     }
 }
 

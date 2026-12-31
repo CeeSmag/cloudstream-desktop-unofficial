@@ -75,10 +75,7 @@ impl SubtitlePreference {
     /// Allows upgrading to a strictly higher-priority language arriving late, unless the viewer
     /// already made a manual choice for this stream.
     pub(crate) fn may_choose(&self, generation: u64, rank: usize) -> bool {
-        let this_stream = generation + 1;
-        if self.languages().is_empty()
-            || self.changed_by_viewer_for.load(Ordering::SeqCst) == this_stream
-        {
+        if self.languages().is_empty() || self.is_changed_by_viewer(generation) {
             return false;
         }
         match *self.chosen.lock().unwrap_or_else(PoisonError::into_inner) {
@@ -90,6 +87,22 @@ impl SubtitlePreference {
     /// Records the automatic choice of priority `rank` for stream `generation`.
     pub(crate) fn mark_chosen(&self, generation: u64, rank: usize) {
         *self.chosen.lock().unwrap_or_else(PoisonError::into_inner) = Some((generation, rank));
+    }
+
+    /// Stream `from` is opened once more as stream `to`: what was decided for it still counts.
+    pub(crate) fn hand_on(&self, from: u64, to: u64) {
+        if self.is_changed_by_viewer(from) {
+            self.mark_changed_by_viewer(to);
+        }
+        let mut chosen = self.chosen.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((generation, _)) = chosen.as_mut().filter(|(of, _)| *of == from) {
+            *generation = to;
+        }
+    }
+
+    /// Whether the viewer picked (or turned off) a subtitle of stream `generation` themselves.
+    pub(crate) fn is_changed_by_viewer(&self, generation: u64) -> bool {
+        self.changed_by_viewer_for.load(Ordering::SeqCst) == generation + 1
     }
 
     /// The viewer picked (or turned off) a subtitle of stream `generation` themselves.
@@ -153,6 +166,21 @@ mod tests {
             preferred_subtitle_choice(&tracks, &[]),
             SubtitleChoice::NotYet
         );
+    }
+
+    /// The viewer turned subtitles off, or a language was found, before the stream broke off.
+    #[test]
+    fn hand_on_keeps_what_was_decided_for_the_same_stream_opened_once_more() {
+        let preference = SubtitlePreference::default();
+        preference.set_languages(vec![arabic(), ENGLISH]);
+        preference.mark_chosen(4, 1);
+        preference.hand_on(4, 5);
+        assert!(!preference.may_choose(5, 1), "English shows already");
+        assert!(preference.may_choose(5, 0), "Arabic may still come");
+        preference.mark_changed_by_viewer(5);
+        preference.hand_on(5, 6);
+        assert!(!preference.may_choose(6, 0), "the viewer decided");
+        assert!(preference.may_choose(7, 1), "another video starts afresh");
     }
 
     #[test]

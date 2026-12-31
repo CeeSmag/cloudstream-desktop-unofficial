@@ -23,6 +23,7 @@ mod hls_rewrite;
 mod http_request;
 mod http_response;
 mod origin_fetch;
+mod patience;
 mod playlist_response;
 mod proxy_config;
 mod proxy_error;
@@ -33,6 +34,7 @@ mod proxy_url;
 mod relay_body;
 mod request_handler;
 mod resolve_reference;
+mod resumed_body;
 mod session_registry;
 mod session_token;
 #[cfg(test)]

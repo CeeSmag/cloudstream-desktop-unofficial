@@ -32,11 +32,13 @@ fn jump_to(ctx: &BridgeContext, target_ms: i64) {
     if !may_jump(ctx, playback, target_ms) {
         return;
     }
-    ctx.session
-        .borrow_mut()
-        .seeks
-        .send_now(target_ms, Instant::now());
-    report("seek", playback.seek_to(target_ms));
+    if !ctx.session.borrow_mut().interruption.move_to(target_ms) {
+        ctx.session
+            .borrow_mut()
+            .seeks
+            .send_now(target_ms, Instant::now());
+        report("seek", playback.seek_to(target_ms));
+    }
     if let Some(ui) = ctx.window() {
         show_position(&ui, target_ms);
         show_feedback(
@@ -54,14 +56,16 @@ fn seek_by(ctx: &BridgeContext, delta_ms: i64) {
         return;
     };
     let now = Instant::now();
-    let status = playback.tick();
-    let (base, is_live) = {
+    let told = playback.tick();
+    let (status, base, is_live) = {
         let session = ctx.session.borrow();
+        let status = session.interruption.shown(told);
         let is_live = session
             .target
             .as_ref()
             .is_some_and(|item| item.kind.is_live());
-        (session.seeks.seek_base(status.position_ms, now), is_live)
+        let base = session.seeks.seek_base(status.position_ms, now);
+        (status, base, is_live)
     };
     let Some(target) = relative_seek_target(base, delta_ms, status.duration_ms, is_live) else {
         return;
@@ -69,9 +73,11 @@ fn seek_by(ctx: &BridgeContext, delta_ms: i64) {
     if !may_jump(ctx, playback, target) {
         return;
     }
-    let send = ctx.session.borrow_mut().seeks.press(target, now);
-    if let Some(target) = send {
-        report("seek", playback.seek_to(target));
+    if !ctx.session.borrow_mut().interruption.move_to(target) {
+        let send = ctx.session.borrow_mut().seeks.press(target, now);
+        if let Some(target) = send {
+            report("seek", playback.seek_to(target));
+        }
     }
     if let Some(ui) = ctx.window() {
         show_position(&ui, target);

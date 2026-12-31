@@ -12,6 +12,9 @@ pub struct ProxyConfig {
     pub write_timeout: Duration,
     /// How long `shutdown` waits for connections that are still being served.
     pub shutdown_wait: Duration,
+    /// How long a stream that has played waits for a lost connection before the player hears of
+    /// it. The player itself gives a request up after a minute.
+    pub patience: Duration,
 }
 
 impl Default for ProxyConfig {
@@ -21,6 +24,7 @@ impl Default for ProxyConfig {
             request_timeout: Duration::from_secs(10),
             write_timeout: Duration::from_secs(30),
             shutdown_wait: Duration::from_secs(3),
+            patience: Duration::from_secs(30),
         }
     }
 }

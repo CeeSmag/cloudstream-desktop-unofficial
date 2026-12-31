@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use player_api::{DirectVideoTarget, MediaTrack, PlayerNotice, TrackKind};
+use player_api::{AudioSource, DirectVideoTarget, MediaTrack, PlayerNotice, TrackKind};
 
 use crate::audio_attacher::{
     attach_external_audio_in_background, has_audio_track, ExternalAudioRequest,
@@ -16,6 +16,7 @@ use crate::external_tracks::{
 };
 use crate::health_watch::HealthWatch;
 use crate::hwdec_problem::HwdecProblem;
+use crate::kept_tracks::KeptTracks;
 use crate::length_watch::LengthWatch;
 use crate::load_tracker::LoadTracker;
 use crate::mpv_api::MpvHandle;
@@ -46,6 +47,8 @@ pub(crate) struct EventWorker {
     pub(crate) stream_generation: StreamGeneration,
     pub(crate) audio_preference: Arc<AudioPreference>,
     pub(crate) subtitle_preference: Arc<SubtitlePreference>,
+    /// The tracks of a stream that ended, for when it is opened once more.
+    pub(crate) kept_tracks: Arc<KeptTracks>,
     /// How many subtitle tracks the track list showed the last time it was logged.
     pub(crate) reported_subtitle_tracks: AtomicUsize,
     /// mpv's own surface, when the player started with one.
@@ -65,6 +68,10 @@ impl EventWorker {
         let mut sound = SoundWatch::default();
         while !self.stop_flag.load(Ordering::Relaxed) {
             let event = self.handle.wait_event(EVENT_WAIT);
+            if matches!(event, MpvEvent::EndFile(_)) {
+                // Before anyone can see that it ended and open it again.
+                self.keep_tracks(loads.loaded());
+            }
             self.tracker.apply(event);
             let generation = self.stream_generation.load(Ordering::SeqCst);
             loads.apply(event, generation);
@@ -95,9 +102,11 @@ impl EventWorker {
             "stream loaded"
         );
         self.refresh_tracks(loaded);
-        self.attach_initial_audio_if_silent(loaded);
+        if !self.put_tracks_back(generation) {
+            self.attach_initial_audio_if_silent(loaded);
+            self.apply_audio_preference();
+        }
         self.refresh_chapters();
-        self.apply_audio_preference();
         report_audio_status(
             generation,
             &self.tracker.tracks(),
@@ -175,7 +184,15 @@ impl EventWorker {
         let Some(file) = self.external_tracks.audio_at(generation, 0) else {
             return;
         };
-        if !self.external_tracks.set_active_audio(generation, Some(0)) {
+        self.attach_audio(generation, 0, file);
+    }
+
+    /// Loads the separate audio file `index` and plays it.
+    pub(crate) fn attach_audio(&self, generation: u64, index: usize, file: AudioSource) {
+        if !self
+            .external_tracks
+            .set_active_audio(generation, Some(index))
+        {
             return;
         }
         attach_external_audio_in_background(ExternalAudioRequest {
@@ -183,7 +200,7 @@ impl EventWorker {
             current: Arc::clone(&self.stream_generation),
             external_tracks: Arc::clone(&self.external_tracks),
             generation,
-            index: 0,
+            index,
             file,
         });
     }
@@ -239,6 +256,11 @@ impl EventWorker {
         let generation = self.stream_generation.load(Ordering::SeqCst);
         let get = |name: &str| self.handle.get_string(name);
         let mpv_tracks = read_tracks(get);
+        if mpv_tracks.is_empty() && loaded == Some(generation) {
+            // mpv is closing the file and has not said so yet: its tracks are still wanted, for
+            // when the stream is opened once more.
+            return;
+        }
         let mut merged = self.external_tracks.merged_tracks(generation, &mpv_tracks);
         if loaded == Some(generation) && self.apply_subtitle_preference(&merged, generation) {
             let refreshed = read_tracks(get);

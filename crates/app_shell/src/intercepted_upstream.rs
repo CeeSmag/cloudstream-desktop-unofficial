@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use app_services::InterceptedFetcher;
-use core_model::redact_url;
 use extension_api::{InterceptedRequest, ProviderGateway, VideoInterceptorId};
 use stream_proxy::{Hop, HopResponse, Upstream, UpstreamError};
+
+use crate::gateway_upstream_error::upstream_error;
 
 /// Executes every hop of a proxied stream session through a plugin's open video interceptor.
 pub(crate) struct InterceptedUpstream {
@@ -34,18 +35,7 @@ impl Upstream for InterceptedUpstream {
                 headers: response.headers,
                 body: response.body,
             }),
-            Err(error) => {
-                let target = redact_url(&hop.url);
-                tracing::warn!(
-                    target = %target,
-                    %error,
-                    "intercepted upstream request failed"
-                );
-                Err(UpstreamError::Request {
-                    host: target,
-                    reason: error.to_string(),
-                })
-            }
+            Err(error) => Err(upstream_error(&hop.url, &error)),
         }
     }
 }

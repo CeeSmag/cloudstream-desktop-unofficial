@@ -90,6 +90,7 @@ mod storage_settings_callbacks;
 mod storage_usage_view;
 mod stream_events;
 mod stream_opening;
+mod stream_recovery;
 mod stream_refresh;
 mod subtitle_delivery;
 mod subtitle_language_change;

@@ -1,0 +1,89 @@
+import { Theme } from "theme.slint";
+
+/// The stream that plays lost its connection (set from Rust while it is away).
+export global StreamInterruption {
+    in-out property <bool> shown;
+    /// The app stopped trying by itself.
+    in-out property <bool> given-up;
+    /// Where the video goes on, such as `58:12`.
+    in-out property <string> place;
+    /// The video has more sources than the one that plays.
+    in-out property <bool> has-others;
+    callback try-again();
+}
+
+/// Says that the connection was lost and what happens now; with a button once the app gave up.
+export component StreamInterruptionCard inherits Rectangle {
+    width: content.preferred-width;
+    height: content.preferred-height;
+    border-radius: 14px;
+    background: #0b101ce8;
+    border-width: 1px;
+    border-color: #ffffff22;
+    drop-shadow-blur: 22px;
+    drop-shadow-color: #00000090;
+
+    // A click on the card must not pause the video behind it.
+    TouchArea { }
+
+    content := VerticalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 22px;
+        padding-bottom: 22px;
+        spacing: 8px;
+        Text {
+            text: StreamInterruption.given-up ? "The video can't be reached" : "The connection was lost";
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: StreamInterruption.given-up
+                ? "Your place at " + StreamInterruption.place + " is kept." + (StreamInterruption.has-others ? " You can also pick another source." : "")
+                : "Trying again. The video goes on at " + StreamInterruption.place + ".";
+            color: Theme.text-secondary;
+            font-size: 14px;
+            horizontal-alignment: center;
+        }
+        if StreamInterruption.given-up: HorizontalLayout {
+            alignment: center;
+            padding-top: 8px;
+            Rectangle {
+                height: 40px;
+                width: button-row.preferred-width;
+                border-radius: 10px;
+                background: button-touch.has-hover ? Theme.accent-hi : Theme.accent;
+                animate background { duration: 120ms; }
+                accessible-role: AccessibleRole.button;
+                accessible-label: "Try again";
+                accessible-action-default => { StreamInterruption.try-again(); }
+                button-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { StreamInterruption.try-again(); }
+                }
+                button-row := HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: "Try again";
+                        color: #ffffff;
+                        font-size: 14px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "Space";
+                        color: #ffffffb0;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
