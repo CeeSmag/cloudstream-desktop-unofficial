@@ -31,6 +31,8 @@ pub struct StreamSelection<'a> {
     pub seeking: Seeking,
     /// How long the title is: a video that is far too short for it does not count as watched.
     pub expected_length: ExpectedLength,
+    /// It is the stream that just broke off, opened once more: what the viewer chose for it stays.
+    pub is_reopened: bool,
 }
 
 /// What is being watched; carried into saved progress.
@@ -107,6 +109,7 @@ pub(crate) fn build_request(
         audio_files: audio_sources(&link.audio_tracks),
         interceptor_id: None,
         seeking: Seeking::Anywhere,
+        is_reopened: false,
     }
 }
 

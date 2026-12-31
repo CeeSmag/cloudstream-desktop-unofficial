@@ -19,6 +19,21 @@ pub fn is_over_watch_threshold(position_ms: i64, duration_ms: i64) -> bool {
     (position_ms as f64) / (duration_ms as f64) >= NEXT_WATCH_EPISODE_PERCENTAGE
 }
 
+/// Whether the stream stopped well before the end of the video: its connection was lost, or the
+/// file is cut short. mpv reports both as if the video had finished. Only a stream whose whole
+/// length is known tells; one that stopped in the end credits is over.
+pub fn has_ended_early(status: &PlaybackStatus) -> bool {
+    status.state == PlaybackState::Ended
+        && status.is_length_known
+        && status.duration_ms > 0
+        && !is_over_watch_threshold(status.position_ms, status.duration_ms)
+}
+
+/// Whether the video was watched to its end, not only as far as its stream came.
+fn has_finished(status: &PlaybackStatus) -> bool {
+    status.state == PlaybackState::Ended && !has_ended_early(status)
+}
+
 /// The place in the title the viewer has reached, or `None` when the stream says nothing about it
 /// and what is stored must stay as it is.
 ///
@@ -35,7 +50,7 @@ pub(crate) fn place_reached(expected: ExpectedLength, status: &PlaybackStatus) -
     if !has_played || is_another_video {
         return None;
     }
-    Some(if status.state == PlaybackState::Ended {
+    Some(if has_finished(status) {
         status.duration_ms
     } else {
         status.position_ms
@@ -63,8 +78,8 @@ pub(crate) fn resume_change(
     if item.detail_url.is_empty() {
         return ResumeChange::Nothing;
     }
-    let finished = status.state == PlaybackState::Ended
-        || is_over_watch_threshold(status.position_ms, status.duration_ms);
+    let finished =
+        has_finished(status) || is_over_watch_threshold(status.position_ms, status.duration_ms);
     let (media_key, season, episode) = match (&item.next_episode, finished) {
         (_, false) => (item.media_key.clone(), item.season, item.episode),
         (Some(next), true) => (next.media_key.clone(), next.season, next.episode),

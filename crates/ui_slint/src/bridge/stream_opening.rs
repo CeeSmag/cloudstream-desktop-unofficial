@@ -302,8 +302,14 @@ fn empty_item(provider: &str) -> PlaybackItem {
     }
 }
 
-/// Plays stream `index` of the open list where `plan` says.
-fn play_stream(ctx: &BridgeContext, index: usize, plan: StartPlan) -> Result<(), String> {
+/// Plays stream `index` of the open list where `plan` says; `is_reopened` when it is the one that
+/// just broke off, so the player keeps what the viewer chose for it.
+pub(crate) fn play_stream(
+    ctx: &BridgeContext,
+    index: usize,
+    plan: StartPlan,
+    is_reopened: bool,
+) -> Result<(), String> {
     let Some(playback) = &ctx.services.playback else {
         return Err("no player".into());
     };
@@ -324,6 +330,7 @@ fn play_stream(ctx: &BridgeContext, index: usize, plan: StartPlan) -> Result<(),
         start_position_ms: plan.start_ms(),
         seeking: plan.seeking(),
         expected_length,
+        is_reopened,
     };
     playback
         .start_at(item, &stream)
@@ -363,7 +370,7 @@ pub(crate) fn start_selected(ctx: &BridgeContext, ui: &CloudStream, index: usize
     let wanted_ms = resume_position(ctx);
     let plan = start_plan(seek, wanted_ms);
     log_chosen_stream(ctx, index, plan, "starting the stream the opening picked");
-    match play_stream(ctx, index, plan) {
+    match play_stream(ctx, index, plan, false) {
         Ok(()) => {
             let mut session = ctx.session.borrow_mut();
             session.flaws.started(ChosenBy::App, wanted_ms);
@@ -414,7 +421,7 @@ pub(crate) fn switch_to(ctx: &BridgeContext, index: usize, wanted_ms: i64, chose
     let seek = ctx.session.borrow().seek_of(index);
     let plan = start_plan(seek, wanted_ms);
     log_chosen_stream(ctx, index, plan, "switching the source");
-    match play_stream(ctx, index, plan) {
+    match play_stream(ctx, index, plan, false) {
         Ok(()) => {
             let mut session = ctx.session.borrow_mut();
             session.selected = index;

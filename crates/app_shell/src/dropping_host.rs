@@ -7,6 +7,11 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+/// About 10 Mbit/s: a host on this PC would otherwise have sent the film before its line drops.
+const CHUNK_BYTES: usize = 64 * 1024;
+const CHUNK_PAUSE: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct Line {
@@ -97,7 +102,11 @@ fn answer(stream: &mut TcpStream, folder: &Path) -> std::io::Result<()> {
         "HTTP/1.1 {status}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
-    stream.write_all(body)
+    for chunk in body.chunks(CHUNK_BYTES) {
+        stream.write_all(chunk)?;
+        std::thread::sleep(CHUNK_PAUSE);
+    }
+    Ok(())
 }
 
 fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {

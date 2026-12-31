@@ -47,6 +47,7 @@ fn play(service: &PlaybackService, item: PlaybackItem, url: &str) {
         start_position_ms: 0,
         seeking: Seeking::Anywhere,
         expected_length: crate::ExpectedLength::Any,
+        is_reopened: false,
     };
     service.start_at(item, &stream).expect("plays");
 }

@@ -295,3 +295,29 @@ fn a_length_that_still_grows_is_not_told_as_the_whole_length() {
     tracker.update_progress(known);
     assert_eq!(tracker.snapshot().whole_length_ms(), Some(5_400_000));
 }
+
+/// mpv has closed the file (no length any more) but not said yet that it ended.
+#[test]
+fn a_known_length_stays_when_mpv_closes_the_file_before_the_end_is_heard_of() {
+    let tracker = StatusTracker::default();
+    tracker.apply(MpvEvent::FileLoaded);
+    let reading = |position_ms, duration_ms| Reading {
+        position_ms,
+        duration_ms,
+        is_length_known: duration_ms > 0,
+        ..Reading::default()
+    };
+    tracker.update_progress(reading(23_000, 240_000));
+    tracker.update_progress(reading(23_800, 0));
+    tracker.set_length(0, false);
+    tracker.apply(MpvEvent::EndFile(EndReason::Finished));
+    let status = tracker.snapshot();
+    assert_eq!((status.position_ms, status.duration_ms), (23_800, 240_000));
+    assert!(status.is_length_known);
+    // The next stream starts without it.
+    tracker.begin_loading();
+    tracker.apply(MpvEvent::FileLoaded);
+    tracker.update_progress(reading(100, 0));
+    let status = tracker.snapshot();
+    assert_eq!((status.duration_ms, status.is_length_known), (0, false));
+}

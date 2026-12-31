@@ -60,9 +60,48 @@ fn resume_change_at_90_percent_points_at_the_next_episode() {
 }
 
 #[test]
-fn resume_change_ended_early_still_points_at_the_next_episode() {
+fn resume_change_an_end_without_a_known_length_points_at_the_next_episode() {
     let change = resume_change(&episode_one(), &status(PlaybackState::Ended, 10_000), 7);
     assert_eq!(saved_episode(change), Some(("ep2".into(), Some(2), 7)));
+}
+
+/// The end mpv reports for a stream of a known length.
+fn ended_at(position_ms: i64) -> PlaybackStatus {
+    PlaybackStatus {
+        is_length_known: true,
+        ..status(PlaybackState::Ended, position_ms)
+    }
+}
+
+#[test]
+fn a_stream_that_stops_well_before_its_known_length_was_not_watched_to_the_end() {
+    let place = |status: &PlaybackStatus| place_reached(ExpectedLength::Any, status);
+    let early = ended_at(40_000);
+    assert!(has_ended_early(&early));
+    assert_eq!(place(&early), Some(40_000), "the place is kept");
+    let change = resume_change(&episode_one(), &early, 7);
+    assert_eq!(saved_episode(change), Some(("ep1".into(), Some(1), 7)));
+    // In the end credits it is over, as always.
+    for over in [ended_at(90_000), ended_at(99_900)] {
+        assert!(!has_ended_early(&over));
+        assert_eq!(place(&over), Some(100_000));
+    }
+}
+
+#[test]
+fn has_ended_early_needs_an_end_and_a_known_length() {
+    let playing = PlaybackStatus {
+        state: PlaybackState::Playing,
+        ..ended_at(40_000)
+    };
+    let no_length = PlaybackStatus {
+        duration_ms: 0,
+        ..ended_at(40_000)
+    };
+    let told_nothing = status(PlaybackState::Ended, 40_000);
+    for status in [playing, no_length, told_nothing] {
+        assert!(!has_ended_early(&status), "{status:?}");
+    }
 }
 
 #[test]

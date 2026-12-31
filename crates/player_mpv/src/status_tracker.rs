@@ -153,8 +153,7 @@ impl StatusTracker {
             return;
         }
         status.position_ms = reading.position_ms;
-        status.duration_ms = reading.duration_ms;
-        status.is_length_known = reading.is_length_known;
+        note_length(status, reading.duration_ms, reading.is_length_known);
         status.buffered_ms = reading.buffered_ms;
         status.is_buffering = reading.is_buffering;
         status.buffer_percent = reading.buffer_percent;
@@ -168,8 +167,7 @@ impl StatusTracker {
         let mut tracked = self.lock();
         let status = &mut tracked.status;
         if matches!(status.state, PlaybackState::Playing | PlaybackState::Paused) {
-            status.duration_ms = duration_ms;
-            status.is_length_known = is_known;
+            note_length(status, duration_ms, is_known);
         }
     }
 
@@ -187,6 +185,15 @@ impl StatusTracker {
     /// Replaces a generic failure with a more specific message.
     pub(crate) fn fail(&self, reason: String) {
         self.lock().status.state = PlaybackState::Failed(reason);
+    }
+}
+
+/// Takes the length mpv tells. It closes a file a moment before it says that the file ended, and
+/// has no length then: a known one stays, for it tells whether the stream was over or broke off.
+fn note_length(status: &mut PlaybackStatus, duration_ms: i64, is_known: bool) {
+    if duration_ms > 0 || !status.is_length_known {
+        status.duration_ms = duration_ms;
+        status.is_length_known = is_known;
     }
 }
 

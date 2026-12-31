@@ -1,15 +1,19 @@
 //! T4: the connection drops while the real libmpv plays, and comes back.
 //!
 //! Needs libmpv and a folder of clips of a few minutes: `ts/index.m3u8` and `fmp4/index.m3u8`
-//! (complete playlists with pieces of 4 s) and `film.mkv`:
+//! (complete playlists with pieces of 4 s), `master.m3u8` (`ts` with a second sound), `film.mkv`,
+//! its first tenth as `cut_film.mkv`, and `one.srt` / `two.srt`:
 //! `CS_LIBMPV_PATH=...\libmpv-2.dll CS_DROP_CLIPS=...\clips cargo test -p app_shell --lib -- --ignored drop --nocapture`
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_services::RoutedPlayer;
-use player_api::{CacheLimits, PlaybackRequest, PlaybackState, StreamKind, VideoPlayer};
+use app_services::{has_ended_early, RoutedPlayer};
+use player_api::{
+    CacheLimits, PlaybackRequest, PlaybackState, PlaybackStatus, StreamKind, SubtitleSource,
+    TrackKind, VideoPlayer,
+};
 use player_mpv::{locate_libmpv, MpvPlayer, PlayerOptions};
 
 use crate::dropping_host::DroppingHost;
@@ -146,4 +150,156 @@ fn a_drop_longer_than_a_small_buffer_only_waits() {
     assert_eq!(noticed.state, Some(PlaybackState::Playing));
     assert!(noticed.jumps.is_empty(), "a hole: {:?}", noticed.jumps);
     assert!(noticed.waited > Duration::from_secs(2), "{noticed:?}");
+}
+
+/// Waits until the stream is over and returns what the player says then.
+fn wait_for_the_end(player: &dyn VideoPlayer, within: Duration) -> PlaybackStatus {
+    let deadline = Instant::now() + within;
+    loop {
+        let status = player.status();
+        if matches!(
+            status.state,
+            PlaybackState::Ended | PlaybackState::Failed(_)
+        ) {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "no end: {status:?}");
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+fn once_more(request: &PlaybackRequest, broke_off: &PlaybackStatus) -> PlaybackRequest {
+    PlaybackRequest {
+        start_position_ms: broke_off.position_ms,
+        is_reopened: true,
+        ..request.clone()
+    }
+}
+
+fn selected(player: &dyn VideoPlayer, kind: TrackKind) -> Option<i64> {
+    let tracks = player.tracks();
+    let mut of_kind = tracks.iter().filter(|track| track.kind == kind);
+    of_kind.find(|track| track.selected).map(|track| track.id)
+}
+
+fn srt(name: &str) -> SubtitleSource {
+    SubtitleSource {
+        url: clips().join(name).to_string_lossy().into_owned(),
+        language: "English".to_owned(),
+    }
+}
+
+/// A plain file goes to the player directly, whose own client gives up at once: it plays what it
+/// has and says the film ended. Opened again, it goes on there with the viewer's subtitle, and
+/// paused if they paused it meanwhile.
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and clips (CS_DROP_CLIPS)"]
+fn a_drop_ends_a_file_early_and_reopened_it_goes_on_as_it_was() {
+    let host = DroppingHost::serving(clips());
+    let player = player(2_000_000);
+    player.set_preferred_subtitles(&[player_api::ENGLISH]);
+    let request = PlaybackRequest {
+        url: host.url("film.mkv"),
+        subtitles: vec![srt("one.srt"), srt("two.srt")],
+        ..PlaybackRequest::default()
+    };
+    player.play(&request).expect("accepted");
+    wait_until_playing(&player, 3_000);
+    player.show_subtitle_file(&srt("two.srt")).expect("shows");
+    host.drop_line();
+    let broke_off = wait_for_the_end(&player, Duration::from_secs(70));
+    println!("broke off: {broke_off:?}");
+    assert!(has_ended_early(&broke_off), "{broke_off:?}");
+    player.set_paused(true).expect("paused");
+    host.come_back();
+    player
+        .play(&once_more(&request, &broke_off))
+        .expect("accepted");
+    let paused = watch(&player, Duration::from_secs(2));
+    assert_eq!(paused.state, Some(PlaybackState::Paused));
+    assert!(
+        (paused.position_ms - broke_off.position_ms).abs() < 500,
+        "{paused:?}"
+    );
+    assert_eq!(player.shown_subtitle_file(), Some(srt("two.srt")));
+    player.set_paused(false).expect("plays");
+    let after = watch(&player, Duration::from_secs(5));
+    assert_eq!(after.state, Some(PlaybackState::Playing));
+    assert!(
+        after.position_ms > broke_off.position_ms + 4_000,
+        "{after:?}"
+    );
+}
+
+/// The proxy waits 30 s; after that the stream ends early, without a hole. Opened again it goes on
+/// there, with the sound the viewer had chosen and without a subtitle, as they had turned it off.
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and clips (CS_DROP_CLIPS)"]
+fn a_drop_longer_than_the_patience_ends_an_hls_stream_early_and_reopened_it_goes_on() {
+    let host = DroppingHost::serving(clips());
+    let player = player(2_000_000);
+    player.set_preferred_subtitles(&[player_api::ENGLISH]);
+    let request = PlaybackRequest {
+        url: host.url("master.m3u8"),
+        kind: StreamKind::Hls,
+        subtitles: vec![srt("one.srt")],
+        ..PlaybackRequest::default()
+    };
+    player.play(&request).expect("accepted");
+    wait_until_playing(&player, 3_000);
+    let audio: Vec<i64> = player
+        .tracks()
+        .iter()
+        .filter(|track| track.kind == TrackKind::Audio)
+        .map(|track| track.id)
+        .collect();
+    let other = *audio.last().expect("sound");
+    assert_ne!(selected(&player, TrackKind::Audio), Some(other));
+    player
+        .select_track(TrackKind::Audio, Some(other))
+        .expect("switches");
+    player.select_track(TrackKind::Subtitle, None).expect("off");
+    host.drop_line();
+    let started = Instant::now();
+    let broke_off = wait_for_the_end(&player, Duration::from_secs(60));
+    println!("broke off after {:?}: {broke_off:?}", started.elapsed());
+    assert!(
+        started.elapsed() > Duration::from_secs(25),
+        "it gave up too soon"
+    );
+    assert!(has_ended_early(&broke_off), "{broke_off:?}");
+    host.come_back();
+    player
+        .play(&once_more(&request, &broke_off))
+        .expect("accepted");
+    wait_until_playing(&player, broke_off.position_ms + 3_000);
+    assert!(
+        player.status().position_ms < broke_off.position_ms + 6_000,
+        "a jump"
+    );
+    assert_eq!(selected(&player, TrackKind::Audio), Some(other));
+    assert_eq!(selected(&player, TrackKind::Subtitle), None);
+}
+
+/// A file that is cut short ends at the same place again, however often it is opened.
+#[test]
+#[ignore = "needs libmpv (CS_LIBMPV_PATH) and clips (CS_DROP_CLIPS)"]
+fn a_drop_is_not_what_ends_a_file_that_is_cut_short() {
+    let host = DroppingHost::serving(clips());
+    let player = player(64 << 20);
+    let request = PlaybackRequest {
+        url: host.url("cut_film.mkv"),
+        start_position_ms: 20_000,
+        ..PlaybackRequest::default()
+    };
+    player.play(&request).expect("accepted");
+    let end = wait_for_the_end(&player, Duration::from_secs(20));
+    println!("ended: {end:?}");
+    assert!(has_ended_early(&end), "{end:?}");
+    for _ in 0..3 {
+        player.play(&once_more(&request, &end)).expect("accepted");
+        let again = wait_for_the_end(&player, Duration::from_secs(5));
+        println!("again: {again:?}");
+        assert!(again.position_ms <= end.position_ms + 1_000, "{again:?}");
+    }
 }
