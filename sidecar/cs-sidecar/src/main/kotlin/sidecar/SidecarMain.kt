@@ -10,8 +10,12 @@ import com.lagradost.runtime.loader.stubs.URLStub
 import com.lagradost.runtime.security.PluginSecurityBlockedException
 import com.lagradost.runtime.security.PluginSecurityVerifier
 import com.lagradost.runtime.security.RequiresPermissionException
+import sidecar.plugindata.OpenedSettings
+import sidecar.plugindata.OpenedSettingsWatch
+import sidecar.plugindata.PluginDataMain
 import sidecar.settingsui.PluginCookies
 import sidecar.settingsui.PluginSettingsUiHost
+import java.io.File
 import java.io.InputStream
 import java.io.PrintStream
 import kotlin.system.exitProcess
@@ -27,6 +31,7 @@ private const val MAX_LOGGED_PARAMS = 300
  * plugins load ([ProviderService.loadExtension]).
  */
 fun main() {
+    if (PluginDataMain.isWanted) return PluginDataMain.serve()
     val guarded = try {
         GuardedLibraryLoader.ofThisProgram()
     } catch (failure: Exception) {
@@ -100,7 +105,18 @@ private class SidecarRequests(
     private val settings: PluginSettingsHost,
     private val settingsUi: PluginSettingsUiHost,
 ) : RequestHandler {
+    private val opened = OpenedSettingsWatch(System.getProperty("cloudstream.data.dir")?.let { OpenedSettings(File(it)) })
+
     override fun handle(request: Request): Any? {
+        if (request.method == "load_extension") opened.runs(request.params["path"].asText())
+        try {
+            return answer(request)
+        } finally {
+            opened.look()
+        }
+    }
+
+    private fun answer(request: Request): Any? {
         val params = request.params
         return when (request.method) {
             "plugin_settings" -> settings.list(params["path"].asText())

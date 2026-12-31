@@ -134,7 +134,7 @@ pub fn clean_debug_logs(
     report
 }
 
-/// Deletes stale exchange files or directories inside `<data>/sidecar/cloudflare/`.
+/// Deletes stale exchange files or directories inside a `cloudflare` folder plugins ask for site checks in.
 pub fn clean_stale_cloudflare(
     cloudflare_dir: &Path,
     max_age: Duration,

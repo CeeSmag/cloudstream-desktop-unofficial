@@ -113,7 +113,7 @@ fn dismissed_id(event: &CloudflareEvent) -> Option<String> {
 fn pending_request_is_answered_when_the_viewer_dismisses_it() {
     let dir = folder("ask");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -145,7 +145,7 @@ fn pending_request_is_answered_when_the_viewer_dismisses_it() {
 fn a_burst_for_an_allowed_site_reaches_the_helper_whole_while_the_banner_hears_one_check() {
     let dir = folder("burst");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(["site.test".to_owned()]),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -202,7 +202,7 @@ fn requests_for_one_site_share_one_prompt_and_the_prompted_request_is_the_one_op
     let dir = folder("now");
     let allowed = AllowedHosts::default();
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: allowed.clone(),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -235,7 +235,7 @@ fn requests_for_one_site_share_one_prompt_and_the_prompted_request_is_the_one_op
 fn viewer_click_after_the_provider_withdraws_does_not_open_a_window() {
     let dir = folder("expired");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -262,7 +262,7 @@ fn viewer_click_after_the_provider_withdraws_does_not_open_a_window() {
 fn retry_immediately_dismissed_cancels_its_new_window_id() {
     let dir = folder("retry");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(["site.test".into()]),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -295,7 +295,7 @@ fn retry_immediately_dismissed_cancels_its_new_window_id() {
 fn browser_fetch_without_helper_is_answered_gone_at_once() {
     let dir = folder("orphan");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: None,
         passes: None,
@@ -316,7 +316,7 @@ fn browser_fetch_without_helper_is_answered_gone_at_once() {
 fn allowed_site_without_helper_is_declined_with_reason() {
     let dir = folder("nohelper");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(["site.test".to_owned()]),
         helper: None,
         passes: None,
@@ -341,7 +341,7 @@ fn helper_exit_after_publishing_success_preserves_the_terminal_result() {
     let host = "site.test";
     let id = "committed";
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new([host.to_owned()]),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -362,7 +362,7 @@ fn helper_exit_after_publishing_success_preserves_the_terminal_result() {
 fn a_burst_for_an_unapproved_site_asks_the_viewer_once_and_the_rest_fail_at_once() {
     let dir = folder("unapproved");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -405,7 +405,7 @@ fn a_burst_for_an_unapproved_site_asks_the_viewer_once_and_the_rest_fail_at_once
 fn when_the_provider_withdraws_the_prompted_request_the_banner_passes_to_the_next_one() {
     let dir = folder("withdraw");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(["site.test".to_owned()]),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -429,7 +429,7 @@ fn when_the_provider_withdraws_the_prompted_request_the_banner_passes_to_the_nex
 fn dismissing_the_prompt_retires_every_request_that_waited_behind_it() {
     let dir = folder("dismiss");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(["site.test".to_owned()]),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -489,7 +489,7 @@ fn write_concurrently(dir: &Path) {
 fn concurrent_requests_for_several_sites_are_all_answered_and_only_owners_speak() {
     let dir = folder("stress");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(["one.test".into(), "two.test".into(), "three.test".into()]),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -525,7 +525,7 @@ fn args_recording_helper(dir: &Path) -> HelperLaunch {
 fn started_with(name: &str, windows: Option<usize>) -> String {
     let dir = folder(name);
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(vec!["site.test".to_owned()]),
         helper: Some(args_recording_helper(&dir)),
         passes: None,
@@ -565,7 +565,7 @@ fn beats(dir: &Path) -> usize {
 fn a_helper_that_keeps_serving_browser_fetches_is_not_closed_as_idle() {
     let dir = folder("serving");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::new(vec!["site.test".to_owned()]),
         helper: Some(fetch_serving_helper(&dir)),
         passes: None,

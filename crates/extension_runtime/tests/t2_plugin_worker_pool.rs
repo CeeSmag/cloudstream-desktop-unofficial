@@ -6,16 +6,16 @@
 use std::path::Path;
 
 use extension_api::ProviderGateway;
-use extension_runtime::{PluginWorkerPool, SidecarLaunchConfig};
+use extension_runtime::{PluginLaunches, PluginWorkerPool, SidecarLaunchConfig};
 
 fn pool() -> PluginWorkerPool {
-    PluginWorkerPool::new(SidecarLaunchConfig {
+    PluginWorkerPool::new(PluginLaunches::without_data(SidecarLaunchConfig {
         program: env!("CARGO_BIN_EXE_fake_sidecar").into(),
         args: Vec::new(),
         environment: Vec::new(),
         os_fs_sandbox: false,
         spawner: None,
-    })
+    }))
 }
 
 /// The process id of the worker that answered a search of `provider`.

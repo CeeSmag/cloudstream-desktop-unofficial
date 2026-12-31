@@ -155,7 +155,9 @@ still recognises. This has not been checked on a real Windows PC.
 
 ### Converted jars
 
-The sidecar converts each plugin to a JVM jar once and keeps it in `<data>/sidecar/cache/plugins/`.
+The sidecar converts each plugin to a JVM jar once and keeps it in `<data>/sidecar/cache/plugins/`
+(trusted plugins: `<data>/sidecar_trusted/cache/plugins/`, which untrusted ones cannot reach). Removing the plugin
+deletes it from both.
 It reuses that jar only when its stamp (`<name>-jvm.jar.sha256`) holds the SHA-256 of the plugin file
 being loaded (`PluginJarStamp`, patched into the pinned loader by `scripts/patch_extension_loader.py`).
 Upstream compared modification times instead. A rolled-back or reverted plugin keeps its old time,

@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use crate::exchange::{REQUEST, RESULT};
 use crate::{CloudflareEvent, HelperStatus, IssuedPass, Outcome, VerifyRequest, CHECK_REFUSED};
 
 use super::watch::{answer, published_status, Watcher};
@@ -126,7 +127,7 @@ impl Watcher<'_> {
             .times
             .log(&request.host, outcome, reason, Instant::now());
         if entry.too_late {
-            let answer = self.dir.join(format!("result-{}.txt", request.id));
+            let answer = self.exchange.file(RESULT, &request.id);
             if let Err(error) = std::fs::remove_file(answer) {
                 tracing::debug!(%error, id = %request.id, "no unread answer to remove");
             }
@@ -225,7 +226,7 @@ impl Watcher<'_> {
             match entry.stage {
                 RequestStage::Helper(owner) if pid == Some(owner) => {
                     let had_reader = !entry.too_late;
-                    let is_over = !entry.live(&self.dir) && !entry.outlive_provider();
+                    let is_over = !entry.live(&self.exchange) && !entry.outlive_provider();
                     if is_over || (had_reader && entry.too_late) {
                         tracing::debug!(%id, goes_on = !is_over, "the plugin no longer waits for this check");
                     }
@@ -239,7 +240,7 @@ impl Watcher<'_> {
                     self.requests.insert(id, entry);
                 }
                 RequestStage::Helper(_) | RequestStage::Withdrawing(_) => self.helper_exited(entry),
-                _ if entry.live(&self.dir) => {
+                _ if entry.live(&self.exchange) => {
                     self.requests.insert(id, entry);
                 }
                 _ => self.expire(entry),
@@ -249,7 +250,7 @@ impl Watcher<'_> {
 
     fn helper_exited(&mut self, entry: PendingRequest) {
         let request = &entry.request;
-        match published_status(&self.dir, request) {
+        match published_status(&self.exchange, request) {
             Ok(Some(status)) => {
                 self.requests.insert(request.id.clone(), entry);
                 self.browser_status(status);
@@ -259,7 +260,7 @@ impl Watcher<'_> {
             Ok(None)
                 if matches!(entry.stage, RequestStage::Helper(_))
                     && !entry.too_late
-                    && entry.live(&self.dir) =>
+                    && entry.live(&self.exchange) =>
             {
                 self.refuse(
                     entry.request,
@@ -281,9 +282,9 @@ impl Watcher<'_> {
         let id = entry.request.id;
         match entry.stage {
             RequestStage::Permission => {
-                if self.dir.join(format!("request-{id}.txt")).is_file() {
+                if self.exchange.has(REQUEST, &id) {
                     answer(
-                        &self.dir,
+                        &self.exchange,
                         &id,
                         &Outcome::Waiting("verification was dismissed".to_owned()),
                     );

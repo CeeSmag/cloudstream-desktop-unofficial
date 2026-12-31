@@ -1,17 +1,16 @@
 //! Everything the helper hands back: answers for the sidecar (files) and statuses for the app (stdout).
 
 use std::io::Write;
-use std::path::PathBuf;
 
 use cloudflare_bridge::{
     format_status, write_fetch_result, write_resolve_event, write_resolve_open,
-    write_resolve_result, write_result, FetchOutcome, HelperStatus, IssuedPass, Outcome,
-    ResolveEvent, ResolveOutcome, VerifyRequest,
+    write_resolve_result, write_result, ExchangeFolders, FetchOutcome, HelperStatus, IssuedPass,
+    Outcome, ResolveEvent, ResolveOutcome, VerifyRequest, RESULT,
 };
 
 /// Where answers go.
 pub(crate) struct Outbox {
-    pub(crate) exchange: PathBuf,
+    pub(crate) exchange: ExchangeFolders,
 }
 
 impl Outbox {
@@ -70,11 +69,7 @@ impl Outbox {
         request: &VerifyRequest,
         outcome: &Outcome,
     ) -> HelperStatus {
-        let already = !request.standalone
-            && self
-                .exchange
-                .join(format!("result-{}.txt", request.id))
-                .is_file();
+        let already = !request.standalone && self.exchange.file(RESULT, &request.id).is_file();
         if already {
             return match outcome {
                 Outcome::Declined(reason) | Outcome::Waiting(reason) => HelperStatus::Failed {
@@ -134,6 +129,8 @@ fn send_status(pipe: &mut impl Write, status: &HelperStatus) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use cloudflare_bridge::{CookieExpiry, CookieParts, CookieValue, PassCookie};
 
     use super::*;
@@ -183,7 +180,7 @@ mod tests {
     fn a_passed_check_reports_its_pass_and_answers_the_sidecar() {
         let dir = folder("passed");
         let out = Outbox {
-            exchange: dir.clone(),
+            exchange: dir.clone().into(),
         };
         let status = out.deliver(&request(false), &passed());
         let (user_agent, cookies) = pass_parts();
@@ -208,7 +205,7 @@ mod tests {
     fn a_browser_clear_check_has_no_pass_to_keep() {
         let dir = folder("clear");
         let out = Outbox {
-            exchange: dir.clone(),
+            exchange: dir.clone().into(),
         };
         let status = out.deliver(
             &request(false),
@@ -224,7 +221,7 @@ mod tests {
     fn a_redirect_check_has_no_pass_to_keep_and_writes_its_location() {
         let dir = folder("redirect");
         let out = Outbox {
-            exchange: dir.clone(),
+            exchange: dir.clone().into(),
         };
         let status = out.deliver(
             &request(false),
@@ -246,7 +243,7 @@ mod tests {
     fn a_declined_or_undeliverable_check_is_a_failure() {
         let dir = folder("declined");
         let out = Outbox {
-            exchange: dir.clone(),
+            exchange: dir.clone().into(),
         };
         let declined = out.deliver(&request(false), &Outcome::Declined("closed".into()));
         assert!(matches!(declined, HelperStatus::Failed { ref reason, .. } if reason == "closed"));
@@ -254,7 +251,9 @@ mod tests {
         assert!(matches!(waiting, HelperStatus::Failed { ref reason, .. } if reason == "later"));
         let blocked = dir.join("not-a-folder");
         std::fs::write(&blocked, "file").expect("file");
-        let broken = Outbox { exchange: blocked };
+        let broken = Outbox {
+            exchange: blocked.into(),
+        };
         let failed = broken.deliver(&request(false), &passed());
         assert!(
             matches!(failed, HelperStatus::Failed { ref reason, .. } if reason.contains("could not be delivered"))
@@ -307,13 +306,13 @@ mod tests {
     fn a_fetch_result_is_handed_to_the_sidecar() {
         let dir = folder("fetch");
         let out = Outbox {
-            exchange: dir.clone(),
+            exchange: dir.clone().into(),
         };
         out.fetch_result("f1", &FetchOutcome::failed("no window"));
         let answer = std::fs::read_to_string(dir.join("fetchresult-f1.txt")).expect("answer");
         assert!(answer.contains("no window"), "{answer}");
         let blocked = Outbox {
-            exchange: dir.join("result-missing").join("x"),
+            exchange: dir.join("result-missing").join("x").into(),
         };
         std::fs::write(dir.join("result-missing"), "file").expect("file");
         blocked.fetch_result("f2", &FetchOutcome::failed("x"));
@@ -324,7 +323,7 @@ mod tests {
     fn a_standalone_retry_writes_no_answer_file() {
         let dir = folder("standalone");
         let out = Outbox {
-            exchange: dir.clone(),
+            exchange: dir.clone().into(),
         };
         let status = out.deliver(&request(true), &passed());
         assert!(matches!(
@@ -342,10 +341,10 @@ mod tests {
     fn deliver_if_unanswered_preserves_existing_watcher_answer() {
         let dir = folder("preserve");
         let out = Outbox {
-            exchange: dir.clone(),
+            exchange: dir.clone().into(),
         };
         let waiting = Outcome::Waiting("paused during video playback".into());
-        write_result(&dir, "r1", &waiting).expect("seed waiting result");
+        write_result(&out.exchange, "r1", &waiting).expect("seed waiting result");
         let status = out.deliver_if_unanswered(
             &request(false),
             &Outcome::Declined("verification was cancelled".into()),

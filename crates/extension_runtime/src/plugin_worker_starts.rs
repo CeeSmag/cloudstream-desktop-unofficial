@@ -116,7 +116,7 @@ impl PluginWorkerPool {
         };
         tracing::info!(path = %path.display(), trusted = record.trusted, "starting plugin worker on first use");
         self.make_room();
-        let worker = (self.spawn)(record.trusted);
+        let worker = (self.start)(path, record.trusted)?;
         if !self.lock_maps().starts.attach(path, &worker) {
             worker.shutdown();
             return Err(changed_meanwhile(path));

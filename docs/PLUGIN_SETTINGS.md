@@ -43,10 +43,47 @@ AnimeSiteD (hardware key attestation) and PlaylistSiteA (not settings) are out o
 All of them keep their values in `SharedPreferences`. In the sidecar that is
 `DesktopSharedPreferences` (pinned `android-stubs`) over `DesktopDataStore` (pinned `common`), which
 stores each value as JSON under `<file>_<key>` in the `KeyValueStore` table of
-`<data>/sidecar/data/cloudstream.db` (SQLite). Files named like the app's own preferences
+`<data>/sidecar/data/cloudstream.db` (SQLite; trusted plugins: `<data>/sidecar_trusted`, below). Files named like the app's own preferences
 (`rebuild_preference`, used by `DataStore.getSharedPrefs`, `settings*`, `*_preferences`) are renamed
 to `<plugin internal name>_` for the plugin that calls them. Every read also registers the key, its
 type and its default in `PluginSettingsSchemaRegistry`.
+
+## Two data folders: untrusted and trusted plugins
+
+An untrusted plugin runs in the operating system's sandbox, which lets it write to `<data>/sidecar`. A trusted
+one runs with the viewer's rights and loads converted code, native libraries and settings from its data folder.
+Until both had one of their own, an untrusted plugin that got past the guards of its JVM could leave code there
+for the next trusted one to run (`trusted_folder_tests.rs` does it with the real sandbox and a real plugin).
+
+| In the app's data folder | The sandbox may | What it is |
+|---|---|---|
+| `sidecar/` | read and write | everything of untrusted plugins; nobody else runs, loads or believes anything in it |
+| `sidecar_trusted/` | nothing | the same for trusted plugins, and `plugin_homes/`: on which side each plugin's data counts |
+| `sidecar_runtime/` | read and run | a copy of Java and the sidecar, only when the installed ones cannot be opened to the sandbox |
+| `extensions/` | read | the installed plugins, for both |
+
+**When the trust of a plugin changes:**
+
+1. Everything the plugin has stored, its settings and its own files, is copied to the other folder and then
+   deleted from where it was.
+2. Settings that other plugins use too are copied but stay for those, and never replace what is already there.
+3. Code goes nowhere: converted JARs, native libraries and their stamps are made afresh on the other side.
+
+Whose a setting is: that of the plugins that open its file. `OpenedSettings.kt` notes the files each plugin opens;
+those of plugins that have not run since are read from their code. A setting nobody is known to open is copied
+towards the trusted side (which may read everything anyway) and never back (it may be another plugin's login).
+
+**How** (`extension_runtime/src/plugin_homes.rs`, `plugin_data_move.rs`): it happens before the plugin's process
+starts, at whatever start finds the data on the wrong side: after a trust change, or the first start of a plugin
+that was trusted before there were two folders. Two short-lived sidecar processes do it, one with the rights of each
+side (`sidecar/plugindata/`), so nothing with the viewer's rights ever opens a file an untrusted plugin may have
+made. The data counts on the old side until a complete copy is on the disk; then one note, written whole or not at
+all, makes the new side count, and only then the old copy goes. The app may end at any point: the next start begins
+again or deletes what is left. If it fails, the plugin does not load, the message says so, and nothing is lost. A
+running plugin holds a lock on its data, so another window of the app cannot move them away from it.
+
+Removing a plugin deletes its converted code from both folders. What it stored is kept, as in the official app, for
+when it is installed again.
 
 ## The plugin's own settings screens
 

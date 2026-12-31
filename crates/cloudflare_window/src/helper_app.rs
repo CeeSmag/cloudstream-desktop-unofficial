@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
-    FetchOutcome, FetchRequest, HelperCommand, HelperStatus, Outcome, VerifyRequest,
+    ExchangeFolders, FetchOutcome, FetchRequest, HelperCommand, HelperStatus, Outcome,
+    VerifyRequest,
 };
 use cloudflare_window::resolve_queue::WaitingPage;
 use tao::event::{Event, WindowEvent};
@@ -49,7 +50,7 @@ const SLIM_AFTER: SlimDelays = SlimDelays {
 };
 
 pub(crate) struct HelperConfig {
-    pub(crate) exchange: PathBuf,
+    pub(crate) exchange: ExchangeFolders,
     pub(crate) profile: PathBuf,
     /// Root directory where per-resolve throwaway browser profiles are created and deleted.
     pub(crate) resolve_profiles: PathBuf,

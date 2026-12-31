@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use crate::helper_protocol::HelperCommand;
 use crate::playback_gate::{decide_incoming_resolve, IncomingResolveDecision};
 use crate::resolve_exchange::{
-    write_resolve_result, ResolveOutcome, ResolveRequest, MAX_RESOLVE_TIMEOUT_MS,
+    write_resolve_result, ResolveOutcome, ResolveRequest, MAX_RESOLVE_TIMEOUT_MS, RESOLVE,
+    RESOLVE_RESULT,
 };
-use crate::CloudflareEvent;
+use crate::{CloudflareEvent, ExchangeFolders};
 
 use super::watch::Watcher;
 
@@ -71,7 +72,7 @@ impl Watcher<'_> {
 
     fn report_resolve_gone(&self, id: String, reason: String) {
         write_resolve_outcome(
-            &self.dir,
+            &self.exchange,
             &id,
             &ResolveOutcome::Gone {
                 reason: reason.clone(),
@@ -104,7 +105,7 @@ impl Watcher<'_> {
             .resolves
             .iter()
             .filter_map(|(id, active)| {
-                let withdrawn = !self.dir.join(format!("resolve-{id}.txt")).is_file();
+                let withdrawn = !self.exchange.has(RESOLVE, id);
                 let timed_out = now >= active.expires;
                 let helper_gone = current_pid != Some(active.pid);
                 (withdrawn || timed_out || helper_gone)
@@ -115,9 +116,9 @@ impl Watcher<'_> {
             self.resolves.remove(&id);
             if !helper_gone {
                 self.cancel_resolve(&id, pid);
-            } else if !self.dir.join(format!("resolveresult-{id}.txt")).is_file() {
+            } else if !self.exchange.has(RESOLVE_RESULT, &id) {
                 write_resolve_outcome(
-                    &self.dir,
+                    &self.exchange,
                     &id,
                     &ResolveOutcome::Gone {
                         reason: "verification helper exited".to_owned(),
@@ -138,8 +139,8 @@ impl Watcher<'_> {
     }
 }
 
-fn write_resolve_outcome(dir: &std::path::Path, id: &str, outcome: &ResolveOutcome) {
-    if let Err(error) = write_resolve_result(dir, id, outcome) {
+fn write_resolve_outcome(exchange: &ExchangeFolders, id: &str, outcome: &ResolveOutcome) {
+    if let Err(error) = write_resolve_result(exchange, id, outcome) {
         tracing::warn!(%error, %id, "could not write webview resolve outcome");
     }
 }

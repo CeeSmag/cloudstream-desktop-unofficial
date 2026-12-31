@@ -1,20 +1,26 @@
 //! The files the sidecar and the app use to hand a Cloudflare verification over.
 //!
 //! The sidecar writes `request-<id>.txt` (`id`, `host`, `url`, one `key=value` per line) in
-//! `<data>/sidecar/cloudflare` when a site answers a plugin with a "verify you are human" page, and
+//! its exchange folder (`exchange_folders.rs`) when a site answers a plugin with a "verify you are human" page, and
 //! waits for `result-<id>.txt` (`ok=true|false`, `userAgent`, one `cookie=name=value` per cookie).
 //! Plain text on purpose: the sidecar side needs no JSON library for it.
 
 use std::collections::HashSet;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use crate::ask_reason::AskReason;
+use crate::exchange_folders::ExchangeFolders;
 use crate::identity_headers::{sanitize_identity_headers, IdentityHeaders};
 use crate::pass_cookie::{clearance_expiry, PassCookie};
 use crate::saved_pass::ServedPass;
+
+/// How the files of a request to verify a site begin.
+pub(crate) const REQUEST: &str = "request-";
+/// How the files with its answers begin.
+pub const RESULT: &str = "result-";
 
 /// A site the sidecar wants verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +95,6 @@ pub enum Outcome {
     /// request without holding it against the site, and asks again next time.
     Waiting(String),
 }
-
-/// Requests older than this were left by a sidecar that is gone.
-const REQUEST_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// Reads a request file; None when it lacks a field or names something that is not a web page.
 pub fn parse_request(text: &str) -> Option<VerifyRequest> {
@@ -182,8 +185,12 @@ pub fn format_saved_result(served: &ServedPass) -> String {
 }
 
 /// Hands a saved pass to the sidecar for request `id`.
-pub fn write_saved_result(dir: &Path, id: &str, served: &ServedPass) -> io::Result<PathBuf> {
-    write_named(dir, &format!("result-{id}"), &format_saved_result(served))
+pub(crate) fn write_saved_result(
+    exchange: &ExchangeFolders,
+    id: &str,
+    served: &ServedPass,
+) -> io::Result<PathBuf> {
+    exchange.write(RESULT, id, &format_saved_result(served))
 }
 
 /// `time` as milliseconds since 1970, the sidecar's clock unit; None before 1970.
@@ -193,76 +200,35 @@ pub(crate) fn epoch_millis(time: SystemTime) -> Option<u128> {
         .map(|since| since.as_millis())
 }
 
-/// Recent files of the exchange folder named `<prefix><id>.txt` whose id is not in `seen`, oldest first:
-/// their text and file name.
-///
-/// The folder is looked at many times a second and also holds whole pages on their way to the sidecar,
-/// so a file is opened only when its name says that it is wanted.
-pub fn fresh_files(dir: &Path, prefix: &str, seen: &HashSet<String>) -> Vec<(String, String)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<(SystemTime, String, String)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let id = name.strip_prefix(prefix)?.strip_suffix(".txt")?;
-            if seen.contains(id) {
-                return None;
-            }
-            let modified = entry.metadata().and_then(|meta| meta.modified()).ok()?;
-            if !modified.elapsed().is_ok_and(|age| age < REQUEST_MAX_AGE) {
-                return None;
-            }
-            let text = std::fs::read_to_string(entry.path()).ok()?;
-            Some((modified, text, name))
-        })
-        .collect();
-    found.sort_by_key(|(modified, _, _)| *modified);
-    found
-        .into_iter()
-        .map(|(_, text, name)| (text, name))
-        .collect()
-}
-
 /// Verification requests that are new since `seen` (which is updated), oldest first.
-pub fn pending_requests(dir: &Path, seen: &mut HashSet<String>) -> Vec<VerifyRequest> {
-    fresh_files(dir, "request-", seen)
+pub fn pending_requests(
+    exchange: &ExchangeFolders,
+    seen: &mut HashSet<String>,
+) -> Vec<VerifyRequest> {
+    exchange
+        .fresh_files(REQUEST, seen)
         .into_iter()
-        .filter_map(|(text, file)| {
-            parse_request(&text).filter(|request| file == format!("request-{}.txt", request.id))
+        .filter_map(|file| {
+            let mut request = parse_request(&file.text)?;
+            file.hand_over(&mut request.id).then_some(request)
         })
         .filter(|request| seen.insert(request.id.clone()))
         .collect()
 }
 
-/// Hands an answer to the sidecar: written whole, then renamed, so the sidecar never reads half of it.
-pub fn write_named(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let partial = dir.join(format!("{name}.tmp"));
-    let done = dir.join(format!("{name}.txt"));
-    std::fs::write(&partial, text)?;
-    std::fs::rename(&partial, &done)?;
-    Ok(done)
-}
-
 /// Hands the verification answer for request `id` to the sidecar.
-pub fn write_result(dir: &Path, id: &str, outcome: &Outcome) -> io::Result<PathBuf> {
-    write_named(dir, &format!("result-{id}"), &format_result(outcome))
-}
-
-/// Empties the folder at start-up: whatever is in it belongs to a sidecar that no longer runs.
-pub fn clear_folder(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let _ = std::fs::remove_file(entry.path());
-    }
+pub fn write_result(
+    exchange: &ExchangeFolders,
+    id: &str,
+    outcome: &Outcome,
+) -> io::Result<PathBuf> {
+    exchange.write(RESULT, id, &format_result(outcome))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::{CookieExpiry, CookieParts, CookieValue};
 
@@ -344,19 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn only_new_files_of_the_wanted_kind_are_read() {
-        let dir = folder("fresh");
-        for name in ["fetch-a", "fetch-b", "fetchresult-c", "request-d"] {
-            std::fs::write(dir.join(format!("{name}.txt")), name).expect("write");
-        }
-        std::fs::write(dir.join("fetch-e.tmp"), "half written").expect("write");
-        let seen = HashSet::from(["a".to_owned()]);
-        let found = fresh_files(&dir, "fetch-", &seen);
-        assert_eq!(found, [("fetch-b".to_owned(), "fetch-b.txt".to_owned())]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn requests_for_different_paths_of_one_origin_share_its_key() {
         let at = |url: &str| VerifyRequest {
             id: "a".into(),
@@ -412,13 +365,14 @@ mod tests {
         std::fs::write(dir.join("request-bad.txt"), "garbage").expect("bad");
         std::fs::write(dir.join("result-one.txt"), "ok=true").expect("result");
         let mut seen = HashSet::new();
-        let first = pending_requests(&dir, &mut seen);
+        let exchange = ExchangeFolders::from(dir.clone());
+        let first = pending_requests(&exchange, &mut seen);
         assert_eq!(
             first.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
             vec!["one"]
         );
         assert!(
-            pending_requests(&dir, &mut seen).is_empty(),
+            pending_requests(&exchange, &mut seen).is_empty(),
             "already handled"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -427,13 +381,15 @@ mod tests {
     #[test]
     fn a_result_is_written_whole_and_the_start_up_clean_up_empties_the_folder() {
         let dir = folder("write");
-        let path = write_result(&dir, "abc", &Outcome::Declined("closed".into())).expect("write");
+        let exchange = ExchangeFolders::from(dir.clone());
+        let path =
+            write_result(&exchange, "abc", &Outcome::Declined("closed".into())).expect("write");
         assert_eq!(
             std::fs::read_to_string(&path).expect("read"),
             "ok=false\nreason=closed\n"
         );
         assert!(!dir.join("result-abc.tmp").exists());
-        clear_folder(&dir);
+        exchange.clear();
         assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }

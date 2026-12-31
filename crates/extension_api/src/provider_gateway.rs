@@ -81,6 +81,12 @@ pub trait ProviderGateway: Send + Sync {
         Ok(())
     }
 
+    /// The unloaded extension at `path` is about to be deleted for good: clears away what was made from it.
+    /// Its settings stay, for when it is installed again. Runtimes that keep nothing ignore it.
+    fn forget_extension(&self, path: &Path) {
+        let _ = path;
+    }
+
     /// The settings of the extension loaded from `path`: what its code reads and what it read while
     /// running, with the stored values (see `docs/PLUGIN_SETTINGS.md`). Runtimes that cannot tell
     /// return `Unavailable`.

@@ -1,7 +1,7 @@
 //! `cloudstream-verify`: the Cloudflare verification helper started by CloudStream.
 //!
-//! Usage: `cloudstream-verify --exchange <dir> --profile <dir> [--max-windows <n>]`. It reads
-//! commands on stdin (`cloudflare_bridge::HelperCommand`), prints statuses on stdout, and exits
+//! Usage: `cloudstream-verify --exchange <dir> [--trusted-exchange <dir>] --profile <dir>
+//! [--max-windows <n>]`. It reads commands on stdin (`cloudflare_bridge::HelperCommand`), prints statuses on stdout, and exits
 //! when stdin closes.
 //!
 //! Second use, on Windows: `cloudstream-verify --pages --profile <dir> --plugin <name> --owner
@@ -48,6 +48,8 @@ mod windows_presentation;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+use cloudflare_bridge::ExchangeFolders;
 
 fn main() -> ExitCode {
     let args = || std::env::args().skip(1);
@@ -97,12 +99,13 @@ fn parse_pages_args(args: impl Iterator<Item = String>) -> Option<pages::PagesCo
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Option<(helper_app::HelperConfig, bool)> {
-    let (mut exchange, mut profile, mut resolve_profiles, mut debug, mut max_windows) =
-        (None, None, None, false, None);
+    let (mut exchange, mut trusted, mut profile) = (None, None, None);
+    let (mut resolve_profiles, mut debug, mut max_windows) = (None, false, None);
     let mut args = args;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--exchange" => exchange = args.next().map(PathBuf::from),
+            "--trusted-exchange" => trusted = args.next().map(PathBuf::from),
             "--profile" => profile = args.next().map(PathBuf::from),
             "--resolve-profiles" => resolve_profiles = args.next().map(PathBuf::from),
             "--debug" => debug = true,
@@ -114,7 +117,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Option<(helper_app::HelperC
     let resolve_profiles = resolve_profiles.unwrap_or_else(|| default_resolve_profiles(&profile));
     Some((
         helper_app::HelperConfig {
-            exchange: exchange?,
+            exchange: ExchangeFolders::new(exchange?, trusted),
             profile,
             resolve_profiles,
             max_windows: max_windows.unwrap_or(helper_app::DEFAULT_MAX_WINDOWS),
@@ -144,6 +147,26 @@ mod tests {
         let (config, _) = parse(&["--exchange", "e", "--profile", "p", "--max-windows", "2"])
             .expect("valid arguments");
         assert_eq!(config.max_windows, 2);
+    }
+
+    #[test]
+    fn parse_args_reads_where_trusted_plugins_ask() {
+        let folder = PathBuf::from;
+        let (config, _) = parse(&[
+            "--exchange",
+            "e",
+            "--trusted-exchange",
+            "t",
+            "--profile",
+            "p",
+        ])
+        .expect("valid arguments");
+        assert_eq!(
+            config.exchange,
+            ExchangeFolders::new(folder("e"), Some(folder("t")))
+        );
+        let (config, _) = parse(&["--exchange", "e", "--profile", "p"]).expect("valid");
+        assert_eq!(config.exchange, folder("e").into());
     }
 
     #[test]

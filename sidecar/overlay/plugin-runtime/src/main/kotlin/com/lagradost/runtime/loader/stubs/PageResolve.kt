@@ -11,7 +11,7 @@ import java.util.UUID
 
 /**
  * Executes a `WebViewResolver` request by exchanging atomic files with the desktop app's
- * `cloudstream-verify` helper inside `<data>/sidecar/cloudflare`.
+ * `cloudstream-verify` helper inside the `cloudflare` folder of its data folder.
  *
  * The sidecar runs `requestCallBack` and `scriptCallback` locally in strict event order (`0, 1, 2…`)
  * so Android semantics ("callback returning true destroys the WebView") are preserved verbatim.
