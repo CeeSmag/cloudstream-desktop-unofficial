@@ -33,6 +33,10 @@ pub trait RpcTransport: Send + Sync {
         let _ = (method, params, timeout);
     }
 
+    /// Stops the runtime; the next call starts a fresh one, which first repeats what
+    /// [`Self::remember_for_restart`] was told. Transports without a process ignore it.
+    fn start_afresh(&self) {}
+
     /// The app is closing: stops the runtime and everything it started, and starts none again.
     /// Transports without a process ignore it.
     fn shutdown(&self) {}

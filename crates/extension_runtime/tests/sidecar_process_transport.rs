@@ -237,6 +237,46 @@ fn a_remembered_setting_is_repeated_once_with_its_latest_value() {
 }
 
 #[test]
+fn a_sidecar_started_afresh_is_another_process_that_knows_what_was_remembered() {
+    let transport = transport();
+    transport.remember_setting_for_restart("set_debug_logging", json!({"enabled": true}), SHORT);
+    let before = sidecar_pid(&transport);
+
+    transport.start_afresh();
+
+    // The setting, repeated first, and this call.
+    assert_eq!(transport.call("handled", Value::Null, SHORT), Ok(json!(2)));
+    assert_ne!(sidecar_pid(&transport), before);
+}
+
+/// An uninstall may end a plugin's process at the moment its conversion has ended.
+#[test]
+fn a_shutdown_wins_over_starting_afresh_whichever_comes_first() {
+    for round in 0..12 {
+        let transport = transport();
+        assert!(transport.call("ping", Value::Null, SHORT).is_ok());
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                transport.start_afresh();
+                let _ = transport.call("ping", Value::Null, SHORT);
+            });
+            scope.spawn(|| {
+                start.wait();
+                std::thread::sleep(Duration::from_millis(round * 5));
+                transport.shutdown();
+            });
+        });
+        let outcome = transport.call("ping", Value::Null, SHORT);
+        assert!(
+            matches!(outcome, Err(GatewayError::Unavailable(_))),
+            "round {round}: a sidecar runs after the shutdown: {outcome:?}"
+        );
+    }
+}
+
+#[test]
 fn after_shutdown_no_sidecar_is_started_again() {
     let transport = transport();
     assert_eq!(

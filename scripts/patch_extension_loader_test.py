@@ -4,7 +4,16 @@ import pathlib
 import tempfile
 import unittest
 
-from patch_extension_loader import EXTRACTOR_DEDUPE_UPSTREAM, LOADER, PATCHES, apply, patch
+from patch_extension_loader import (
+    CONVERTER,
+    CONVERTER_PATCHES,
+    EXTRACTOR_DEDUPE_UPSTREAM,
+    LOADER,
+    PATCHES,
+    TRUST_UPSTREAM,
+    apply,
+    patch,
+)
 
 # The converted-jar lines of transpileOrVerify / clearFailedMarker, as upstream has them.
 TRANSPILE_UPSTREAM = """\
@@ -37,6 +46,13 @@ UPSTREAM = TRANSPILE_UPSTREAM + """
         }
             synchronized(com.lagradost.cloudstream3.utils.extractorApis) {
 """ + EXTRACTOR_DEDUPE_UPSTREAM + """            }
+""" + TRUST_UPSTREAM
+
+CONVERTER_UPSTREAM = """\
+import com.googlecode.dex2jar.ir.ts.RemoveConstantFromSSA;
+import com.googlecode.dex2jar.ir.ts.RemoveLocalFromSSA;
+            private final Transformer removeLocal = new RemoveLocalFromSSA();
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(tmp))) {
 """
 
 
@@ -66,6 +82,12 @@ class ApplyTest(unittest.TestCase):
         self.assertIn("ExtractorDedupe.dropRepeated(com.lagradost.cloudstream3.utils.extractorApis)", text)
         self.assertIn("synchronized(com.lagradost.cloudstream3.utils.extractorApis) {", text)
 
+    def test_no_list_says_which_plugin_is_trusted(self):
+        text, _ = apply(UPSTREAM)
+        self.assertNotIn("isTrusted(", text)
+        self.assertNotIn("addTrusted(", text)
+        self.assertIn("val isPluginTrusted = forceBypassSecurity", text)
+
     def test_a_changed_dedupe_block_stops_the_build(self):
         with self.assertRaises(SystemExit) as raised:
             apply(UPSTREAM.replace("val uniqueKey = ext.name", "val uniqueKey = ext.mainUrl"))
@@ -94,19 +116,43 @@ class ApplyTest(unittest.TestCase):
         self.assertIn("cache version check", str(raised.exception))
 
 
-class PatchFileTest(unittest.TestCase):
-    def test_patches_the_loader_in_a_repo(self):
-        with tempfile.TemporaryDirectory() as root:
-            path = pathlib.Path(root) / LOADER
-            path.parent.mkdir(parents=True)
-            path.write_text(UPSTREAM, encoding="utf-8")
-            patch(pathlib.Path(root))
-            self.assertIn("PluginAssets.resourcesFor", path.read_text(encoding="utf-8"))
+class ConverterTest(unittest.TestCase):
+    def test_our_step_takes_the_place_of_dex2jars(self):
+        text, _ = apply(CONVERTER_UPSTREAM, CONVERTER_PATCHES)
+        self.assertIn("removeLocal = new LinearRemoveLocal();", text)
+        self.assertNotIn("RemoveLocalFromSSA", text)
+        self.assertIn("BufferedOutputStream", text)
+        self.assertEqual(apply(text, CONVERTER_PATCHES)[0], text)
 
-    def test_missing_loader_stops_the_build(self):
+    def test_another_converter_stops_the_build(self):
+        with self.assertRaises(SystemExit) as raised:
+            apply(CONVERTER_UPSTREAM.replace("new RemoveLocalFromSSA()", "fast"), CONVERTER_PATCHES)
+        self.assertIn("copy removal step", str(raised.exception))
+
+
+class PatchFileTest(unittest.TestCase):
+    def write(self, root, name, text):
+        path = pathlib.Path(root) / name
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_patches_both_files_in_a_repo(self):
+        with tempfile.TemporaryDirectory() as root:
+            loader = self.write(root, LOADER, UPSTREAM)
+            converter = self.write(root, CONVERTER, CONVERTER_UPSTREAM)
+            patch(pathlib.Path(root))
+            self.assertIn("PluginAssets.resourcesFor", loader.read_text(encoding="utf-8"))
+            self.assertIn("LinearRemoveLocal", converter.read_text(encoding="utf-8"))
+
+    def test_a_missing_file_stops_the_build(self):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaises(SystemExit):
                 patch(pathlib.Path(root))
+            self.write(root, LOADER, UPSTREAM)
+            with self.assertRaises(SystemExit) as raised:
+                patch(pathlib.Path(root))
+            self.assertIn("DexConverter.java", str(raised.exception))
 
 
 if __name__ == "__main__":

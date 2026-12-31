@@ -6,6 +6,8 @@ import org.junit.jupiter.api.io.TempDir
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import java.io.File
+import java.nio.file.FileSystems
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -64,6 +66,24 @@ class ConvertedJarReuseTest {
 
         assertEquals(first, second)
         assertEquals(firstWrite - ONE_HOUR_MS, second.lastModified(), "the converted jar was not rebuilt")
+    }
+
+    @Test
+    fun `a conversion is done for these bytes and these sandbox rules only`(@TempDir dir: Path) {
+        val name = uniqueName()
+        val plugin = File(dir.toFile(), "$name.cs3")
+        writePlugin(plugin, name, "v1")
+        assertFalse(PluginConversions.isDone(plugin))
+
+        val converted = ExtensionLoader.transpileOrVerify(plugin).jarToLoad
+        assertTrue(PluginConversions.isDone(plugin))
+        writePlugin(plugin, name, "v2")
+        assertFalse(PluginConversions.isDone(plugin), "other bytes")
+        writePlugin(plugin, name, "v1")
+        assertTrue(PluginConversions.isDone(plugin))
+
+        FileSystems.newFileSystem(converted.toPath()).use { jar -> Files.writeString(jar.getPath("META-INF/shadowui.version"), "1") }
+        assertFalse(PluginConversions.isDone(plugin), "older rules")
     }
 
     @Test

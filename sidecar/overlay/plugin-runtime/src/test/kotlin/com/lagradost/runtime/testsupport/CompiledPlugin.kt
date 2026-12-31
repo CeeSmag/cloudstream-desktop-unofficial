@@ -39,7 +39,8 @@ class CompiledPlugins(private val folder: File, private val address: String = ""
     /** A JAR with the compiled test classes of [packageName], each through [change] first. */
     fun jarOf(packageName: String, change: (String, ByteArray) -> ByteArray = { _, bytes -> bytes }): File {
         val path = packageName.replace('.', '/')
-        val root = File(CompiledPlugins::class.java.protectionDomain.codeSource.location.toURI())
+        // Where the tests were compiled to, also when they run packed (GuardedWorld).
+        val root = System.getProperty("java.class.path").split(File.pathSeparator).map(::File).first { File(it, path).isDirectory }
         val jar = File.createTempFile("plugin", ".jar", folder)
         ZipOutputStream(jar.outputStream()).use { zip ->
             for (file in File(root, path).listFiles().orEmpty().filter { it.extension == "class" }.sortedBy { it.name }) {

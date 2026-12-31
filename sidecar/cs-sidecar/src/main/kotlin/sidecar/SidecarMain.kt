@@ -2,9 +2,6 @@ package sidecar
 
 import android.webkit.CookieManager
 import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.lagradost.runtime.library.GuardedLibraryLoader
 import com.lagradost.runtime.loader.PluginSecurityDeniedException
 import com.lagradost.runtime.loader.stubs.URLStub
 import com.lagradost.runtime.security.PluginSecurityBlockedException
@@ -20,32 +17,18 @@ import java.io.InputStream
 import java.io.PrintStream
 import kotlin.system.exitProcess
 
-/** Reads requests and writes every reply; tests use it to pin the reply shapes the app reads. */
-internal val replyMapper: ObjectMapper by lazy { jacksonObjectMapper() }
+/** What Java is told about the program, in whose folder the app starts it (`scripts/sidecar_runtime.py`). */
+private const val JAVA_OPTIONS = "java.options"
 
 /** Longest part of a request's parameters written to the log. */
 private const val MAX_LOGGED_PARAMS = 300
 
 /**
- * Starts [serve] in a class loader that puts guards into the libraries. Without them only trusted
- * plugins load ([ProviderService.loadExtension]).
- */
-fun main() {
-    if (PluginDataMain.isWanted) return PluginDataMain.serve()
-    val guarded = try {
-        GuardedLibraryLoader.ofThisProgram()
-    } catch (failure: Exception) {
-        SidecarLog.error("the shared libraries could not be guarded; untrusted plugins will not load", failure)
-        return serve()
-    }
-    guarded.run("sidecar.SidecarMainKt", "serve")
-}
-
-/**
  * Protocol: one JSON object per line on stdin, one JSON reply per line on stdout, in the order calls
  * finish (matched by id; see [CallRunner]). Logs go to stderr.
  */
-fun serve() {
+fun main() {
+    if (PluginDataMain.isWanted) return PluginDataMain.serve()
     val protocolOut = PrintStream(System.out, true, "UTF-8")
     // Debug output of plugins is dropped here unless the app switched debug logging on.
     System.setErr(PrintStream(DebugLineFilter(System.err), true, "UTF-8"))
@@ -58,6 +41,7 @@ fun serve() {
     val settings = PluginSettingsHost()
     val settingsUi = PluginSettingsUiHost()
     val calls = CallRunner(SidecarRequests(service, settings, settingsUi), protocolOut::println)
+    if (!isClassArchiveUsed()) SidecarLog.warn("the class archive is missing or does not fit, so it is not used; every plugin starts slower")
     SidecarLog.info("ready")
     generateSequence(requests::readLine).forEach(calls::accept)
     // The app closed our input: it is gone. Plugin threads would keep this process alive for ever,
@@ -130,6 +114,12 @@ private class SidecarRequests(
     }
 }
 
+/** Java goes on without an archive it cannot use, and says nothing. True where there should be none. */
+private fun isClassArchiveUsed(): Boolean {
+    val options = File(JAVA_OPTIONS).takeIf(File::isFile)?.readText().orEmpty()
+    return "SharedArchiveFile" !in options || "sharing" in System.getProperty("java.vm.info").orEmpty()
+}
+
 /** Shapes an exception for the JSON-RPC error envelope, attaching structured security violations when present. */
 internal fun encodeError(failure: Throwable): Map<String, Any?> {
     val base = LinkedHashMap<String, Any?>()
@@ -146,6 +136,14 @@ internal fun encodeError(failure: Throwable): Map<String, Any?> {
     return base
 }
 
+/** Null, only where the app allows it with `mayStartAfresh`: converted, but start this process afresh and ask again. */
+private fun loadExtension(service: ProviderService, params: JsonNode): List<ProviderInfo>? {
+    val path = params["path"].asText()
+    val isTrusted = params["trusted"]?.asBoolean() ?: false
+    val mayStartAfresh = params["mayStartAfresh"]?.asBoolean() ?: false
+    return if (mayStartAfresh && service.convertsAtACost(path, isTrusted)) null else service.loadExtension(path, isTrusted)
+}
+
 private fun dispatch(service: ProviderService, method: String, params: JsonNode): Any? = when (method) {
     "ping" -> "pong"
     "set_debug_logging" -> {
@@ -153,7 +151,7 @@ private fun dispatch(service: ProviderService, method: String, params: JsonNode)
         SidecarLog.info("debug logging is now ${if (SidecarLog.debugEnabled) "on" else "off"}")
         null
     }
-    "load_extension" -> service.loadExtension(params["path"].asText(), params["trusted"]?.asBoolean() ?: false)
+    "load_extension" -> loadExtension(service, params)
     "unload_extension" -> {
         service.unloadExtension(params["path"].asText())
         null

@@ -5,7 +5,7 @@
 //! source file, which needs the JDK's compiler, so `CS_SIDECAR_JAVA_HOME` must point at a JDK, not a JRE).
 //! Run: `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... cargo test -p extension_runtime --lib -- --ignored`
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -184,6 +184,27 @@ public class StampInSandbox {
 }
 "#;
 
+/// Java says nothing about an archive it cannot use, but the sidecar does, on its log.
+#[test]
+#[ignore = "needs CS_SIDECAR_HOME with classes.jsa and as CS_SIDECAR_JAVA_HOME the runtime it was made with"]
+fn a_sandboxed_sidecar_uses_its_class_archive() {
+    assert!(sidecar_home().join("classes.jsa").is_file());
+    let data = data_dir("archive");
+    let mut started = start_in_app_container(&config(&data)).expect("sandboxed sidecar");
+    let (mut reply, mut log) = (String::new(), String::new());
+    started
+        .stdin
+        .write_all(b"{\"id\":1,\"method\":\"ping\",\"params\":{}}\n")
+        .expect("request");
+    let _ = BufReader::new(started.stdout).read_line(&mut reply);
+    drop(started.stdin); // The sidecar ends with its input.
+    let _ = started.stderr.read_to_string(&mut log);
+    drop(started.process);
+    remove(&data);
+    assert!(reply.contains("pong"), "{reply}\n{log}");
+    assert!(!log.contains("class archive"), "{log}");
+}
+
 #[test]
 #[ignore = "needs CS_SIDECAR_HOME and a JDK 21 home"]
 fn a_sandboxed_plugin_loader_can_stamp_its_converted_jar() {
@@ -260,6 +281,36 @@ fn a_sandboxed_program_cannot_start_another() {
     assert!(
         output.contains("hostname refused"),
         "a program was started from inside the sandbox, or the sandboxed test did not run:\n{output}"
+    );
+}
+
+/// A launch or a search over all plugins starts several at the same moment. Windows breaks the container's
+/// profile when two callers ask for it at once, and then starts nothing in it.
+#[test]
+fn programs_started_at_the_same_time_in_the_sandbox_all_start() {
+    let data = data_dir("together");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let starts: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let start = || start_program_in_app_container(&data, &hostname_exe(), &[]);
+                    (0..40).filter_map(|_| start().err()).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        starts
+            .into_iter()
+            .flat_map(|start| start.join().expect("thread"))
+            .map(|error| error.to_string())
+            .collect()
+    });
+    remove(&data);
+    assert!(
+        failures.is_empty(),
+        "{} of 160 starts failed, as {:?}",
+        failures.len(),
+        failures.first()
     );
 }
 

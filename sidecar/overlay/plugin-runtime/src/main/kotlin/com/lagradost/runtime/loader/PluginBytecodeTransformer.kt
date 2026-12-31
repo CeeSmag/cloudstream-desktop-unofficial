@@ -23,6 +23,15 @@ object PluginBytecodeTransformer {
 
     private const val MARKER = "META-INF/shadowui.version"
 
+    /** A JAR read or written in the small pieces zip streams ask for costs a call of the system each. */
+    private const val BUFFER_BYTES = 1 shl 16
+
+    /** Whether [jar] was rewritten with the sandbox rules of this version. */
+    fun isCurrent(jar: File): Boolean = ZipFile(jar).use { zip ->
+        val marker = zip.getEntry(MARKER) ?: return false
+        zip.getInputStream(marker).use { it.readBytes().decodeToString() } == ShadowUiTransform.VERSION
+    }
+
     fun transform(jarFile: File, classLoader: ClassLoader? = null) {
         val tempFile = File(jarFile.absolutePath + ".tmp")
         val library = classLoader ?: PluginBytecodeTransformer::class.java.classLoader
@@ -36,8 +45,8 @@ object PluginBytecodeTransformer {
     }
 
     private fun copyRewritten(jarFile: File, tempFile: File, rewrite: (ByteArray) -> ByteArray) {
-        ZipInputStream(FileInputStream(jarFile)).use { input ->
-            ZipOutputStream(FileOutputStream(tempFile)).use { output ->
+        ZipInputStream(FileInputStream(jarFile).buffered(BUFFER_BYTES)).use { input ->
+            ZipOutputStream(FileOutputStream(tempFile).buffered(BUFFER_BYTES)).use { output ->
                 generateSequence { input.nextEntry }.filter { it.name != MARKER }.forEach { entry ->
                     output.putNextEntry(ZipEntry(entry.name))
                     val bytes = input.readBytes()

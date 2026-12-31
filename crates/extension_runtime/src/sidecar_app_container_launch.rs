@@ -20,7 +20,9 @@ use crate::sidecar_app_container_ffi::{
     SetHandleInformation, StartupInfoExW, StartupInfoW, TerminateProcess,
 };
 use crate::sidecar_app_container_mirror::ensure_readable;
-use crate::sidecar_app_container_profile::{get_or_create_sidecar_container, AppContainerSid};
+use crate::sidecar_app_container_profile::{
+    forget_sidecar_container, get_or_create_sidecar_container, AppContainerSid,
+};
 use crate::sidecar_child_programs::{judge, PolicyRequest, PROCESS_CHILD_PROCESS_POLICY};
 use crate::sidecar_job_object::{ProcessLimit, SidecarJobObject};
 use crate::sidecar_process_mitigation::{
@@ -58,7 +60,7 @@ pub(crate) fn start_in_app_container(
     grant_sidecar_paths(&data_dir, &sid)?;
     let paths = prepare_readable_paths(config, &sid, &data_dir)?;
     let command_line = java_command_line(&paths.java, &paths.app_home, config)?;
-    launch_command_line(&command_line, &sid, paths.java.parent())
+    launch_command_line(&command_line, &sid, Some(&paths.app_home))
 }
 
 /// Sidecar sandbox (`…/sidecar`) needs modify; host `.cs3` files live in sibling `…/extensions`.
@@ -133,6 +135,9 @@ fn launch_command_line(
     unsafe {
         LocalFree(app_sid);
         LocalFree(cap_sid);
+    }
+    if outcome.is_err() {
+        forget_sidecar_container();
     }
     outcome
 }

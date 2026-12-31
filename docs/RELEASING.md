@@ -124,7 +124,18 @@ ANGLE's `libEGL.dll` + `libGLESv2.dll` on Windows, the extension sidecar and a J
 - **The portable exe** is a small launcher (`crates/portable_launcher`) with the whole app packed inside; on first
   run it unpacks to `%LOCALAPPDATA%\CloudStreamRs\runtime-<version>-<payload_id>` and starts `cloudstream.exe` from there. It carries the
   CloudStream icon from `crates/app_shell/icons/icon.ico`.
-- **The sidecar** is built from a pinned commit of the reference desktop client plus our `sidecar/` overlay. On Linux, `scripts/build_release.sh` hashes `sidecar/` and rebuilds when stale. On Windows, `scripts/setup_sidecar.ps1` writes `.sidecar-sources.stamp` and `scripts/build_release.ps1` verifies source freshness and `CloudflareExchangeFormat.class` in `plugin-runtime.jar` via `scripts/sidecar_stamp.py` before staging.
+- **The sidecar** is built from a pinned commit of the reference desktop client plus our `sidecar/` overlay. On Linux, `scripts/build_release.sh` hashes `sidecar/` and rebuilds when stale. On Windows, `scripts/setup_sidecar.ps1` writes `.sidecar-sources.stamp` and `scripts/build_release.ps1` verifies source freshness and `CloudflareExchangeFormat.class` in `main.jar` via `scripts/sidecar_stamp.py` before staging.
+- **What a plugin's process starts with** (`scripts/sidecar_runtime.py`; its head explains every step). `pack`, at the end
+  of building the sidecar, makes `lib/main.jar` and `lib/ui.jar` out of the hundred libraries, with the guards of the
+  plugin sandbox inside, and `lib/library-seals`, by which the program recognises them: with any library changed,
+  swapped, added or missing, untrusted plugins do not load. The release scripts then link a small Java runtime (`java`)
+  from a JDK 21 of the PC, no download, and prove that nothing is missing in it; `-Jdk21 <folder>` names another JDK.
+  Without a JDK that has `jlink` and `jmods` they say so and ship the whole Temurin runtime, as before. Last comes the
+  class archive (`archive`, `sidecar/classes.jsa`): Java only takes it with the very JARs and runtime it was made with,
+  so nothing in `sidecar` or `jre` may be changed after it, their times included. An archive that does not fit costs
+  0.5 s per plugin start and leaves a warning in the log ("the class archive is missing or does not fit").
+- After an update of the libraries, `archive` may say that much of `sidecar/cs-sidecar/class-list.txt` is gone: record it
+  again (`sidecar_runtime.py record`).
 
 ## Before you publish
 

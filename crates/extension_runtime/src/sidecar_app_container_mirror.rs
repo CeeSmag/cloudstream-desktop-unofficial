@@ -2,9 +2,11 @@
 //!
 //! `icacls` needs write-DAC on the target. Installs under Program Files deny that for a
 //! normal user, so we copy into `<data>/sidecar_runtime/...`, which the container may read and run but
-//! never change: every untrusted plugin runs what lies there.
+//! never change: every untrusted plugin runs what lies there. The copies keep the times of the files,
+//! which Java's class archive goes by.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -69,9 +71,15 @@ fn mirror_tree(source: &Path, staging: &Path) -> Result<(), GatewayError> {
     }
     let work = work_dir(&staging_parent(staging)?);
     let _ = fs::remove_dir_all(&work);
-    copy_dir(source, &work)?;
-    fs::write(work.join(STAMP_NAME), &stamp).map_err(|error| io_error(&work, error))?;
-    replace_staging(staging, &work)?;
+    let made = copy_dir(source, &work)
+        .and_then(|()| {
+            fs::write(work.join(STAMP_NAME), &stamp).map_err(|error| io_error(&work, error))
+        })
+        .and_then(|()| replace_staging(staging, &work));
+    if made.is_err() {
+        let _ = fs::remove_dir_all(&work);
+    }
+    made?;
     tracing::info!(
         source = %source.display(),
         staging = %staging.display(),
@@ -99,34 +107,42 @@ fn stamp_matches(staging: &Path, stamp: &str) -> bool {
 }
 
 fn replace_staging(staging: &Path, work: &Path) -> Result<(), GatewayError> {
-    let _ = fs::remove_dir_all(staging);
-    match fs::rename(work, staging) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let _ = fs::remove_dir_all(work);
-            Err(io_error(staging, error))
-        }
+    // First what makes the old copy count: deleting the rest stops at a file somebody still runs.
+    match fs::remove_file(staging.join(STAMP_NAME)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(io_error(staging, error)),
+        _ => {}
     }
+    let _ = fs::remove_dir_all(staging);
+    fs::rename(work, staging).map_err(|error| io_error(staging, error))
 }
 
+/// Where the original is, with the size and the time of every file in it: a change of any makes a new copy.
 fn source_stamp(source: &Path) -> Result<String, GatewayError> {
     let canonical = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
-    let sentinel = {
-        let java = source.join("bin").join("java.exe");
-        if java.is_file() {
-            java
-        } else {
-            source.to_path_buf()
+    let mut files = Vec::new();
+    describe_files(source, &mut files)?;
+    files.sort();
+    Ok(format!("{}\n{}", canonical.display(), files.join("\n")))
+}
+
+fn describe_files(folder: &Path, files: &mut Vec<String>) -> Result<(), GatewayError> {
+    for entry in fs::read_dir(folder).map_err(|error| io_error(folder, error))? {
+        let entry = entry.map_err(|error| io_error(folder, error))?;
+        let path = entry.path();
+        // Windows gives these with the folder's list, without opening a file.
+        let meta = entry.metadata().map_err(|error| io_error(&path, error))?;
+        if meta.is_dir() {
+            describe_files(&path, files)?;
+            continue;
         }
-    };
-    let meta = fs::metadata(&sentinel).map_err(|error| io_error(&sentinel, error))?;
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    Ok(format!("{}|{}|{modified}", canonical.display(), meta.len()))
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |age| age.as_nanos());
+        files.push(format!("{}|{}|{modified}", path.display(), meta.len()));
+    }
+    Ok(())
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), GatewayError> {
@@ -200,6 +216,68 @@ mod tests {
         })
         .expect("reuse");
         assert_eq!(again, staging);
+        let _ = fs::remove_dir_all(source.parent().expect("root"));
+    }
+
+    fn denied(_: &Path, _: &AppContainerSid) -> Result<(), GatewayError> {
+        Err(GatewayError::Unavailable("denied".into()))
+    }
+
+    #[test]
+    fn a_change_of_any_file_makes_a_new_copy_and_the_times_go_along() {
+        let sid = get_or_create_sidecar_container().expect("sid");
+        let (source, staging) = temp_pair("update");
+        let deep = source.join("lib").join("main.jar");
+        fs::create_dir_all(source.join("lib")).expect("lib");
+        fs::write(&deep, b"guards 1").expect("library");
+        let mirror = || ensure_readable_with(&source, &sid, &staging, denied).expect("copy");
+        let copied = || fs::read(staging.join("lib").join("main.jar")).expect("copy");
+        mirror();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        for content in [&b"guards 2"[..], b"other guards"] {
+            fs::write(&deep, content).expect("update");
+            mirror();
+            assert_eq!(copied(), content);
+        }
+
+        // The same content under another time is a change as well: the class archive goes by it.
+        let file = fs::File::options().write(true).open(&deep).expect("open");
+        file.set_modified(old).expect("time");
+        drop(file);
+        mirror();
+        let meta = fs::metadata(staging.join("lib").join("main.jar")).expect("copy");
+        assert_eq!(meta.modified().expect("time"), old);
+        let _ = fs::remove_dir_all(source.parent().expect("root"));
+    }
+
+    /// Windows does not delete a program somebody runs, so what is left of the old copy may be half of it.
+    #[test]
+    fn a_copy_that_could_not_be_replaced_never_counts_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let sid = get_or_create_sidecar_container().expect("sid");
+        let (source, staging) = temp_pair("in_use");
+        let readme = source.join("readme.txt");
+        let first = fs::metadata(&readme).and_then(|meta| meta.modified());
+        ensure_readable_with(&source, &sid, &staging, denied).expect("first copy");
+        let in_use = fs::File::options()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ: nobody may delete it meanwhile
+            .open(staging.join("bin").join("java.exe"))
+            .expect("running");
+        fs::write(&readme, b"no").expect("update");
+        ensure_readable_with(&source, &sid, &staging, denied).expect_err("in use");
+        // Back to the version the old copy was made of.
+        fs::write(&readme, b"ok").expect("back");
+        let file = fs::File::options().write(true).open(&readme).expect("open");
+        file.set_modified(first.expect("time")).expect("time");
+        drop((file, in_use));
+
+        ensure_readable_with(&source, &sid, &staging, denied).expect("copied again");
+
+        assert_eq!(fs::read(staging.join("readme.txt")).expect("copy"), b"ok");
+        assert!(staging.join("bin").join("java.exe").is_file());
+        let left = fs::read_dir(staging.parent().expect("root")).expect("root");
+        assert_eq!(left.count(), 2, "only the source and one copy");
         let _ = fs::remove_dir_all(source.parent().expect("root"));
     }
 

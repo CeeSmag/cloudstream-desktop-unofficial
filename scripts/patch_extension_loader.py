@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""After the sidecar overlay is applied, patch the pinned ExtensionLoader.kt where the overlay cannot.
+"""After the sidecar overlay is applied, patch the pinned client's files where the overlay cannot.
 
-ExtensionLoader.kt stays the reference file (it is large and changes upstream); these are the only
-lines we change, each checked: a patch applies to exactly one place, is already applied, or stops
-the build.
+ExtensionLoader.kt and DexConverter.java stay the reference files (they are large and change
+upstream); these are the only lines we change, each checked: a patch applies to exactly one place,
+is already applied, or stops the build.
 
 1. Cache version: upstream accepts a cached plugin jar when ``ver == "2"``; our transformer writes
    ``ShadowUiTransform.VERSION``. Without this, MultiSource keeps an unremapped FlixProxy jar and
@@ -20,6 +20,11 @@ the build.
    previous plugin back with its old modification time, so the refused version's jar (or marker)
    was used for it: the fallback failed at once and on every launch, and a manual revert ran the
    newer version. ``PluginJarStamp`` ties both to the SHA-256 of the plugin bytes being loaded.
+5. Trust: upstream looks a plugin up in a list of trusted ones it keeps in the data folder, which
+   plugins may write to. The app says with every load whether the plugin is trusted; only that
+   counts, and no list is read or written (which took longer than the rest of a small plugin's load).
+6. Conversion (DexConverter.java): one step of dex2jar takes time by the square of a method's size;
+   ``LinearRemoveLocal`` gives the same result. The jar is written through a buffer.
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ import pathlib
 import sys
 
 LOADER = pathlib.Path("plugin-runtime/src/main/kotlin/com/lagradost/runtime/loader/ExtensionLoader.kt")
+CONVERTER = pathlib.Path("plugin-runtime/src/main/java/com/lagradost/runtime/dex/DexConverter.java")
 
 EXTRACTOR_DEDUPE_UPSTREAM = """\
                 // Deduplicate extractors by unique name
@@ -40,6 +46,13 @@ EXTRACTOR_DEDUPE_UPSTREAM = """\
                 }
                 com.lagradost.cloudstream3.utils.extractorApis.clear()
                 com.lagradost.cloudstream3.utils.extractorApis.addAll(extsToKeep.reversed())
+"""
+
+TRUST_UPSTREAM = """\
+        val isPluginTrusted = forceBypassSecurity || isTrusted(jarToLoad, finalInternalName, pluginClassName, nameFromManifest)
+        if (forceBypassSecurity) {
+            addTrusted(jarToLoad, finalInternalName, pluginClassName, nameFromManifest)
+        }
 """
 
 # (what it is, upstream text, our text)
@@ -147,36 +160,48 @@ PATCHES = [
         "failedMarker.createNewFile()",
         "PluginJarStamp.recordFailure(failedMarker, sourceDigest)",
     ),
+    ("trust", TRUST_UPSTREAM, "        val isPluginTrusted = forceBypassSecurity // the app's answer for this load\n"),
+]
+
+CONVERTER_PATCHES = [
+    ("copy removal step", "removeLocal = new RemoveLocalFromSSA();", "removeLocal = new LinearRemoveLocal();"),
+    ("its import", "import com.googlecode.dex2jar.ir.ts.RemoveLocalFromSSA;\n", ""),
+    (
+        "buffered output",
+        "new ZipOutputStream(new FileOutputStream(tmp))",
+        "new ZipOutputStream(new java.io.BufferedOutputStream(new FileOutputStream(tmp), 1 << 16))",
+    ),
 ]
 
 # Upstream text that appears more than once and is patched everywhere (default: exactly once).
 EXPECTED_COUNTS = {"failure marker writes": 2, "failure set writes": 2, "failure set clears": 2}
 
 
-def apply(text: str) -> tuple[str, list[str]]:
+def apply(text: str, patches: list[tuple[str, str, str]] = PATCHES) -> tuple[str, list[str]]:
     """Returns the patched text and one line per patch; raises SystemExit when one cannot apply."""
     report = []
-    for what, old, new in PATCHES:
-        if new in text:
+    for what, old, new in patches:
+        if new in text if new else old not in text:
             report.append(f"already patched: {what}")
             continue
         expected = EXPECTED_COUNTS.get(what, 1)
         count = text.count(old)
         if count != expected:
-            raise SystemExit(f"{what}: expected {old!r} {expected} time(s) in ExtensionLoader.kt, found {count}")
+            raise SystemExit(f"{what}: expected {old!r} {expected} time(s), found {count}")
         text = text.replace(old, new)
         report.append(f"patched: {what}")
     return text, report
 
 
 def patch(repo: pathlib.Path) -> None:
-    path = repo / LOADER
-    if not path.is_file():
-        raise SystemExit(f"missing {path}")
-    text, report = apply(path.read_text(encoding="utf-8"))
-    path.write_text(text, encoding="utf-8")
-    for line in report:
-        print(f"{line} ({path})")
+    for name, patches in ((LOADER, PATCHES), (CONVERTER, CONVERTER_PATCHES)):
+        path = repo / name
+        if not path.is_file():
+            raise SystemExit(f"missing {path}")
+        text, report = apply(path.read_text(encoding="utf-8"), patches)
+        path.write_text(text, encoding="utf-8")
+        for line in report:
+            print(f"{line} ({path})")
 
 
 def main() -> None:

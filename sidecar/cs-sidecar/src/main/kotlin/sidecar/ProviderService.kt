@@ -12,6 +12,7 @@ import com.lagradost.cloudstream3.metaproviders.SyncRedirector
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.runtime.library.LibraryGuards
 import com.lagradost.runtime.loader.ExtensionLoader
+import com.lagradost.runtime.loader.PluginConversions
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -52,26 +53,45 @@ private const val MAX_LOGGED_DATA = 200
  * Thin, protocol-agnostic facade over the loaded CloudStream providers.
  *
  * [requireGuards] throws unless the guards inside the shared libraries are in place; asked before
- * every untrusted plugin.
+ * every untrusted plugin. A heap of [grownHeapMiB] has grown by converting a plugin; loading one and
+ * using it stays well below.
  */
-class ProviderService(private val requireGuards: () -> Unit = LibraryGuards::requireInstalled) {
+class ProviderService(
+    private val requireGuards: () -> Unit = LibraryGuards::requireInstalled,
+    private val grownHeapMiB: Long = 96,
+) {
     private val linkSearches = LinkSearches(findSource = { name -> findProvider(name).asLinkSource() })
     private val videoInterception = VideoInterception(
         findProvider = { name -> APIHolder.allProviders.firstOrNull { it.name == name } },
     )
 
+    /** A plugin was loaded here, or tried to: this process is no longer as it started. */
+    @Volatile
+    private var hasLoaded = false
+
+    /**
+     * Converts the plugin if that is still to be done, and says whether the app had better start this
+     * process afresh before it loads the plugin: converting a big one takes much memory, which a JVM
+     * keeps. None of the plugin's code has run then, and a process that has loaded something never
+     * asks for it, so nothing in it can be lost.
+     */
+    fun convertsAtACost(path: String, trusted: Boolean): Boolean {
+        val file = ExtensionPathJail.requireInsideExtensions(path)
+        if (!trusted) requireGuards()
+        if (hasLoaded || PluginConversions.isDone(file)) return false
+        ExtensionLoader.transpileOrVerify(file, forceBypassSecurity = trusted)
+        val heapMiB = Runtime.getRuntime().totalMemory() shr 20
+        SidecarLog.info("converted ${file.name}, heap $heapMiB MiB")
+        return heapMiB >= grownHeapMiB
+    }
+
     fun loadExtension(path: String, trusted: Boolean): List<ProviderInfo> {
         SidecarLog.debug { "loadExtension path=$path trusted=$trusted" }
         val file = ExtensionPathJail.requireInsideExtensions(path)
-        if (trusted) {
-            ExtensionLoader.addTrusted(file)
-        } else {
-            requireGuards()
-            // Clear a prior trust so untrust + reload does not keep the wide classloader.
-            ExtensionLoader.removeTrusted(file)
-        }
+        if (!trusted) requireGuards()
+        hasLoaded = true
         val before = APIHolder.allProviders.toSet()
-        ExtensionLoader.loadAndInit(file)
+        ExtensionLoader.loadAndInit(file, forceBypassSecurity = trusted)
         val added = APIHolder.allProviders.filter { it !in before }.map(::describe)
         // Reusing an already-loaded instance adds nothing; still return that plugin's providers
         // so a reinstall after a failed unload does not look empty to the app.

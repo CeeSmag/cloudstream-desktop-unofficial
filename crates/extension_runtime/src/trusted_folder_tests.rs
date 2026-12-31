@@ -5,8 +5,9 @@
 //! The tests that put this test program itself into the sandbox need nothing else and run in the normal
 //! gates. The ignored ones need a built sidecar install and a JDK 21 (as `sidecar_app_container_launch_tests`):
 //! `CS_SIDECAR_HOME=... CS_SIDECAR_JAVA_HOME=... cargo test -p extension_runtime --lib -- --ignored`
+//! With the small Java the app ships as `CS_SIDECAR_JAVA_HOME`, `CS_TEST_JDK` names the JDK that compiles.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,10 +16,10 @@ use extension_api::{GatewayError, ProviderGateway};
 use crate::plugin_folders::{PluginFolders, Side};
 use crate::plugin_launches::PluginLaunches;
 use crate::sidecar_app_container_cmdline::data_dir_from_config;
-use crate::sidecar_app_container_launch::start_program_in_app_container;
+use crate::sidecar_app_container_launch::{start_in_app_container, start_program_in_app_container};
 use crate::sidecar_app_container_mirror::{ensure_readable, ensure_readable_with};
 use crate::sidecar_app_container_profile::get_or_create_sidecar_container;
-use crate::{PluginWorkerPool, SidecarLaunchConfig};
+use crate::{PluginWorkerPool, RpcTransport, SidecarLaunchConfig, SidecarProcessTransport};
 
 /// What a trusted plugin's process runs, loads or believes, below its data folder.
 const LOADED: [&str; 13] = [
@@ -192,6 +193,16 @@ fn reached_besides(output: &str, allowed: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// What the processes of all plugins read of a packed sidecar before anything else (`scripts/sidecar_runtime.py`):
+/// Java's options, the class archive, the libraries with the guards, the list that proves them, native code.
+const PACKED: [&str; 5] = [
+    "java.options",
+    "classes.jsa",
+    "lib/main.jar",
+    "lib/library-seals",
+    "native/sqlitejdbc.dll",
+];
+
 /// Untrusted plugins run Java and the sidecar from a folder opened to them: the installed one, which for the
 /// portable program lies in the app's data folder and for others may be the viewer's own, or a copy of it when
 /// the installed one cannot be opened. All of them run it, so none may change it. The same for the plugins.
@@ -204,37 +215,44 @@ fn the_sandbox_runs_java_but_cannot_change_it() {
     let cannot_open = app.0.join("program files").join("jre");
     let plugin = app.0.join("extensions").join("SampleCine.cs3");
     let beside_the_copy = folders.runtime_copy().join("beside the copy");
+    let sidecar = installed.with_file_name("sidecar");
+    let packed = PACKED.map(|name| sidecar.join(name));
     let java = |home: &Path| home.join("bin").join("java.exe");
-    for file in [
-        &java(&installed),
-        &java(&cannot_open),
-        &plugin,
-        &beside_the_copy,
-    ] {
+    let mut made = vec![
+        java(&installed),
+        java(&cannot_open),
+        plugin.clone(),
+        beside_the_copy.clone(),
+    ];
+    made.extend_from_slice(&packed);
+    for file in &made {
         std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
         std::fs::write(file, "a program").expect("file");
     }
-    ensure_readable(&installed, &sid, Path::new("unused")).expect("opened to the sandbox");
+    for home in [&installed, &sidecar] {
+        ensure_readable(home, &sid, Path::new("unused")).expect("opened to the sandbox");
+    }
     let copy = folders.runtime_copy().join("jre");
     ensure_readable_with(&cannot_open, &sid, &copy, |_, _| {
         Err(GatewayError::Unavailable("denied".into()))
     })
     .expect("copied for the sandbox");
     let stamp = copy.join(".cs_mirror_source");
-    let targets = [
+    let mut targets = vec![
         java(&installed),
         java(&copy),
         stamp,
         beside_the_copy,
         plugin,
     ];
+    targets.extend(packed);
     let launches = app.launches(SidecarLaunchConfig::for_install(Path::new("h"), None));
     let output = in_the_sandbox(
         &folder_of(&launches, Side::Untrusted),
         "changing_files_as_a_plugin_would",
         &targets,
     );
-    assert!(output.contains("tried 5"), "{output}");
+    assert!(output.contains("tried 10"), "{output}");
     for file in &targets {
         let read = format!("reached read {}", file.display());
         assert!(output.contains(&read), "not even readable: {output}");
@@ -297,7 +315,9 @@ fn install_plugin(app: &AppData, file: &str, (code, name): (&str, &str)) -> Path
         r#"{{"name":"{file}","internalName":"{file}","version":1,"pluginClassName":"NamedPlugin"}}"#
     );
     let classes = work.join("classes");
-    let tools = from_environment("CS_SIDECAR_JAVA_HOME").join("bin");
+    let tools = std::env::var_os("CS_TEST_JDK")
+        .map_or_else(|| from_environment("CS_SIDECAR_JAVA_HOME"), PathBuf::from)
+        .join("bin");
     let libraries = from_environment("CS_SIDECAR_HOME").join("lib").join("*");
     let mut compile = Command::new(tools.join("javac.exe"));
     compile
@@ -434,4 +454,77 @@ fn a_plugin_stays_signed_in_when_its_trust_changes() {
     }
     assert_eq!(provider_names(&pool, &plugin, false), [&*signed_in]);
     pool.shutdown();
+}
+
+/// What an app under Program Files does: the sandbox runs a copy of Java and the packed sidecar. The class
+/// archive goes by the times and sizes of the files, the proof of the guards by what is in them.
+#[test]
+#[ignore = "needs CS_SIDECAR_HOME with classes.jsa, the runtime it was made with, and CS_TEST_JDK"]
+fn an_untrusted_plugin_loads_from_a_copy_of_java_and_the_sidecar() {
+    let app = AppData::new("copy");
+    let plugin = install_plugin(&app, "SampleCine", (PLUGIN, "SampleCine"));
+    let sid = get_or_create_sidecar_container().expect("sid");
+    let copies = PluginFolders::new(&app.0).runtime_copy();
+    let copied = |variable: &str, name: &str| {
+        let installed = from_environment(variable);
+        ensure_readable_with(&installed, &sid, &copies.join(name), |_, _| {
+            Err(GatewayError::Unavailable("denied".into()))
+        })
+        .expect("copied for the sandbox")
+    };
+    let (home, java) = (
+        copied("CS_SIDECAR_HOME", "sidecar"),
+        copied("CS_SIDECAR_JAVA_HOME", "jre"),
+    );
+    assert!(home.join("classes.jsa").is_file());
+
+    let launches = app.launches(SidecarLaunchConfig::for_install(&home, Some(&java)));
+    let mut started = start_in_app_container(launches.of(Side::Untrusted)).expect("sidecar");
+    let request = serde_json::json!({
+        "id": 1, "method": "load_extension", "params": { "path": plugin, "trusted": false }
+    });
+    writeln!(started.stdin, "{request}").expect("request");
+    let (mut reply, mut log) = (String::new(), String::new());
+    let _ = BufReader::new(started.stdout).read_line(&mut reply);
+    drop(started.stdin); // The sidecar ends with its input.
+    let _ = started.stderr.read_to_string(&mut log);
+
+    assert!(reply.contains(r#""name":"SampleCine""#), "{reply}\n{log}");
+    assert!(!log.contains("class archive"), "{log}");
+}
+
+/// The process that hands stored data over runs with the viewer's rights on the trusted side. It must load
+/// SQLite from the program's folder and never unpack it into one where somebody else can write.
+#[test]
+#[ignore = "needs a packed CS_SIDECAR_HOME, CS_SIDECAR_JAVA_HOME and, for a small Java, CS_TEST_JDK"]
+fn stored_data_is_read_with_sqlite_from_the_programs_folder() {
+    let app = AppData::new("sqlite");
+    let plugin = install_plugin(&app, "SampleCine", (SIGNED_IN, "a-login-of-its-own"));
+    let launches = app.launches(SidecarLaunchConfig::for_install(
+        &from_environment("CS_SIDECAR_HOME"),
+        Some(&from_environment("CS_SIDECAR_JAVA_HOME")),
+    ));
+    let pool = PluginWorkerPool::new(launches.clone());
+    assert_eq!(provider_names(&pool, &plugin, true), ["nothing"]);
+    std::thread::sleep(std::time::Duration::from_secs(1)); // It writes settings beside its work.
+    pool.shutdown();
+
+    let unpacked = app.0.join("temporary files");
+    std::fs::create_dir_all(&unpacked).expect("folder");
+    let mut config = launches.of(Side::Trusted).clone();
+    config.add_java_option("-Dcloudstream.plugin.data.only=true");
+    config.add_java_option(&format!("-Djava.io.tmpdir=\"{}\"", unpacked.display()));
+    let process = SidecarProcessTransport::new(config);
+    let page = process
+        .call(
+            "export_plugin_data",
+            serde_json::json!({ "path": plugin, "first": true, "withUnknown": true }),
+            std::time::Duration::from_secs(60),
+        )
+        .expect("the first page");
+    let left = std::fs::read_dir(&unpacked).expect("folder").count();
+    process.shutdown();
+
+    assert!(page.to_string().contains("a-login-of-its-own"), "{page}");
+    assert_eq!(left, 0, "something was unpacked");
 }

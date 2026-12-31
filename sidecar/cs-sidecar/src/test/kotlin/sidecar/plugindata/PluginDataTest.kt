@@ -1,6 +1,5 @@
 package sidecar.plugindata
 
-import com.fasterxml.jackson.module.kotlin.treeToValue
 import sidecar.Request
 import sidecar.replyMapper
 import java.io.File
@@ -54,10 +53,13 @@ class PluginDataTest {
     private fun move(from: Side, to: Side, limits: PageLimits = PageLimits()) {
         val take = to.data.importer()
         for (page in from.data.pages(withUnknown = from === untrusted, limits)) {
-            take(replyMapper.treeToValue<DataPage>(replyMapper.readTree(replyMapper.writeValueAsBytes(page))))
+            take(sentAndRead(page))
         }
         from.data.delete()
     }
+
+    /** Through the mapper every reply is written with, and back as the other process reads it. */
+    private fun sentAndRead(page: DataPage) = DataPages.read(replyMapper.readTree(replyMapper.writeValueAsBytes(page)))
 
     @AfterTest
     fun remove() {
@@ -262,6 +264,24 @@ class PluginDataTest {
         for (writer in 0 until writers) {
             val stored = (if (writer % 2 == 0) untrusted else trusted).table.read()
             assertEquals(writes, stored.keys.count { it.startsWith("Tube${writer}_") }, "writer $writer lost settings")
+        }
+    }
+
+    @Test
+    fun every_part_of_a_page_arrives_and_a_damaged_page_is_refused() {
+        val page = DataPage(
+            setOf("cine_", "shared_ü"),
+            listOf(StoredSetting("a", "1", onlyIfMissing = true), StoredSetting("b", "")),
+            listOf(FilePart("own/a b.txt", 5_000_000_000, "AAE=", last = true), FilePart("own/c", 0, "", last = false)),
+            done = true,
+        )
+        assertEquals(page, sentAndRead(page))
+
+        val whole = replyMapper.writeValueAsString(page)
+        val damages = listOf("\"opened\"" to "\"other\"", "\"1\"" to "1", "true" to "\"true\"", "5000000000" to "0.5", "\"cine_\"" to "null", "\"done\":true" to "\"done\":null")
+        for ((part, damaged) in damages) {
+            assertTrue(part in whole, part)
+            assertFailsWith<IllegalArgumentException>(damaged) { DataPages.read(replyMapper.readTree(whole.replace(part, damaged))) }
         }
     }
 

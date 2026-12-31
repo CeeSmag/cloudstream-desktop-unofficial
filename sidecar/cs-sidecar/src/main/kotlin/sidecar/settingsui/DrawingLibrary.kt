@@ -17,6 +17,9 @@ import java.util.UUID
  * Skiko can unpack itself, but does so with `File.createTempFile`, and that asks Windows about the
  * drive the folder is on. A plugin's process may not: its sandbox sees only its own folders, so no
  * plugin window could ever open there.
+ *
+ * Not needed in a packed sidecar: the build puts these files into the program's own folder, and
+ * `java.options` names it (`LibraryPacker`).
  */
 internal object DrawingLibrary {
     private const val DATA_PATH = "skiko.data.path"

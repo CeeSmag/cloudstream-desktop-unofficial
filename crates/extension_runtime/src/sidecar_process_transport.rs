@@ -336,6 +336,10 @@ impl RpcTransport for SidecarProcessTransport {
         }
     }
 
+    fn start_afresh(&self) {
+        self.discard_slot(&mut self.lock_running());
+    }
+
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         let pid = self.pid.swap(0, Ordering::SeqCst);

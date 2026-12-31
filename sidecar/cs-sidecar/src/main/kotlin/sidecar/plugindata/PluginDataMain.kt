@@ -1,13 +1,11 @@
 package sidecar.plugindata
 
-import com.fasterxml.jackson.module.kotlin.treeToValue
 import sidecar.CallRunner
 import sidecar.DebugLineFilter
 import sidecar.ExtensionPathJail
 import sidecar.Request
 import sidecar.RequestHandler
 import sidecar.SidecarLog
-import sidecar.replyMapper
 import java.io.File
 import java.io.PrintStream
 import kotlin.system.exitProcess
@@ -57,7 +55,7 @@ internal class PluginDataRequests(private val root: File, private val limits: Pa
             }
             "import_plugin_data" -> {
                 if (isFirst) import = dataOf(params["path"].asText()).importer()
-                checkNotNull(import) { "no import has begun" }(replyMapper.treeToValue<DataPage>(params["page"]))
+                checkNotNull(import) { "no import has begun" }(DataPages.read(params["page"]))
                 null
             }
             "delete_plugin_data" -> dataOf(params["path"].asText()).delete().let { null }

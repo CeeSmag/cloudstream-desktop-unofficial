@@ -119,7 +119,7 @@ the app's own view models, its Android player's events, and loading another plug
    `ComposeView`, `LocalContext`, `AndroidView`, `BackHandler`, `Bitmap.asImageBitmap`, and
    `ComposeKeyCalls` / `AndroidKeyEvents` for key events. `androidx/compose/ui/focus/Focusability.desktop.kt`
    takes the place of Compose's own file, because on a phone a tap does not leave a focus border; it
-   works as long as `cs-sidecar.jar` is first on the class path, as the start scripts keep it.
+   works because `cs-sidecar.jar` comes first when the libraries are packed (`scripts/sidecar_runtime.py`).
 4. **The picture** (`sidecar/settingsui`): `PluginSettingsUiSession` runs one visit;
    `SettingsScreen` draws every open window (`AndroidWindows`, `AndroidViewTree`) with Skia
    (`SkiaCanvas`, `SkiaText`); `FrameEncoder` sends the part that shows something, and only when it
