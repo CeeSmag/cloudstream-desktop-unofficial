@@ -449,7 +449,12 @@ fn rapid_changes_never_mix_up_two_videos() {
         Some(&body("two")),
     );
     rig.show_title("https://p.test/show", "TvSeries", Some("tt7654321"));
-    rig.ctx().session.borrow_mut().episodes = vec![Default::default(); 2];
+    {
+        // Both lists, as a title page has them: leaving the player reads the marks again.
+        let mut session = rig.ctx().session.borrow_mut();
+        session.all_episodes = vec![Default::default(); 2];
+        session.episodes = session.all_episodes.clone();
+    }
     for round in 0..120 {
         let episode = 1 + round % 2;
         let ticket = rig.open(&rig.item(Some(episode)));

@@ -260,14 +260,15 @@ fn a_show_follows_the_episodes_watched_in_the_player() {
     let ui = &rig.bridge.ui;
     rig.open(show());
     let cards = ui.get_episodes();
-    let mut first = cards.row_data(0).expect("a card");
-    first.image = picture();
-    cards.set_row_data(0, first);
 
     // The first episode ends in the player, which goes on with the second.
     rig.watch(rig.episode(0), 100);
     rig.watch(rig.episode(1), 25);
     rig.leave();
+    // Its still came back before the answer from the database.
+    let mut first = cards.row_data(0).expect("a card");
+    first.image = picture();
+    cards.set_row_data(0, first);
 
     rig.wait_for_label("Resume S1 E2 (1h 15m left)");
     assert_eq!(ui.get_details_resume_key(), "Subbed-1-2");
