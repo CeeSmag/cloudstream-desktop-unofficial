@@ -114,9 +114,11 @@ ANGLE's `libEGL.dll` + `libGLESv2.dll` on Windows, the extension sidecar and a J
   with them so that a video can be shown behind it without passing through the app (`crates/video_layer`).
   The ANGLE project publishes no Windows files, so `scripts/build_release.ps1` takes them out of the official
   Electron release on GitHub (~160 MB, downloaded once, deleted after the two files are out) and stops if its
-  SHA-256 is not the pinned one. `-AngleFolder <folder>` uses other copies. To move to a newer one: take the
-  version and the SHA-256 of `electron-v<version>-win32-x64.zip` from the release's `SHASUMS256.txt`, put them
-  into `$electronVersion` and `$electronSha256`, then play a video with `scripts/measure_player.py` and look for
+  SHA-256 is not the pinned one. `-AngleFolder <folder>` uses other copies. Electron 43 is the last line with the
+  two files; from 44 on they are part of `electron.exe`. To move to a newer one that has them: take the version
+  and the SHA-256 of `electron-v<version>-win32-x64.zip` from the release's `SHASUMS256.txt`, put them into
+  `$electronVersion` and `$electronSha256`, build once without `-AngleFolder` and without the copy in
+  `target\bundle-cache\angle-x64`, then play a video with `scripts/measure_player.py` and look for
   "mpv presents on a surface of its own (direct video)" in its output. Without the files the app runs as
   before, only with heavier playback.
 - **Linux `libmpv`**: the AppImage keeps a bundled copy under `usr/lib/mpv/` and points `CS_LIBMPV_PATH` at it;

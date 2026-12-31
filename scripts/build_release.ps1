@@ -54,8 +54,8 @@ $webView2Version = '1.0.3800.47'
 $webView2Sha256 = '56C9F26BDD07916A2D1949FB58A5C7E434DFA1173577DCA879206050C4E718DB'
 # The Electron release whose ANGLE files are shipped: the ANGLE project publishes no Windows files itself. To
 # move to a newer one, see docs/RELEASING.md.
-$electronVersion = '45.8.2'
-$electronSha256 = '995589212D0DACEB6E37E828DCC565765C343ABA9BF2B7ACBC4F912C8B1BE3B3'
+$electronVersion = '43.10.1'
+$electronSha256 = 'FF9986831BF094C492CAA2CFC34C0A8A769841F0973866F23F24388B8041C15A'
 $angleDlls = 'libEGL.dll', 'libGLESv2.dll'
 # Everything that has to lie beside cloudstream.exe.
 $shippedDlls = @('libmpv-2.dll', 'vulkan-1.dll', 'WebView2Loader.dll') + $angleDlls
