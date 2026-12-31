@@ -10,7 +10,7 @@ use app_services::{
 };
 use extension_api::ProviderGateway;
 use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
-use extension_runtime::{JvmProfile, PluginWorkerPool};
+use extension_runtime::{JvmProfile, PluginFolders, PluginLaunches, PluginWorkerPool};
 use memory_budget::SystemProbe;
 use online_subtitles::{OnlineSubtitles, Tsdb, UreqSiteFetcher};
 use player_api::VideoPlayer;
@@ -46,7 +46,7 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         Arc::new(Database::open(&paths.database_file()).context("cannot open the database")?);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let fetcher: Arc<dyn HttpFetcher> = Arc::new(UreqFetcher::default());
-    let gateway = build_gateway(&paths.data_dir().join("sidecar"));
+    let gateway = build_gateway(&PluginFolders::new(paths.data_dir()));
     let installer = ExtensionInstaller::new(Arc::clone(&fetcher), paths.extensions_dir());
     let settings = build_settings(&database);
     let asked_for = std::env::var("CS_VIDEO_RENDERER").ok();
@@ -226,18 +226,18 @@ fn wants_gpu_video(environment: Option<&str>) -> bool {
     !environment.is_some_and(|text| text.trim().eq_ignore_ascii_case("cpu"))
 }
 
-fn build_gateway(sidecar_data_dir: &Path) -> Arc<dyn ProviderGateway> {
+fn build_gateway(folders: &PluginFolders) -> Arc<dyn ProviderGateway> {
     match sidecar_discovery::discover() {
         Ok(config) => {
             let config = config
-                .with_data_dir(sidecar_data_dir)
                 .with_system_trust_store()
                 .with_jvm_profile(jvm_profile(std::env::var("CS_JVM_PROFILE").ok().as_deref()));
             tracing::info!(
                 program = %config.program.display(),
                 "using JVM sidecar (one process per plugin)"
             );
-            Arc::new(PluginWorkerPool::new(config))
+            let launches = PluginLaunches::in_folders(config, folders);
+            Arc::new(PluginWorkerPool::new(launches))
         }
         Err(error) => {
             tracing::warn!(%error, "extension runtime not available");

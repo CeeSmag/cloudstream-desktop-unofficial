@@ -8,6 +8,7 @@ use extension_api::GatewayError;
 use serde_json::{json, Value};
 
 use crate::call_timeouts::ALIVE_CHECK_TIMEOUT;
+use crate::plugin_homes::HomeLease;
 use crate::reply_router::ReplyRouter;
 use crate::reply_wait::{await_reply, DeadlineHold, PendingCall};
 use crate::rpc_message::{
@@ -48,6 +49,8 @@ pub struct SidecarProcessTransport {
     /// sent to, so a late failure never discards a sidecar started after it.
     generation: AtomicU64,
     alive_check_timeout: Duration,
+    /// Keeps the plugin's stored data in the sidecar's folder as long as a sidecar may run.
+    home: Option<HomeLease>,
 }
 
 /// A call to repeat whenever a fresh sidecar is started.
@@ -94,7 +97,15 @@ impl SidecarProcessTransport {
             closed: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             alive_check_timeout: ALIVE_CHECK_TIMEOUT,
+            home: None,
         }
+    }
+
+    /// Holds `home` until `shutdown`, after which no sidecar of this transport runs any more.
+    #[must_use]
+    pub(crate) fn holding(mut self, home: HomeLease) -> Self {
+        self.home = Some(home);
+        self
     }
 
     /// How long the sidecar has to answer `ping` after a call timed out before it is restarted
@@ -339,6 +350,9 @@ impl RpcTransport for SidecarProcessTransport {
         }
         // The calls waiting on it hear the end of its output; reap the child here.
         discard(&mut self.lock_running());
+        if let Some(home) = &self.home {
+            home.release();
+        }
     }
 
     fn extend_call_deadline(&self, extra: Duration) {

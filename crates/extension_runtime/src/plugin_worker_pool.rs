@@ -15,15 +15,20 @@ use extension_api::{
     InterceptedResponseHead, ProviderGateway, VerifierJobId, VideoInterceptorId,
 };
 
+use crate::plugin_launches::PluginLaunches;
 use crate::plugin_worker_maps::{PluginRecord, Worker, WorkerMaps};
-use crate::{RpcProviderGateway, SidecarLaunchConfig, SidecarProcessTransport};
 
 /// Spawns a fresh worker gateway (one sidecar process). `trusted` selects OS FS jail off/on.
 type SpawnFn = Arc<dyn Fn(bool) -> Worker + Send + Sync>;
 
+/// The same for the plugin at a path, whose stored data may first have to come along.
+type StartFn = Arc<dyn Fn(&Path, bool) -> Result<Worker, GatewayError> + Send + Sync>;
+
 /// `ProviderGateway` that keeps a separate sidecar JVM for each loaded plugin file.
 pub struct PluginWorkerPool {
-    pub(crate) spawn: SpawnFn,
+    pub(crate) start: StartFn,
+    /// Clears up after a removed plugin; None in custom pools.
+    launches: Option<PluginLaunches>,
     maps: Mutex<WorkerMaps>,
     pub(crate) debug_logging: AtomicBool,
     /// 0 = unlimited resident workers; otherwise the max live JVMs.
@@ -42,30 +47,26 @@ enum WorkerPlace {
 }
 
 impl PluginWorkerPool {
-    /// Production pool: each worker is a new [`SidecarProcessTransport`] with `config`.
-    /// Trusted plugins skip AppContainer / Landlock via [`SidecarLaunchConfig::without_os_fs_sandbox`].
+    /// Production pool: each plugin runs in a process of its own, started as `launches` says.
     /// Starts with a resident limit of 1 (low-end); Settings can raise it.
-    /// Every worker of the pool is forked on one spawner thread that lives as long as the pool.
-    pub fn new(config: SidecarLaunchConfig) -> Self {
-        let config = with_own_spawner(config);
-        let pool = Self::with_spawn(Arc::new(move |trusted| {
-            let launch = if trusted {
-                config.clone().without_os_fs_sandbox()
-            } else {
-                config.clone()
-            };
-            Arc::new(RpcProviderGateway::new(SidecarProcessTransport::new(
-                launch,
-            )))
-        }));
+    pub fn new(launches: PluginLaunches) -> Self {
+        let starts = launches.clone();
+        let mut pool =
+            Self::with_start(Arc::new(move |path, trusted| starts.worker(path, trusted)));
+        pool.launches = Some(launches);
         pool.resident_limit.store(1, Ordering::SeqCst);
         pool
     }
 
     /// Test / custom pool: `spawn` builds each worker (no real JVM required).
     pub fn with_spawn(spawn: SpawnFn) -> Self {
+        Self::with_start(Arc::new(move |_, trusted| Ok(spawn(trusted))))
+    }
+
+    pub(crate) fn with_start(start: StartFn) -> Self {
         Self {
-            spawn,
+            start,
+            launches: None,
             maps: Mutex::new(WorkerMaps::default()),
             debug_logging: AtomicBool::new(false),
             // Production [`Self::new`] sets 1; tests leave unlimited until they opt in.
@@ -100,7 +101,7 @@ impl PluginWorkerPool {
         trusted: bool,
         place: WorkerPlace,
     ) -> Result<Vec<ProviderInfo>, GatewayError> {
-        let worker = (self.spawn)(trusted);
+        let worker = (self.start)(path, trusted)?;
         if self.debug_logging.load(Ordering::SeqCst) {
             let _ = worker.set_debug_logging(true);
         }
@@ -132,21 +133,6 @@ impl PluginWorkerPool {
             "plugin worker loaded"
         );
         Ok(providers)
-    }
-}
-
-/// Gives `config` a spawner thread unless it has one; without a thread the workers are forked on
-/// the calling thread, which on Linux kills them when that thread ends (logged, still usable).
-fn with_own_spawner(config: SidecarLaunchConfig) -> SidecarLaunchConfig {
-    if config.spawner.is_some() {
-        return config;
-    }
-    match crate::SidecarSpawner::start() {
-        Ok(spawner) => config.with_spawner(Arc::new(spawner)),
-        Err(error) => {
-            tracing::warn!(%error, "no sidecar spawner thread; sidecars start on the calling thread");
-            config
-        }
     }
 }
 
@@ -214,6 +200,12 @@ impl ProviderGateway for PluginWorkerPool {
                 outcome
             }
             None => Ok(()),
+        }
+    }
+
+    fn forget_extension(&self, path: &Path) {
+        if let Some(launches) = &self.launches {
+            launches.clear_up_after(path);
         }
     }
 

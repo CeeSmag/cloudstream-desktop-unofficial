@@ -24,6 +24,8 @@ pub(crate) struct FakeGateway {
     pub(crate) search_replies: Mutex<Vec<(String, Result<SearchPage, GatewayError>)>>,
     pub(crate) loaded_paths: Mutex<Vec<(String, bool)>>,
     pub(crate) unloaded_paths: Mutex<Vec<String>>,
+    /// Every `forget_extension` call: whether the plugin was unloaded and its file still there.
+    pub(crate) forgotten: Mutex<Vec<(bool, bool)>>,
     pub(crate) load_links_calls: Mutex<u32>,
     pub(crate) searched: Mutex<Vec<String>>,
     pub(crate) load_reply: Mutex<Option<Result<Option<LoadDetails>, GatewayError>>>,
@@ -281,6 +283,18 @@ impl ProviderGateway for FakeGateway {
             hook();
         }
         report
+    }
+
+    fn forget_extension(&self, path: &Path) {
+        let name = path.to_string_lossy();
+        let loaded = self
+            .loaded_bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.forgotten
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((!loaded.contains_key(name.as_ref()), path.is_file()));
     }
 
     fn unload_extension(&self, path: &Path) -> Result<(), GatewayError> {

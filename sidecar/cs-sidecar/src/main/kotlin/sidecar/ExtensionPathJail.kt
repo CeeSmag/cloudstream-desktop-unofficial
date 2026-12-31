@@ -5,8 +5,8 @@ import java.io.File
 /**
  * Ensures a plugin path the host asks us to load stays under the installed-plugins folder.
  *
- * The JVM sandbox data dir is `<appdata>/sidecar` (`cloudstream.data.dir`). The host stores
- * `.cs3` files next to that at `<appdata>/extensions` ([AppPaths::extensions_dir]).
+ * The data folder (`cloudstream.data.dir`) is `<appdata>/sidecar`, or `<appdata>/sidecar_trusted` for a
+ * trusted plugin. The host stores `.cs3` files next to that at `<appdata>/extensions` ([AppPaths::extensions_dir]).
  */
 object ExtensionPathJail {
     fun requireInsideExtensions(path: String): File {
@@ -26,7 +26,7 @@ object ExtensionPathJail {
         return canonical
     }
 
-    /** `<appdata>/extensions` when data dir is `<appdata>/sidecar`. */
+    /** `<appdata>/extensions`, beside the data folder. */
     internal fun hostExtensionsDir(dataDir: File): File {
         val appData = dataDir.canonicalFile.parentFile
             ?: throw SecurityException("cloudstream.data.dir has no parent; refusing to load plugins")

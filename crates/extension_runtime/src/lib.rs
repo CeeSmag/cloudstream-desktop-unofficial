@@ -6,6 +6,7 @@
 mod acl_session_cache;
 mod base64_decode;
 mod call_timeouts;
+mod converted_code;
 #[cfg(feature = "test-support")]
 pub mod fake_link_search;
 #[cfg(feature = "test-support")]
@@ -13,7 +14,14 @@ pub mod fake_search_runtime;
 mod jvm_crash_report;
 mod jvm_profile;
 mod load_reply_audit;
+mod plugin_data_move;
+mod plugin_data_process;
+mod plugin_folders;
+mod plugin_homes;
+mod plugin_launches;
 mod plugin_setting_reply;
+#[cfg(test)]
+mod plugin_trust_switch_tests;
 mod plugin_worker_interception;
 mod plugin_worker_maps;
 mod plugin_worker_pool;
@@ -66,8 +74,13 @@ mod sidecar_process_transport;
 mod sidecar_replies;
 mod sidecar_spawn_mode;
 mod sidecar_spawn_thread;
+#[cfg(test)]
+#[cfg(windows)]
+mod trusted_folder_tests;
 
 pub use jvm_profile::JvmProfile;
+pub use plugin_folders::PluginFolders;
+pub use plugin_launches::PluginLaunches;
 pub use plugin_worker_pool::PluginWorkerPool;
 pub use rpc_provider_gateway::RpcProviderGateway;
 pub use rpc_transport::RpcTransport;
