@@ -969,11 +969,11 @@ fn race_concurrent_checks_never_choose_a_flawed_source_while_another_one_works()
 fn a_notice_that_answers_first_plays_only_when_nothing_else_works() {
     let policy = crate::open_gate::SeekPolicy::AllowFromStartOnly;
     let notice = link(2160, "https://seek.test/notice-1.mp4");
-    // Smaller than the notice, so only the flaw decides.
-    let film = link(720, "https://seek.test/part-10.mp4");
+    // Neither host tells a size and the notice has the better picture, so only the flaw decides.
+    let film = link(720, "https://seek.test/part-film.mp4");
     let probe = Arc::new(SeekProbe::new(Duration::from_millis(40)));
     let (opened, announced, _) = open_with_seek_rules(vec![notice.clone(), film], &probe, policy);
-    assert_eq!(chosen_url(&opened), "https://seek.test/part-10.mp4");
+    assert_eq!(chosen_url(&opened), "https://seek.test/part-film.mp4");
     assert_eq!(announced, vec![1]);
     let (opened, announced, _) = open_with_seek_rules(vec![notice], &probe, policy);
     assert_eq!(chosen_url(&opened), "https://seek.test/notice-1.mp4");
