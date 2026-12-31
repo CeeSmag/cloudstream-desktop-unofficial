@@ -26,6 +26,8 @@ pub(crate) enum RequestKind {
     ChannelOpen,
     /// Finding the streams of the open title page's trailers.
     Trailers,
+    /// Reading what was watched of the open title page's title, after the player.
+    WatchedState,
     /// Background data-only warm-up of Layer 2 (`N-1`) after returning from Layer 4 to Layer 3.
     PagePreload,
     /// The lines of the subtitle that shows, to choose one from.
@@ -63,6 +65,7 @@ pub(crate) struct RequestTickets {
     channel_info: u64,
     channel_open: u64,
     trailers: u64,
+    watched_state: u64,
     page_preload: u64,
     subtitle_lines: u64,
     online_subtitles: u64,
@@ -83,6 +86,7 @@ impl RequestTickets {
             RequestKind::ChannelInfo => &mut self.channel_info,
             RequestKind::ChannelOpen => &mut self.channel_open,
             RequestKind::Trailers => &mut self.trailers,
+            RequestKind::WatchedState => &mut self.watched_state,
             RequestKind::PagePreload => &mut self.page_preload,
             RequestKind::SubtitleLines => &mut self.subtitle_lines,
             RequestKind::OnlineSubtitles => &mut self.online_subtitles,
@@ -103,6 +107,7 @@ impl RequestTickets {
             RequestKind::ChannelInfo => self.channel_info,
             RequestKind::ChannelOpen => self.channel_open,
             RequestKind::Trailers => self.trailers,
+            RequestKind::WatchedState => self.watched_state,
             RequestKind::PagePreload => self.page_preload,
             RequestKind::SubtitleLines => self.subtitle_lines,
             RequestKind::OnlineSubtitles => self.online_subtitles,

@@ -68,6 +68,8 @@ export struct SourceMenuInfo {
     /// Streams before any filter.
     total: int,
     resolution-shown: int,
+    /// Why other resolutions than the preferred one are listed; empty when they are not.
+    resolution-note: string,
     subtitle-shown: int,
     tiers: [FilterChip],
     subtitles: [FilterChip],

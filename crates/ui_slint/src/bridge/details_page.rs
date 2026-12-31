@@ -38,19 +38,15 @@ pub(crate) fn details_page(
     let (title, plot, tags) = clean_details_text(&details, &fallback_title);
     let raw_pointer = load_resume_pointer(services, &target);
     let episodes = episode_rows(&details, &progress, raw_pointer.as_ref());
-    let pointer = playable_resume(services, raw_pointer, &episodes);
-    let resume_target = pointer.as_ref().map(ResumeTarget::from_progress);
-    let resume_media_key = resume_target
-        .as_ref()
-        .map(|wanted| resolve_resume_media_key(&episodes, wanted));
-    let dub = opening_dub(services, &target, &episodes, resume_target.as_ref());
+    let resume = resume_place(services, raw_pointer, &episodes);
+    let dub = opening_dub(services, &target, &episodes, resume.target.as_ref());
     let extras = title_extras(&details);
     DetailsPage {
         title,
         plot,
-        resume: pointer.as_ref().map(resume_label).unwrap_or_default(),
-        resume_media_key,
-        resume_target,
+        resume: resume.label,
+        resume_media_key: resume.media_key,
+        resume_target: resume.target,
         episodes,
         dub,
         poster_url: details.poster_url,
@@ -166,6 +162,33 @@ fn opening_dub(
         near_season: season_of_resume(episodes, resume),
     };
     initial_dub(episodes, hints)
+}
+
+/// Where the viewer goes on with a title: what the Resume button says and the episode (or film)
+/// behind it. Empty when there is nothing to go on with.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResumePlace {
+    pub(crate) label: String,
+    /// Resolved to the current episode's `data`.
+    pub(crate) media_key: Option<String>,
+    pub(crate) target: Option<ResumeTarget>,
+}
+
+/// What the stored `pointer` means for a page that lists `episodes`.
+pub(crate) fn resume_place(
+    services: &UiServices,
+    pointer: Option<WatchProgress>,
+    episodes: &[EpisodeRow],
+) -> ResumePlace {
+    let Some(pointer) = playable_resume(services, pointer, episodes) else {
+        return ResumePlace::default();
+    };
+    let target = ResumeTarget::from_progress(&pointer);
+    ResumePlace {
+        label: resume_label(&pointer),
+        media_key: Some(resolve_resume_media_key(episodes, &target)),
+        target: Some(target),
+    }
 }
 
 /// Drops the saved resume pointer if it points to an episode that has not aired yet.
@@ -320,14 +343,38 @@ fn episode_rows(
     progress: &[WatchProgress],
     resume_pointer: Option<&WatchProgress>,
 ) -> Vec<EpisodeRow> {
+    let mut rows: Vec<EpisodeRow> = normalize_episodes(&details.episodes)
+        .into_iter()
+        .map(episode_row)
+        .collect();
+    mark_watched(&mut rows, progress, resume_pointer);
+    rows
+}
+
+/// Writes onto `rows` how far each episode was watched, from the saved positions of the title.
+pub(crate) fn mark_watched(
+    rows: &mut [EpisodeRow],
+    progress: &[WatchProgress],
+    resume_pointer: Option<&WatchProgress>,
+) {
     // Only fall back to the resume pointer's structural (season, episode) progress when the
     // provider rotated `Episode.data` so the saved `media_key` no longer appears verbatim.
     let rotated_pointer =
-        resume_pointer.filter(|ptr| !details.episodes.iter().any(|ep| ep.data == ptr.media_key));
-    normalize_episodes(&details.episodes)
-        .into_iter()
-        .map(|episode| episode_row(episode, progress, rotated_pointer))
-        .collect()
+        resume_pointer.filter(|ptr| !rows.iter().any(|row| row.data == ptr.media_key));
+    for row in rows {
+        let identity = ResumeTarget {
+            media_key: row.data.clone(),
+            season: (row.season >= 0).then_some(row.season),
+            episode: row.episode,
+        };
+        let seen = find_progress_for_episode(&identity, progress).or_else(|| {
+            rotated_pointer
+                .and_then(|ptr| find_progress_for_episode(&identity, std::slice::from_ref(ptr)))
+        });
+        (row.progress, row.watched) = seen.map_or((0.0, false), |entry| {
+            episode_mark(entry.position_ms, entry.duration_ms)
+        });
+    }
 }
 
 /// `S1E2` (or `E2`) and `Episode 2`.
@@ -339,26 +386,11 @@ fn episode_codes(season: Option<i32>, number: i32) -> (String, String) {
     (code, format!("Episode {number}"))
 }
 
-fn episode_row(
-    normalized: NormalizedEpisode<'_>,
-    progress: &[WatchProgress],
-    resume_pointer: Option<&WatchProgress>,
-) -> EpisodeRow {
+/// The row of one episode, not marked as watched yet ([`mark_watched`]).
+fn episode_row(normalized: NormalizedEpisode<'_>) -> EpisodeRow {
     let episode = normalized.source;
     let number = normalized.episode_number;
     let (code, episode_label) = episode_codes(episode.season, number);
-    let identity = ResumeTarget {
-        media_key: episode.data.clone(),
-        season: episode.season,
-        episode: Some(number),
-    };
-    let seen = find_progress_for_episode(&identity, progress).or_else(|| {
-        resume_pointer
-            .and_then(|ptr| find_progress_for_episode(&identity, std::slice::from_ref(ptr)))
-    });
-    let (fraction, watched) = seen.map_or((0.0, false), |entry| {
-        episode_mark(entry.position_ms, entry.duration_ms)
-    });
     let name = episode
         .name
         .as_deref()
@@ -373,8 +405,8 @@ fn episode_row(
         name,
         code,
         episode_label,
-        watched,
-        progress: fraction,
+        watched: false,
+        progress: 0.0,
         description,
         data: episode.data.clone(),
         season: episode.season.unwrap_or(-1),

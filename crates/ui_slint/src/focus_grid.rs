@@ -77,6 +77,17 @@ impl FocusGrid {
         self.point = point;
     }
 
+    /// The items of `row` have other places now: the focus and the column remembered for that row
+    /// go to where `place_of` says their item went.
+    pub(crate) fn follow_items(&mut self, row: i32, place_of: impl Fn(i32) -> i32) {
+        if self.point.row == row {
+            self.point.col = place_of(self.point.col);
+        }
+        if let Some(col) = self.remembered.get_mut(&row) {
+            *col = place_of(*col);
+        }
+    }
+
     fn sideways(&self, delta: i32, rows: &[usize], nav_items: usize) -> FocusPoint {
         let count = items_in(self.point.row, rows, nav_items);
         let col = (self.point.col + delta).clamp(0, count.saturating_sub(1) as i32);

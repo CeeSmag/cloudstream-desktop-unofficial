@@ -6,14 +6,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use app_services::{Decoding, LinkHealth};
+use app_services::{Decoding, LinkHealth, PreferredResolution};
 use core_model::PlayableLink;
 use playback_session::CheckedOpen;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
 
-use super::show_sources;
+use super::{show_sources, wire_source_picker};
 use crate::bridge::test_bridge::TestBridge;
+use crate::source_menu::SourceFilter;
 
 /// Middle of the Sources panel (432 px wide, 32 px from the right of the 1280 px window).
 const PANEL_X: f32 = 1032.0;
@@ -136,37 +137,115 @@ fn a_check_result_updates_the_menu_in_place() {
     assert_eq!(bridge.ui.get_sources().row_count(), 1, "rows also go away");
 }
 
-/// The pressed row now shows another source (a check result re-sorted the menu between press
-/// and release): the click still plays the source the viewer pressed.
+/// The pressed row now shows another source (the one pressed turned out broken between press and
+/// release and left the menu): the click still means the source the viewer pressed.
 #[test]
 fn a_click_across_a_check_result_plays_the_pressed_source() {
     let bridge = TestBridge::new("sources_click_across_update");
     let picked = open_menu(&bridge);
-    publish(&bridge, vec![(link("Alpha"), None), (link("Beta"), None)]);
+    let links = |beta| {
+        vec![
+            (link("Alpha"), working(1_000_000_000)), // plays, so it is always listed
+            (link("Beta"), beta),
+            (link("Gamma"), working(2_000_000_000)),
+        ]
+    };
+    publish(&bridge, links(working(3_000_000_000)));
     let y = first_row_y(&bridge, &picked);
-    let pressed = bridge
-        .ui
-        .get_sources()
-        .row_data(0)
-        .expect("first row")
-        .index;
-    let other = 1 - pressed;
+    assert_eq!(order(&bridge), [1, 2, 0]);
     press(&bridge, y);
-    let mut links = vec![(link("Alpha"), None), (link("Beta"), None)];
-    if let Some(entry) = usize::try_from(other).ok().and_then(|at| links.get_mut(at)) {
-        entry.1 = working(2_000_000_000);
-    }
-    publish(&bridge, links);
-    assert_eq!(
-        bridge
-            .ui
-            .get_sources()
-            .row_data(0)
-            .expect("first row")
-            .index,
-        other,
-        "the update moved the other source under the pointer"
-    );
+    publish(&bridge, links(Some(LinkHealth::Broken("404".into()))));
+    assert_eq!(order(&bridge), [2, 0], "Gamma is under the pointer now");
     release(&bridge, y);
-    assert_eq!(*picked.borrow(), [pressed], "one click, the pressed source");
+    assert_eq!(*picked.borrow(), [1], "one click, the pressed source");
+}
+
+/// The places in the open list of the rows, from top to bottom.
+fn order(bridge: &TestBridge) -> Vec<i32> {
+    let rows = bridge.ui.get_sources();
+    rows.iter().map(|row| row.index).collect()
+}
+
+/// `qualities` of sources that each are larger than the one before.
+fn sized(qualities: &[i32]) -> Vec<(PlayableLink, Option<LinkHealth>)> {
+    let sizes = (1_u64..).map(|size| working(size * 1_000_000_000));
+    let links = qualities.iter().enumerate().map(|(at, quality)| {
+        let mut link = link(&format!("Source{at}"));
+        link.quality = *quality;
+        link
+    });
+    links.zip(sizes).collect()
+}
+
+fn toggles_on(bridge: &TestBridge) -> Vec<bool> {
+    let info = bridge.ui.get_source_info();
+    info.tiers.iter().map(|chip| chip.on).collect()
+}
+
+/// Opens the menu as the Sources button does: the rows first, then the panel.
+fn open_with_button(bridge: &TestBridge) {
+    bridge.ui.set_show_sources(false);
+    show_sources(&bridge.ctx);
+    bridge.ui.set_show_sources(true);
+    bridge.draw();
+}
+
+#[test]
+fn the_menu_opens_with_all_sources_when_none_has_the_preferred_resolution() {
+    let bridge = TestBridge::new("sources_preferred_missing");
+    open_menu(&bridge);
+    wire_source_picker(&bridge.ctx, &bridge.ui);
+    bridge.ctx.session.borrow_mut().source_filter =
+        SourceFilter::for_preferred(PreferredResolution::Uhd);
+    publish(&bridge, sized(&[1080, 720]));
+    open_with_button(&bridge);
+    let info = bridge.ui.get_source_info();
+    assert_eq!(order(&bridge), [1, 0]);
+    assert_eq!((info.resolution_shown, info.total), (2, 2));
+    assert_eq!(
+        info.resolution_note,
+        "No 2160p source found. The others are shown."
+    );
+    assert_eq!(toggles_on(&bridge), [false, false]);
+
+    // One arrives while the menu is open: it joins the list, nothing goes away.
+    publish(&bridge, sized(&[1080, 720, 2160]));
+    assert_eq!(order(&bridge), [2, 1, 0]);
+
+    // Opened again, the preference holds; pressed off by the viewer, all are shown for good.
+    open_with_button(&bridge);
+    assert_eq!(order(&bridge), [2]);
+    assert_eq!(toggles_on(&bridge), [false, true]);
+    bridge.ui.invoke_toggle_source_tier(1);
+    open_with_button(&bridge);
+    assert_eq!(order(&bridge), [2, 1, 0]);
+    assert_eq!(bridge.ui.get_source_info().resolution_note, "");
+}
+
+#[test]
+fn rows_under_the_pointer_keep_their_places_while_sources_arrive() {
+    let bridge = TestBridge::new("sources_pointer_on_list");
+    let picked = open_menu(&bridge);
+    publish(&bridge, sized(&[1080, 1080]));
+    let y = first_row_y(&bridge, &picked);
+    let point_at = |x: f32| {
+        let position = LogicalPosition::new(x, y);
+        let window = bridge.ui.window();
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        bridge.draw();
+    };
+    point_at(PANEL_X);
+    assert_eq!(order(&bridge), [1, 0]);
+    publish(&bridge, sized(&[1080, 1080, 1080, 1080]));
+    assert_eq!(order(&bridge), [1, 0, 3, 2], "new ones below, best first");
+
+    point_at(200.0); // over the video
+    publish(&bridge, sized(&[1080, 1080, 1080, 1080]));
+    assert_eq!(order(&bridge), [3, 2, 1, 0], "best first again");
+
+    // Closed under the pointer, opened again: nothing is held back.
+    point_at(PANEL_X);
+    open_with_button(&bridge);
+    publish(&bridge, sized(&[1080, 1080, 1080, 1080, 1080]));
+    assert_eq!(order(&bridge), [4, 3, 2, 1, 0]);
 }

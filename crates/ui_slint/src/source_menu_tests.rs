@@ -162,33 +162,25 @@ fn source_filter_toggle_tier_allows_at_most_one_resolution() {
     };
     let mut filter = SourceFilter::default();
     filter.toggle_tier(Tier::Hd);
-    assert_eq!(filter.tier, Some(Tier::Hd));
+    assert_eq!(filter.resolution.tier(), Some(Tier::Hd));
     filter.toggle_tier(Tier::Uhd);
     assert_eq!(
-        filter.tier,
+        filter.resolution.tier(),
         Some(Tier::Uhd),
         "replaces Hd instead of keeping both"
     );
     assert_eq!(indexes(&source_menu(&list, &filter)), [1]);
     filter.toggle_tier(Tier::Uhd);
-    assert_eq!(filter.tier, None, "second press clears to none");
+    assert_eq!(filter.resolution, ResolutionFilter::Any, "second press");
     assert_eq!(indexes(&source_menu(&list, &filter)), [1, 0]);
 }
 
 #[test]
 fn source_filter_for_preferred_maps_each_setting_to_initial_tier() {
-    assert_eq!(
-        SourceFilter::for_preferred(PreferredResolution::Hd).tier,
-        Some(Tier::Hd)
-    );
-    assert_eq!(
-        SourceFilter::for_preferred(PreferredResolution::Uhd).tier,
-        Some(Tier::Uhd)
-    );
-    assert_eq!(
-        SourceFilter::for_preferred(PreferredResolution::Any).tier,
-        None
-    );
+    let tier = |preferred| SourceFilter::for_preferred(preferred).resolution.tier();
+    assert_eq!(tier(PreferredResolution::Hd), Some(Tier::Hd));
+    assert_eq!(tier(PreferredResolution::Uhd), Some(Tier::Uhd));
+    assert_eq!(tier(PreferredResolution::Any), None);
 }
 
 #[test]
@@ -330,4 +322,129 @@ fn source_menu_hides_streams_that_cant_skip_ahead_when_turned_off_except_the_pla
         [1, 2],
         "the playing one stays listed"
     );
+}
+
+const PREFERS_2160P: PreferredResolution = PreferredResolution::Uhd;
+const NONE_FOUND: &str = "No 2160p source found. The others are shown.";
+const SOME_NOW: &str = "Some are in 2160p now. Press 2160p to see only those.";
+
+/// Sources of these resolutions, each larger than the one before it.
+fn sources(qualities: &[i32]) -> Vec<(PlayableLink, Option<LinkHealth>)> {
+    let sized = (1_u64..).map(|size| working(Some(size * 1_000_000_000), &[]));
+    let links = qualities.iter().map(|quality| link("file", *quality));
+    links.zip(sized).collect()
+}
+
+/// The menu after `filter` was settled for `links`.
+fn settled(
+    filter: &mut SourceFilter,
+    links: &[(PlayableLink, Option<LinkHealth>)],
+    on_screen: bool,
+) -> SourceMenu {
+    let list = list_of(links, 0, true);
+    filter.settle(&list, on_screen);
+    source_menu(&list, filter)
+}
+
+#[test]
+fn the_preferred_resolution_shows_all_sources_best_first_when_none_has_it() {
+    let mut filter = SourceFilter::for_preferred(PREFERS_2160P);
+    let menu = settled(&mut filter, &sources(&[1080, 720, 0, 1080]), false);
+    assert_eq!(indexes(&menu), [3, 2, 1, 0]);
+    assert_eq!((menu.resolution_shown, menu.total), (4, 4));
+    assert_eq!(menu.resolution_note, NONE_FOUND);
+    assert_eq!(filter.resolution.tier(), None, "no toggle is on");
+}
+
+#[test]
+fn the_preferred_resolution_holds_without_a_word_when_a_source_has_it() {
+    let mut filter = SourceFilter::for_preferred(PREFERS_2160P);
+    let menu = settled(&mut filter, &sources(&[1080, 2160, 1080]), false);
+    assert_eq!(indexes(&menu), [1]);
+    assert_eq!(menu.resolution_note, "");
+}
+
+/// Deterministic order of events: opened without a 2160p source, one arrives, opened again.
+#[test]
+fn an_open_menu_does_not_shrink_when_the_preferred_resolution_arrives() {
+    let mut filter = SourceFilter::for_preferred(PREFERS_2160P);
+    settled(&mut filter, &sources(&[1080, 1080]), false);
+    let links = sources(&[1080, 1080, 2160]);
+    let open = settled(&mut filter, &links, true);
+    assert_eq!(indexes(&open), [2, 1, 0]);
+    assert_eq!(open.resolution_note, SOME_NOW);
+    let opened_again = settled(&mut filter, &links, false);
+    assert_eq!(indexes(&opened_again), [2]);
+    assert_eq!(opened_again.resolution_note, "");
+}
+
+#[test]
+fn an_open_menu_shows_the_others_when_its_last_preferred_source_breaks() {
+    let mut filter = SourceFilter::for_preferred(PREFERS_2160P);
+    let mut links = sources(&[1080, 2160]);
+    assert_eq!(indexes(&settled(&mut filter, &links, false)), [1]);
+    links[1].1 = Some(LinkHealth::Broken("404".into()));
+    let menu = settled(&mut filter, &links, true);
+    assert_eq!(indexes(&menu), [0]);
+    assert_eq!(menu.resolution_note, NONE_FOUND);
+}
+
+#[test]
+fn a_menu_opened_before_any_source_keeps_the_preference_for_the_first_ones() {
+    let mut filter = SourceFilter::for_preferred(PREFERS_2160P);
+    let empty = settled(&mut filter, &[], false);
+    assert_eq!((empty.total, empty.resolution_note.as_str()), (0, ""));
+    let menu = settled(&mut filter, &sources(&[2160, 1080]), true);
+    assert_eq!(indexes(&menu), [0]);
+}
+
+#[test]
+fn a_resolution_the_viewer_pressed_stays_even_with_nothing_to_show() {
+    let links = sources(&[1080, 1080]);
+    let mut filter = SourceFilter::for_preferred(PREFERS_2160P);
+    settled(&mut filter, &links, false);
+    filter.toggle_tier(Tier::Uhd); // it gave way, so this press asks for it
+    for on_screen in [true, false] {
+        let menu = settled(&mut filter, &links, on_screen);
+        assert_eq!(indexes(&menu), [0_usize; 0]);
+        assert_eq!((menu.resolution_shown, menu.total), (0, 2));
+        assert_eq!(menu.resolution_note, "");
+    }
+}
+
+#[test]
+fn a_subtitle_filter_makes_the_preferred_resolution_give_way_but_is_kept_itself() {
+    let links = vec![
+        (link("playing", 1080), working(Some(1), &["eng"])),
+        (link("uhd", 2160), working(Some(3), &[])),
+        (link("hd", 1080), working(Some(2), &["eng"])),
+    ];
+    let preferred = languages(&["English"]);
+    let list = SourceList {
+        preferred: &preferred,
+        ..list_of(&links, 0, true)
+    };
+    let mut filter = SourceFilter::for_preferred(PREFERS_2160P);
+    filter.toggle_subtitle("English");
+    filter.settle(&list, true);
+    let menu = source_menu(&list, &filter);
+    assert_eq!(indexes(&menu), [2, 0]);
+    assert_eq!(
+        menu.resolution_note,
+        "No 2160p source has these subtitles. The others are shown."
+    );
+}
+
+#[test]
+fn keep_places_leaves_listed_sources_and_puts_new_ones_below() {
+    let mut menu = settled(
+        &mut SourceFilter::default(),
+        &sources(&[1080, 1080, 1080, 1080, 1080]),
+        true,
+    );
+    assert_eq!(indexes(&menu), [4, 3, 2, 1, 0]);
+    menu.keep_places(&[1, 9, 0]); // 9 is gone
+    assert_eq!(indexes(&menu), [1, 0, 4, 3, 2]);
+    menu.keep_places(&[]);
+    assert_eq!(indexes(&menu), [1, 0, 4, 3, 2]);
 }

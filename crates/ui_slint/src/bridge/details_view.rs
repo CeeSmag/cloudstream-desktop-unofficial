@@ -1,7 +1,7 @@
 //! The title page's episode list (selected season, sort order, 20-episode ranges, and thumbnails).
 
 use chrono::FixedOffset;
-use slint::{ModelRc, VecModel};
+use slint::{Model, ModelRc, VecModel};
 
 use crate::episode_facts::{
     episode_facts_line, has_upcoming_tag, strip_upcoming_tag, EpisodeFacts,
@@ -60,6 +60,44 @@ pub(crate) fn show_episode_list(ctx: &BridgeContext, ui: &CloudStream) {
         },
     );
     sync_details_episodes(ctx, ui);
+}
+
+/// Puts the episodes' new progress bars and watched marks on the cards on screen and follows with
+/// the Play buttons. The cards are changed in place, so they keep their pictures and the page its
+/// scroll place.
+pub(crate) fn show_watched_marks(ctx: &BridgeContext, ui: &CloudStream) {
+    let (resume_key, episodes) = {
+        let session = ctx.session.borrow();
+        (
+            session.details.resume_media_key.clone(),
+            session.episodes.clone(),
+        )
+    };
+    let cards = ui.get_episodes();
+    for at in 0..cards.row_count() {
+        let Some(mut card) = cards.row_data(at) else {
+            continue;
+        };
+        let row = usize::try_from(card.index)
+            .ok()
+            .and_then(|index| episodes.get(index));
+        let Some(row) =
+            row.filter(|row| (row.progress, row.watched) != (card.progress, card.watched))
+        else {
+            continue;
+        };
+        (card.progress, card.watched) = (row.progress, row.watched);
+        cards.set_row_data(at, card);
+    }
+    update_play_buttons(
+        ui,
+        PlayButtonState {
+            episodes: &episodes,
+            season: ui.get_season_filter(),
+            resume_key: resume_key.as_deref(),
+            now_ms: ctx.services.clock.now_ms(),
+        },
+    );
 }
 
 fn apply_episode_range_pills(

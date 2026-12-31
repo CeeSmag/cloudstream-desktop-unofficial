@@ -2,7 +2,7 @@
 
 use crate::bridge::{
     ChannelToOpen, ExtensionsCatalog, HomeContent, HomePreviewBatch, PreloadedMainTab,
-    SearchSummary,
+    SearchSummary, WatchedState,
 };
 use crate::request_tickets::Ticket;
 
@@ -92,6 +92,8 @@ pub(crate) enum UiEvent {
     PluginPagesMoved(Ticket, Vec<core_model::PageEvent>),
     /// The streams of the open title page's trailers (empty when none plays).
     TrailersFound(Ticket, Vec<core_model::PlayableLink>),
+    /// What was watched of the open title page's title, read again after the player.
+    WatchedStateRead(Ticket, Box<WatchedState>),
     /// Background data-only warm-up of Layer 2 (`N-1`) after returning from Layer 4 to Layer 3.
     PagePreloaded(Ticket, Box<PreloadedMainTab>),
     /// The lines of the subtitle that shows (empty when it has none the app can read).
@@ -125,6 +127,7 @@ impl UiEvent {
             | Self::PluginSettingsUiUpdated(ticket, _)
             | Self::PluginPagesMoved(ticket, _)
             | Self::TrailersFound(ticket, _)
+            | Self::WatchedStateRead(ticket, _)
             | Self::PagePreloaded(ticket, _)
             | Self::SubtitleLinesRead(ticket, _)
             | Self::Live(ticket, _) => Some(*ticket),

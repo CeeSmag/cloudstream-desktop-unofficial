@@ -1,25 +1,26 @@
 //! The player's Sources menu on screen: its rows, its filters and their toggles.
+//!
+//! Sources and check results arrive while the menu is open. While the viewer's pointer is on the
+//! list, its rows keep their places and new sources come below them; otherwise, and at the next
+//! change after the pointer left, the list is sorted best first (`source_menu.rs`).
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::source_menu::{abbreviation, source_menu, SourceList, SourceMenu, Tier};
-use crate::{CloudStream, FilterChip, SourceItem, SourceMenuInfo};
+use crate::{CloudStream, FilterChip, SourceItem, SourceListPointer, SourceMenuInfo};
 
 use super::bridge_context::BridgeContext;
 use super::seek_source_preference::allows_from_start;
 
 /// The resolution toggles, in the order the panel shows them.
-const TIERS: [(Tier, &str); 2] = [(Tier::Hd, "1080p"), (Tier::Uhd, "2160p")];
+const TIERS: [Tier; 2] = [Tier::Hd, Tier::Uhd];
 
 pub(crate) fn wire_source_picker(ctx: &BridgeContext, ui: &CloudStream) {
     let c = ctx.clone();
     ui.on_toggle_source_tier(move |at| {
-        let tier = usize::try_from(at)
-            .ok()
-            .and_then(|at| TIERS.get(at))
-            .map(|(tier, _)| *tier);
+        let tier = usize::try_from(at).ok().and_then(|at| TIERS.get(at));
         if let Some(tier) = tier {
-            c.session.borrow_mut().source_filter.toggle_tier(tier);
+            c.session.borrow_mut().source_filter.toggle_tier(*tier);
             show_sources(&c);
         }
     });
@@ -38,14 +39,16 @@ pub(crate) fn wire_source_picker(ctx: &BridgeContext, ui: &CloudStream) {
     });
 }
 
-/// Rebuilds the menu from the open video's sources and the viewer's filters.
+/// Rebuilds the menu from the open video's sources and its filters. Called before the menu opens
+/// as well, which is when the app's own resolution filter is decided anew.
 pub(crate) fn show_sources(ctx: &BridgeContext) {
     let Some(ui) = ctx.window() else {
         return;
     };
     let preferred = preferred_subtitles(ctx);
     let allow_from_start = allows_from_start(ctx);
-    let session = ctx.session.borrow();
+    let on_screen = ui.get_show_sources();
+    let mut session = ctx.session.borrow_mut();
     let open = session.sources_seen();
     let list = SourceList {
         links: &open.links,
@@ -54,9 +57,13 @@ pub(crate) fn show_sources(ctx: &BridgeContext) {
         preferred: &preferred,
         allow_from_start,
     };
-    let menu = source_menu(&list, &session.source_filter);
+    session.source_filter.settle(&list, on_screen);
     let filter = session.source_filter.clone();
     drop(session);
+    let mut menu = source_menu(&list, &filter);
+    if pointer_is_on_list(&ui, on_screen) {
+        menu.keep_places(&listed(&ui));
+    }
     show_rows(&ui, menu.rows.iter().map(source_item).collect());
     let subtitles = preferred
         .iter()
@@ -66,7 +73,25 @@ pub(crate) fn show_sources(ctx: &BridgeContext) {
             on: filter.subtitles.iter().any(|name| name == language.name),
         })
         .collect();
-    ui.set_source_info(menu_info(&menu, filter.tier, subtitles));
+    ui.set_source_info(menu_info(&menu, filter.resolution.tier(), subtitles));
+}
+
+/// Whether the viewer's pointer is on the list. A menu that closed under the pointer never tells
+/// that it left, so that is forgotten here.
+fn pointer_is_on_list(ui: &CloudStream, on_screen: bool) -> bool {
+    let pointer = ui.global::<SourceListPointer>();
+    if !on_screen {
+        pointer.set_on_list(false);
+    }
+    pointer.get_on_list()
+}
+
+/// The sources in the menu's list now, from top to bottom, by their place in the open list.
+fn listed(ui: &CloudStream) -> Vec<usize> {
+    let rows = ui.get_sources();
+    rows.iter()
+        .filter_map(|row| usize::try_from(row.index).ok())
+        .collect()
 }
 
 /// Puts `rows` into the menu's list in place. Check results arrive every few hundred milliseconds
@@ -98,8 +123,8 @@ fn menu_info(
 ) -> SourceMenuInfo {
     let tiers = TIERS
         .iter()
-        .map(|(tier, label)| FilterChip {
-            label: (*label).into(),
+        .map(|tier| FilterChip {
+            label: tier.label().into(),
             count: match tier {
                 Tier::Hd => menu.hd_count,
                 Tier::Uhd => menu.uhd_count,
@@ -112,6 +137,7 @@ fn menu_info(
     SourceMenuInfo {
         total: count(menu.total),
         resolution_shown: count(menu.resolution_shown),
+        resolution_note: menu.resolution_note.as_str().into(),
         subtitle_shown: count(menu.subtitle_shown),
         tiers: ModelRc::new(VecModel::from(tiers)),
         subtitles: ModelRc::new(VecModel::from(subtitles)),
