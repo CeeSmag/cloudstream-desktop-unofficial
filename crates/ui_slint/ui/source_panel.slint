@@ -7,6 +7,12 @@ import { FocusChip } from "player_controls.slint";
 import { InfoTooltip } from "info_tooltip.slint";
 import { StartOverCard, StartOverConfirm } from "skip_ahead.slint";
 
+/// Where the viewer's pointer is in the Sources menu, for Rust (`src/bridge/source_picker.rs`).
+export global SourceListPointer {
+    /// On the list: its rows keep their places while sources arrive.
+    in-out property <bool> on-list: false;
+}
+
 /// Small rounded metadata tag (stream kind, checking state, subtitle language, file size).
 component Tag inherits Rectangle {
     in property <string> text;
@@ -59,13 +65,15 @@ component ChipButton inherits Rectangle {
     }
 }
 
-/// A heading with "shown of total", a row of toggles, and a hint when nothing matches.
+/// A heading with "shown of total", a row of toggles, and a hint when nothing matches or a note on
+/// what is shown.
 component FilterRow inherits VerticalLayout {
     in property <string> title;
     in property <[FilterChip]> chips;
     in property <int> shown;
     in property <int> total;
     in property <string> empty-hint;
+    in property <string> note;
     callback toggled(int);
 
     spacing: 7px;
@@ -92,8 +100,8 @@ component FilterRow inherits VerticalLayout {
             clicked => { root.toggled(i); }
         }
     }
-    if root.shown == 0 && root.total > 0: Text {
-        text: root.empty-hint;
+    if root.note != "" || (root.shown == 0 && root.total > 0): Text {
+        text: root.note != "" ? root.note : root.empty-hint;
         color: Theme.muted;
         font-size: 11.5px;
         wrap: word-wrap;
@@ -105,8 +113,8 @@ component SourceRow inherits Rectangle {
     in property <SourceItem> source;
     /// The source to play: the one this row showed when it was pressed.
     callback clicked(int);
-    // Check results re-sort the menu while it is open, so by the time the button is released this
-    // row may show another source; the click plays the one the viewer pressed.
+    // A source that turns out broken leaves the menu while it is open, so by the time the button
+    // is released this row may show another source; the click plays the one the viewer pressed.
     property <int> pressed-index: -1;
 
     min-height: body.preferred-height + 18px;
@@ -317,6 +325,7 @@ export component SourcePanel inherits Rectangle {
             title: "RESOLUTION";
             chips: root.info.tiers;
             shown: root.info.resolution-shown;
+            note: root.info.resolution-note;
             total: root.info.total;
             empty-hint: "No source has this resolution yet. Sources still being checked appear here once verified.";
             toggled(i) => { root.toggle-tier(i); }
@@ -336,14 +345,17 @@ export component SourcePanel inherits Rectangle {
             color: Theme.muted;
             font-size: 13px;
         }
-        ScrollView {
+        TouchArea {
             vertical-stretch: 1;
-            VerticalLayout {
-                spacing: 6px;
-                alignment: start;
-                for source in root.sources: SourceRow {
-                    source: source;
-                    clicked(index) => { root.pick(index); }
+            changed has-hover => { SourceListPointer.on-list = self.has-hover; }
+            ScrollView {
+                VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for source in root.sources: SourceRow {
+                        source: source;
+                        clicked(index) => { root.pick(index); }
+                    }
                 }
             }
         }

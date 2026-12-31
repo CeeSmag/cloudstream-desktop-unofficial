@@ -308,7 +308,7 @@ pub(crate) fn show_details(ctx: &BridgeContext, ui: &CloudStream, page: DetailsP
     apply_details_page_ui(ui, page, bookmarked.unwrap_or(false), season);
     ui.set_details_meta_info(meta_info);
     ui.set_details_cast_items(cast_model);
-    ctx.session.borrow_mut().viewports.details.reset();
+    ctx.session.borrow_mut().viewports.details.go_to_start();
     show_episode_list(ctx, ui);
     show_title_extras(ctx, ui);
     show_details_head(ctx);

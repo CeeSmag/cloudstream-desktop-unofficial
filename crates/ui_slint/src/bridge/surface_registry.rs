@@ -7,10 +7,11 @@
 use slint::{Image, Model, ModelRc};
 
 use crate::ui_events::{IconList, PosterKind};
-use crate::PosterItem;
+use crate::{CloudStream, PosterItem};
 
 use super::bridge_context::BridgeContext;
 use super::details_artwork::reconcile_details_surfaces;
+use super::focus_screens::follow_window_width;
 use super::home_hero_surface::HeroSurface;
 use super::icon_hydrate::IconSurface;
 use super::poster_hydrate::PosterSurface;
@@ -55,6 +56,15 @@ pub(crate) fn reconcile_all_surfaces(ctx: &BridgeContext) {
     }
     reconcile_details_surfaces(ctx, &ui);
     reconcile_surface(ctx, &HeroSurface);
+}
+
+/// Follows the window's width. Another number of columns puts other titles on screen without any
+/// scrolling, and no scroll area tells of it (its height is the same), so the pictures are looked
+/// at anew.
+pub(crate) fn follow_columns(ctx: &BridgeContext, ui: &CloudStream) {
+    if follow_window_width(ui) {
+        reconcile_all_surfaces(ctx);
+    }
 }
 
 /// Hides every surface of main tab `tab` (its data is leaving memory), whichever tab is shown.

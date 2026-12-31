@@ -54,18 +54,19 @@ pub(crate) fn logical_width(ui: &CloudStream) -> f32 {
 }
 
 /// Follows the window's width: grid columns, episode card columns, and top-bar width class.
-pub(crate) fn follow_window_width(ui: &CloudStream) {
+/// Returns whether a grid has another number of columns now.
+pub(crate) fn follow_window_width(ui: &CloudStream) -> bool {
     let width = logical_width(ui);
     let columns = columns_for_width(width);
-    if ui.get_grid_columns() != columns {
-        ui.set_grid_columns(columns);
-    }
     let ep_columns = episode_columns_for_width(width);
-    if ui.get_episode_columns() != ep_columns {
+    let changed = ui.get_grid_columns() != columns || ui.get_episode_columns() != ep_columns;
+    if changed {
+        ui.set_grid_columns(columns);
         ui.set_episode_columns(ep_columns);
     }
     ui.set_narrow_window(width < NARROW_WIDTH);
     ui.set_wide_window(width > WIDE_WIDTH);
+    changed
 }
 
 pub(crate) fn columns_for_width(logical_width: f32) -> i32 {
@@ -235,6 +236,20 @@ impl DetailsButtons {
     pub(crate) fn count(self) -> usize {
         self.order().len()
     }
+
+    /// Where the button that was at `col` of `before` is now. The first button is the one that
+    /// goes on watching (Resume, else Play): it stays the first, whatever it is called now, and
+    /// takes over from a button that is gone.
+    pub(crate) fn place_of(self, before: Self, col: i32) -> i32 {
+        let action = usize::try_from(col)
+            .ok()
+            .filter(|place| *place > 0)
+            .and_then(|place| before.order().get(place).copied());
+        action
+            .and_then(|action| self.order().iter().position(|button| *button == action))
+            .and_then(|place| i32::try_from(place).ok())
+            .unwrap_or(0)
+    }
 }
 
 #[cfg(test)]
@@ -282,6 +297,36 @@ mod tests {
             buttons(true, true, true, false).order(),
             [DetailsAction::Back]
         );
+    }
+
+    #[test]
+    fn place_of_keeps_each_button_when_resume_comes_or_goes() {
+        let buttons = |has_resume, show_secondary_play| DetailsButtons {
+            loading: false,
+            has_resume,
+            show_secondary_play,
+            opening: false,
+            coming_soon: false,
+            has_trailer: true,
+            skip_ahead_off: false,
+        };
+        let play = buttons(false, false); // Play, Library, Trailer, Back
+        let resume = buttons(true, false); // Resume, Library, Trailer, Back
+        let both = buttons(true, true); // Resume, Play, Library, Trailer, Back
+        let places = |after: DetailsButtons, before| {
+            (0..5)
+                .map(|col| after.place_of(before, col))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(places(both, play), [0, 2, 3, 4, 0], "nothing was at 4");
+        assert_eq!(places(resume, play), [0, 1, 2, 3, 0]);
+        assert_eq!(
+            places(resume, both),
+            [0, 0, 1, 2, 3],
+            "the second Play is gone: Resume plays that episode"
+        );
+        assert_eq!(places(play, both), [0, 0, 1, 2, 3]);
+        assert_eq!(play.place_of(play, -1), 0);
     }
 
     #[test]

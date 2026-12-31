@@ -33,6 +33,7 @@ use super::stream_events::{
 };
 use super::subtitle_line_match::show_lines;
 use super::trailer_playback::show_found_trailers;
+use super::watched_state::show_watched_state;
 use super::webview_dialog::show_webview_event;
 
 /// Shows everything the workers finished since the last tick.
@@ -69,6 +70,7 @@ fn apply_event(ctx: &BridgeContext, ui: &CloudStream, event: UiEvent) {
         UiEvent::BrowseLoaded(_, result) => show_browse(ctx, ui, result),
         UiEvent::BrowseMatched(_, matched) => show_browse_match(ctx, matched),
         UiEvent::DetailsLoaded(_, page) => show_details(ctx, ui, *page),
+        UiEvent::WatchedStateRead(_, state) => show_watched_state(ctx, ui, *state),
         UiEvent::WebView(event) => show_webview_event(ctx, ui, event),
         UiEvent::DetailsFailed(_, error) => {
             show_details_failed(ctx, &format!("The title could not be loaded: {error}"));

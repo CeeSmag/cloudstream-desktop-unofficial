@@ -105,6 +105,7 @@ mod update_callbacks;
 mod view_surface;
 mod viewport_hydration;
 mod viewport_pitches;
+mod watched_state;
 mod webview_dialog;
 
 #[cfg(test)]
@@ -126,5 +127,6 @@ pub(crate) use online_subtitle_search::OnlineAnswer;
 pub(crate) use plugin_settings_dialog::ListedSettings;
 pub(crate) use subtitle_delivery::SubtitleLoadSnapshot;
 pub(crate) use title_search::SearchSummary;
+pub(crate) use watched_state::WatchedState;
 pub(crate) use webview_dialog::WebViewEvent;
 pub use webview_dialog::WebViewParts;
