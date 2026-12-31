@@ -4,6 +4,7 @@ use core_model::{AudioTrackFile, PlayableLink, SubtitleTrack};
 use player_api::{AudioSource, PlaybackRequest, Seeking, StreamKind, SubtitleSource};
 
 use crate::clear_key::{normalize_clear_key, normalize_pipe_link};
+use crate::title_length::ExpectedLength;
 
 /// The next episode to advance to when current episode finishes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -28,6 +29,8 @@ pub struct StreamSelection<'a> {
     /// How far the player may jump in it (only within what is downloaded for a stream whose host
     /// sends it only from its start).
     pub seeking: Seeking,
+    /// How long the title is: a video that is far too short for it does not count as watched.
+    pub expected_length: ExpectedLength,
 }
 
 /// What is being watched; carried into saved progress.

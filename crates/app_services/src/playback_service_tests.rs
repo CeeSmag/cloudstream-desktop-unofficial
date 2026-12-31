@@ -175,6 +175,7 @@ fn start_at_uses_the_given_position_instead_of_the_saved_one() {
         subtitles: &[],
         start_position_ms: 77_000,
         seeking: player_api::Seeking::Anywhere,
+        expected_length: crate::ExpectedLength::Any,
     };
     service.start_at(item(), &stream).expect("starts");
     assert_eq!(
@@ -191,6 +192,7 @@ fn start_at_hands_the_player_how_far_it_may_jump() {
         subtitles: &[],
         start_position_ms: 0,
         seeking: player_api::Seeking::WithinDownloaded,
+        expected_length: crate::ExpectedLength::Any,
     };
     service.start_at(item(), &stream).expect("starts");
     assert_eq!(
@@ -408,6 +410,7 @@ fn resuming_partway_saves_again_only_once_it_moved_enough_from_there() {
         subtitles: &[],
         start_position_ms: 30_000,
         seeking: player_api::Seeking::Anywhere,
+        expected_length: crate::ExpectedLength::Any,
     };
     service.start_at(item(), &stream).expect("starts");
     clock.set(2_000);
@@ -517,4 +520,117 @@ fn playback_kind_only_a_title_keeps_progress() {
     assert!(!PlaybackKind::LiveChannel.keeps_progress());
     assert!(!PlaybackKind::Trailer.keeps_progress());
     assert!(PlaybackKind::LiveChannel.is_live() && !PlaybackKind::Trailer.is_live());
+}
+
+/// The viewer left the episode at 40 minutes; now a source of the wrong length plays from there.
+fn playing_from_forty_minutes(
+    expected_length: crate::ExpectedLength,
+) -> (
+    PlaybackService,
+    Arc<FakePlayer>,
+    WatchProgressStore,
+    ResumeStore,
+) {
+    let (service, player, progress, resume, clock) = setup();
+    let before = |position_ms| PlaybackStatus {
+        duration_ms: 45 * MINUTE,
+        ..status(PlaybackState::Playing, position_ms)
+    };
+    service.start(item(), &link(), &[]).expect("starts");
+    player.report(before(40 * MINUTE));
+    tick(&service);
+    clock.set(50_000);
+    let stream = StreamSelection {
+        link: &link(),
+        subtitles: &[],
+        start_position_ms: 40 * MINUTE,
+        seeking: Seeking::Anywhere,
+        expected_length,
+    };
+    service.start_at(item(), &stream).expect("starts");
+    (service, player, progress, resume)
+}
+
+const MINUTE: i64 = 60_000;
+
+fn an_episode() -> crate::ExpectedLength {
+    crate::ExpectedLength::of_title("TvSeries", true, None)
+}
+
+/// Where the viewer left the episode, and the episode the show goes on with.
+fn place(progress: &WatchProgressStore, resume: &ResumeStore) -> (i64, String) {
+    let saved = progress.get("P", "ep1").expect("get").expect("saved");
+    let next = resume.get("P", "https://show/1").expect("get");
+    (saved.position_ms, next.expect("pointer").media_key)
+}
+
+#[test]
+fn a_video_far_too_short_never_counts_as_watched_and_keeps_the_resume_point() {
+    let notice = |state, position_ms| PlaybackStatus {
+        duration_ms: 22_000,
+        is_length_known: true,
+        ..status(state, position_ms)
+    };
+    let (service, player, progress, resume) = playing_from_forty_minutes(an_episode());
+    for reported in [
+        notice(PlaybackState::Playing, 6_000),
+        notice(PlaybackState::Playing, 21_500),
+        notice(PlaybackState::Ended, 22_000),
+    ] {
+        player.report(reported);
+        tick(&service);
+        let kept = (40 * MINUTE, "ep1".to_owned());
+        assert_eq!(place(&progress, &resume), kept);
+    }
+    service.stop().expect("stops");
+    assert_eq!(
+        place(&progress, &resume),
+        (40 * MINUTE, "ep1".to_owned()),
+        "leaving the player does not count it either"
+    );
+}
+
+#[test]
+fn a_stream_opened_past_its_end_keeps_the_resume_point_even_without_a_length() {
+    let (service, player, progress, resume) = playing_from_forty_minutes(an_episode());
+    let over = PlaybackStatus {
+        state: PlaybackState::Ended,
+        ..PlaybackStatus::default()
+    };
+    player.report(over);
+    tick(&service);
+    service.stop().expect("stops");
+    assert_eq!(place(&progress, &resume), (40 * MINUTE, "ep1".to_owned()));
+}
+
+#[test]
+fn a_length_that_still_grows_or_is_too_long_counts_as_watching() {
+    let growing = PlaybackStatus {
+        duration_ms: 30_000,
+        ..status(PlaybackState::Playing, 8_000)
+    };
+    let long = PlaybackStatus {
+        duration_ms: 380 * MINUTE,
+        is_length_known: true,
+        ..status(PlaybackState::Playing, 8_000)
+    };
+    for reported in [growing, long] {
+        let (service, player, progress, resume) = playing_from_forty_minutes(an_episode());
+        player.report(reported);
+        tick(&service);
+        assert_eq!(place(&progress, &resume), (8_000, "ep1".to_owned()));
+    }
+}
+
+#[test]
+fn a_short_video_counts_when_nothing_is_known_about_the_title() {
+    let (service, player, progress, resume) =
+        playing_from_forty_minutes(crate::ExpectedLength::Any);
+    player.report(PlaybackStatus {
+        duration_ms: 22_000,
+        is_length_known: true,
+        ..status(PlaybackState::Ended, 22_000)
+    });
+    tick(&service);
+    assert_eq!(place(&progress, &resume), (22_000, "ep2".to_owned()));
 }
