@@ -284,6 +284,7 @@ fn plant_playing_seeds_playing_stream_as_working_and_already_ready() {
         link: &current,
         seek: app_services::SeekSupport::Seekable,
         decoding: Decoding::default(),
+        flaw: None,
     };
     crate::open_seeds::plant_playing(&mut state, &playing, &hooks);
     assert!(state.ready_announced);
@@ -545,6 +546,7 @@ fn plant_playing_keeps_that_the_playing_stream_cant_skip_ahead() {
         link: &current,
         seek: app_services::SeekSupport::FromStartOnly,
         decoding: Decoding::default(),
+        flaw: None,
     };
     crate::open_seeds::plant_playing(&mut state, &playing, &hooks);
     let health = state.ordered[0].1.as_ref().expect("planted as checked");

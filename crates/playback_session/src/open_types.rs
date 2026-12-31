@@ -85,6 +85,7 @@ pub fn cached_title_from_open(opened: &CheckedOpen) -> CachedTitle {
         .map(|(link, health)| title_cache::CachedLink {
             link: link.clone(),
             health: match health {
+                Some(h) if h.flaw().is_some() => title_cache::LinkHealth::Flawed,
                 Some(h) if h.is_working() => title_cache::LinkHealth::Working,
                 Some(_) => title_cache::LinkHealth::Broken,
                 None => title_cache::LinkHealth::Unchecked,
@@ -94,6 +95,7 @@ pub fn cached_title_from_open(opened: &CheckedOpen) -> CachedTitle {
     let last_good = opened
         .play_index
         .and_then(|index| opened.links.get(index))
+        .filter(|(_, health)| health.as_ref().and_then(LinkHealth::flaw).is_none())
         .map(|(link, _)| link.url.clone());
     CachedTitle {
         complete: true,

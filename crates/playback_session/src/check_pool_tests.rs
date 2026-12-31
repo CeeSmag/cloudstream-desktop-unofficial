@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use app_services::{Decoding, LinkSearch, StreamChecker, StreamResolver};
+use app_services::{Decoding, ExpectedLength, LinkSearch, StreamChecker, StreamResolver};
 use core_model::{
     DiscoveredRepository, HomePage, LinkSearchCursor, LinkSearchUpdate, LoadDetails, MainPageEntry,
     PlayableLink, PlayableLinks, ProviderInfo, SearchPage, SubtitleTrack,
@@ -758,6 +758,7 @@ fn timed_out_pool_stops_claiming_when_working_exists_and_fails_empty_search() {
                 subtitles: vec![],
                 seek: app_services::SeekSupport::Seekable,
                 decoding: Decoding::default(),
+                flaw: None,
             }),
         ),
         (link(720, "https://t/unchecked.mp4"), None),
@@ -776,7 +777,8 @@ fn timed_out_pool_stops_claiming_when_working_exists_and_fails_empty_search() {
 }
 
 /// Hosts named `whole-<bytes>.mp4` ignore ranges (the file can only be read from its start); hosts
-/// named `part-<bytes>.mp4` serve them. Every probe is counted per address.
+/// named `part-<bytes>.mp4` serve them, `silent-<bytes>.mp4` a playlist of a stream without sound
+/// and `notice-<bytes>.mp4` one of 22 seconds. Every probe is counted per address.
 struct SeekProbe {
     calls: Mutex<std::collections::HashMap<String, usize>>,
     /// How long a host that serves ranges takes to answer (0 for the stress run).
@@ -811,20 +813,24 @@ impl HttpProbe for SeekProbe {
             .or_default() += 1;
         let name = url.rsplit('/').next().unwrap_or_default();
         let whole = name.starts_with("whole-");
-        let size = name
-            .trim_start_matches("whole-")
-            .trim_start_matches("part-")
+        let (kind, number) = name.split_once('-').unwrap_or_default();
+        let head = match kind {
+            "silent" => SILENT_PLAYLIST.as_bytes().to_vec(),
+            "notice" => NOTICE_PLAYLIST.as_bytes().to_vec(),
+            _ => vec![0; 8],
+        };
+        let size = number
             .strip_suffix(".mp4")
             .and_then(|digits| digits.parse::<u64>().ok());
         if whole {
             std::thread::yield_now();
-        } else if !self.partial_delay.is_zero() {
+        } else if kind == "part" && !self.partial_delay.is_zero() {
             std::thread::sleep(self.partial_delay);
         }
         Ok(ProbeResponse {
             status: if whole { 200 } else { 206 },
             content_type: "video/mp4".into(),
-            head: vec![0; 8],
+            head,
             total_bytes: size,
             range: if whole {
                 extension_repo::RangeAnswer::Whole
@@ -836,14 +842,20 @@ impl HttpProbe for SeekProbe {
     }
 }
 
-/// Opens `links` through the parallel pool with `seek` and returns what was chosen, the indices
+const SILENT_PLAYLIST: &str =
+    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9,CODECS=\"avc1.640028\"\na.m3u8\n";
+const NOTICE_PLAYLIST: &str = "#EXTM3U\n#EXTINF:22,\na.ts\n#EXT-X-ENDLIST\n";
+
+/// Opens a film's `links` through the parallel pool with `seek` and returns what was chosen, the indices
 /// announced, and the open's last progress.
 fn open_with_seek_rules(
     links: Vec<PlayableLink>,
     probe: &Arc<SeekProbe>,
     seek: crate::open_gate::SeekPolicy,
 ) -> (CheckedOpen, Vec<usize>, OpenProgress) {
-    let checker = StreamChecker::new(Arc::clone(probe) as Arc<dyn HttpProbe>);
+    let film = ExpectedLength::of_title("Movie", false, None);
+    let checker =
+        StreamChecker::new(Arc::clone(probe) as Arc<dyn HttpProbe>).with_expected_length(film);
     let search =
         ScriptedGateway::search(vec![ScriptedBatch::ok(Duration::ZERO, links, vec![], true)]);
     let (skip, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -924,6 +936,43 @@ fn a_seekable_source_answering_after_one_that_cant_skip_ahead_still_wins() {
     );
     assert_eq!(chosen_url(&opened), "https://seek.test/part-1200.mp4");
     assert_eq!(announced, vec![1]);
+}
+
+/// Race (§9): checks finish in every order. A film never starts on a stream without sound or on a
+/// notice of 22 seconds while another source works, whatever their resolution and size.
+#[test]
+fn race_concurrent_checks_never_choose_a_flawed_source_while_another_one_works() {
+    use crate::open_gate::SeekPolicy;
+    let mut links = vec![
+        link(2160, "https://seek.test/silent-60.mp4"),
+        link(2160, "https://seek.test/notice-45.mp4"),
+        link(1080, "https://seek.test/silent-70.mp4"),
+        link(360, "https://seek.test/whole-10.mp4"),
+    ];
+    for _ in 0..100 {
+        links.rotate_left(1);
+        let probe = Arc::new(SeekProbe::new(Duration::ZERO));
+        let policy = SeekPolicy::AllowFromStartOnly;
+        let (opened, announced, _) = open_with_seek_rules(links.clone(), &probe, policy);
+        assert_eq!(chosen_url(&opened), "https://seek.test/whole-10.mp4");
+        assert_eq!(announced.len(), 1, "announced exactly once");
+    }
+}
+
+/// Deterministic interleaving: the good source answers 40 ms after the notice, which is the best
+/// one until then. Without it the notice plays: it is better than nothing.
+#[test]
+fn a_notice_that_answers_first_plays_only_when_nothing_else_works() {
+    let policy = crate::open_gate::SeekPolicy::AllowFromStartOnly;
+    let notice = link(2160, "https://seek.test/notice-45.mp4");
+    let film = link(720, "https://seek.test/part-1200.mp4");
+    let probe = Arc::new(SeekProbe::new(Duration::from_millis(40)));
+    let (opened, announced, _) = open_with_seek_rules(vec![notice.clone(), film], &probe, policy);
+    assert_eq!(chosen_url(&opened), "https://seek.test/part-1200.mp4");
+    assert_eq!(announced, vec![1]);
+    let (opened, announced, _) = open_with_seek_rules(vec![notice], &probe, policy);
+    assert_eq!(chosen_url(&opened), "https://seek.test/notice-45.mp4");
+    assert_eq!(announced, vec![0]);
 }
 
 /// Only sources that can't skip ahead: allowed, the best of them plays; turned off, none does.

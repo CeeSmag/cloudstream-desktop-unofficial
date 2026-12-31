@@ -6,7 +6,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use app_services::{Decoding, PreferredResolution, SeekSupport, StreamResolver};
+use app_services::{
+    Decoding, ExpectedLength, PreferredResolution, SeekSupport, SourceFlaw, StreamResolver,
+};
 use core_model::PlayableLink;
 use extension_repo::UreqProbe;
 
@@ -41,6 +43,7 @@ pub fn check_and_pick(
         data,
         preferred_resolution: PreferredResolution::Any,
         seek_policy: SeekPolicy::AllowFromStartOnly,
+        expected_length: ExpectedLength::Any,
     };
     open_with(&target, None, &hooks)
 }
@@ -57,13 +60,16 @@ pub struct OpenTarget<'a> {
     pub preferred_resolution: PreferredResolution,
     /// Whether sources that can't skip ahead may be played.
     pub seek_policy: SeekPolicy,
+    /// How long the title is, to tell its streams from other videos.
+    pub expected_length: ExpectedLength,
 }
 
-/// The stream that is playing when its sources are refreshed, and whether it can skip ahead.
+/// The stream that is playing when its sources are refreshed, and what is known about it.
 pub(crate) struct PlayingSeed<'a> {
     pub(crate) link: &'a PlayableLink,
     pub(crate) seek: SeekSupport,
     pub(crate) decoding: Decoding,
+    pub(crate) flaw: Option<SourceFlaw>,
 }
 
 /// Optional initial seed for an open: either disk-cached links or an already-playing link.
@@ -93,7 +99,8 @@ pub(crate) fn open_with_seed(
 ) -> Result<CheckedOpen, OpenError> {
     let checker = target
         .streams
-        .stream_checker(Arc::new(UreqProbe::default()));
+        .stream_checker(Arc::new(UreqProbe::default()))
+        .with_expected_length(target.expected_length);
     let mut state = OpenState::with_rules(PickRules {
         resolution: target.preferred_resolution,
         seek: target.seek_policy,

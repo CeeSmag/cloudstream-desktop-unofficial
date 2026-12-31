@@ -20,7 +20,8 @@ const SAVED_AT_SECS: u64 = 10_000;
 const TWO_HOURS: u64 = 7_200;
 
 /// Answers as working video for the listed addresses, 404 for every other. Addresses containing
-/// `whole` ignore ranges, so they can only be read from their start.
+/// `whole` ignore ranges, so they can only be read from their start; those containing `silent`
+/// have a picture only.
 struct MapProbe {
     ok: Vec<String>,
 }
@@ -40,8 +41,14 @@ impl HttpProbe for MapProbe {
             } else {
                 String::new()
             },
-            head: if works { vec![0; 8] } else { Vec::new() },
-            total_bytes: works.then_some(1_000),
+            head: match (works, url.contains("silent")) {
+                (true, true) => {
+                    b"#EXTM3U\n#EXT-X-STREAM-INF:CODECS=\"avc1.640028\"\na.m3u8\n".to_vec()
+                }
+                (true, false) => vec![0; 8],
+                (false, _) => Vec::new(),
+            },
+            total_bytes: works.then_some(10),
             range,
             ..ProbeResponse::default()
         })
@@ -290,4 +297,23 @@ fn a_stale_list_does_not_start_on_a_saved_stream_that_cant_skip_ahead() {
         &checker(&["https://x/whole-a.mp4", "https://x/b.mp4"]),
     );
     assert_eq!(ready, vec![1], "b can skip ahead and starts");
+}
+
+/// A saved source without sound never starts at once: the search may find one that has it.
+#[test]
+fn a_saved_stream_without_sound_waits_for_a_better_one_fresh_or_stale() {
+    let seeds = [
+        link(1080, "https://x/silent.mp4"),
+        link(720, "https://x/b.mp4"),
+    ];
+    let works = checker(&["https://x/silent.mp4", "https://x/b.mp4"]);
+    let fresh = cache_with("fresh_silent", &seeds, 0);
+    let mut state = OpenState::new();
+    let ready = plant(&mut state, &fresh.open_cache, &works);
+    assert!(ready.is_empty(), "the search goes on");
+    assert_eq!(state.play_index, Some(1), "the pick so far has sound");
+    let stale = cache_with("stale_silent", &seeds, TWO_HOURS);
+    let mut state = OpenState::new();
+    let ready = plant(&mut state, &stale.open_cache, &works);
+    assert_eq!(ready, vec![1]);
 }

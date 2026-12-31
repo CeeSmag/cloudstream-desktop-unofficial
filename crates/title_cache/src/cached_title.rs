@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub enum LinkHealth {
     /// A check found it playable.
     Working,
+    /// It works but is a bad choice: it has no sound, or it is another video.
+    Flawed,
     /// A check or a playback attempt found it broken.
     Broken,
     /// Never checked.
@@ -36,12 +38,13 @@ impl CachedLink {
         }
     }
 
-    /// Working links first, then unchecked ones, broken ones last.
+    /// Working links first, then unchecked ones, then flawed ones, broken ones last.
     fn health_rank(&self) -> u8 {
         match self.health {
             LinkHealth::Working => 0,
             LinkHealth::Unchecked => 1,
-            LinkHealth::Broken => 2,
+            LinkHealth::Flawed => 2,
+            LinkHealth::Broken => 3,
         }
     }
 }
@@ -61,8 +64,9 @@ pub struct CachedTitle {
 }
 
 impl CachedTitle {
-    /// The links in the order to try them: the last good one, then working ones, then unchecked
-    /// ones, broken ones last; within a group the higher quality first. Each address appears once.
+    /// The links in the order to try them: the last good one, then working ones, unchecked ones,
+    /// flawed ones and broken ones; within a group the higher quality first. Each address appears
+    /// once.
     pub fn playing_order(&self) -> Vec<&CachedLink> {
         let mut seen = std::collections::HashSet::new();
         let mut ordered: Vec<&CachedLink> = self
@@ -71,9 +75,10 @@ impl CachedTitle {
             .filter(|cached| seen.insert(cached.link.url.as_str()))
             .collect();
         ordered.sort_by_key(|cached| {
-            let is_last_good = self.last_good.as_deref() == Some(cached.link.url.as_str());
+            let is_last_good = self.last_good.as_deref() == Some(cached.link.url.as_str())
+                && !matches!(cached.health, LinkHealth::Broken | LinkHealth::Flawed);
             (
-                !(is_last_good && cached.health != LinkHealth::Broken),
+                !is_last_good,
                 cached.health_rank(),
                 std::cmp::Reverse(cached.link.quality),
             )
