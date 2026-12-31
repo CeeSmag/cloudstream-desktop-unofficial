@@ -196,7 +196,6 @@ export component OnlineSubtitlePanel inherits Rectangle {
     callback back();
     callback close();
     callback languages();
-    callback sync();
 
     property <length> row-height: 60px;
     /// The empty upper part of a language's line, which the first one does without.
@@ -280,7 +279,6 @@ export component OnlineSubtitlePanel inherits Rectangle {
             }
             if event.text == Key.LeftArrow || event.text == Key.Backspace { root.back(); return accept; }
             if event.text == Key.Escape || event.text == "o" { root.close(); return accept; }
-            if event.text == "y" && !event.modifiers.control && SubtitleTiming.available { root.sync(); return accept; }
             return SubtitleTiming.key(event.text, event.modifiers.shift, event.modifiers.control) ? accept : reject;
         }
 

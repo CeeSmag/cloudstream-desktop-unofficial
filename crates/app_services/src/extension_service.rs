@@ -173,6 +173,7 @@ impl ExtensionService {
                 "the extension runtime did not unload the plugin; a reinstall may need an app restart"
             );
         }
+        self.gateway.forget_extension(&path);
         self.installer.uninstall_file(&extension.file_name)?;
         self.rollback_store().remove(&extension.file_name);
         self.installed.remove(&extension.file_name)?;

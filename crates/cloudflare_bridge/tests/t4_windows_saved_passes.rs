@@ -212,7 +212,7 @@ impl Rig {
         let exchange = self.root.join("exchange");
         let profile = self.root.join("profile");
         spawn_watcher(WatchConfig {
-            dir: exchange.clone(),
+            exchange: exchange.clone().into(),
             allowed: AllowedHosts::new(["sub.localhost".into(), "solo.localhost".into()]),
             helper: Some(HelperLaunch {
                 program: self.helper_exe.clone(),

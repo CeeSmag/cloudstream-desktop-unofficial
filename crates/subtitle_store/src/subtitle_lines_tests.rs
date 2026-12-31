@@ -48,25 +48,6 @@ fn ass_lines_follow_the_format_row_keep_commas_and_skip_drawings() {
 }
 
 #[test]
-fn every_format_says_when_a_line_goes() {
-    let ends = |text: &str| -> Vec<i64> {
-        let lines = parse_subtitle_lines(text);
-        lines.iter().map(|line| line.end_ms).collect()
-    };
-    assert_eq!(ends("00:00:01,000 --> 00:00:02,500\nHello\n"), [2_500]);
-    assert_eq!(
-        ends("00:01.000 --> 00:02.250 align:center\nHello\n"),
-        [2_250]
-    );
-    let ass = "[Events]\nFormat: Start, Name, End, Text\n\
-               Dialogue: 0:00:01.00,Ann,0:00:03.50,Hello\n\
-               Dialogue: 0:00:01.00,Ann,0:00:04.00,Hello\n";
-    assert_eq!(ends(ass), [4_000], "two layers, the longer counts");
-    assert_eq!(ends("00:00:05,000 --> soon\nHello\n"), [5_000]);
-    assert_eq!(ends("00:00:05,000 --> 00:00:01,000\nHello\n"), [5_000]);
-}
-
-#[test]
 fn what_cannot_be_read_is_left_out_and_nothing_fails() {
     assert!(parsed("").is_empty());
     assert!(parsed("<SAMI><SYNC Start=1000><P>Hello").is_empty());

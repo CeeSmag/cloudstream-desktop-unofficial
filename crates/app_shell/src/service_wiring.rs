@@ -10,7 +10,7 @@ use app_services::{
 };
 use extension_api::ProviderGateway;
 use extension_repo::{ExtensionInstaller, HttpFetcher, UreqFetcher};
-use extension_runtime::{JvmProfile, PluginWorkerPool};
+use extension_runtime::{JvmProfile, PluginFolders, PluginLaunches, PluginWorkerPool};
 use memory_budget::SystemProbe;
 use online_subtitles::{OnlineSubtitles, Tsdb, UreqSiteFetcher};
 use player_api::VideoPlayer;
@@ -46,7 +46,7 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         Arc::new(Database::open(&paths.database_file()).context("cannot open the database")?);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let fetcher: Arc<dyn HttpFetcher> = Arc::new(UreqFetcher::default());
-    let gateway = build_gateway(&paths.data_dir().join("sidecar"));
+    let gateway = build_gateway(PluginFolders::new(paths.data_dir()));
     let installer = ExtensionInstaller::new(Arc::clone(&fetcher), paths.extensions_dir());
     let settings = build_settings(&database);
     let asked_for = std::env::var("CS_VIDEO_RENDERER").ok();
@@ -61,7 +61,6 @@ pub fn build_services(paths: &AppPaths, options: &ServiceOptions) -> Result<UiSe
         gl_video: &gl_video,
         direct_video: &direct_video,
         program_cache: paths.data_dir().join("cache").join("player_programs"),
-        sound_folder: paths.data_dir().join("cache").join("sound"),
     };
     let (playback, player_problem) = build_playback(&wiring);
     apply_worker_limit(&settings, gateway.as_ref());
@@ -227,23 +226,34 @@ fn wants_gpu_video(environment: Option<&str>) -> bool {
     !environment.is_some_and(|text| text.trim().eq_ignore_ascii_case("cpu"))
 }
 
-fn build_gateway(sidecar_data_dir: &Path) -> Arc<dyn ProviderGateway> {
+fn build_gateway(folders: PluginFolders) -> Arc<dyn ProviderGateway> {
     match sidecar_discovery::discover() {
         Ok(config) => {
             let config = config
-                .with_data_dir(sidecar_data_dir)
                 .with_system_trust_store()
                 .with_jvm_profile(jvm_profile(std::env::var("CS_JVM_PROFILE").ok().as_deref()));
             tracing::info!(
                 program = %config.program.display(),
                 "using JVM sidecar (one process per plugin)"
             );
-            Arc::new(PluginWorkerPool::new(config))
+            let launches = PluginLaunches::in_folders(config, &folders);
+            clear_old_runtime_copy(folders);
+            Arc::new(PluginWorkerPool::new(launches))
         }
         Err(error) => {
             tracing::warn!(%error, "extension runtime not available");
             Arc::new(UnavailableGateway::new(error.to_string()))
         }
+    }
+}
+
+/// Beside the start, which must not wait for some hundred files to be deleted.
+fn clear_old_runtime_copy(folders: PluginFolders) {
+    let started = std::thread::Builder::new()
+        .name("old-runtime-copy".to_owned())
+        .spawn(move || folders.remove_old_runtime_copy());
+    if let Err(error) = started {
+        tracing::warn!(%error, "an old copy of Java and the sidecar stays until the next start");
     }
 }
 
@@ -288,8 +298,6 @@ struct PlaybackWiring<'a> {
     direct_video: &'a Arc<AtomicBool>,
     /// Where the player keeps its compiled graphics programs.
     program_cache: PathBuf,
-    /// Where a copy of the sound lies while subtitles are synced by it.
-    sound_folder: PathBuf,
 }
 
 fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>, Option<String>) {
@@ -301,7 +309,6 @@ fn build_playback(wiring: &PlaybackWiring<'_>) -> (Option<Arc<PlaybackService>>,
         gl_output: false,
         direct_output: Arc::clone(wiring.direct_video),
         program_cache: Some(wiring.program_cache.clone()),
-        sound_folder: Some(wiring.sound_folder.clone()),
     };
     // libmpv is loaded and initialized when the first video plays (about 40 MiB saved while the
     // viewer browses); the probe keeps a missing library a start-up message, as before.

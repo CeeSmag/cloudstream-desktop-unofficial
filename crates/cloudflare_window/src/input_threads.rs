@@ -2,10 +2,9 @@
 
 use std::collections::HashSet;
 use std::io::BufRead;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use cloudflare_bridge::{parse_command, pending_fetches};
+use cloudflare_bridge::{parse_command, pending_fetches, ExchangeFolders};
 use tao::event_loop::EventLoopProxy;
 
 use crate::helper_events::HelperEvent;
@@ -18,7 +17,7 @@ const FETCH_POLL_ACTIVE: Duration = Duration::from_millis(25);
 const FETCH_ACTIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Starts the stdin reader and the fetch-file watcher.
-pub(crate) fn start_input_threads(proxy: &EventLoopProxy<HelperEvent>, exchange: PathBuf) {
+pub(crate) fn start_input_threads(proxy: &EventLoopProxy<HelperEvent>, exchange: ExchangeFolders) {
     let commands = proxy.clone();
     let reader = std::thread::Builder::new()
         .name("helper-stdin".into())
@@ -49,7 +48,7 @@ fn read_commands(proxy: &EventLoopProxy<HelperEvent>) {
     let _closing = proxy.send_event(HelperEvent::InputClosed);
 }
 
-fn watch_fetches(proxy: &EventLoopProxy<HelperEvent>, exchange: &std::path::Path) {
+fn watch_fetches(proxy: &EventLoopProxy<HelperEvent>, exchange: &ExchangeFolders) {
     let mut seen = HashSet::new();
     let mut active_until: Option<Instant> = None;
     loop {

@@ -11,7 +11,6 @@ mod playback_request;
 mod playback_status;
 mod player_error;
 mod player_notice;
-mod sound_copy;
 mod subtitle_delay;
 mod video_decoding;
 mod video_frame;
@@ -29,7 +28,6 @@ pub use playback_request::{
 pub use playback_status::{PlaybackState, PlaybackStatus, TimeRange};
 pub use player_error::PlayerError;
 pub use player_notice::PlayerNotice;
-pub use sound_copy::SoundCopy;
 pub use subtitle_delay::SubtitleDelay;
 pub use video_decoding::{Decoding, VideoCodec, VideoDecoders, VideoFormat};
 pub use video_frame::VideoFrame;

@@ -4,9 +4,9 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::exchange::{fresh_files, write_named};
+use crate::exchange_folders::ExchangeFolders;
 
 /// A request the sidecar wants made in the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,21 +126,28 @@ pub fn format_fetch_result(outcome: &FetchOutcome) -> String {
 }
 
 /// Browser fetches that are new since `seen` (which is updated), oldest first.
-pub fn pending_fetches(dir: &Path, seen: &mut HashSet<String>) -> Vec<FetchRequest> {
-    fresh_files(dir, "fetch-", seen)
+pub fn pending_fetches(
+    exchange: &ExchangeFolders,
+    seen: &mut HashSet<String>,
+) -> Vec<FetchRequest> {
+    exchange
+        .fresh_files("fetch-", seen)
         .into_iter()
-        .filter_map(|(text, _)| parse_fetch_request(&text))
+        .filter_map(|file| {
+            let mut request = parse_fetch_request(&file.text)?;
+            file.hand_over(&mut request.id).then_some(request)
+        })
         .filter(|request| seen.insert(request.id.clone()))
         .collect()
 }
 
 /// Hands the browser's answer for fetch `id` to the sidecar.
-pub fn write_fetch_result(dir: &Path, id: &str, outcome: &FetchOutcome) -> io::Result<PathBuf> {
-    write_named(
-        dir,
-        &format!("fetchresult-{id}"),
-        &format_fetch_result(outcome),
-    )
+pub fn write_fetch_result(
+    exchange: &ExchangeFolders,
+    id: &str,
+    outcome: &FetchOutcome,
+) -> io::Result<PathBuf> {
+    exchange.write("fetchresult-", id, &format_fetch_result(outcome))
 }
 
 #[cfg(test)]

@@ -7,6 +7,9 @@ import com.lagradost.runtime.loader.stubs.URLStub
 import com.lagradost.runtime.security.PluginSecurityBlockedException
 import com.lagradost.runtime.security.PluginSecurityVerifier
 import com.lagradost.runtime.security.RequiresPermissionException
+import sidecar.plugindata.OpenedSettings
+import sidecar.plugindata.OpenedSettingsWatch
+import sidecar.plugindata.PluginDataMain
 import sidecar.settingsui.PluginCookies
 import sidecar.settingsui.PluginSettingsUiHost
 import java.io.File
@@ -25,6 +28,7 @@ private const val MAX_LOGGED_PARAMS = 300
  * finish (matched by id; see [CallRunner]). Logs go to stderr.
  */
 fun main() {
+    if (PluginDataMain.isWanted) return PluginDataMain.serve()
     val protocolOut = PrintStream(System.out, true, "UTF-8")
     // Debug output of plugins is dropped here unless the app switched debug logging on.
     System.setErr(PrintStream(DebugLineFilter(System.err), true, "UTF-8"))
@@ -85,7 +89,18 @@ private class SidecarRequests(
     private val settings: PluginSettingsHost,
     private val settingsUi: PluginSettingsUiHost,
 ) : RequestHandler {
+    private val opened = OpenedSettingsWatch(System.getProperty("cloudstream.data.dir")?.let { OpenedSettings(File(it)) })
+
     override fun handle(request: Request): Any? {
+        if (request.method == "load_extension") opened.runs(request.params["path"].asText())
+        try {
+            return answer(request)
+        } finally {
+            opened.look()
+        }
+    }
+
+    private fun answer(request: Request): Any? {
         val params = request.params
         return when (request.method) {
             "plugin_settings" -> settings.list(params["path"].asText())

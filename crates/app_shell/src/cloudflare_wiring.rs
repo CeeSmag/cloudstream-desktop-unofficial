@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use app_services::SettingsService;
 use cloudflare_bridge::{
-    spawn_watcher, AllowedHosts, HelperLaunch, SavedPasses, WatchConfig, WatchHandle,
+    spawn_watcher, AllowedHosts, ExchangeFolders, HelperLaunch, SavedPasses, WatchConfig,
+    WatchHandle,
 };
+use extension_runtime::PluginFolders;
 use plugin_pages::PageProgram;
 
 /// Overrides where the verification helper is (for development builds).
@@ -21,10 +23,17 @@ fn helper_file_name() -> &'static str {
     }
 }
 
-/// Starts watching `<data>/sidecar/cloudflare`, with the sites the viewer allowed before.
+/// Where plugins ask for site checks: in a folder of their own data folder each kind.
+fn exchange_folders(folders: &PluginFolders) -> [PathBuf; 2] {
+    [folders.untrusted(), folders.trusted()].map(|folder| folder.join("cloudflare"))
+}
+
+/// Starts watching the folders plugins ask in, with the sites the viewer allowed before.
 pub fn start_cloudflare_watch(data_dir: &Path, settings: &SettingsService) -> WatchHandle {
-    let exchange = data_dir.join("sidecar").join("cloudflare");
-    cloudflare_bridge::clear_folder(&exchange);
+    let asked_in = exchange_folders(&PluginFolders::new(data_dir));
+    let [untrusted, trusted] = asked_in.clone();
+    let exchange = ExchangeFolders::new(untrusted, Some(trusted));
+    exchange.clear();
     let saved = settings.cloudflare_allowed_hosts().unwrap_or_else(|error| {
         tracing::warn!(%error, "could not read the allowed Cloudflare sites; asking again");
         Vec::new()
@@ -32,7 +41,7 @@ pub fn start_cloudflare_watch(data_dir: &Path, settings: &SettingsService) -> Wa
     let helper = find_helper().map(|program| HelperLaunch {
         program,
         args: helper_args(
-            &exchange,
+            &asked_in,
             &data_dir.join("cloudflare_browser"),
             &data_dir.join("webview_resolver"),
         ),
@@ -43,7 +52,7 @@ pub fn start_cloudflare_watch(data_dir: &Path, settings: &SettingsService) -> Wa
         );
     }
     let watch = spawn_watcher(WatchConfig {
-        dir: exchange,
+        exchange,
         allowed: AllowedHosts::new(saved),
         helper,
         passes: saved_passes(data_dir),
@@ -96,10 +105,16 @@ fn passes_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("cloudflare_passes")
 }
 
-fn helper_args(exchange: &Path, profile: &Path, resolve_profiles: &Path) -> Vec<String> {
+fn helper_args(
+    [untrusted, trusted]: &[PathBuf; 2],
+    profile: &Path,
+    resolve_profiles: &Path,
+) -> Vec<String> {
     vec![
         "--exchange".to_owned(),
-        exchange.to_string_lossy().into_owned(),
+        untrusted.to_string_lossy().into_owned(),
+        "--trusted-exchange".to_owned(),
+        trusted.to_string_lossy().into_owned(),
         "--profile".to_owned(),
         profile.to_string_lossy().into_owned(),
         "--resolve-profiles".to_owned(),
@@ -127,6 +142,14 @@ mod tests {
         let passes = passes_dir(data);
         assert_eq!(passes, Path::new("/d/cloudflare_passes"));
         assert!(!passes.starts_with(data.join("sidecar")));
+        assert!(!passes.starts_with(data.join("sidecar_trusted")));
+    }
+
+    #[test]
+    fn each_kind_of_plugin_asks_in_its_own_data_folder() {
+        let [untrusted, trusted] = exchange_folders(&PluginFolders::new(Path::new("/d")));
+        assert_eq!(untrusted, Path::new("/d/sidecar/cloudflare"));
+        assert_eq!(trusted, Path::new("/d/sidecar_trusted/cloudflare"));
     }
 
     #[test]
@@ -148,7 +171,7 @@ mod tests {
     #[test]
     fn helper_args_name_all_folders() {
         let args = helper_args(
-            Path::new("/d/sidecar/cloudflare"),
+            &["/d/one/cloudflare", "/d/other/cloudflare"].map(PathBuf::from),
             Path::new("/d/cloudflare_browser"),
             Path::new("/d/webview_resolver"),
         );
@@ -156,7 +179,9 @@ mod tests {
             args,
             [
                 "--exchange",
-                "/d/sidecar/cloudflare",
+                "/d/one/cloudflare",
+                "--trusted-exchange",
+                "/d/other/cloudflare",
                 "--profile",
                 "/d/cloudflare_browser",
                 "--resolve-profiles",

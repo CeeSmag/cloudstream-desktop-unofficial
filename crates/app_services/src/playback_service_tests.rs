@@ -379,7 +379,6 @@ fn the_players_answers_are_passed_through() {
             time_ms: 0,
         }],
         pending_subtitles: 3,
-        subtitle_file: None,
         embedded: true,
         frame: Some(Arc::clone(&frame)),
         gl_target: Some(Arc::new(NoPicture)),

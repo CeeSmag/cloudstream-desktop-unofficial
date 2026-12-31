@@ -12,8 +12,6 @@ pub(crate) struct PlayerAnswers {
     pub(crate) tracks: Vec<MediaTrack>,
     pub(crate) chapters: Vec<Chapter>,
     pub(crate) pending_subtitles: usize,
-    /// The address of the separate subtitle file that shows.
-    pub(crate) subtitle_file: Option<String>,
     pub(crate) embedded: bool,
     pub(crate) frame: Option<Arc<VideoFrame>>,
     pub(crate) gl_target: Option<Arc<dyn GlVideoTarget>>,
@@ -108,13 +106,6 @@ impl VideoPlayer for FakePlayer {
 
     fn set_subtitle_delay(&self, delay: SubtitleDelay) -> Result<(), PlayerError> {
         self.command(format!("subtitle delay {}", delay.ms()))
-    }
-
-    fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
-        self.answers().subtitle_file.map(|url| SubtitleSource {
-            url,
-            language: "Arabic".to_owned(),
-        })
     }
 
     fn add_subtitles(&self, subtitles: &[SubtitleSource]) {

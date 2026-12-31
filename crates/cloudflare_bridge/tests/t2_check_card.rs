@@ -47,7 +47,7 @@ impl Rig {
             ],
         };
         let watch = spawn_watcher(WatchConfig {
-            dir: dir.clone(),
+            exchange: dir.clone().into(),
             allowed: AllowedHosts::default(),
             helper: Some(helper),
             passes: None,

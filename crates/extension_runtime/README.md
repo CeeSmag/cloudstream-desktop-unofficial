@@ -21,6 +21,10 @@ remembered startup calls (`load_extension`, settings).
   known is registered without a process. Starts are entered per plugin, capped at the resident limit;
   an uninstall, update or shutdown ends a start under way and waits for it, so an old version never
   comes back. `load_extension_aside` runs one plugin beside Home's without parking it.
+- **Two data folders** (`PluginLaunches`, `PluginFolders`; the rule is in `docs/PLUGIN_SETTINGS.md`):
+  untrusted plugins keep their data in `<data>/sidecar`, trusted ones in `<data>/sidecar_trusted`, which the
+  sandbox can neither read nor write. `PluginHomes::settle` runs before every process of a plugin and
+  brings what it stored to its side (`plugin_data_move.rs`); only data moves, never code.
 - Trusted plugins use `SidecarLaunchConfig::without_os_fs_sandbox` (skip AppContainer /
   Landlock; keep heap and Job/rlimit). Windows starts the worker JVM directly without a console. Untrusted workers keep the OS filesystem jail.
 - Forks every child on a long-lived `SidecarSpawner` thread so Linux
@@ -79,13 +83,13 @@ itself in the AppContainer, without Java, in the normal gates.
 **A crashing plugin JVM** (`jvm_crash_report.rs`): HotSpot prints its fatal-error header on stdout, the
 reply channel, and no JVM option moves it. The stdout reader logs it once as the plugin's crash (problem,
 faulting frame, report path) instead of passing it to a waiting call, and `-XX:ErrorFile` puts the full
-report in `<data>/sidecar/hs_err_pid<pid>.log`.
+report into the plugin's data folder (`hs_err_pid<pid>.log`).
 
 **Linux:** untrusted + data dir → Landlock allow-list + `RLIMIT_AS` + process group +
 headless AWT; trusted + data dir → rlimit/pgid/headless without Landlock. Tests without
 `data.dir` stay plain spawn.
 
-**Public API:** see `src/lib.rs` (`PluginWorkerPool`, `SidecarLaunchConfig`,
+**Public API:** see `src/lib.rs` (`PluginWorkerPool`, `PluginLaunches`, `PluginFolders`, `SidecarLaunchConfig`,
 `SidecarProcessTransport`, `RpcProviderGateway`, `SidecarSpawner`, `delete_sidecar_app_container`, `check_reply`).
 
 **Test:** `cargo test -p extension_runtime` (feature `test-support` for `fake_sidecar`).

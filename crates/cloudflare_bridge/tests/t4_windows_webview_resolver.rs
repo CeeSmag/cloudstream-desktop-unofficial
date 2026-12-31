@@ -178,7 +178,7 @@ fn start_resolve_watcher(
     resolve_profiles: &Path,
 ) -> cloudflare_bridge::WatchHandle {
     spawn_watcher(WatchConfig {
-        dir: exchange.to_path_buf(),
+        exchange: exchange.to_path_buf().into(),
         allowed: AllowedHosts::default(),
         helper: Some(HelperLaunch {
             program: find_verify_helper(),

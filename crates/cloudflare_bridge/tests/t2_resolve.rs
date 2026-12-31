@@ -52,7 +52,7 @@ fn wait_for_file(path: &Path, limit: Duration) -> Option<String> {
 fn resolve_request_forwards_silently_without_permission_banner() {
     let dir = folder("silent");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -82,7 +82,7 @@ fn resolve_request_forwards_silently_without_permission_banner() {
 fn withdrawing_resolve_request_cancels_the_active_helper_job() {
     let dir = folder("cancel");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: Some(fake_helper(&dir)),
         passes: None,
@@ -115,7 +115,7 @@ fn withdrawing_resolve_request_cancels_the_active_helper_job() {
 fn helper_reporting_gone_surfaces_resolve_runtime_missing_event() {
     let dir = folder("gone");
     let watch = spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: Some(fake_helper(&dir)),
         passes: None,

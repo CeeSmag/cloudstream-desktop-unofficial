@@ -38,12 +38,12 @@ class PluginSettingsHost(private val settings: PluginSettings = PluginSettings(S
         (loader as? java.net.URLClassLoader)?.urLs
             ?.firstOrNull { it.protocol == "file" && it.path.endsWith(".jar") }
             ?.let { File(it.toURI()) }
+}
 
-    /** Every class of a plugin jar, read at once (the jar is closed again before scanning). */
-    private fun classesIn(jar: File): List<ByteArray> = ZipFile(jar).use { zip ->
-        zip.entries().asSequence()
-            .filter { it.name.endsWith(".class") && !it.isDirectory && it.size in 0..MAX_CLASS_BYTES }
-            .map { entry -> zip.getInputStream(entry).use { it.readBytes() } }
-            .toList()
-    }
+/** Every class of a plugin's converted [jar], read at once (the jar is closed again before scanning). */
+internal fun classesIn(jar: File): List<ByteArray> = ZipFile(jar).use { zip ->
+    zip.entries().asSequence()
+        .filter { it.name.endsWith(".class") && !it.isDirectory && it.size in 0..MAX_CLASS_BYTES }
+        .map { entry -> zip.getInputStream(entry).use { it.readBytes() } }
+        .toList()
 }

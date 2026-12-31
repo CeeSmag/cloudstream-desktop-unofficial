@@ -67,8 +67,6 @@ extension_repo = { path = "../extension_repo" }
 log_capture = { path = "../log_capture" }
 serde_json.workspace = true
 storage = { path = "../storage" }
-# Speech made up from numbers, for the automatic subtitle sync.
-subtitle_sync = { path = "../subtitle_sync", features = ["test-support"] }
 
 [build-dependencies]
 slint-build = "1.19"

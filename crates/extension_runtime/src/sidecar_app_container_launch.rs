@@ -86,7 +86,7 @@ struct ReadablePaths {
     app_home: std::path::PathBuf,
 }
 
-/// Grants RX on JDK / sidecar home, or mirrors them under `<data>/appcontainer` when DAC is denied.
+/// Grants RX on JDK / sidecar home, or mirrors them (`PluginFolders::runtime_copy`) when DAC is denied.
 fn prepare_readable_paths(
     config: &SidecarLaunchConfig,
     sid: &AppContainerSid,
@@ -95,7 +95,7 @@ fn prepare_readable_paths(
     let java = java_exe(config)?;
     let java_home = java_home_dir(&java)?;
     let app_home = sidecar_home(config)?;
-    let stage = data_dir.join("appcontainer");
+    let stage = crate::PluginFolders::around(data_dir).runtime_copy();
     let java_home = ensure_readable(&java_home, sid, &stage.join("jre"))?;
     let app_home = ensure_readable(&app_home, sid, &stage.join("sidecar"))?;
     let java = java_home.join("bin").join("java.exe");

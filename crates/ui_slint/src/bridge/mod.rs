@@ -90,7 +90,6 @@ mod storage_usage_view;
 mod stream_events;
 mod stream_opening;
 mod stream_refresh;
-mod subtitle_auto_sync;
 mod subtitle_delivery;
 mod subtitle_language_change;
 mod subtitle_languages;
@@ -114,8 +113,6 @@ mod online_subtitle_rig;
 mod online_subtitle_shelf;
 #[cfg(test)]
 mod test_bridge;
-#[cfg(test)]
-mod test_speech;
 
 pub use app_extras::{AppExtras, DebugLogSwitch, KeepAwakeSwitch, WipeRequest};
 pub use app_start::run_desktop_app_with;

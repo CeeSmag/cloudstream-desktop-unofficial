@@ -11,11 +11,10 @@ use online_subtitles::{OnlineSubtitles, SubtitleSite};
 use playback_session::CheckedOpen;
 use player_api::{
     find_language, Language, MediaTrack, PlaybackRequest, PlaybackState, PlaybackStatus,
-    PlayerError, SoundCopy, SubtitleDelay, SubtitleSource, TimeRange, TrackKind, VideoPlayer,
+    PlayerError, SubtitleDelay, SubtitleSource, TrackKind, VideoPlayer,
 };
 use skip_times::ExternalIds;
 use slint::{ComponentHandle, Model};
-use subtitle_sync::{made_up_speech, Span};
 
 use super::bridge_context::BridgeContext;
 use super::event_dispatch::{apply_event_for_tests, drain_events};
@@ -102,10 +101,6 @@ impl Played {
 pub(crate) struct FilePlayer {
     played: Mutex<Played>,
     pub(crate) is_loaded: AtomicBool,
-    /// What people say in the video.
-    film: Vec<Span>,
-    /// Lets a sync listen until it is stopped or this is taken back.
-    pub(crate) is_sound_held: AtomicBool,
 }
 
 impl FilePlayer {
@@ -151,10 +146,6 @@ impl VideoPlayer for FilePlayer {
             position_ms: 1_000,
             duration_ms: VIDEO_MS,
             has_video: true,
-            downloaded: vec![TimeRange {
-                start_ms: 0,
-                end_ms: 590_000,
-            }],
             ..PlaybackStatus::default()
         }
     }
@@ -194,23 +185,6 @@ impl VideoPlayer for FilePlayer {
         self.played().delay = delay;
         Ok(())
     }
-    fn copy_sound(
-        &self,
-        _: i64,
-        _: i64,
-        keep_going: &dyn Fn() -> bool,
-    ) -> Result<SoundCopy, PlayerError> {
-        while self.is_sound_held.load(Ordering::SeqCst) {
-            if !keep_going() {
-                return Err(PlayerError::Unavailable("stopped".to_owned()));
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        Ok(SoundCopy {
-            start_ms: 0,
-            samples: made_up_speech(&self.film, 0, 590_000),
-        })
-    }
 }
 
 /// A short subtitle file that says `line`.
@@ -235,17 +209,10 @@ pub(crate) struct OnlineRig {
 impl OnlineRig {
     /// The title page of a film with an id is open, and `languages` are preferred.
     pub(crate) fn new(label: &str, languages: &[&str]) -> Self {
-        Self::saying(label, languages, Vec::new())
-    }
-
-    /// The same, in a film in which people say `film`.
-    pub(crate) fn saying(label: &str, languages: &[&str], film: Vec<Span>) -> Self {
         let site = Arc::new(ShelfSite::default());
         let player = Arc::new(FilePlayer {
             played: Mutex::default(),
             is_loaded: AtomicBool::new(true),
-            film,
-            is_sound_held: AtomicBool::new(false),
         });
         let as_site = || Arc::clone(&site) as Arc<dyn SubtitleSite>;
         // The downloads' own memory is not what is tested here.

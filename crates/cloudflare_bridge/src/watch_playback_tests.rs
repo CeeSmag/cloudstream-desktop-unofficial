@@ -282,7 +282,7 @@ fn wait_for_resolve_answers(dir: &std::path::Path, count: usize) -> usize {
 fn race_concurrent_playback_quiet_toggles_and_arrivals_never_deadlock_or_corrupt() {
     let dir = temp_dir("race");
     let handle = Arc::new(Mutex::new(spawn_watcher(WatchConfig {
-        dir: dir.clone(),
+        exchange: dir.clone().into(),
         allowed: AllowedHosts::default(),
         helper: None,
         passes: None,

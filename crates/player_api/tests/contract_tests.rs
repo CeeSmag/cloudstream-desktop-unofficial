@@ -68,12 +68,6 @@ fn a_player_without_a_subtitle_delay_accepts_one() {
 }
 
 #[test]
-fn a_player_without_sound_to_hand_out_says_so() {
-    assert!(MinimalPlayer.copy_sound(0, 60_000, &|| true).is_err());
-    assert!(MinimalPlayer.read_ahead(Some(60_000)).is_ok());
-}
-
-#[test]
 fn language_lookup_and_description_cover_codes_and_names() {
     assert!(!all_languages().is_empty());
     assert_eq!(find_language("en"), Some(ENGLISH));

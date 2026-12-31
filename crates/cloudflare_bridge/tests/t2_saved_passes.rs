@@ -39,7 +39,7 @@ impl Rig {
 
     fn start(&self, allowed: &[&str]) -> WatchHandle {
         spawn_watcher(WatchConfig {
-            dir: self.exchange(),
+            exchange: self.exchange().into(),
             allowed: AllowedHosts::new(allowed.iter().map(|host| (*host).to_owned())),
             helper: Some(fake_helper(&self.exchange())),
             passes: Some(SavedPasses::on_disk(self.passes()).expect("pass folder")),

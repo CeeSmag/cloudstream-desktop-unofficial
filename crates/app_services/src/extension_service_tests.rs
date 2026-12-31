@@ -146,6 +146,18 @@ fn uninstall_removes_file_and_record() {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// The runtime clears up after a plugin it no longer runs, while the file still tells whose the data are.
+#[test]
+fn uninstall_lets_the_runtime_clear_up_between_unloading_and_deleting() {
+    let (service, gateway, dir) = setup("forget");
+    service.install(&listing("Good"), REPO).expect("installs");
+    let record = service.installed().expect("list").remove(0);
+    assert!(gateway.forgotten.lock().expect("lock").is_empty());
+    service.uninstall(&record).expect("uninstalls");
+    assert_eq!(*gateway.forgotten.lock().expect("lock"), [(true, true)]);
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn uninstall_unloads_the_runtime_so_a_reinstall_can_load_again() {
     let (service, gateway, dir) = setup("unload");

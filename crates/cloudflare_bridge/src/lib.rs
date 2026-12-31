@@ -2,7 +2,7 @@
 //!
 //! The sidecar writes `request-*.txt` (a site wants a "verify you are human" check) and
 //! `fetch-*.txt` (a request to make inside a verified browser window) under
-//! `<data>/sidecar/cloudflare`. The watcher asks permission for each new site and routes approved
+//! the `cloudflare` folder of the plugin's data folder. The watcher asks permission for each new site and routes approved
 //! requests to the helper process. Each window belongs to a request, and the helper writes scoped
 //! cookies and browser answers back.
 #![forbid(unsafe_code)]
@@ -15,6 +15,7 @@ mod check_times;
 mod cookie_value;
 mod disk_pass_book;
 mod exchange;
+mod exchange_folders;
 mod fetch_exchange;
 mod folder_gate;
 mod helper_idle;
@@ -52,9 +53,10 @@ pub use card_placement::{CardPlacement, ANSWER_TIME};
 pub use cookie_value::CookieValue;
 pub use disk_pass_book::{DiskPassBook, MAX_PASS_FILE_BYTES};
 pub use exchange::{
-    clear_folder, format_result, format_saved_result, fresh_files, parse_request, pending_requests,
-    write_named, write_result, write_saved_result, Outcome, VerifyRequest,
+    format_result, format_saved_result, parse_request, pending_requests, write_result, Outcome,
+    VerifyRequest, RESULT,
 };
+pub use exchange_folders::ExchangeFolders;
 pub use fetch_exchange::{
     format_fetch_result, parse_fetch_request, pending_fetches, write_fetch_result, FetchOutcome,
     FetchRequest,

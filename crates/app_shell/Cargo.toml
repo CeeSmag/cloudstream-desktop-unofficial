@@ -54,8 +54,6 @@ winresource = "0.1"
 [dev-dependencies]
 log_capture = { path = "../log_capture" }
 serde_json.workspace = true
-# Speech made up from numbers, for the automatic subtitle sync.
-subtitle_sync = { path = "../subtitle_sync", features = ["test-support"] }
 
 [lints]
 workspace = true
