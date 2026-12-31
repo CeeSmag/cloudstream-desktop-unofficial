@@ -117,25 +117,6 @@ impl VideoPlayer for RecordingPlayer {
             language: "English".to_owned(),
         })
     }
-    fn copy_sound(
-        &self,
-        from_ms: i64,
-        longest_ms: i64,
-        keep_going: &dyn Fn() -> bool,
-    ) -> Result<SoundCopy, PlayerError> {
-        note(
-            &self.log,
-            format!("copy_sound {from_ms} {longest_ms} {}", keep_going()),
-        );
-        Ok(SoundCopy {
-            start_ms: 7,
-            samples: vec![1],
-        })
-    }
-    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
-        note(&self.log, format!("read_ahead {ahead_ms:?}"));
-        Ok(())
-    }
     fn pending_subtitles(&self) -> usize {
         3
     }
@@ -364,20 +345,6 @@ fn the_shown_subtitle_file_is_known_once_there_is_a_player() {
     rig.player.show_subtitle_file(&file).expect("shown");
     let shown = "show_subtitle_file /saved/ar.srt".to_owned();
     assert!(entries(&rig.log).contains(&shown));
-}
-
-#[test]
-fn sound_can_be_copied_once_there_is_a_player_and_asking_starts_none() {
-    let rig = rig(0);
-    assert!(rig.player.copy_sound(5_000, 60_000, &|| true).is_err());
-    rig.player.read_ahead(Some(1)).expect("nothing to tell");
-    assert!(entries(&rig.log).is_empty());
-    rig.player.play(&request("u")).expect("play");
-    assert!(rig.player.copy_sound(5_000, 60_000, &|| true).is_ok());
-    rig.player.read_ahead(Some(9_000)).expect("reads on");
-    let log = entries(&rig.log);
-    assert!(log.contains(&"copy_sound 5000 60000 true".to_owned()));
-    assert!(log.contains(&"read_ahead Some(9000)".to_owned()));
 }
 
 #[test]

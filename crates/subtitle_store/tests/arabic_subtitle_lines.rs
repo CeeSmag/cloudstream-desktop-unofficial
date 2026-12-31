@@ -1,10 +1,9 @@
-//! Arabic subtitle files as they are found: every way of writing them gives the automatic sync the same lines.
+//! Arabic subtitle files as they are found: every way of writing them gives the same lines to choose from.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
 
 use subtitle_store::{normalize_subtitle, read_subtitle_lines};
-use subtitle_sync::spoken_spans;
 
 /// Who translated it, two people in one line, a sound, a line left on screen for half a minute, and
 /// one at the top of the picture with a mark for right to left.
@@ -53,27 +52,28 @@ const FILE_IN_WINDOWS_1256: &[u8] = b"\
 00:02:00,000 --> 00:02:01,500\n\
 {\\an8}\xFE\xC7\xE4\xCA\xD9\xD1!\n";
 
-/// Start and end of what the sync takes for speech, after everything the app does with a file.
-fn spoken(name: &str, bytes: &[u8], language: &str) -> Vec<(i64, i64)> {
+/// Start and text of the lines, after everything the app does with a file.
+fn lines_of(name: &str, bytes: &[u8], language: &str) -> Vec<(i64, String)> {
     let file = normalize_subtitle(bytes, language).expect("a subtitle");
     let path = std::env::temp_dir().join(format!("cs-arabic-{}-{name}.srt", std::process::id()));
     fs::write(&path, file.text).expect("written");
     let lines = read_subtitle_lines(&path);
     fs::remove_file(&path).expect("removed");
     let lines = lines.expect("lines");
-    let lines = lines
-        .iter()
-        .map(|line| (line.start_ms, line.end_ms, line.text.as_str()));
-    let spans = spoken_spans(lines);
-    spans
-        .iter()
-        .map(|span| (span.start_ms, span.end_ms))
-        .collect()
+    let lines = lines.into_iter();
+    lines.map(|line| (line.start_ms, line.text)).collect()
 }
 
 #[test]
-fn every_encoding_gives_the_same_spoken_lines() {
-    let said = [(60_000, 62_500), (66_000, 74_000), (120_000, 121_500)];
+fn every_encoding_gives_the_same_lines() {
+    let said = [
+        (1_000, "ترجمة: www.example.test"),
+        (60_000, "- أين كنت؟ - في البيت."),
+        (64_000, "(صوت الباب)"),
+        (66_000, "[يتنهد] لا أعرف."),
+        (120_000, "\u{200F}انتظر!"),
+    ]
+    .map(|(start_ms, text)| (start_ms, text.to_owned()));
     let with_mark = format!("\u{FEFF}{FILE}");
     let utf_16: Vec<u8> = with_mark
         .encode_utf16()
@@ -85,8 +85,8 @@ fn every_encoding_gives_the_same_spoken_lines() {
         ("utf16", utf_16.as_slice()),
         ("windows1256", FILE_IN_WINDOWS_1256),
     ] {
-        assert_eq!(spoken(name, bytes, "Arabic"), said, "{name}");
+        assert_eq!(lines_of(name, bytes, "Arabic"), said, "{name}");
         // Some hosts name no language.
-        assert_eq!(spoken(name, bytes, ""), said, "{name}, unlabelled");
+        assert_eq!(lines_of(name, bytes, ""), said, "{name}, unlabelled");
     }
 }

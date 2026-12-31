@@ -63,7 +63,6 @@ mod stream_checker;
 mod stream_label;
 mod stream_proxy_setting;
 mod stream_resolver;
-mod subtitle_auto_sync;
 mod subtitle_scan;
 mod subtitle_timing;
 #[cfg(test)]
@@ -139,7 +138,6 @@ pub use stream_label::{describe_link, full_label, source_label, stream_kind};
 pub use stream_resolver::{
     is_audio_only_url, link_rank, playable_links_best_first, StreamResolver,
 };
-pub use subtitle_auto_sync::{SyncOutcome, SyncRefusal, SyncStage, SyncTicket};
 pub use trailer_service::TrailerService;
 pub use ui_services::UiServices;
 pub use video_cache_setting::{VideoCache, VIDEO_CACHE_AHEAD_PERCENTS, VIDEO_CACHE_SIZES_MB};

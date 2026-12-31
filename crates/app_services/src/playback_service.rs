@@ -16,7 +16,7 @@ use crate::{Clock, ServiceError};
 const SAVE_EVERY_MS: i64 = 5_000;
 
 pub(crate) struct ActivePlayback {
-    pub(crate) item: PlaybackItem,
+    item: PlaybackItem,
     last_saved_ms: i64,
 }
 
@@ -29,8 +29,6 @@ pub struct PlaybackService {
     hooks: Arc<dyn PlaybackLinkHooks>,
     hook_state: ActiveHooksState,
     pub(crate) subtitle_timing: SubtitleTiming,
-    /// Held by the subtitle sync that runs.
-    pub(crate) subtitle_sync_alone: Mutex<()>,
     pub(crate) active: Mutex<Option<ActivePlayback>>,
 }
 
@@ -54,7 +52,6 @@ impl PlaybackService {
             hooks: Arc::new(NoOpPlaybackLinkHooks),
             hook_state: ActiveHooksState::default(),
             subtitle_timing: SubtitleTiming::default(),
-            subtitle_sync_alone: Mutex::new(()),
             active: Mutex::new(None),
         }
     }
@@ -128,10 +125,7 @@ impl PlaybackService {
         request.interceptor_id = interceptor_id;
         request.seeking = stream.seeking;
         self.subtitle_timing.begin_video(&*self.player, &item);
-        let played = self.player.play(&request);
-        // One that began in between may have heard the stream before this one.
-        self.subtitle_timing.end_sync();
-        if let Err(error) = played {
+        if let Err(error) = self.player.play(&request) {
             self.hook_state
                 .release_if_generation(&*self.hooks, generation);
             return Err(error.into());
@@ -240,26 +234,16 @@ impl PlaybackService {
         kind: player_api::TrackKind,
         id: Option<i64>,
     ) -> Result<(), ServiceError> {
-        let is_subtitle = kind == player_api::TrackKind::Subtitle;
-        if is_subtitle {
-            self.subtitle_timing.end_sync();
-        }
-        let selected = self.player.select_track(kind, id);
-        if is_subtitle {
-            self.subtitle_timing.keep_to_its_file(&*self.player);
-        }
-        Ok(selected?)
+        Ok(self.player.select_track(kind, id)?)
     }
 
     /// Shows a subtitle file the viewer chose, taking it into the track list if it is not there yet.
     #[tracing::instrument(level = "debug", skip_all, fields(language = %subtitle.lang), err)]
     pub fn show_subtitle_file(&self, subtitle: &SubtitleTrack) -> Result<(), ServiceError> {
-        self.subtitle_timing.end_sync();
-        let shown = subtitle_sources(std::slice::from_ref(subtitle))
-            .first()
-            .map_or(Ok(()), |file| self.player.show_subtitle_file(file));
-        self.subtitle_timing.keep_to_its_file(&*self.player);
-        Ok(shown?)
+        match subtitle_sources(std::slice::from_ref(subtitle)).first() {
+            Some(file) => Ok(self.player.show_subtitle_file(file)?),
+            None => Ok(()),
+        }
     }
 
     /// Whether pictures arrive through [`PlaybackService::latest_frame`].
@@ -312,10 +296,8 @@ impl PlaybackService {
     }
 
     /// Polls the player; call about once a second. Hands the position to the writing thread when
-    /// due and returns the snapshot: the disk is never waited for. Also notices when the player
-    /// shows another subtitle by itself (`subtitle_timing`).
+    /// due and returns the snapshot: the disk is never waited for.
     pub fn tick(&self) -> PlaybackStatus {
-        self.subtitle_timing.keep_to_its_file(&*self.player);
         let status = self.player.status();
         let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(current) = active.as_mut() {

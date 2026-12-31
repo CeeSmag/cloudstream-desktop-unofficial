@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use player_api::{
     CacheLimits, Chapter, DirectVideoTarget, GlVideoTarget, Language, MediaTrack, PlaybackRequest,
-    PlaybackStatus, PlayerError, PlayerNotice, SoundCopy, SubtitleDelay, SubtitleSource, TrackKind,
+    PlaybackStatus, PlayerError, PlayerNotice, SubtitleDelay, SubtitleSource, TrackKind,
     VideoFrame, VideoPlayer,
 };
 
@@ -82,19 +82,6 @@ impl VideoPlayer for RoutedPlayer {
 
     fn shown_subtitle_file(&self) -> Option<SubtitleSource> {
         self.inner.shown_subtitle_file()
-    }
-
-    fn copy_sound(
-        &self,
-        from_ms: i64,
-        longest_ms: i64,
-        keep_going: &dyn Fn() -> bool,
-    ) -> Result<SoundCopy, PlayerError> {
-        self.inner.copy_sound(from_ms, longest_ms, keep_going)
-    }
-
-    fn read_ahead(&self, ahead_ms: Option<i64>) -> Result<(), PlayerError> {
-        self.inner.read_ahead(ahead_ms)
     }
 
     fn pending_subtitles(&self) -> usize {

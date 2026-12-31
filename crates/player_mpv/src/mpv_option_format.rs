@@ -67,6 +67,7 @@ pub(crate) fn apply_request_options(
     handle.set_property("demuxer-lavf-o", &lavf_options(request))?;
     handle.set_property("force-media-title", &request.title)?;
     handle.set_property("force-seekable", force_seekable_option(request))?;
+    crate::cache_limits::apply_read_ahead(handle, request)?;
     handle.set_property("start", &start_option(request))
 }
 

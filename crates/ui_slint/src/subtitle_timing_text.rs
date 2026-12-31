@@ -11,9 +11,6 @@ const MINUTE_MS: u64 = 60 * SECOND_MS;
 /// The pop-up when a key would move subtitles that are off.
 pub(crate) const NO_SUBTITLES_TEXT: &str = "No subtitles are on";
 
-/// A file made for a film that runs faster or slower.
-const STRETCHED_TEXT: &str = "at this film's speed";
-
 /// "300 ms later", "1.5 s earlier" or "Normal".
 pub(crate) fn delay_text(delay: SubtitleDelay) -> String {
     match moved(delay) {
@@ -47,17 +44,11 @@ pub(crate) fn typed_delay(text: &str) -> Option<SubtitleDelay> {
 
 fn moved(delay: SubtitleDelay) -> Option<String> {
     let length = length_text(delay.ms().unsigned_abs());
-    let moved = match delay.ms() {
+    match delay.ms() {
         0 => None,
         1.. => Some(format!("{length} later")),
         _ => Some(format!("{length} earlier")),
-    };
-    if !delay.is_stretched() {
-        return moved;
     }
-    Some(moved.map_or(STRETCHED_TEXT.to_owned(), |moved| {
-        format!("{moved}, {STRETCHED_TEXT}")
-    }))
 }
 
 /// "300 ms", "1.25 s", "2 min 3.5 s".
@@ -108,17 +99,6 @@ mod tests {
         assert_eq!(delay_sentence(later), "Subtitles 300 ms later");
         assert_eq!(label_with_delay("English", none), "English");
         assert_eq!(label_with_delay("English", later), "English (300 ms later)");
-    }
-
-    #[test]
-    fn a_stretched_file_is_never_called_normal() {
-        let stretched = SubtitleDelay::NONE.at_speed(25.0 / 24.0);
-        assert_eq!(delay_text(stretched), "at this film's speed");
-        let earlier = stretched.with_ms(-1_500);
-        assert_eq!(
-            delay_sentence(earlier),
-            "Subtitles 1.5 s earlier, at this film's speed"
-        );
     }
 
     #[test]

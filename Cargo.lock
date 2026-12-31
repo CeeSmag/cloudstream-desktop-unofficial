@@ -288,7 +288,6 @@ dependencies = [
  "skip_times",
  "storage",
  "subtitle_store",
- "subtitle_sync",
  "thiserror 2.0.21",
  "title_cache",
  "tracing",
@@ -321,7 +320,6 @@ dependencies = [
  "storage",
  "stream_proxy",
  "subtitle_store",
- "subtitle_sync",
  "sysinfo",
  "title_cache",
  "tracing",
@@ -1744,12 +1742,6 @@ name = "dtor"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
-
-[[package]]
-name = "earshot"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e25fc3bc3dc392046ff3341d3501200d669860a6c0904d3a55c663a8294f405"
 
 [[package]]
 name = "either"
@@ -6175,13 +6167,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "subtitle_sync"
-version = "0.6.9"
-dependencies = [
- "earshot",
-]
-
-[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6910,7 +6895,6 @@ dependencies = [
  "slint-build",
  "storage",
  "subtitle_store",
- "subtitle_sync",
  "title_cache",
  "tracing",
  "webview_runtime",

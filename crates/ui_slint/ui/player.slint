@@ -137,10 +137,7 @@ export component PlayerOverlay inherits Rectangle {
 
     changed open-panel => {
         // However the Timing panel was left, a video stopped for it goes on.
-        if root.open-panel != 4 {
-            SubtitleTiming.cancel-match();
-            if SubtitleTiming.syncing { SubtitleTiming.cancel-sync(); }
-        }
+        if root.open-panel != 4 { SubtitleTiming.cancel-match(); }
     }
 
     changed chrome-visible => {
@@ -189,14 +186,6 @@ export component PlayerOverlay inherits Rectangle {
         }
     }
 
-    /// Opens the Timing panel, which shows how the sync goes, or why there can be none.
-    function sync-subtitles() {
-        root.show-chrome();
-        root.show-sources = false;
-        root.open-panel = 4;
-        SubtitleTiming.sync();
-    }
-
     keys := FocusScope {
         key-pressed(event) => {
             if event.text == " " || event.text == "k" { root.show-chrome(); root.toggle-pause(); return accept; }
@@ -212,7 +201,6 @@ export component PlayerOverlay inherits Rectangle {
             if event.text == "v" && CloudflareBannerState.player-count > 0 { CloudflareBannerState.open-in-player(); return accept; }
             if event.text == "b" && SmootherSource.offered { SmootherSource.switch(); return accept; }
             if SubtitleTiming.key(event.text, event.modifiers.shift, event.modifiers.control) { return accept; }
-            if event.text == "y" && !event.modifiers.control && SubtitleTiming.available { root.sync-subtitles(); return accept; }
             if event.text == "o" && !event.modifiers.control && OnlineSubtitleList.available { root.toggle-track-panel(5); return accept; }
             if event.text == "s" && root.skip-label != "" { root.skip-segment(); return accept; }
             if event.text == "N" && root.has-next-episode { root.next-episode(); return accept; }
@@ -458,14 +446,6 @@ export component PlayerOverlay inherits Rectangle {
                 clicked => { CloudflareBannerState.open-in-player(); }
             }
 
-            if SubtitleTiming.sync-goes-on && root.open-panel != 4: TvButton {
-                text: "Syncing subtitles…";
-                icon: Icons.sparkles;
-                kind: "tonal";
-                compact: true;
-                clicked => { root.toggle-track-panel(4); }
-            }
-
             HorizontalLayout {
                 spacing: 8px;
                 cross-axis-alignment: center;
@@ -651,8 +631,6 @@ export component PlayerOverlay inherits Rectangle {
         more-label: SubtitleTiming.available ? "Timing" : "";
         more-value: SubtitleTiming.value;
         more => { root.open-panel = 4; }
-        quick-label: SubtitleTiming.available ? "Automatic sync (Y)" : "";
-        quick => { root.sync-subtitles(); keys.focus(); }
         find-label: OnlineSubtitleList.available ? "Find subtitles online (O)" : "";
         find => { root.open-panel = 5; }
         close => { root.open-panel = 0; }
@@ -682,11 +660,9 @@ export component PlayerOverlay inherits Rectangle {
         back => { root.open-panel = 2; keys.focus(); }
         close => { root.open-panel = 0; keys.focus(); }
         release-keyboard => { keys.focus(); }
-        can-find-online: OnlineSubtitleList.available;
-        find-online => { root.open-panel = 5; }
     }
 
-    // Subtitles from the internet (from the Subtitles panel, or a sync that did not work out)
+    // Subtitles from the internet (from the Subtitles panel)
     if root.open-panel == 5: OnlineSubtitlePanel {
         x: parent.width - self.width - 32px;
         y: 72px;
@@ -694,7 +670,6 @@ export component PlayerOverlay inherits Rectangle {
         back => { root.open-panel = 2; keys.focus(); }
         close => { root.open-panel = 0; keys.focus(); }
         languages => { root.open-panel = 3; keys.focus(); }
-        sync => { root.sync-subtitles(); keys.focus(); }
     }
 
     // Sources Dropdown (drops down cleanly from top-right menu bar)
