@@ -312,6 +312,11 @@ def prepare_data(app, environment, data, settings=()):
     first.wait()
     (data / "extensions").mkdir(exist_ok=True)
     (data / "extensions" / f"{PROVIDER}.cs3").write_bytes(b"PK\x05\x06" + bytes(18))
+    # The plugin is trusted and never ran before: say that its data is on that side already, for the
+    # made-up sidecar has nothing to hand over (`extension_runtime::plugin_homes`).
+    homes = data / "sidecar_trusted" / "plugin_homes"
+    homes.mkdir(parents=True, exist_ok=True)
+    (homes / f"{PROVIDER}.json").write_text('{"side": "trusted", "leftovers": false}', encoding="utf-8")
     with sqlite3.connect(database) as connection:
         connection.execute(
             "INSERT INTO installed_extensions (file_name, internal_name, version, trusted, declared_types)"
