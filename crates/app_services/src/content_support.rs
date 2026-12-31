@@ -7,6 +7,8 @@
 use content_policy::{ContentPolicy, PluginFacts, Verdict};
 use core_model::{InstalledExtension, PluginListing, ProviderInfo};
 
+use crate::ServiceError;
+
 /// Whether an installed extension is supported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Support {
@@ -42,6 +44,24 @@ pub(crate) fn judge_listing(
         internal_name: &listing.internal_name,
         declared_types: &listing.tv_types,
     })
+}
+
+/// The verdict for a listing about to be installed.
+///
+/// # Errors
+/// [`ServiceError::NotVideo`] when it is not a video plugin.
+pub(crate) fn require_video(
+    policy: &ContentPolicy,
+    repository_url: &str,
+    listing: &PluginListing,
+) -> Result<Verdict, ServiceError> {
+    match judge_listing(policy, repository_url, listing) {
+        Verdict::NotVideo(refusal) => Err(ServiceError::NotVideo {
+            plugin: listing_label(listing).to_owned(),
+            reason: refusal.to_string(),
+        }),
+        verdict @ Verdict::Video(_) => Ok(verdict),
+    }
 }
 
 /// The verdict for an installed extension, or `None` while its content types are unknown.

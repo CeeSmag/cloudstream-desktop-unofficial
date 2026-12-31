@@ -76,15 +76,10 @@ impl<F: HttpFetcher> ExtensionInstaller<F> {
         repository_url: &str,
     ) -> Result<StagedPlugin, RepoError> {
         let file_name = plugin_file_name(&listing.internal_name)?;
-        check_download_url(&listing.url, repository_url).map_err(|reject| RepoError::Rejected {
-            url: listing.url.clone(),
-            reason: reject.reason(),
-        })?;
+        check_download_url(&listing.url, repository_url)
+            .map_err(|reject| reject.into_error(&listing.url))?;
         let bytes = self.fetcher.get_bytes(&listing.url)?;
-        check_download_bytes(&bytes, listing).map_err(|reject| RepoError::Rejected {
-            url: listing.url.clone(),
-            reason: reject.reason(),
-        })?;
+        check_download_bytes(&bytes, listing).map_err(|reject| reject.into_error(&listing.url))?;
         self.write_staged_file(&file_name, &bytes)
     }
 
@@ -209,14 +204,15 @@ mod tests {
     }
 
     #[test]
-    fn install_hash_mismatch_and_non_zip_are_rejected() {
+    fn install_hash_mismatch_and_non_zip_are_told_apart() {
         let dir = temp_dir("payload");
         let mut hashed = listing("Hashed");
         hashed.file_hash = Some(format!("sha256:{}", "00".repeat(32)));
         let installer = ExtensionInstaller::new(StaticFetcher(Ok(b"PK".to_vec())), dir.clone());
         assert!(matches!(
             installer.install(&hashed, REPO),
-            Err(RepoError::Rejected { .. })
+            Err(RepoError::NotTheListedFile { listed, downloaded, .. })
+                if listed.as_bytes() == &[0; 32] && downloaded == digest_of_bytes(b"PK")
         ));
         let installer = ExtensionInstaller::new(StaticFetcher(Ok(b"MZ".to_vec())), dir.clone());
         assert!(matches!(

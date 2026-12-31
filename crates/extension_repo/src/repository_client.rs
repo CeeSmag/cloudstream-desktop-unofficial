@@ -2,6 +2,15 @@ use core_model::PluginListing;
 
 use crate::{HttpFetcher, RepoError, RepositoryManifest};
 
+/// The plugins a repository offers, from all of its lists.
+#[derive(Debug, Default)]
+pub struct OfferedPlugins {
+    /// The plugins, list by list.
+    pub plugins: Vec<PluginListing>,
+    /// False when one of its lists could not be read, so plugins may be missing.
+    pub is_complete: bool,
+}
+
 /// Reads repository manifests and plugin lists.
 pub struct RepositoryClient<F: HttpFetcher> {
     fetcher: F,
@@ -28,18 +37,21 @@ impl<F: HttpFetcher> RepositoryClient<F> {
     /// A plugin list that cannot be fetched or parsed is logged and skipped, so one broken
     /// list does not hide the plugins of the others.
     #[tracing::instrument(level = "debug", skip_all)]
-    pub fn fetch_plugins(&self, manifest: &RepositoryManifest) -> Vec<PluginListing> {
-        manifest
-            .plugin_lists
-            .iter()
-            .flat_map(|list_url| match self.fetch_plugin_list(list_url) {
-                Ok(listings) => listings,
+    pub fn fetch_plugins(&self, manifest: &RepositoryManifest) -> OfferedPlugins {
+        let mut offered = OfferedPlugins {
+            is_complete: true,
+            ..OfferedPlugins::default()
+        };
+        for list_url in &manifest.plugin_lists {
+            match self.fetch_plugin_list(list_url) {
+                Ok(listings) => offered.plugins.extend(listings),
                 Err(error) => {
                     tracing::warn!(%error, list_url, "skipping unreadable plugin list");
-                    Vec::new()
+                    offered.is_complete = false;
                 }
-            })
-            .collect()
+            }
+        }
+        offered
     }
 
     #[tracing::instrument(level = "debug", skip_all, fields(list_url = ?list_url), err)]
@@ -88,9 +100,16 @@ mod tests {
             plugin_lists: vec!["good".into(), "garbage".into(), "missing".into()],
             ..RepositoryManifest::default()
         };
-        let plugins = client.fetch_plugins(&manifest);
-        assert_eq!(plugins.len(), 1);
-        assert_eq!(plugins[0].internal_name, "A");
+        let offered = client.fetch_plugins(&manifest);
+        assert_eq!(offered.plugins.len(), 1);
+        assert_eq!(offered.plugins[0].internal_name, "A");
+        assert!(!offered.is_complete);
+
+        let only_good = RepositoryManifest {
+            plugin_lists: vec!["good".into()],
+            ..manifest
+        };
+        assert!(client.fetch_plugins(&only_good).is_complete);
     }
 
     #[test]

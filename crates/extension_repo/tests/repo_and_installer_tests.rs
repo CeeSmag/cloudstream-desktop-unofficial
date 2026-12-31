@@ -110,7 +110,7 @@ fn repository_client_and_installer_work_end_to_end() {
         (plugins_url.into(), plugins_json.into_bytes()),
     ]));
     let manifest = client.fetch_manifest(repo_url).expect("fetch manifest");
-    let plugins = client.fetch_plugins(&manifest);
+    let plugins = client.fetch_plugins(&manifest).plugins;
     assert_eq!(manifest.name, "Demo Repo");
     assert_eq!(plugins.len(), 1);
 

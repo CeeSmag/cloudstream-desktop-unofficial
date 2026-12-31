@@ -1,10 +1,16 @@
 use std::collections::HashMap;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use extension_repo::RepoError;
 use storage::Database;
 
 use super::*;
-use crate::test_support::FixedClock;
+use crate::test_support::{listed, repository_url, FakeSite, FixedClock};
+
+/// Longest a step of a test may take before it counts as a deadlock.
+const WAIT: Duration = Duration::from_secs(20);
 
 struct MapFetcher(HashMap<String, Vec<u8>>);
 
@@ -212,4 +218,136 @@ fn one_repository_list_follows_the_same_rule() {
         .map(|listing| listing.internal_name)
         .collect();
     assert_eq!(single, ["Hub"]);
+}
+
+/// A site with the repositories `example-owner` and `sample-owner`, both saved.
+fn two_saved_repositories() -> (Arc<FakeSite>, RepositoryService) {
+    let site = Arc::new(FakeSite::default());
+    site.open_repository(
+        "example-owner",
+        &[listed("example-owner", "ExampleTube", 1)],
+    );
+    site.open_repository("sample-owner", &[listed("sample-owner", "SampleCine", 1)]);
+    let service = RepositoryService::new(
+        Arc::clone(&site) as Arc<dyn HttpFetcher>,
+        RepositoryStore::new(Arc::new(Database::open_in_memory().expect("memory db"))),
+        Arc::new(FixedClock::at(1)),
+    );
+    for name in ["example-owner", "sample-owner"] {
+        service.add(&repository_url(name)).expect("adds");
+    }
+    (site, service)
+}
+
+fn offered_versions(service: &RepositoryService) -> Vec<(String, i64)> {
+    let hits = service.all_plugins().expect("lists").into_iter();
+    hits.map(|hit| (hit.plugin.internal_name, hit.plugin.version))
+        .collect()
+}
+
+fn tube_and_cine(tube: i64, cine: i64) -> [(String, i64); 2] {
+    [
+        ("ExampleTube".to_owned(), tube),
+        ("SampleCine".to_owned(), cine),
+    ]
+}
+
+#[test]
+fn read_again_reads_only_that_repository() {
+    let (site, service) = two_saved_repositories();
+    assert_eq!(offered_versions(&service), tube_and_cine(1, 1));
+    site.publish_list(
+        "example-owner",
+        &[listed("example-owner", "ExampleTube", 2)],
+    );
+    site.publish_list("sample-owner", &[listed("sample-owner", "SampleCine", 2)]);
+    service
+        .read_again(&repository_url("example-owner"))
+        .expect("reads");
+    assert_eq!(offered_versions(&service), tube_and_cine(2, 1));
+    assert_eq!(
+        site.requests_for("sample-owner.example.test/plugins.json"),
+        1
+    );
+}
+
+#[test]
+fn read_again_of_an_unreachable_repository_keeps_the_list() {
+    let (site, service) = two_saved_repositories();
+    assert_eq!(offered_versions(&service), tube_and_cine(1, 1));
+    let url = repository_url("example-owner");
+
+    site.take_down("https://example-owner.example.test/plugins.json");
+    let without_list = service.read_again(&url).expect("its manifest is there");
+    assert!(!without_list.is_complete);
+    assert_eq!(offered_versions(&service), tube_and_cine(1, 1));
+
+    site.take_down(&url);
+    assert!(service.read_again(&url).is_err());
+    assert_eq!(offered_versions(&service), tube_and_cine(1, 1));
+}
+
+#[test]
+fn read_again_of_a_removed_repository_does_not_bring_it_back() {
+    let (_site, service) = two_saved_repositories();
+    let url = repository_url("example-owner");
+    service.remove(&url).expect("removes");
+    assert!(matches!(
+        service.read_again(&url),
+        Err(ServiceError::NotFound(_))
+    ));
+    assert_eq!(offered_versions(&service), [("SampleCine".to_owned(), 1)]);
+}
+
+/// Everything is being read, slowly, when something newer happens: the slow reading, which knows
+/// nothing of it, must not be the list that stays.
+fn list_after(change: impl FnOnce(&FakeSite, &RepositoryService)) -> Vec<(String, i64)> {
+    let (site, service) = two_saved_repositories();
+    let (reached, is_reached) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let held = Mutex::new(Some((reached, may_go_on)));
+    // The first answer of the list is held back until the change is through.
+    site.on_answer(move |url| {
+        if !url.ends_with("example-owner.example.test/plugins.json") {
+            return;
+        }
+        let first = held.lock().expect("held").take();
+        if let Some((reached, may_go_on)) = first {
+            reached.send(()).expect("the test waits");
+            may_go_on.recv_timeout(WAIT).expect("the change ends");
+        }
+    });
+    let slow = {
+        let service = service.clone();
+        thread::spawn(move || service.all_plugins())
+    };
+    is_reached.recv_timeout(WAIT).expect("the reading begins");
+    change(&site, &service);
+    go_on.send(()).expect("the reading waits");
+    slow.join().expect("ends").expect("lists");
+    offered_versions(&service)
+}
+
+#[test]
+fn a_slow_reading_of_everything_does_not_undo_a_later_reading_of_one_repository() {
+    let after = list_after(|site, service| {
+        site.publish_list(
+            "example-owner",
+            &[listed("example-owner", "ExampleTube", 2)],
+        );
+        service
+            .read_again(&repository_url("example-owner"))
+            .expect("reads");
+    });
+    assert_eq!(after, tube_and_cine(2, 1));
+}
+
+#[test]
+fn a_repository_removed_while_everything_is_read_stays_away() {
+    let after = list_after(|_, service| {
+        service
+            .remove(&repository_url("example-owner"))
+            .expect("removes");
+    });
+    assert_eq!(after, [("SampleCine".to_owned(), 1)]);
 }

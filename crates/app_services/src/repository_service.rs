@@ -2,10 +2,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use content_policy::ContentPolicy;
 use core_model::{DiscoveredRepository, PluginListing, RepositoryEntry};
-use extension_repo::{HttpFetcher, RepositoryClient};
+use extension_repo::{HttpFetcher, RepoError, RepositoryClient};
 use storage::RepositoryStore;
 
 use crate::content_support::judge_listing;
+use crate::plugin_catalog::PluginCatalog;
 use crate::plugin_index::{IndexedRepository, PluginHit, PluginIndex};
 use crate::{Clock, ServiceError};
 
@@ -21,7 +22,7 @@ pub struct RepositoryService {
     clock: Arc<dyn Clock>,
     policy: ContentPolicy,
     /// Every extension of every repository, once it has been downloaded.
-    index: Arc<Mutex<Option<Arc<PluginIndex>>>>,
+    catalog: Arc<PluginCatalog>,
     /// Held while the index is being built, so two searches do not both download everything.
     building: Arc<Mutex<()>>,
 }
@@ -38,7 +39,7 @@ impl RepositoryService {
             store,
             clock,
             policy: ContentPolicy::standard(),
-            index: Arc::default(),
+            catalog: Arc::default(),
             building: Arc::default(),
         }
     }
@@ -65,7 +66,7 @@ impl RepositoryService {
                 .filter(|icon| !icon.trim().is_empty()),
         };
         self.store.add(&entry)?;
-        self.forget_index();
+        self.catalog.forget();
         // The manifest was just read, so a repository without an icon is settled too.
         self.remember_icon(&entry.url, &manifest);
         tracing::info!(url, name = %entry.name, "repository added");
@@ -105,7 +106,7 @@ impl RepositoryService {
             added += 1;
         }
         if added > 0 {
-            self.forget_index();
+            self.catalog.forget();
         }
         tracing::info!(
             offered = found.len(),
@@ -119,7 +120,7 @@ impl RepositoryService {
     #[tracing::instrument(level = "debug", skip_all, fields(url = ?url), err)]
     pub fn remove(&self, url: &str) -> Result<(), ServiceError> {
         self.store.remove(url)?;
-        self.forget_index();
+        self.catalog.forget();
         Ok(())
     }
 
@@ -134,7 +135,9 @@ impl RepositoryService {
     pub fn plugins(&self, url: &str) -> Result<Vec<PluginListing>, ServiceError> {
         let manifest = self.client.fetch_manifest(url)?;
         self.remember_icon(url, &manifest);
-        Ok(self.split(url, self.client.fetch_plugins(&manifest)).0)
+        Ok(self
+            .split(url, self.client.fetch_plugins(&manifest).plugins)
+            .0)
     }
 
     /// Downloads the extensions of every saved repository (a few repositories at a time) so they
@@ -172,10 +175,11 @@ impl RepositoryService {
 
     fn plugin_index(&self) -> Result<Arc<PluginIndex>, ServiceError> {
         let _building = self.building.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(index) = self.current_index() {
+        if let Some(index) = self.catalog.index() {
             return Ok(index);
         }
         let started = std::time::Instant::now();
+        let began = self.catalog.next_number();
         let index = Arc::new(PluginIndex::new(self.download_everything()?));
         tracing::info!(
             plugins = index.plugin_count(),
@@ -183,19 +187,25 @@ impl RepositoryService {
             elapsed_ms = started.elapsed().as_millis(),
             "extension list built"
         );
-        *self.index.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&index));
+        if !self.catalog.keep_all(began, Arc::clone(&index)) {
+            tracing::debug!("the repositories changed while they were read; the list is not kept");
+        }
         Ok(index)
     }
 
-    fn current_index(&self) -> Option<Arc<PluginIndex>> {
-        self.index
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn forget_index(&self) {
-        *self.index.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    /// Reads the plugin lists of the saved repository at `url` again and puts them in place of the
+    /// ones in memory, which stay when these cannot be read.
+    pub(crate) fn read_again(&self, url: &str) -> Result<IndexedRepository, ServiceError> {
+        let saved = self
+            .store
+            .list()?
+            .into_iter()
+            .find(|entry| entry.url == url);
+        let entry = saved
+            .ok_or_else(|| ServiceError::NotFound("that repository was removed".to_owned()))?;
+        let fresh = self.read_repository(&entry)?;
+        self.catalog.keep_one(&fresh);
+        Ok(fresh)
     }
 
     fn download_everything(&self) -> Result<Vec<IndexedRepository>, ServiceError> {
@@ -229,16 +239,21 @@ impl RepositoryService {
     /// Downloads one repository's listings, split by the content policy; `None` when it cannot be
     /// read (it is left out until the next time).
     fn index_repository(&self, entry: &RepositoryEntry) -> Option<IndexedRepository> {
-        let manifest = match self.client.fetch_manifest(&entry.url) {
-            Ok(manifest) => manifest,
-            Err(error) => {
+        self.read_repository(entry)
+            .inspect_err(|error| {
                 tracing::debug!(url = %entry.url, %error, "repository left out of the extension list");
-                return None;
-            }
-        };
+            })
+            .ok()
+    }
+
+    fn read_repository(&self, entry: &RepositoryEntry) -> Result<IndexedRepository, RepoError> {
+        let manifest = self.client.fetch_manifest(&entry.url)?;
         self.remember_icon(&entry.url, &manifest);
-        let (plugins, refused) = self.split(&entry.url, self.client.fetch_plugins(&manifest));
-        Some(IndexedRepository {
+        let asked_at = self.catalog.next_number();
+        let offered = self.client.fetch_plugins(&manifest);
+        let read_at = self.catalog.next_number();
+        let (plugins, refused) = self.split(&entry.url, offered.plugins);
+        Ok(IndexedRepository {
             url: entry.url.clone(),
             name: entry.name.clone(),
             icon_url: manifest
@@ -248,6 +263,9 @@ impl RepositoryService {
                 .or_else(|| entry.icon_url.clone()),
             plugins,
             refused,
+            is_complete: offered.is_complete,
+            asked_at,
+            read_at,
         })
     }
 

@@ -37,8 +37,10 @@ mod playback_resume;
 mod playback_service;
 mod playback_types;
 mod playlist_head;
+mod plugin_catalog;
 mod plugin_change;
 mod plugin_change_claims;
+mod plugin_change_run;
 mod plugin_index;
 mod plugin_recovery;
 mod plugin_setting_hints;
@@ -106,6 +108,7 @@ pub use playback_resume::{is_over_watch_threshold, NEXT_WATCH_EPISODE_PERCENTAGE
 pub use playback_service::PlaybackService;
 pub use playback_types::{NextEpisode, PlaybackItem, PlaybackKind, StreamSelection};
 pub use player_api::Decoding;
+pub use plugin_change_run::{InstallAttempt, PluginChangeRun, StaleListing};
 pub use plugin_index::{IndexedRepository, PluginHit, PluginIndex};
 pub use plugin_recovery::{RecoveredChange, RecoveryNotice};
 pub use plugin_settings::{

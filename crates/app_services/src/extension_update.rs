@@ -13,9 +13,9 @@ use content_policy::{RepositoryId, Verdict};
 use core_model::{InstalledExtension, PluginListing, ProviderInfo};
 use extension_repo::{ChangeKind, PluginPaths, RollbackStore};
 
-use crate::content_support::{judge_installed, judge_listing, listing_label};
+use crate::content_support::{judge_installed, listing_label, require_video};
 use crate::plugin_change::ChangePlan;
-use crate::plugin_update_outcome::{RollbackOutcome, UpdateRollback};
+use crate::plugin_update_outcome::UpdateRollback;
 use crate::{ExtensionService, PluginHit, ServiceError};
 
 impl ExtensionService {
@@ -44,12 +44,7 @@ impl ExtensionService {
         hit: &PluginHit,
     ) -> Result<Vec<ProviderInfo>, UpdateRollback> {
         let to = hit.plugin.version;
-        let untouched = |from_version, cause| UpdateRollback {
-            from_version,
-            to_version: to,
-            cause: Box::new(cause),
-            rollback: RollbackOutcome::Restored,
-        };
+        let untouched = |from, cause| UpdateRollback::untouched(from, to, cause);
         let _claim = self
             .claim(&installed.file_name)
             .map_err(|error| untouched(installed.version, error))?;
@@ -177,14 +172,7 @@ impl ExtensionService {
                 current.internal_name
             )));
         }
-        let verdict = judge_listing(&self.policy, &hit.repository_url, &hit.plugin);
-        if let Verdict::NotVideo(refusal) = &verdict {
-            return Err(ServiceError::NotVideo {
-                plugin: listing_label(&hit.plugin).to_owned(),
-                reason: refusal.to_string(),
-            });
-        }
-        Ok(verdict)
+        require_video(&self.policy, &hit.repository_url, &hit.plugin)
     }
 }
 
