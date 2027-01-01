@@ -15,7 +15,7 @@ use windows_webview::{EnvironmentOptions, WebViewHost};
 
 use super::*;
 use crate::verification::DocumentId;
-use crate::webview2_environment::{prefer_dark, set_memory_use};
+use crate::webview2_environment::{prefer_dark, refuse_capture, set_memory_use};
 use cookies::read_cookies;
 
 pub(crate) struct BrowserContext(EnvironmentOptions);
@@ -225,6 +225,7 @@ fn install_host(
         .controller()
         .set_bounds(0, 0, size.width, size.height)?;
     prefer_dark(native.webview());
+    refuse_capture(&native)?;
     let native = Rc::new(native);
     let observer = Rc::new(protocol::Observer::new(
         source.clone(),

@@ -11,7 +11,10 @@ use cloudflare_window::home_guard::HomeGuard;
 use cloudflare_window::webview_memory::{
     browser_arguments, memory_level, Gpu, MemoryLevel, WindowUse, EXTRA_ARGUMENTS_VARIABLE,
 };
-use windows_webview::{EnvironmentOptions, MemoryUsageTargetLevel, PreferredColorScheme, WebView};
+use windows_webview::{
+    EnvironmentOptions, MemoryUsageTargetLevel, PermissionKind, PermissionRequestedArgs,
+    PermissionState, PreferredColorScheme, WebView, WebViewHost,
+};
 
 /// Options for every helper window: the browser profile folder (`--profile`) and the switches.
 pub(crate) fn shared_options(profile: &Path) -> EnvironmentOptions {
@@ -42,6 +45,26 @@ pub(crate) fn prefer_dark(webview: &WebView) {
     if let Err(error) = asked {
         tracing::debug!(%error, "pages keep the colours Windows is set to");
     }
+}
+
+/// Refuses the page the camera and the microphone, without a question to the viewer: in a check they
+/// might take it for a part of the check, and in a hidden page nobody sees it. The browser asks this
+/// program, so nothing is added to the page. Everything else it may ask for is left as it was: playing
+/// without a click goes the same way, and a hidden player may need that.
+pub(crate) fn refuse_capture(host: &WebViewHost) -> windows_webview::Result<()> {
+    let asked = |args: PermissionRequestedArgs| {
+        if !matches!(
+            args.kind(),
+            PermissionKind::Camera | PermissionKind::Microphone
+        ) {
+            return;
+        }
+        if let Err(error) = args.set_state(PermissionState::Deny) {
+            tracing::warn!(%error, "a page was not refused the camera or microphone");
+        }
+    };
+    host.retain(host.webview().on_permission_requested(asked)?);
+    Ok(())
 }
 
 /// Asks the page to hold the memory its use calls for. A runtime too old for it keeps its usual

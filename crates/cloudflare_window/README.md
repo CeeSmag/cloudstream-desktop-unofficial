@@ -70,6 +70,9 @@ and talks to it over stdin and stdout.
   person meets the same real sites in this version and in the shipped program, and ticks them.
 - Navigation hides the previous document first; downloads and popups are refused. TLS uses the browser's
   default validation.
+- No page gets the camera or the microphone, and nobody is asked for them: off in the page's settings on Linux, refused
+  by this program on Windows (`webview2_environment::refuse_capture`; the pages in plugins' settings are refused
+  everything they ask for, `pages/tab_events.rs::harden`). `tests/no_camera_request.rs` keeps it so.
 - The helper reads the challenge origin's own response and takes a scoped cookie snapshot (domain, path,
   flags, expiry: `browser_cookies.rs`); a pass needs a fresh `cf_clearance` after a challenge and is also
   reported on the `passed` status line (`cloudflare_bridge` saved passes). Never challenged and landed on a

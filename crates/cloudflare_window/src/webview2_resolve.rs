@@ -24,7 +24,7 @@ use windows_webview::{ControllerOptions, WebViewHost};
 
 use crate::browser_view::BrowserContext;
 use crate::verification::is_challenge_header;
-use crate::webview2_environment::{guarded_options, set_memory_use};
+use crate::webview2_environment::{guarded_options, refuse_capture, set_memory_use};
 
 use super::{ResolveBrowserEvent, ResolveBrowserSource, ResolveLaunchSpec};
 
@@ -393,6 +393,7 @@ fn install_host(
         .controller()
         .set_bounds(0, 0, size.width, size.height)?;
     set_memory_use(native.webview(), WindowUse::Resolve);
+    refuse_capture(&native)?;
     let native = Rc::new(native);
     let observer = Rc::new(ResolveObserver::new(Rc::downgrade(&native), source, spec));
     subscribe_handlers(&native, &observer)?;
