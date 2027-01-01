@@ -1,10 +1,13 @@
 //! Where a check's window is: on the card in the app's window, or outside every screen while its page
 //! runs without the viewer.
 
+#[cfg(any(windows, target_os = "linux", test))]
+use cloudflare_bridge::CardHost;
 use cloudflare_bridge::CardPlacement;
-use tao::window::Window;
 #[cfg(windows)]
 use winsafe::{co, prelude::*, GetSystemMetrics, HMONITOR, RECT};
+
+use crate::check_window::CheckWindow;
 
 /// Left, top, width and height of a window.
 #[cfg(any(windows, test))]
@@ -81,28 +84,44 @@ pub(crate) struct WindowPlace {
 
 #[cfg(windows)]
 impl WindowPlace {
+    pub(crate) fn is_part_of_app(card: &CardPlacement) -> bool {
+        matches!(card.host, CardHost::AppWindow(_))
+    }
+
     /// False while the app's window is minimised or gone.
     pub(crate) fn has_room(card: &CardPlacement) -> bool {
-        crate::windows_presentation::client_corner(card.owner).is_some()
+        Self::app_corner(card).is_some()
+    }
+
+    /// The bottom right corner of the app's window.
+    fn app_corner(card: &CardPlacement) -> Option<(i32, i32)> {
+        let CardHost::AppWindow(handle) = card.host else {
+            return None;
+        };
+        crate::windows_presentation::client_corner(handle)
     }
 
     /// On the card. None when the app's window is minimised or gone; else whether the window had to
     /// move.
-    pub(crate) fn put_on_card(&mut self, window: &Window, card: &CardPlacement) -> Option<bool> {
-        let corner = crate::windows_presentation::client_corner(card.owner)?;
+    pub(crate) fn put_on_card(
+        &mut self,
+        window: &CheckWindow,
+        card: &CardPlacement,
+    ) -> Option<bool> {
+        let corner = Self::app_corner(card)?;
         Some(self.move_to(window, card_spot(corner, card)))
     }
 
     /// Just outside every screen. While the app is minimised it stays where it is.
-    pub(crate) fn put_out_of_sight(&mut self, window: &Window, card: &CardPlacement) {
-        let corner = crate::windows_presentation::client_corner(card.owner);
+    pub(crate) fn put_out_of_sight(&mut self, window: &CheckWindow, card: &CardPlacement) {
+        let corner = Self::app_corner(card);
         if corner.is_some() || self.spot.is_none() {
             let on_card = card_spot(corner.unwrap_or_default(), card);
             self.move_to(window, unseen_spot(on_card));
         }
     }
 
-    fn move_to(&mut self, window: &Window, spot: Spot) -> bool {
+    fn move_to(&mut self, window: &CheckWindow, spot: Spot) -> bool {
         let is_elsewhere = self.spot.replace(spot) != Some(spot);
         if is_elsewhere {
             window.set_inner_size(tao::dpi::PhysicalSize::new(spot.2, spot.3));
@@ -112,23 +131,63 @@ impl WindowPlace {
     }
 }
 
-/// No other system lets a program place its windows, so checks have ordinary windows there, which the
-/// viewer sees from the start.
+/// No other system lets a program place its windows. On Linux the app draws the page in its card itself,
+/// from the pictures `picture_window` sends; anywhere else, and where the app does not draw it, a check
+/// has an ordinary window, which the viewer sees from the start.
 #[cfg(not(windows))]
 #[derive(Default)]
 pub(crate) struct WindowPlace {}
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 impl WindowPlace {
+    pub(crate) fn is_part_of_app(card: &CardPlacement) -> bool {
+        matches!(card.host, CardHost::Picture { .. })
+    }
+
+    /// The app closes the card when it cannot show it.
+    pub(crate) fn has_room(_card: &CardPlacement) -> bool {
+        true
+    }
+
+    /// The app moves what it draws by itself, so the window never has to.
+    pub(crate) fn put_on_card(
+        &mut self,
+        window: &CheckWindow,
+        card: &CardPlacement,
+    ) -> Option<bool> {
+        let CheckWindow::Picture(picture) = window else {
+            return None;
+        };
+        picture.put_on_card(card);
+        Some(false)
+    }
+
+    pub(crate) fn put_out_of_sight(&mut self, window: &CheckWindow, card: &CardPlacement) {
+        if let CheckWindow::Picture(picture) = window {
+            picture.put_out_of_sight(card);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+impl WindowPlace {
+    pub(crate) fn is_part_of_app(_card: &CardPlacement) -> bool {
+        false
+    }
+
     pub(crate) fn has_room(_card: &CardPlacement) -> bool {
         false
     }
 
-    pub(crate) fn put_on_card(&mut self, _window: &Window, _card: &CardPlacement) -> Option<bool> {
+    pub(crate) fn put_on_card(
+        &mut self,
+        _window: &CheckWindow,
+        _card: &CardPlacement,
+    ) -> Option<bool> {
         None
     }
 
-    pub(crate) fn put_out_of_sight(&mut self, _window: &Window, _card: &CardPlacement) {}
+    pub(crate) fn put_out_of_sight(&mut self, _window: &CheckWindow, _card: &CardPlacement) {}
 }
 
 #[cfg(test)]
@@ -139,7 +198,7 @@ mod tests {
     fn a_card_hangs_from_the_bottom_right_corner() {
         let card = CardPlacement {
             visible: true,
-            owner: 1,
+            host: CardHost::AppWindow(1),
             right: 20,
             bottom: 30,
             width: 400,

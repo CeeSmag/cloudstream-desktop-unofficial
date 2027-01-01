@@ -21,6 +21,8 @@ pub type KeepAwakeSwitch = Box<dyn Fn(bool)>;
 pub struct AppExtras {
     /// Sidecar Cloudflare challenge watcher.
     pub cloudflare: Option<cloudflare_bridge::WatchHandle>,
+    /// Shows a site's check in a window of its own instead of on the app's card.
+    pub own_check_window: bool,
     /// Data directory for logs / updates.
     pub data_dir: Option<PathBuf>,
     /// Schedules the data wipe.

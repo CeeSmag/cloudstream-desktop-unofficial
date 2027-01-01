@@ -10,7 +10,51 @@ use std::time::Duration;
 pub const ANSWER_TIME: Duration = Duration::from_secs(10);
 
 /// Largest side of a card in pixels; a line with more is not a card.
-const MAX_SIDE: u32 = 10_000;
+pub(crate) const MAX_SIDE: u32 = 10_000;
+
+/// The scale of an app drawn at 100 %, in [`CardHost::Picture`].
+pub const FULL_SCALE: u32 = 1_000;
+/// Scales an app can have: 25 % to 1000 %.
+const SCALES: std::ops::RangeInclusive<u32> = 250..=10_000;
+/// Before the scale on the line.
+const PICTURE_MARK: &str = "picture:";
+
+/// Where a site's check is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardHost {
+    /// In an ordinary window of its own.
+    OwnWindow,
+    /// In a window without a frame that lies over the card. Holds the handle of the app's window.
+    AppWindow(isize),
+    /// The app draws the page itself from the pictures the helper sends, for systems that let no program
+    /// place its windows.
+    Picture {
+        /// How large the app draws everything; [`FULL_SCALE`] is 100 %.
+        scale: u32,
+    },
+}
+
+impl CardHost {
+    /// An app's window handle of 0 stands for none, as older lines have it.
+    fn to_field(self) -> String {
+        match self {
+            Self::OwnWindow => "0".to_owned(),
+            Self::AppWindow(handle) => handle.to_string(),
+            Self::Picture { scale } => format!("{PICTURE_MARK}{scale}"),
+        }
+    }
+
+    fn from_field(text: &str) -> Option<Self> {
+        if let Some(scale) = text.strip_prefix(PICTURE_MARK) {
+            let scale = scale.parse().ok().filter(|scale| SCALES.contains(scale))?;
+            return Some(Self::Picture { scale });
+        }
+        Some(match text.parse().ok()? {
+            0 => Self::OwnWindow,
+            handle => Self::AppWindow(handle),
+        })
+    }
+}
 
 /// The part of the app's window in which a site's check is shown.
 ///
@@ -20,8 +64,8 @@ const MAX_SIDE: u32 = 10_000;
 pub struct CardPlacement {
     /// False while the app has no room for a check (a video is playing, a dialog is open).
     pub visible: bool,
-    /// Handle of the app's window; 0 shows checks in an ordinary window of their own.
-    pub owner: isize,
+    /// What shows the check there.
+    pub host: CardHost,
     /// Distance from the right edge of the app's window to the check.
     pub right: u32,
     /// Distance from the bottom edge of the app's window to the check.
@@ -33,17 +77,12 @@ pub struct CardPlacement {
 }
 
 impl CardPlacement {
-    /// True when the card is part of the app's window.
-    pub fn is_attached(&self) -> bool {
-        self.owner != 0
-    }
-
     /// The fields after the command word, separated by tabs.
     pub(crate) fn to_fields(self) -> String {
         format!(
             "{}\t{}\t{}\t{}\t{}\t{}",
             u8::from(self.visible),
-            self.owner,
+            self.host.to_field(),
             self.right,
             self.bottom,
             self.width,
@@ -58,11 +97,11 @@ impl CardPlacement {
             "0" => false,
             _ => return None,
         };
-        let owner = fields.next()?.parse().ok()?;
+        let host = CardHost::from_field(fields.next()?)?;
         let mut side = || fields.next()?.parse().ok().filter(|side| *side <= MAX_SIDE);
         let placement = Self {
             visible,
-            owner,
+            host,
             right: side()?,
             bottom: side()?,
             width: side()?,
@@ -78,7 +117,7 @@ mod tests {
 
     const CARD: CardPlacement = CardPlacement {
         visible: true,
-        owner: 0x0004_0a2c,
+        host: CardHost::AppWindow(0x0004_0a2c),
         right: 24,
         bottom: 30,
         width: 420,
@@ -93,14 +132,16 @@ mod tests {
     fn a_card_survives_the_trip_to_the_helper() {
         let hidden = CardPlacement {
             visible: false,
-            owner: 0,
+            host: CardHost::OwnWindow,
             ..CARD
         };
-        for card in [CARD, hidden] {
+        let picture = CardPlacement {
+            host: CardHost::Picture { scale: 1_500 },
+            ..CARD
+        };
+        for card in [CARD, hidden, picture] {
             assert_eq!(read(&card.to_fields()), Some(card));
         }
-        assert!(CARD.is_attached());
-        assert!(!hidden.is_attached());
     }
 
     #[test]
@@ -108,6 +149,9 @@ mod tests {
         for text in [
             "",
             "2\t1\t2\t3\t4\t5",
+            "1\tpicture:\t2\t3\t4\t5",
+            "1\tpicture:249\t2\t3\t4\t5",
+            "1\tpicture:10001\t2\t3\t4\t5",
             "1\tx\t2\t3\t4\t5",
             "1\t1\t-2\t3\t4\t5",
             "1\t1\t2\t3\t0\t5",

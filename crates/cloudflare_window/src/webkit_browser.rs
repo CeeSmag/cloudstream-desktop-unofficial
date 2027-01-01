@@ -9,7 +9,6 @@ use std::cell::RefCell;
 
 use cloudflare_window::webview_memory::WindowUse;
 use gtk::prelude::WidgetExt;
-use tao::platform::unix::WindowExtUnix;
 use webkit2gtk::glib::prelude::ObjectExt;
 use webkit2gtk::glib::WeakRef;
 use webkit2gtk::{SettingsExt, WebContext, WebContextExt, WebView, WebViewExt};
@@ -36,14 +35,14 @@ pub(crate) struct BrowserContext {
 /// same context, reporting to the same source.
 pub(crate) struct RecycleParts<'a> {
     context: &'a mut BrowserContext,
-    window: &'a Rc<Window>,
+    window: &'a Rc<CheckWindow>,
     source: &'a BrowserSource,
 }
 
 impl<'a> RecycleParts<'a> {
     pub(crate) fn new(
         context: &'a mut BrowserContext,
-        window: &'a Rc<Window>,
+        window: &'a Rc<CheckWindow>,
         source: &'a BrowserSource,
     ) -> Self {
         Self {
@@ -87,38 +86,35 @@ pub(crate) struct BrowserView {
 
 impl Drop for BrowserView {
     fn drop(&mut self) {
+        self.observer.forget_next();
         detach_view(&self.container, &self.view);
     }
 }
 
 impl BrowserView {
-    /// Pages go on as soon as their response is reported.
-    pub(crate) const HOLDS_RESPONSES: bool = false;
+    /// A page waits for [`Self::admit`] once its response is reported.
+    pub(crate) const HOLDS_RESPONSES: bool = true;
 
     pub(crate) fn open(
         context: &mut BrowserContext,
-        window: &Rc<Window>,
+        window: &Rc<CheckWindow>,
         source: BrowserSource,
     ) -> Result<Self, String> {
-        let container = window
-            .default_vbox()
-            .ok_or("the window has no GTK container")?
-            .clone();
+        let container = window.container()?;
         let view = open_gtk_view(&context.web, &container, WindowUse::Working);
+        window.fit_page(&view);
         Self::finish_open(view, container, source)
     }
 
     fn open_slim(
         context: &BrowserContext,
-        window: &Rc<Window>,
+        window: &Rc<CheckWindow>,
         source: BrowserSource,
     ) -> Result<Self, String> {
-        let container = window
-            .default_vbox()
-            .ok_or("the window has no GTK container")?
-            .clone();
+        let container = window.container()?;
         let anchor = context.slim_anchor();
         let view = open_slim_gtk_view(&context.web, anchor.as_ref(), &container);
+        window.fit_page(&view);
         context.remember_slim(&view);
         Self::finish_open(view, container, source)
     }
@@ -185,10 +181,13 @@ impl BrowserView {
         *self = fresh;
     }
 
-    pub(crate) fn admit(&self) {}
+    /// Lets the page in whose response was reported last.
+    pub(crate) fn admit(&self) {
+        self.observer.admit();
+    }
 
     pub(crate) fn reveal(&self, document: DocumentId) -> bool {
-        if !self.is_current(document) {
+        if !self.observer.can_show(document) {
             return false;
         }
         self.view.set_visible(true);

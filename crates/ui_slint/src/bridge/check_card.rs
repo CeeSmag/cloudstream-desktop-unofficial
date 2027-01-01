@@ -3,7 +3,7 @@
 
 use slint::ComponentHandle;
 
-use cloudflare_bridge::CardPlacement;
+use cloudflare_bridge::{CardHost, CardPlacement};
 
 use crate::check_card_layout::{CardLayout, CardRoom, HEADER, INSET, MARGIN};
 use crate::cloudflare_prompts::BannerCommand;
@@ -13,9 +13,10 @@ use crate::{
     PluginSettingsSurface, SecurityDialog, WebViewDialog,
 };
 
-use super::app_window::app_window;
+use super::app_window::card_host;
 use super::bridge_context::BridgeContext;
 use super::catalog_callbacks::search_titles;
+use super::check_page::DrawnPage;
 use super::cloudflare_drain::render_banner;
 use super::layer_lifecycle::is_tab_foreground;
 use super::stream_refresh::refetch_sources;
@@ -27,6 +28,8 @@ const MAX_REFETCHES: u8 = 2;
 /// What the UI remembers about the card.
 #[derive(Debug, Default)]
 pub(crate) struct CheckCardSession {
+    /// The page the app draws on the card.
+    pub(super) page: DrawnPage,
     /// What the check program was told last.
     told: Option<CardPlacement>,
     larger: bool,
@@ -157,12 +160,14 @@ pub(crate) fn sync_check_card(ctx: &BridgeContext, ui: &CloudStream) {
     }
     let banner = ui.global::<CloudflareBannerState>();
     banner.set_player_count(i32::try_from(needing).unwrap_or(i32::MAX));
-    let Some(owner) = app_window(ui) else {
+    let own_window = ctx.extras.borrow().own_check_window;
+    let Some(host) = card_host(ui, own_window) else {
         return; // the window is not on screen yet
     };
-    banner.set_in_window(owner == 0);
+    banner.set_in_window(host == CardHost::OwnWindow);
     let layout = show_layout(ctx, ui);
-    let placement = layout.placement(has_room(ctx, ui), owner, ui.window().scale_factor());
+    let visible = has_room(ctx, ui) && is_drawn(ui, host);
+    let placement = layout.placement(visible, host, ui.window().scale_factor());
     if ctx.session.borrow().check_card.told == Some(placement) {
         return;
     }
@@ -174,6 +179,12 @@ pub(crate) fn sync_check_card(ctx: &BridgeContext, ui: &CloudStream) {
     if !placement.visible && prompts.card_closed() {
         render_banner(ui, &prompts);
     }
+}
+
+/// False while nobody sees what the app draws. The check program notices by itself when a window it
+/// put into the app's goes with it.
+fn is_drawn(ui: &CloudStream, host: CardHost) -> bool {
+    !matches!(host, CardHost::Picture { .. }) || !ui.window().is_minimized()
 }
 
 fn show_layout(ctx: &BridgeContext, ui: &CloudStream) -> CardLayout {

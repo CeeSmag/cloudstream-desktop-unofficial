@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use cloudflare_bridge::CardPlacement;
+use cloudflare_bridge::{CardHost, CardPlacement};
 
 use crate::outbox::Outbox;
 use crate::site_window::{SiteWindow, Standing};
@@ -96,7 +96,8 @@ impl CardDesk {
 
     /// How soon to look again where the app's window is; None while no card has to follow it.
     pub(crate) fn follow_delay(&self, sites: &HashMap<String, SiteWindow>) -> Option<Duration> {
-        self.placement.filter(|card| card.is_attached())?;
+        self.placement
+            .filter(|card| matches!(card.host, CardHost::AppWindow(_)))?;
         let site = sites.get(self.current.as_deref()?)?;
         Some(if site.stage.is_moving(Instant::now()) {
             FOLLOW_MOVING

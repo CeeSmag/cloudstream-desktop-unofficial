@@ -10,7 +10,7 @@ from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, Thread
 
-from check_verify_card import LOOK, TEXT
+from check_card_pages import LOOK, TEXT
 
 HOST = "127.0.0.1"
 SECRET = "SECRET"

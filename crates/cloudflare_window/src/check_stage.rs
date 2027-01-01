@@ -5,15 +5,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::CardPlacement;
-use tao::window::Window;
 
+use crate::check_window::CheckWindow;
 use crate::window_place::WindowPlace;
 
 /// How long after a move the next one is expected.
 const STILL_MOVING: Duration = Duration::from_millis(300);
 
 pub(crate) struct CheckStage {
-    pub(crate) window: Rc<Window>,
+    pub(crate) window: Rc<CheckWindow>,
     /// The app's card the window belongs to; None for an ordinary window.
     card: Option<CardPlacement>,
     place: WindowPlace,
@@ -31,10 +31,14 @@ pub(crate) struct CheckStage {
 }
 
 impl CheckStage {
-    pub(crate) fn new(window: Rc<Window>, card: Option<CardPlacement>, is_wanted: bool) -> Self {
+    pub(crate) fn new(
+        window: Rc<CheckWindow>,
+        card: Option<CardPlacement>,
+        is_wanted: bool,
+    ) -> Self {
         Self {
             window,
-            card: card.filter(|card| cfg!(windows) && card.is_attached()),
+            card: card.filter(WindowPlace::is_part_of_app),
             place: WindowPlace::default(),
             is_wanted,
             is_shown: false,

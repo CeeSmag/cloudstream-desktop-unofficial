@@ -9,6 +9,7 @@ mod background_work;
 mod bridge;
 mod browse_filters;
 mod check_card_layout;
+mod check_page_input;
 mod check_text;
 mod click_sorter;
 mod cloudflare_prompts;

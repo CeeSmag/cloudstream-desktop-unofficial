@@ -2,6 +2,7 @@ import { DirectVideo } from "direct_video.slint";
 import { SmootherSource, SmootherSourceCard } from "smoother_source.slint";
 import { StreamInterruption, StreamInterruptionCard } from "stream_interruption.slint";
 import { CloudflareBannerState } from "cloudflare_banner.slint";
+import { CheckCardState } from "check_card.slint";
 import { Theme } from "theme.slint";
 import { Icons, TvIcon } from "icons.slint";
 import { TvBadge, TvButton, TvProgressBar } from "controls.slint";
@@ -186,6 +187,9 @@ export component PlayerOverlay inherits Rectangle {
             root.open-panel = panel;
         }
     }
+
+    property <int> keyboard-back: CheckCardState.keyboard-back;
+    changed keyboard-back => { keys.focus(); }
 
     keys := FocusScope {
         key-pressed(event) => {

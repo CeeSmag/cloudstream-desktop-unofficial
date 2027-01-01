@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gtk::prelude::WidgetExt;
 use url::Url;
-use webkit2gtk::glib::{prelude::*, Propagation, WeakRef};
+use webkit2gtk::glib::{self, prelude::*, Propagation, WeakRef};
 use webkit2gtk::{
     CookieManager, LoadEvent, PolicyDecision, PolicyDecisionExt, PolicyDecisionType,
     ResponsePolicyDecision, ResponsePolicyDecisionExt, URIResponse, URIResponseExt, WebResource,
@@ -26,6 +26,10 @@ pub(super) struct Observer {
     current: Cell<u64>,
     resource: RefCell<WeakRef<WebResource>>,
     responses: RefCell<ResponseOrder>,
+    /// The response the check has been told of and has not let in yet.
+    held: RefCell<Option<PolicyDecision>>,
+    /// The page of that response, until another one is asked for.
+    next: Cell<Option<DocumentId>>,
 }
 
 #[derive(Default)]
@@ -58,6 +62,8 @@ impl Observer {
             committed: Cell::new(None),
             resource: RefCell::default(),
             responses: RefCell::default(),
+            held: RefCell::default(),
+            next: Cell::new(None),
         });
         observe_load(view, &observer);
         observe_redirects(view, &observer);
@@ -111,20 +117,55 @@ impl Observer {
     fn deliver(&self, sequence: u64, response: ReadyResponse) {
         self.responses.borrow_mut().ready.insert(sequence, response);
         while let Some(ready) = self.take_next_response() {
-            let current = ready.observed.document == self.current();
+            let document = ready.observed.document;
+            let current = document == self.current();
             if current {
                 self.source.send(BrowserEvent::Response(ready.observed));
             }
             if let Some(policy) = ready.policy {
-                // A document can run a redirect as soon as the policy allows it.
-                // Record the original response and cookies before that happens.
+                // A document runs as soon as the policy allows it, so it waits until the check has
+                // judged its response and, if its page may be seen, shown it.
                 if current && policy.allowed {
-                    policy.decision.use_();
+                    self.forget_next();
+                    self.next.set(Some(document));
+                    self.held.replace(Some(policy.decision));
                 } else {
                     policy.decision.ignore();
                 }
             }
         }
+    }
+
+    /// Lets the page in whose response the check has judged. WebKit tells its page process a moment
+    /// later that the view was shown, and a page that is in before that would start as a hidden one.
+    pub(super) fn admit(self: &Rc<Self>) {
+        let Some(document) = self.next.get() else {
+            return;
+        };
+        let observer = Rc::clone(self);
+        glib::idle_add_local_once(move || {
+            if observer.next.get() != Some(document) {
+                return;
+            }
+            let held = observer.held.take();
+            if let Some(decision) = held {
+                decision.use_();
+            }
+        });
+    }
+
+    /// Another page is asked for, or none any more. A decision nobody makes counts as a yes to WebKit.
+    pub(super) fn forget_next(&self) {
+        self.next.set(None);
+        let held = self.held.take();
+        if let Some(decision) = held {
+            decision.ignore();
+        }
+    }
+
+    /// True for the page in the window and for the one that comes next.
+    pub(super) fn can_show(&self, document: DocumentId) -> bool {
+        [self.committed.get(), self.next.get()].contains(&Some(document))
     }
 
     fn take_next_response(&self) -> Option<ReadyResponse> {
@@ -162,6 +203,7 @@ fn observe_load(view: &WebView, observer: &Rc<Observer>) {
             observer.current.set(document.0);
             observer.resource.replace(WeakRef::new());
             observer.committed.set(None);
+            observer.forget_next();
             view.set_visible(false);
             observer.source.send(BrowserEvent::Started(document));
         }

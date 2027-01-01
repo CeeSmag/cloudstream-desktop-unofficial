@@ -18,6 +18,7 @@ mod check_lab;
 mod check_log;
 mod check_stage;
 mod check_story;
+mod check_window;
 mod context_reaper;
 mod context_slimming;
 mod helper_app;
@@ -32,6 +33,13 @@ mod page_notes;
 mod page_resolve;
 #[cfg(windows)]
 mod pages;
+#[cfg(target_os = "linux")]
+mod picture_input;
+// Only Linux draws the page for the app; the rules are tested on every system.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod picture_pixels;
+#[cfg(target_os = "linux")]
+mod picture_window;
 mod resolve_manager;
 mod resolve_view;
 mod site_window;

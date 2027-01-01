@@ -5,7 +5,7 @@
 //! stdin, prints [`HelperStatus`] lines on stdout, answers the sidecar's files itself, and exits
 //! when its stdin closes (so it never outlives the app).
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -14,9 +14,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::card_placement::CardPlacement;
-use crate::helper_protocol::{
-    classify_status_line, format_command, HelperCommand, HelperStatus, StatusLine,
-};
+use crate::check_picture::CheckPicture;
+use crate::helper_output::follow_output;
+use crate::helper_protocol::{format_command, HelperCommand, HelperStatus};
+use crate::page_input::PageInput;
 
 /// How to start the helper.
 #[derive(Debug, Clone)]
@@ -46,6 +47,8 @@ pub struct VerifyHelper {
     last_activity: Instant,
     /// Where checks are shown; every helper is told before its first check.
     card: Option<CardPlacement>,
+    /// The page on the card, when the app draws it.
+    picture: CheckPicture,
 }
 
 fn write_command(child: &mut RunningHelper, command: &HelperCommand) -> std::io::Result<()> {
@@ -101,6 +104,22 @@ impl VerifyHelper {
             max_windows,
             last_activity: Instant::now(),
             card: None,
+            picture: CheckPicture::default(),
+        }
+    }
+
+    /// Where the pictures of the page on the card go.
+    pub(crate) fn with_picture(mut self, picture: CheckPicture) -> Self {
+        self.picture = picture;
+        self
+    }
+
+    /// Brings what the viewer did to the page they saw. Nothing starts for it: without a helper the page
+    /// is gone as well.
+    pub(crate) fn pass_on(&mut self, input: PageInput) -> std::io::Result<()> {
+        match self.running.as_mut() {
+            Some(running) => write_command(running, &HelperCommand::Input(input)),
+            None => Ok(()),
         }
     }
 
@@ -243,9 +262,10 @@ impl VerifyHelper {
         let stdin = child.stdin.take().ok_or_else(missing)?;
         let stdout = child.stdout.take().ok_or_else(missing)?;
         let statuses = self.statuses.clone();
+        let picture = self.picture.new_source();
         std::thread::Builder::new()
             .name("cloudflare-helper-out".into())
-            .spawn(move || forward_statuses(stdout, &statuses))?;
+            .spawn(move || follow_output(stdout, &statuses, &picture))?;
         tracing::info!(pid = child.id(), "verification helper started");
         let running = self.running.insert(RunningHelper {
             child,
@@ -279,51 +299,3 @@ impl Drop for VerifyHelper {
         self.stop();
     }
 }
-
-fn forward_statuses(stdout: std::process::ChildStdout, statuses: &Sender<HelperStatus>) {
-    for line in BufReader::new(stdout).lines() {
-        let Ok(line) = line else {
-            break;
-        };
-        let Some(status) = status_of(&line) else {
-            continue;
-        };
-        if statuses.send(status).is_err() {
-            break;
-        }
-    }
-}
-
-/// The status a line reports, logging what is not one. A line that starts like a status but is not
-/// one is never logged as text: it may hold a pass (cookie values).
-fn status_of(line: &str) -> Option<HelperStatus> {
-    match classify_status_line(line) {
-        StatusLine::Status(status) => Some(status),
-        StatusLine::PassUnreadable { status, reason } => {
-            tracing::warn!(%reason, "the helper's pass could not be read; the check passed but its pass is not kept");
-            Some(status)
-        }
-        StatusLine::Malformed { verb } => {
-            tracing::warn!(verb, "the verification helper sent a malformed status line");
-            None
-        }
-        StatusLine::Log => {
-            log_helper_line(line);
-            None
-        }
-    }
-}
-
-/// A line begins with its time and level. What follows may quote a site, which has no say in the level.
-fn log_helper_line(line: &str) {
-    match line.split_whitespace().nth(1) {
-        Some("ERROR") => tracing::error!(%line, "verification helper"),
-        Some("WARN") => tracing::warn!(%line, "verification helper"),
-        Some("DEBUG") => tracing::debug!(%line, "verification helper"),
-        _ => tracing::info!(%line, "verification helper"),
-    }
-}
-
-#[cfg(test)]
-#[path = "verify_helper_tests.rs"]
-mod tests;

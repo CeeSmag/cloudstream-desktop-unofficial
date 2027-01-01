@@ -27,7 +27,7 @@ export global CloudflareBannerState {
     in-out property <bool> needs-input: false;
     /// Nothing happens in it, so the card offers to load it again.
     in-out property <bool> can-load-again: false;
-    /// Checks have windows of their own here, not a card on the app's window (Linux).
+    /// Checks have windows of their own here, not a card on the app's window (`CS_VERIFY_WINDOW=own`).
     in-out property <bool> in-window: false;
     /// Sites that wait for the viewer while a video plays.
     in-out property <int> player-count: 0;

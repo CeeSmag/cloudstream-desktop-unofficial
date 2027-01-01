@@ -3,8 +3,12 @@ import { Icons, TvIcon } from "icons.slint";
 import { TvButton } from "controls.slint";
 import { CloudflareBannerState } from "cloudflare_banner.slint";
 
-/// The shape of the check card. Rust decides it (`check_card_layout.rs`), because the site's page
-/// is a window of the check program that has to sit exactly inside this frame.
+/// What the pointer does in the site's page.
+export enum CheckPointer { move, press, release, leave }
+
+/// The shape of the check card. Rust decides it (`check_card_layout.rs`), because the site's page has
+/// to sit exactly inside this frame: on Windows a window of the check program, on Linux its picture,
+/// which the app draws and in which the viewer uses the page (`bridge/check_page.rs`).
 export global CheckCardState {
     in property <length> page-width: 420px;
     in property <length> page-height: 400px;
@@ -15,10 +19,78 @@ export global CheckCardState {
     in property <bool> larger: false;
     callback toggle-size();
     callback load-again();
+
+    /// The site's page, where the app draws it itself.
+    in property <image> page;
+    in property <bool> page-shown: false;
+    /// The viewer clicked into the page, so what they type goes there. Escape takes it back.
+    in-out property <bool> page-has-keyboard: false;
+    /// Grows when the player should have the keyboard back.
+    in property <int> keyboard-back: 0;
+    /// Where the pointer is: 0 to 1 from the left and from the top.
+    callback pointer(CheckPointer, float, float);
+    /// The same, and how far the page moves to the right and down.
+    callback wheel(float, float, length, length);
+    /// Text, shift, and whether the key went down.
+    callback key(string, bool, bool);
+    callback give-keyboard-back();
 }
 
-/// The frame around a site's check: who asks, what to do, and Skip. The page itself is drawn by
-/// the check program over the empty middle.
+/// The site's page as the app draws it, and the viewer's hands in it.
+component DrawnPage inherits Rectangle {
+    function tell(kind: CheckPointer) {
+        CheckCardState.pointer(kind, touch.mouse-x / touch.width, touch.mouse-y / touch.height);
+    }
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: CheckCardState.page;
+        image-fit: fill;
+    }
+
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        changed has-focus => { CheckCardState.page-has-keyboard = self.has-focus; }
+        // Nothing typed here may reach the app's own shortcuts.
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                CheckCardState.give-keyboard-back();
+            } else if !event.modifiers.control && !event.modifiers.meta {
+                CheckCardState.key(event.text, event.modifiers.shift, true);
+            }
+            return accept;
+        }
+        key-released(event) => {
+            CheckCardState.key(event.text, event.modifiers.shift, false);
+            return accept;
+        }
+    }
+
+    touch := TouchArea {
+        changed has-hover => {
+            if !self.has-hover { root.tell(CheckPointer.leave); }
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.move {
+                root.tell(CheckPointer.move);
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                keys.focus();
+                root.tell(CheckPointer.press);
+            } else if event.kind == PointerEventKind.cancel || (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.tell(CheckPointer.release);
+            }
+        }
+        scroll-event(event) => {
+            CheckCardState.wheel(self.mouse-x / self.width, self.mouse-y / self.height, -event.delta-x, -event.delta-y);
+            return accept;
+        }
+    }
+}
+
+/// The frame around a site's check: who asks, what to do, and Skip. The page itself lies over the
+/// empty middle.
 export component CheckCard inherits Rectangle {
     width: CheckCardState.page-width + 2 * CheckCardState.inset;
     height: CheckCardState.header + CheckCardState.page-height + CheckCardState.inset;
@@ -102,5 +174,6 @@ export component CheckCard inherits Rectangle {
             size: 28px;
             color: Theme.muted;
         }
+        if CheckCardState.page-shown: DrawnPage { }
     }
 }

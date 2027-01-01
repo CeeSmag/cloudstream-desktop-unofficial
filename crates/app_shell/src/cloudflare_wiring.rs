@@ -14,6 +14,14 @@ use plugin_pages::PageProgram;
 /// Overrides where the verification helper is (for development builds).
 const HELPER_VARIABLE: &str = "CS_VERIFY_HELPER";
 
+/// `own` opens site checks in windows of their own instead of on the app's card, for finding a problem.
+const WINDOW_VARIABLE: &str = "CS_VERIFY_WINDOW";
+
+/// True when site checks are to open in windows of their own.
+pub fn wants_own_check_window() -> bool {
+    std::env::var_os(WINDOW_VARIABLE).is_some_and(|value| value == "own")
+}
+
 /// The helper's file name next to the app's program.
 fn helper_file_name() -> &'static str {
     if cfg!(windows) {

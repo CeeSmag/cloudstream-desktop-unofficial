@@ -10,6 +10,7 @@ use crate::{CloudStream, CloudflareBannerPhase, CloudflareBannerState};
 
 use super::bridge_context::BridgeContext;
 use super::check_card::{refetch_after_late_pass, sync_check_card};
+use super::check_page::draw_check_page;
 use super::home_loading::load_home;
 use super::player_feedback::show_feedback;
 use super::preference_callbacks::saved;
@@ -94,6 +95,7 @@ pub(crate) fn drain_cloudflare(ctx: &BridgeContext, ui: &CloudStream) {
     }
     forget_failures_in_player(ctx, ui);
     sync_check_card(ctx, ui);
+    draw_check_page(ctx, ui);
     refetch_after_late_pass(ctx, ui);
 }
 

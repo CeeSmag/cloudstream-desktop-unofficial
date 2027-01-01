@@ -4,7 +4,7 @@
 //! hosts and web addresses are checked or have their tabs replaced).
 
 use crate::issued_pass::{decode_pass, encode_pass, IssuedPass, PassWireError};
-use crate::{CardPlacement, PassCookie, VerifyRequest};
+use crate::{CardPlacement, PageInput, PassCookie, VerifyRequest};
 
 /// What the app asks the helper to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +51,8 @@ pub enum HelperCommand {
     },
     /// Where checks are shown from now on; before the first one every check has its own window.
     Card(CardPlacement),
+    /// The viewer did something in the page the app draws on the card.
+    Input(PageInput),
     /// Whether the log tells the checks that begin from now on in full.
     DetailedLog(bool),
     /// Close every window and exit.
@@ -169,6 +171,7 @@ pub fn format_command(command: &HelperCommand) -> String {
         },
         HelperCommand::CancelResolve { id } => format!("cancel-resolve\t{}\n", field(id)),
         HelperCommand::Card(card) => format!("card\t{}\n", card.to_fields()),
+        HelperCommand::Input(input) => format!("input\t{}\n", input.to_fields()),
         HelperCommand::DetailedLog(is_on) => format!("log\t{}\n", u8::from(*is_on)),
         HelperCommand::Quit => "quit\n".to_owned(),
     }
@@ -185,6 +188,7 @@ pub fn parse_command(line: &str) -> Option<HelperCommand> {
         "quit" => Some(HelperCommand::Quit),
         "log" => Some(HelperCommand::DetailedLog(parts.next()? == "1")),
         "card" => CardPlacement::from_fields(parts).map(HelperCommand::Card),
+        "input" => PageInput::from_fields(parts).map(HelperCommand::Input),
         "load-again" => Some(HelperCommand::LoadAgain {
             id: parts.next()?.to_owned(),
         }),

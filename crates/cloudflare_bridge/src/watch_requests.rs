@@ -9,7 +9,8 @@ use crate::check_times::CheckTimes;
 use crate::exchange::REQUEST;
 use crate::playback_gate::{decide_incoming_verify, IncomingVerifyDecision};
 use crate::{
-    CardPlacement, CloudflareEvent, ExchangeFolders, HelperCommand, Outcome, VerifyRequest,
+    CardPlacement, CloudflareEvent, ExchangeFolders, HelperCommand, Outcome, PageInput,
+    VerifyRequest,
 };
 
 use super::watch::{answer, ViewerAction, Watcher};
@@ -175,7 +176,16 @@ impl Watcher<'_> {
             ViewerAction::SetPlaybackQuiet(quiet) => self.set_playback_quiet(quiet),
             ViewerAction::ParkHelper => self.request_park_helper(),
             ViewerAction::PlaceCard(card) => self.place_card(card),
+            ViewerAction::Input(input) => self.pass_on(input),
             ViewerAction::ForgetSkipped => self.skipped.clear(),
+        }
+    }
+
+    /// Brings what the viewer did in the drawn page to the helper.
+    pub(super) fn pass_on(&mut self, input: PageInput) {
+        let passed = self.helper.as_mut().map(|helper| helper.pass_on(input));
+        if let Some(Err(error)) = passed {
+            tracing::warn!(%error, "what the viewer did in the check's page did not reach it");
         }
     }
 

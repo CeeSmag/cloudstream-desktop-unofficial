@@ -3,9 +3,9 @@
 use std::io::Write;
 
 use cloudflare_bridge::{
-    format_status, write_fetch_result, write_resolve_event, write_resolve_open,
+    format_status, picture_gone_line, write_fetch_result, write_resolve_event, write_resolve_open,
     write_resolve_result, write_result, ExchangeFolders, FetchOutcome, HelperStatus, IssuedPass,
-    Outcome, ResolveEvent, ResolveOutcome, VerifyRequest, RESULT,
+    Outcome, PictureHeader, ResolveEvent, ResolveOutcome, VerifyRequest, RESULT,
 };
 
 /// Where answers go.
@@ -117,6 +117,23 @@ impl Outbox {
     }
 }
 
+/// Tells the app what the page on its card looks like now; None when none is there any more.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn send_picture(picture: Option<(&PictureHeader, &[u8])>) {
+    let bytes = picture_bytes(picture);
+    let mut pipe = std::io::stdout().lock();
+    if let Err(error) = pipe.write_all(&bytes).and_then(|()| pipe.flush()) {
+        tracing::warn!(%error, "the app no longer takes the check's picture");
+    }
+}
+
+fn picture_bytes(picture: Option<(&PictureHeader, &[u8])>) -> Vec<u8> {
+    match picture {
+        None => picture_gone_line().into_bytes(),
+        Some((header, pixels)) => [header.to_line().as_bytes(), pixels, b"\n"].concat(),
+    }
+}
+
 /// Writes one status line to the app's pipe and flushes it (the app acts on each line as it comes).
 fn send_status(pipe: &mut impl Write, status: &HelperStatus) {
     let written = pipe
@@ -131,7 +148,7 @@ fn send_status(pipe: &mut impl Write, status: &HelperStatus) {
 mod tests {
     use std::path::PathBuf;
 
-    use cloudflare_bridge::{CookieExpiry, CookieParts, CookieValue, PassCookie};
+    use cloudflare_bridge::{CookieExpiry, CookieParts, CookieValue, PassCookie, PicturePart};
 
     use super::*;
 
@@ -300,6 +317,20 @@ mod tests {
         };
         send_status(&mut closed, &status);
         assert!(closed.written.is_empty());
+    }
+
+    #[test]
+    fn a_picture_is_its_line_its_pixels_and_a_line_break() {
+        let part = PicturePart {
+            left: 0,
+            top: 0,
+            width: 1,
+            height: 1,
+        };
+        let header = PictureHeader::new(4, (1, 1), part).expect("fits");
+        let bytes = picture_bytes(Some((&header, b"rgb")));
+        assert_eq!(bytes, b"picture\t4\t1\t1\t0\t0\t1\t1\nrgb\n");
+        assert_eq!(picture_bytes(None), b"picture-gone\n");
     }
 
     #[test]

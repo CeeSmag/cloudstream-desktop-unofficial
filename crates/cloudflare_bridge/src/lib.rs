@@ -11,6 +11,7 @@ mod allowed_hosts;
 mod ask_reason;
 mod build_mark;
 mod card_placement;
+mod check_picture;
 mod check_times;
 mod cookie_value;
 mod disk_pass_book;
@@ -19,9 +20,11 @@ mod exchange_folders;
 mod fetch_exchange;
 mod folder_gate;
 mod helper_idle;
+mod helper_output;
 mod helper_protocol;
 mod identity_headers;
 mod issued_pass;
+mod page_input;
 mod pass_book;
 mod pass_cookie;
 mod pass_file;
@@ -30,6 +33,7 @@ mod pass_fixtures;
 mod pass_ids;
 mod pass_policy;
 mod pass_scope;
+mod picture_header;
 mod playback_gate;
 mod prompt_owners;
 mod reask_guard;
@@ -49,7 +53,8 @@ mod watch_resolves;
 pub use allowed_hosts::AllowedHosts;
 pub use ask_reason::{AskReason, RejectedPass, RequestNeed};
 pub use build_mark::build_mark;
-pub use card_placement::{CardPlacement, ANSWER_TIME};
+pub use card_placement::{CardHost, CardPlacement, ANSWER_TIME, FULL_SCALE};
+pub use check_picture::{CheckPicture, PagePicture, PictureNews};
 pub use cookie_value::CookieValue;
 pub use disk_pass_book::{DiskPassBook, MAX_PASS_FILE_BYTES};
 pub use exchange::{
@@ -67,12 +72,14 @@ pub use helper_protocol::{
 };
 pub use identity_headers::{sanitize_identity_headers, IdentityHeaders, MAX_IDENTITY_HEADERS};
 pub use issued_pass::{decode_pass, IssuedPass, PassWireError};
+pub use page_input::{PageAction, PageInput, PageKey, PagePoint};
 pub use pass_book::{MemoryPassBook, PassBook, PassStoreError, PruneReport, MAX_PASSES};
 pub use pass_cookie::{
     CookieDomain, CookieExpiry, CookieParts, CookieRefusal, PassCookie, CLEARANCE_COOKIE,
 };
 pub use pass_ids::{PassId, PassIds, RunId};
 pub use pass_scope::SaveOutcome;
+pub use picture_header::{picture_gone_line, PictureHeader, PicturePart};
 pub use playback_gate::PLAYBACK_QUIET_REASON;
 pub use resolve_exchange::{
     format_resolve_event, format_resolve_result, parse_resolve_request, pending_resolves,

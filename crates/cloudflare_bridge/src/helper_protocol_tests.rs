@@ -1,4 +1,5 @@
 use super::*;
+use crate::{CardHost, PageAction, PagePoint};
 
 #[test]
 fn interactive_and_background_commands_have_distinct_wire_intent() {
@@ -40,11 +41,15 @@ fn command_round_trip() {
         HelperCommand::LoadAgain { id: "r1".into() },
         HelperCommand::Card(CardPlacement {
             visible: true,
-            owner: 7,
+            host: CardHost::AppWindow(7),
             right: 1,
             bottom: 2,
             width: 3,
             height: 4,
+        }),
+        HelperCommand::Input(PageInput {
+            page: 3,
+            action: PageAction::Press(PagePoint { x: 20, y: 40 }),
         }),
         HelperCommand::DetailedLog(true),
         HelperCommand::DetailedLog(false),
@@ -60,6 +65,7 @@ fn command_unsafe_verify_is_refused() {
     assert_eq!(parse_command("verify\ta\th\tfile:///etc/passwd\n"), None);
     assert_eq!(parse_command("verify\ta\th\n"), None);
     assert_eq!(parse_command("card\t1\t0\n"), None);
+    assert_eq!(parse_command("input\t1\tpress\n"), None);
     assert_eq!(parse_command("dance\n"), None);
 }
 

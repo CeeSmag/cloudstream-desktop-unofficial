@@ -10,8 +10,8 @@ use std::time::Instant;
 use app_shell::{
     build_services, build_webview, install_panic_hook, page_program, prepare_window_graphics,
     purge_ephemeral_caches_on_startup, request_wipe, spawn_wipe_helper, start_cloudflare_watch,
-    start_logging, start_storage_cleanup, validate_wipe_target, wipe_if_requested, AppPaths,
-    RetryPlan, ServiceOptions,
+    start_logging, start_storage_cleanup, validate_wipe_target, wants_own_check_window,
+    wipe_if_requested, AppPaths, RetryPlan, ServiceOptions,
 };
 use ui_slint::{run_desktop_app_with, AppExtras, KeepAwakeSwitch, WipeRequest};
 
@@ -37,6 +37,7 @@ fn main() -> anyhow::Result<()> {
     ));
     let extras = AppExtras {
         cloudflare,
+        own_check_window: wants_own_check_window(),
         data_dir: Some(paths.data_dir().to_path_buf()),
         request_wipe: Some(wipe_request(
             paths.data_dir().to_path_buf(),

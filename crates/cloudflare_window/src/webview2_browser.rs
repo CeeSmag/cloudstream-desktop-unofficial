@@ -26,7 +26,7 @@ pub(crate) struct RecycleParts;
 impl RecycleParts {
     pub(crate) fn new(
         _context: &mut BrowserContext,
-        _window: &Rc<Window>,
+        _window: &Rc<CheckWindow>,
         _source: &BrowserSource,
     ) -> Self {
         Self
@@ -55,7 +55,7 @@ impl BrowserView {
 
     pub(crate) fn open(
         context: &mut BrowserContext,
-        window: &Rc<Window>,
+        window: &Rc<CheckWindow>,
         source: BrowserSource,
     ) -> Result<Self, String> {
         let slot = Rc::new(RefCell::new(None));
@@ -216,7 +216,7 @@ impl BrowserView {
 
 fn install_host(
     native: WebViewHost,
-    window: &Window,
+    window: &CheckWindow,
     source: &BrowserSource,
 ) -> windows_webview::Result<Host> {
     let size = window.inner_size().cast::<i32>();

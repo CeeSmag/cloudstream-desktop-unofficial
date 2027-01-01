@@ -9,11 +9,12 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::check_picture::{CheckPicture, WakeUi};
 use crate::exchange::{pending_requests, write_result, Outcome, VerifyRequest, RESULT};
 use crate::exchange_folders::ExchangeFolders;
 use crate::fetch_exchange::{pending_fetches, write_fetch_result, FetchOutcome};
@@ -26,15 +27,12 @@ use crate::verify_helper::{HelperLaunch, VerifyHelper};
 use crate::watch_passes::{PassDesk, SavedPasses};
 use crate::watch_requests::PendingRequest;
 use crate::watch_resolves::ActiveResolve;
-use crate::{AllowedHosts, CardPlacement, CloudflareEvent};
+use crate::{AllowedHosts, CardPlacement, CloudflareEvent, PageInput};
 
 /// How often the folder is looked at while nothing is being checked.
 const POLL: Duration = Duration::from_millis(150);
 /// How often it is looked at during a check, when someone waits for every step.
 const ACTIVE_POLL: Duration = Duration::from_millis(30);
-
-/// Makes the UI look at its events soon; called on the watcher's thread.
-type WakeUi = Box<dyn Fn() + Send + Sync>;
 
 /// What the watcher needs.
 pub struct WatchConfig {
@@ -63,6 +61,7 @@ pub struct WatchHandle {
     next_retry: AtomicU64,
     allowed: AllowedHosts,
     wake: Arc<OnceLock<WakeUi>>,
+    picture: CheckPicture,
     /// Events for the UI to drain.
     pub events: Receiver<CloudflareEvent>,
 }
@@ -76,6 +75,7 @@ pub(super) enum ViewerAction {
     SetPlaybackQuiet(bool),
     ParkHelper,
     PlaceCard(CardPlacement),
+    Input(PageInput),
     ForgetSkipped,
 }
 
@@ -133,6 +133,16 @@ impl WatchHandle {
         self.viewer_action(ViewerAction::PlaceCard(card), "card");
     }
 
+    /// The newest picture of the page on the card, when the app draws it ([`crate::CardHost::Picture`]).
+    pub fn picture(&self) -> &CheckPicture {
+        &self.picture
+    }
+
+    /// Brings what the viewer did in that picture to the page.
+    pub fn page_input(&self, input: PageInput) {
+        self.viewer_action(ViewerAction::Input(input), "input");
+    }
+
     /// Checks skipped or failed a moment ago may start again: the viewer asked for the sources once
     /// more.
     pub fn forget_skipped(&self) {
@@ -144,7 +154,7 @@ impl WatchHandle {
         self.allowed.set_ask_first(ask);
     }
 
-    /// `wake` runs after every event. Only the first one given is kept.
+    /// `wake` runs after every event and every new picture. Only the first one given is kept.
     pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static) {
         if self.wake.set(Box::new(wake)).is_err() {
             tracing::debug!("the Cloudflare watcher already wakes the UI");
@@ -202,6 +212,7 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
     let (events_tx, events) = mpsc::channel();
     let (commands, commands_rx) = mpsc::channel();
     let wake = Arc::new(OnceLock::new());
+    let picture = CheckPicture::waking(Arc::clone(&wake));
     let allowed = config.allowed.clone();
     let loop_flags = WatcherFlags {
         wake: Arc::clone(&wake),
@@ -210,6 +221,7 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
         helper_idle_secs: Arc::clone(&helper_idle_secs),
         helper_windows: Arc::clone(&helper_windows),
         playback_quiet: Arc::clone(&playback_quiet),
+        picture: picture.clone(),
     };
     let join = thread::Builder::new()
         .name("cloudflare-watch".into())
@@ -227,6 +239,7 @@ pub fn spawn_watcher(config: WatchConfig) -> WatchHandle {
         next_retry: AtomicU64::new(1),
         allowed,
         wake,
+        picture,
         events,
     }
 }
@@ -238,6 +251,7 @@ struct WatcherFlags {
     helper_idle_secs: Arc<AtomicU64>,
     helper_windows: Arc<AtomicUsize>,
     playback_quiet: Arc<AtomicBool>,
+    picture: CheckPicture,
 }
 
 pub(super) struct Watcher<'a> {
@@ -258,6 +272,8 @@ pub(super) struct Watcher<'a> {
     pub(super) skipped: SkippedSites,
     wake: Arc<OnceLock<WakeUi>>,
     helper_idle_secs: Arc<AtomicU64>,
+    /// What the viewer asked for since the last round, in order.
+    asked: Vec<ViewerAction>,
 }
 
 fn run_loop(
@@ -275,6 +291,7 @@ fn run_loop(
         helper: config.helper.map(|launch| {
             let windows = Arc::clone(&flags.helper_windows);
             VerifyHelper::new(launch, status_tx, Arc::clone(&debug), windows)
+                .with_picture(flags.picture.clone())
         }),
         exchange: config.exchange,
         allowed: config.allowed,
@@ -292,10 +309,11 @@ fn run_loop(
         skipped: SkippedSites::default(),
         wake: Arc::clone(&flags.wake),
         helper_idle_secs: Arc::clone(&flags.helper_idle_secs),
+        asked: Vec::new(),
     };
     while !flags.stop.load(Ordering::SeqCst) {
         watcher.tick(commands, &statuses);
-        thread::sleep(watcher.poll_delay());
+        watcher.wait(commands);
     }
 }
 
@@ -326,6 +344,7 @@ impl<'a> Watcher<'a> {
             skipped: SkippedSites::default(),
             wake: Arc::default(),
             helper_idle_secs: Arc::new(AtomicU64::new(0)),
+            asked: Vec::new(),
         }
     }
 }
@@ -339,6 +358,25 @@ impl Watcher<'_> {
         }
     }
 
+    /// Waits for the next round. What the viewer does in a page goes on to it at once: a pointer that
+    /// lags behind by a round feels broken. Everything else waits for the round, in its order.
+    fn wait(&mut self, commands: &Receiver<ViewerAction>) {
+        let next = Instant::now() + self.poll_delay();
+        loop {
+            let left = next.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return; // also when the pointer never rests
+            }
+            match commands.recv_timeout(left) {
+                Ok(ViewerAction::Input(input)) => self.pass_on(input),
+                Ok(action) => self.asked.push(action),
+                Err(RecvTimeoutError::Timeout) => return,
+                // The app let go of the watcher, which is about to end.
+                Err(RecvTimeoutError::Disconnected) => return thread::sleep(left),
+            }
+        }
+    }
+
     fn tick(&mut self, commands: &Receiver<ViewerAction>, statuses: &Receiver<HelperStatus>) {
         for status in statuses.try_iter() {
             self.browser_status(status);
@@ -346,7 +384,8 @@ impl Watcher<'_> {
         self.expire_requests();
         self.expire_resolves();
         // Before the requests: one that follows a viewer's action must meet what it changed.
-        for action in commands.try_iter() {
+        let asked = std::mem::take(&mut self.asked);
+        for action in asked.into_iter().chain(commands.try_iter()) {
             self.viewer_action(action);
         }
         for request in pending_requests(&self.exchange, &mut self.seen_requests) {

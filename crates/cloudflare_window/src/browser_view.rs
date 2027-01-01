@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use cloudflare_bridge::CardPlacement;
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
-use tao::window::{Window, WindowBuilder};
 use url::Url;
 
+use crate::check_window::{open_window, CheckWindow};
 use crate::helper_events::HelperEvent;
 use crate::log_switch::is_detailed;
 use crate::verification::{BrowserEvent, BrowserIdentity, Cookies};
@@ -84,41 +84,14 @@ impl BrowserSource {
     }
 }
 
-/// Gives a window the shape of the card: no frame, and owned by the app's window, so it stays in
-/// front of it, is minimised with it and has no taskbar button.
-fn shaped(builder: WindowBuilder, card: Option<CardPlacement>) -> WindowBuilder {
-    let Some(card) = card else {
-        return builder.with_inner_size(tao::dpi::LogicalSize::new(960.0, 720.0));
-    };
-    let builder = builder.with_inner_size(tao::dpi::PhysicalSize::new(card.width, card.height));
-    #[cfg(windows)]
-    if card.is_attached() {
-        use tao::platform::windows::WindowBuilderExtWindows;
-        return builder
-            .with_decorations(false)
-            .with_undecorated_shadow(false)
-            .with_resizable(false)
-            .with_skip_taskbar(true)
-            .with_owner_window(card.owner);
-    }
-    builder
-}
-
 pub(crate) fn open_view(
     target: &EventLoopWindowTarget<HelperEvent>,
     context: &mut BrowserContext,
     card: Option<CardPlacement>,
     host: &str,
     source: BrowserSource,
-) -> Result<(BrowserView, Rc<Window>), String> {
-    let window = Rc::new(
-        shaped(WindowBuilder::new(), card)
-            .with_title(format!("Verify {host} — CloudStream"))
-            .with_focused(false)
-            .with_visible(false)
-            .build(target)
-            .map_err(|error| format!("cannot open a verification window: {error}"))?,
-    );
+) -> Result<(BrowserView, Rc<CheckWindow>), String> {
+    let window = Rc::new(open_window(target, card, host)?);
     let browser = BrowserView::open(context, &window, source)?;
     Ok((browser, window))
 }
@@ -137,7 +110,7 @@ mod platform {
     impl RecycleParts {
         pub(crate) fn new(
             _context: &mut BrowserContext,
-            _window: &Rc<Window>,
+            _window: &Rc<CheckWindow>,
             _source: &BrowserSource,
         ) -> Self {
             Self
@@ -155,7 +128,7 @@ mod platform {
 
         pub(crate) fn open(
             _context: &mut BrowserContext,
-            _window: &Rc<Window>,
+            _window: &Rc<CheckWindow>,
             _source: BrowserSource,
         ) -> Result<Self, String> {
             Err("interactive verification is unavailable on this platform".to_owned())

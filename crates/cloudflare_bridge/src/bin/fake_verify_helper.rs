@@ -14,6 +14,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use cloudflare_bridge::{PictureHeader, PicturePart};
+
 struct Args {
     mode: String,
     exchange: PathBuf,
@@ -46,6 +48,29 @@ fn atomic_write(dir: &Path, name: &str, content: &str) -> io::Result<()> {
 fn send_line(line: &str) {
     let mut out = io::stdout().lock();
     let _ = out.write_all(line.as_bytes());
+    let _ = out.flush();
+}
+
+/// The pixels of a picture two pixels wide and high. They look like lines of the protocol, which they
+/// must never be read as.
+const PIXELS: [u8; 12] = *b"\nquit\npassed";
+
+/// Announces a picture of 2x2 pixels and sends `pixels`.
+fn send_picture(page: u64, pixels: &[u8]) {
+    let part = PicturePart {
+        left: 0,
+        top: 0,
+        width: 2,
+        height: 2,
+    };
+    let Some(header) = PictureHeader::new(page, (2, 2), part) else {
+        return;
+    };
+    let mut bytes = header.to_line().into_bytes();
+    bytes.extend_from_slice(pixels);
+    bytes.push(b'\n');
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(&bytes);
     let _ = out.flush();
 }
 
@@ -112,6 +137,19 @@ fn handle_watch_verify(dir: &Path, host: &str, id: &str) -> Option<ExitCode> {
             cloudflare_bridge::CHECK_REFUSED
         )),
         "first" => {}
+        // On the card as a picture, with a status before and after it.
+        other if other.starts_with("drawn-") => {
+            send_line(&format!("shown\t{host}\t{id}\n"));
+            send_picture(1, &PIXELS);
+            send_line(&format!("stands-still\t{host}\t{id}\t1\n"));
+        }
+        // Ends in the middle of its second picture.
+        other if other.starts_with("cut-") => {
+            send_line(&format!("shown\t{host}\t{id}\n"));
+            send_picture(1, &PIXELS);
+            send_picture(2, b"half");
+            return Some(ExitCode::FAILURE);
+        }
         other if other.starts_with("app-retry-") || other.starts_with("hold-") => {}
         // On the card until the app closes it (`run_watch`).
         other if other.starts_with("seen-") => send_line(&format!("shown\t{host}\t{id}\n")),
@@ -192,7 +230,7 @@ fn run_watch(dir: &Path) -> ExitCode {
             "quit" => break,
             "activate" | "show" => {}
             "card" => handle_watch_card(dir, &line, &mut seen),
-            "log" => note_command(dir, &line),
+            "log" | "input" => note_command(dir, &line),
             "load-again" => send_line(&format!("stands-still\tsite.test\t{id}\t0\n")),
             "cancel" => {
                 let _ = fs::write(dir.join(format!("cancel-{id}.received")), "\n");

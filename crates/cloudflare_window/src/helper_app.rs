@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
-    ExchangeFolders, FetchOutcome, FetchRequest, HelperCommand, HelperStatus, Outcome,
+    ExchangeFolders, FetchOutcome, FetchRequest, HelperCommand, HelperStatus, Outcome, PageInput,
     VerifyRequest,
 };
 use cloudflare_window::resolve_queue::WaitingPage;
@@ -16,6 +16,7 @@ use tao::window::WindowId;
 use crate::browser_view::BrowserContext;
 use crate::card_desk::{CardDesk, Wish};
 use crate::check_course::{next_unseen, Call};
+use crate::check_window::{id_of, take_input};
 use crate::context_reaper::{contexts_to_release, ContextLimits, ContextState};
 use crate::context_slimming::SlimDelays;
 use crate::helper_events::HelperEvent;
@@ -212,6 +213,7 @@ impl HelperState {
                 self.card.place(card);
                 self.serve_card();
             }
+            HelperCommand::Input(input) => self.page_input(&input),
             HelperCommand::Resolve { id, clearance } => {
                 let host = ResolveHost {
                     site_windows: self.resolve_busy_sites(),
@@ -239,6 +241,14 @@ impl HelperState {
                 tell_setup(self.max_windows);
             }
             HelperCommand::Quit => {}
+        }
+    }
+
+    /// The viewer did something in the page the app draws, which may have gone meanwhile.
+    fn page_input(&self, input: &PageInput) {
+        let mut windows = self.sites.values().map(|site| &site.stage.window);
+        if !windows.any(|window| take_input(window, input)) {
+            tracing::debug!("the page is gone in which the viewer did something");
         }
     }
 
@@ -343,8 +353,9 @@ impl HelperState {
         match SiteWindow::open(parts, request.clone(), own_window) {
             Ok(site) => {
                 site.status_open(&self.outbox);
-                self.windows
-                    .insert(site.stage.window.id(), request.id.clone());
+                if let Some(window) = id_of(&site.stage.window) {
+                    self.windows.insert(window, request.id.clone());
+                }
                 if present {
                     self.card.prefer(&request.id, Wish::default());
                 }
@@ -486,7 +497,9 @@ impl HelperState {
     fn remove(&mut self, id: &str) {
         if let Some(mut site) = self.sites.remove(id) {
             site.fetches.abandon(&self.outbox);
-            self.windows.remove(&site.stage.window.id());
+            if let Some(window) = id_of(&site.stage.window) {
+                self.windows.remove(&window);
+            }
             tracing::debug!(%id, windows = self.sites.len(), "verification window closed");
         }
     }

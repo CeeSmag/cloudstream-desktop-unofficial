@@ -1,10 +1,10 @@
 //! A site's check page belongs to the browser and the viewer: the app runs nothing in it and listens to
 //! nothing it could say. In a viewer's own test every check with a script of ours in the page was
 //! refused, and every one without passed. `scripts/check_verify_card.py` shows the same with a real
-//! browser; this test reads the sources, so that it also fails where there is none.
+//! browser (`check_verify_picture.py` on Linux); this test reads the sources, so that it also fails where there is none.
 
 /// The files that open and follow a check's page, on Windows and on Linux.
-const CHECK_SOURCES: [(&str, &str); 7] = [
+const CHECK_SOURCES: [(&str, &str); 10] = [
     ("site_window.rs", include_str!("../src/site_window.rs")),
     (
         "site_window_view.rs",
@@ -30,6 +30,12 @@ const CHECK_SOURCES: [(&str, &str); 7] = [
         "webkit_navigation.rs",
         include_str!("../src/webkit_navigation.rs"),
     ),
+    ("check_window.rs", include_str!("../src/check_window.rs")),
+    (
+        "picture_window.rs",
+        include_str!("../src/picture_window.rs"),
+    ),
+    ("picture_input.rs", include_str!("../src/picture_input.rs")),
 ];
 
 /// Every way to put a script into a page, or to hear what a script in it says.
@@ -75,4 +81,15 @@ fn scripts_run_only_before_and_after_the_check() {
     ] {
         assert!(window.contains(condition), "{condition}");
     }
+}
+
+/// The page that is drawn in the app's card gets the viewer's mouse and keys, and no script either.
+#[test]
+fn no_script_runs_in_a_page_that_is_drawn_in_the_card() {
+    let drawn = ["check_window.rs", "picture_window.rs", "picture_input.rs"];
+    let sources = CHECK_SOURCES
+        .iter()
+        .filter(|(file, _)| drawn.contains(file));
+    let scripted = sources.filter(|(_, source)| source.contains("_javascript"));
+    assert_eq!(scripted.count(), 0);
 }

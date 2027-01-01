@@ -8,14 +8,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cloudflare_bridge::{
-    spawn_watcher, AllowedHosts, CardPlacement, CloudflareEvent, HelperLaunch, WatchConfig,
-    WatchHandle, CHECK_REFUSED,
+    spawn_watcher, AllowedHosts, CardHost, CardPlacement, CloudflareEvent, HelperLaunch,
+    WatchConfig, WatchHandle, CHECK_REFUSED,
 };
 
 const LIMIT: Duration = Duration::from_secs(5);
 const CARD: CardPlacement = CardPlacement {
     visible: true,
-    owner: 42,
+    host: CardHost::AppWindow(42),
     right: 24,
     bottom: 24,
     width: 420,

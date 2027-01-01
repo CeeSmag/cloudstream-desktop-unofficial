@@ -1,6 +1,6 @@
 //! Where the check card sits in the window and how large the check on it is (pure).
 
-use cloudflare_bridge::CardPlacement;
+use cloudflare_bridge::{CardHost, CardPlacement};
 
 /// Space between the card and the right edge of the window.
 pub(crate) const MARGIN: f32 = 24.0;
@@ -58,10 +58,10 @@ impl CardLayout {
     }
 
     /// The same for the helper, in the screen's own pixels.
-    pub(crate) fn placement(&self, visible: bool, owner: isize, scale: f32) -> CardPlacement {
+    pub(crate) fn placement(&self, visible: bool, host: CardHost, scale: f32) -> CardPlacement {
         CardPlacement {
             visible,
-            owner,
+            host,
             right: to_pixels(MARGIN + INSET, scale),
             bottom: to_pixels(self.bottom_gap + INSET, scale),
             width: to_pixels(self.width, scale),
@@ -124,12 +124,12 @@ mod tests {
 
     #[test]
     fn the_helper_hears_the_place_in_screen_pixels() {
-        let card = CardLayout::fit(ROOM).placement(true, 7, 1.5);
+        let card = CardLayout::fit(ROOM).placement(true, CardHost::AppWindow(7), 1.5);
         assert_eq!(
             card,
             CardPlacement {
                 visible: true,
-                owner: 7,
+                host: CardHost::AppWindow(7),
                 right: 48,
                 bottom: 48,
                 width: 630,
