@@ -165,6 +165,7 @@ fn apply_page_settings(view: &WebView, use_: WindowUse) {
     settings.set_auto_load_images(chosen.auto_load_images);
     settings.set_enable_webgl(chosen.webgl);
     settings.set_enable_webaudio(chosen.webaudio);
+    settings.set_enable_media_stream(chosen.media_stream);
     let policy = match chosen.gpu_policy {
         WebKitGpuPolicy::Never => HardwareAccelerationPolicy::Never,
         WebKitGpuPolicy::Always => HardwareAccelerationPolicy::Always,

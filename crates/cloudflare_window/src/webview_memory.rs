@@ -232,6 +232,10 @@ pub struct WebKitPageSettings {
     pub webaudio: bool,
     /// Mute audio output for hidden resolves and quiet verification windows.
     pub muted: bool,
+    /// Camera, microphone and screen capture (always off). On, as WebKitGTK has it by default, a page
+    /// that only lists the devices makes WebKit ask the desktop for the camera, before any permission
+    /// signal the app could refuse.
+    pub media_stream: bool,
     /// Hardware acceleration policy.
     pub gpu_policy: WebKitGpuPolicy,
 }
@@ -250,6 +254,7 @@ pub fn webkit_page_settings(use_: WindowUse, gpu: Gpu) -> WebKitPageSettings {
         webgl: interactive,
         webaudio: interactive,
         muted: !interactive,
+        media_stream: false,
         gpu_policy: webkit_gpu_policy(gpu),
     }
 }

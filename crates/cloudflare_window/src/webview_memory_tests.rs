@@ -181,6 +181,7 @@ fn webkit_page_settings_trim_unused_features_and_mute_non_interactive_views() {
             webgl: true,
             webaudio: true,
             muted: false,
+            media_stream: false,
             gpu_policy: WebKitGpuPolicy::Never,
         }
     );
@@ -195,6 +196,7 @@ fn webkit_page_settings_trim_unused_features_and_mute_non_interactive_views() {
         webgl: false,
         webaudio: false,
         muted: true,
+        media_stream: false,
         gpu_policy: WebKitGpuPolicy::Always,
     };
     assert_eq!(
