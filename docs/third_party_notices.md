@@ -7,6 +7,20 @@
   Built from [KhronosGroup/Vulkan-Loader](https://github.com/KhronosGroup/Vulkan-Loader)
   (see `scripts/vendor/vulkan/README.md`). Shipped next to libmpv in Windows packages.
 
+## Video player of the AppImage
+
+- `usr/lib/mpv/libmpv.so.2` is [mpv](https://github.com/mpv-player/mpv) as a library with
+  [FFmpeg](https://github.com/FFmpeg/FFmpeg) inside, both under the GNU General Public License (version 3 as built
+  here), and [libplacebo](https://github.com/haasn/libplacebo) (LGPL 2.1 or later),
+  [libass](https://github.com/libass/libass) (ISC), [dav1d](https://code.videolan.org/videolan/dav1d) (BSD
+  2-Clause), [libxml2](https://gitlab.gnome.org/GNOME/libxml2) (MIT),
+  [libunibreak](https://github.com/adah1972/libunibreak) (zlib), [libdrm](https://gitlab.freedesktop.org/mesa/libdrm)
+  (MIT), [libdisplay-info](https://gitlab.freedesktop.org/emersion/libdisplay-info) (MIT),
+  [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) (MIT) and OpenSSL 3 as Debian 12 ships it
+  (Apache License 2.0). All unchanged. `sources.txt` beside it names the exact commit of each, `licences/` has their
+  texts, and `scripts/build_libmpv.sh` is how it was built.
+- `usr/lib/spare`: [libva](https://github.com/intel/libva) (MIT) as Debian 12 ships it, unchanged.
+
 ## ANGLE
 
 - ANGLE (`libEGL.dll`, `libGLESv2.dll`, shipped next to the program in Windows packages): Copyright The

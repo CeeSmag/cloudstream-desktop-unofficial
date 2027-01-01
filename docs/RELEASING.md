@@ -67,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -Kind portabl
 ```
 Close a running portable exe first: Windows will not overwrite a running file.
 
-**Linux** (Debian or Ubuntu; run once with `--install-deps` for Slint/GTK, libmpv, WebKitGTK 4.1, JDK 21, Rust):
+**Linux** (Debian or Ubuntu; run once with `--install-deps` for Slint/GTK, what the video player is built with, WebKitGTK 4.1, JDK 21, Rust):
 ```bash
 bash scripts/build_release.sh --install-deps
 bash scripts/build_release.sh        # AppImage for this PC's CPU
@@ -121,8 +121,19 @@ ANGLE's `libEGL.dll` + `libGLESv2.dll` on Windows, the extension sidecar and a J
   `target\bundle-cache\angle-x64`, then play a video with `scripts/measure_player.py` and look for
   "mpv presents on a surface of its own (direct video)" in its output. Without the files the app runs as
   before, only with heavier playback.
-- **Linux `libmpv`**: the AppImage keeps a bundled copy under `usr/lib/mpv/` and points `CS_LIBMPV_PATH` at it;
-  if that copy cannot load, the app falls back to the system's libmpv.
+- **Linux `libmpv`** (~27 MB, about 10 MB of the AppImage) is built by `scripts/build_libmpv.sh`, which
+  `build_release.sh` runs when the script or the system's OpenSSL changed. A distribution's own one cannot be
+  shipped: Debian 12's needs 226 other libraries and loads on Debian 12 only. Ours has FFmpeg, libass, dav1d and
+  the other parts inside one file; what it may ask the system for (C library, fonts, graphics, sound) is listed in
+  the script, and on GitHub the build stops when it asks for more. It is in `usr/lib/mpv/` with `sources.txt` and
+  the licences; `AppRun` points `CS_LIBMPV_PATH` at it, and if it cannot load, the app uses the system's libmpv.
+  `libva` (hardware decoding) is the system's, whose version fits its driver; a copy in `usr/lib/spare/` is used
+  only where there is none.
+- **Before every release, look for new versions of the player's parts**, above all FFmpeg and libxml2, which read
+  what strangers send: nobody else updates them for us. Put the new tag and its commit into `SOURCES` at the top of
+  `scripts/build_libmpv.sh` (`git ls-remote <url> 'refs/tags/<tag>^{}'`), build, and run
+  `CS_LIBMPV_PATH=$PWD/target/bundle-cache/libmpv/libmpv.so.2 cargo test -p player_mpv -- --ignored`. Tests that
+  play made-up `av://lavfi:` streams need an FFmpeg with its `lavfi` device and filters, which ours leaves out.
 - **The portable exe** is a small launcher (`crates/portable_launcher`) with the whole app packed inside; on first
   run it unpacks to `%LOCALAPPDATA%\CloudStreamRs\runtime-<version>-<payload_id>` and starts `cloudstream.exe` from there. It carries the
   CloudStream icon from `crates/app_shell/icons/icon.ico`.

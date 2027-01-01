@@ -20,8 +20,8 @@ OUT_DIR="${CS_OUT_DIR:-$REPO_ROOT/dist}"
 ICON_DIR="$REPO_ROOT/crates/app_shell/icons"
 
 case "$(uname -m)" in
-    x86_64)        IMAGE_ARCH=x86_64;  ADOPTIUM_ARCH=x64;     GNU_DIR=x86_64-linux-gnu ;;
-    aarch64|arm64) IMAGE_ARCH=aarch64; ADOPTIUM_ARCH=aarch64; GNU_DIR=aarch64-linux-gnu ;;
+    x86_64)        IMAGE_ARCH=x86_64;  ADOPTIUM_ARCH=x64 ;;
+    aarch64|arm64) IMAGE_ARCH=aarch64; ADOPTIUM_ARCH=aarch64 ;;
     *) echo "ERROR: unsupported CPU: $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -42,7 +42,9 @@ install_deps() {
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         build-essential pkg-config curl ca-certificates git rsync file xz-utils unzip python3 python3-pil \
         libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
-        libssl-dev libmpv-dev libmpv2 libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
+        libssl-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+        nasm ninja-build autoconf automake libtool hwdata libfontconfig-dev libfreetype-dev libfribidi-dev \
+        libharfbuzz-dev libva-dev libdrm-dev libgbm-dev libgl-dev libegl-dev libasound2-dev libpulse-dev zlib1g-dev
     if [ ! -x /usr/lib/jvm/temurin-21/bin/javac ]; then
         step "Installing JDK 21 (compiles the Kotlin sidecar)"
         local url
@@ -185,7 +187,20 @@ get_jre() {
     echo "$folder"
 }
 
+# The video player; built again when its script or this system's OpenSSL changed.
+MPV_BUILD="$CACHE_DIR/libmpv"
+ensure_libmpv() {
+    local stamp
+    stamp="$(sha256sum < "$REPO_ROOT/scripts/build_libmpv.sh" | cut -d' ' -f1) $(pkg-config --modversion openssl)"
+    if [ -f "$MPV_BUILD/libmpv.so.2" ] && [ "$(cat "$MPV_BUILD/stamp" 2>/dev/null)" = "$stamp" ]; then return; fi
+    step "Building the video player"
+    rm -f "$MPV_BUILD/stamp"
+    "$REPO_ROOT/scripts/build_libmpv.sh" "$MPV_BUILD"
+    printf '%s\n' "$stamp" > "$MPV_BUILD/stamp"
+}
+
 ensure_sidecar
+ensure_libmpv
 
 step "Compiling app_shell (cloudstream) and the Cloudflare helper (cloudstream-verify)"
 (cd "$REPO_ROOT" && cargo build --release -p app_shell -p cloudflare_window)
@@ -225,15 +240,12 @@ sed -i "s|\\\$JAVA_HOME/bin/java|\$JAVA_HOME/bin/cloudstream-jvm|" "$APPDIR/usr/
 grep -q 'bin/cloudstream-jvm' "$APPDIR/usr/bin/sidecar/bin/cs-sidecar" || die "the sidecar start script does not name the JVM as expected."
 # Last, as it only fits these very files: the classes every plugin loads, ready to use.
 python3 "$REPO_ROOT/scripts/sidecar_runtime.py" archive "$APPDIR/usr/jre" "$APPDIR/usr/bin/sidecar"
-MPV_DIR=""
-for d in "/usr/lib/$GNU_DIR" /usr/lib /usr/lib64; do [ -f "$d/libmpv.so.2" ] && MPV_DIR="$d" && break; done
-[ -n "$MPV_DIR" ] || die "libmpv.so.2 not found (install libmpv2)."
-# The bundled libmpv gets its own folder, NOT on LD_LIBRARY_PATH: it needs the ffmpeg of the system it
-# was built on (Debian 12 on GitHub), which other distros may not have. The app tries it first through
-# CS_LIBMPV_PATH and, when it cannot load, falls back to the libmpv of the running system, which only
-# resolves to the system's when this copy is out of the loader's search path.
+# The video player in its own folder, NOT on LD_LIBRARY_PATH: the app finds it through CS_LIBMPV_PATH, and the
+# system's libmpv, its way out when this one cannot load, only when this one is out of the loader's search path.
 mkdir -p "$APPDIR/usr/lib/mpv"
-cp -a "$MPV_DIR"/libmpv.so* "$APPDIR/usr/lib/mpv/"
+cp "$MPV_BUILD/libmpv.so.2" "$MPV_BUILD/sources.txt" "$APPDIR/usr/lib/mpv/"
+cp -R "$MPV_BUILD/licences" "$APPDIR/usr/lib/mpv/licences"
+cp -R "$MPV_BUILD/spare" "$APPDIR/usr/lib/spare"
 
 cp "$ICONS/256x256.png" "$APPDIR/CloudStream.png"
 cp "$ICONS/256x256.png" "$APPDIR/.DirIcon"
@@ -289,9 +301,17 @@ APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 # libmpv requires LC_NUMERIC=C to initialize floating point timers/codecs properly
 export LC_NUMERIC=C
 export PATH="$APPDIR/usr/bin:$APPDIR/usr/jre/bin:$PATH"
-export LD_LIBRARY_PATH="$APPDIR/usr/lib:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export CS_SIDECAR_HOME="$APPDIR/usr/bin/sidecar"
 export CS_SIDECAR_JAVA_HOME="$APPDIR/usr/jre"
+# What the player needs and nearly every desktop has. Only what this one lacks is added, for the system's own
+# fits its graphics driver better.
+for spare in "$APPDIR"/usr/lib/spare/*/; do
+    name="$(basename "$spare")"
+    if ! PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null | grep -q "^[[:space:]]*$name (libc6,\(x86-64\|AArch64\)"; then
+        LD_LIBRARY_PATH="$LD_LIBRARY_PATH:${spare%/}"
+    fi
+done
 # The bundled libmpv goes first; the app falls back to the system's when this file is absent.
 if [ -f "$APPDIR/usr/lib/mpv/libmpv.so.2" ]; then
     export CS_LIBMPV_PATH="$APPDIR/usr/lib/mpv/libmpv.so.2"
