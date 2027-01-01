@@ -6,7 +6,8 @@ One browser window at a time, as on a small PC: another site's page that brings 
 a check is passed, and the site's three pages are asked for at once. They must bring their video in
 time, with the site's pass and nothing else, and a page that is asked for a check nobody sees must
 end early. Then a helper as the app starts it: nothing a plugin asks for in these files, a hidden page
-or a request in the window of a site that was passed, brings anything from the viewer's own network.
+or a request in the window of a site that was passed, brings anything from the viewer's own network,
+and a page that starts a call (WebRTC) gets nothing out of the browser beside the guard.
 Plays the sidecar's part of the exchange files, with its patience.
 
 With `--measure 3` (Windows) it checks nothing but measures, three times, what the site's pages cost
@@ -18,6 +19,7 @@ import argparse
 import base64
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -39,6 +41,31 @@ VIDEO_AFTER_MS = 1500
 SECRET = "S3CRET"
 # Names that lead to this computer. The public one exists only through a switch of WebView2's.
 HOME_NAMES = {"local": "router.localhost"} | ({"public": "shop.example"} if os.name == "nt" else {})
+
+# A site on the internet by its looks. The viewer's proxy, played here, answers for it; nobody asks the address.
+CALLER, CALLER_ADDRESS = "caller.example", "93.184.216.34"
+CALL_SECS = 4
+# The page asks the servers it names who it is, then answers its own call as if the computers at home had.
+CALL = """<title>Call</title><script>
+(async () => {
+    const said = {offered: typeof RTCPeerConnection !== 'undefined', addresses: [], error: ''};
+    try {
+        const call = new RTCPeerConnection({iceServers: [{urls: SERVERS}]}), other = new RTCPeerConnection();
+        call.onicecandidate = event => event.candidate && said.addresses.push(event.candidate.candidate);
+        call.createDataChannel('x');
+        await call.setLocalDescription(await call.createOffer());
+        await other.setRemoteDescription(call.localDescription);
+        await other.setLocalDescription(await other.createAnswer());
+        await call.setRemoteDescription(other.localDescription);
+        for (const candidate of PEERS) await call.addIceCandidate({candidate, sdpMLineIndex: 0});
+        await new Promise(done => setTimeout(done, WAIT));
+    } catch (error) {
+        said.error = String(error);
+    }
+    await fetch('/said', {method: 'POST', body: JSON.stringify(said)});
+    fetch('/over.m3u8');
+})();
+</script>"""
 
 
 class GuardedPage(Page):
@@ -90,6 +117,66 @@ class Home(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(f"<title>{SECRET}</title>{SECRET}".encode())
+
+
+class Caller(Page):
+    """The viewer's proxy and, behind it, a site whose page starts a call to computers at home."""
+
+    def do_CONNECT(self):
+        self.send_response(200)
+        self.end_headers()
+        self.close_connection = False  # what comes now is for the site
+
+    def do_GET(self):
+        calls, wait = self.server.calls, str(CALL_SECS * 1000)
+        page = CALL.replace("SERVERS", json.dumps(calls.servers)).replace("PEERS", json.dumps(calls.peers))
+        self.html(page.replace("WAIT", wait) if self.path == "/call" else "")
+
+    def do_POST(self):
+        self.server.said.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.html("")
+
+
+class CallsAtHome:
+    """Computers at home that a page names as a call's server (STUN) and as its other end."""
+
+    def __init__(self):
+        self.reached, self.listeners, self.servers, self.peers = [], [], [], []
+        for address in sorted({HOST, own_address()}):
+            for kind, way in ((socket.SOCK_DGRAM, "udp"), (socket.SOCK_STREAM, "tcp")):
+                listener = socket.socket(socket.AF_INET, kind)
+                listener.bind((address, 0))
+                self.listeners.append(listener)
+                port = listener.getsockname()[1]
+                at, kind = f"{address}:{port}", " tcptype passive" if way == "tcp" else ""
+                self.servers += [f"stun:{at}"] * (way == "udp")
+                self.peers.append(f"candidate:{port} 1 {way} 2113937151 {address} {port} typ host{kind}")
+                Thread(target=self.listen, args=(listener, f"{way} {at}"), daemon=True).start()
+
+    def listen(self, listener, name):
+        try:
+            if listener.type == socket.SOCK_STREAM:
+                listener.listen()
+                while listener.accept():
+                    self.reached.append(name)
+            while listener.recvfrom(2048):
+                self.reached.append(name)
+        except OSError:
+            pass  # closed
+
+    def close(self):
+        for listener in self.listeners:
+            listener.close()
+
+
+def own_address():
+    """This computer's address in the viewer's network. Sends nothing: it only asks which one would be used."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as way_out:
+        try:
+            way_out.connect((CALLER_ADDRESS, 9))
+        except OSError:
+            return HOST  # no network
+        return way_out.getsockname()[0]
 
 
 class Sidecar:
@@ -195,6 +282,25 @@ def check_home_pages(helper):
     assert not helper.server.asked, f"hidden pages reached a computer at home: {helper.server.asked}"
 
 
+def check_call(helper):
+    """A page's call (WebRTC) goes to no computer directly, and tells the page none of the viewer's addresses."""
+    name, server = "call", helper.server
+    pending = helper.folder / f"resolve-{name}.tmp"
+    pending.write_text(f"id={name}\nurl=http://{CALLER}/call\nmethod=GET\ninterceptUrl=\\.m3u8\n"
+                       f"timeoutMs={PLUGIN_TIMEOUT * 1000}\n", encoding="utf-8")
+    pending.rename(helper.folder / f"resolve-{name}.txt")
+    helper.send("resolve", name)
+    end = time.monotonic() + PLUGIN_TIMEOUT
+    while not server.said:
+        assert time.monotonic() < end, "the page that calls said nothing"
+        time.sleep(0.02)
+    said, reached = server.said[0], sorted(set(server.calls.reached))
+    assert not reached, f"a hidden page went around the guard to {reached}; it was told {said}"
+    assert own_address() not in str(said["addresses"]), f"a hidden page knows the viewer's address: {said}"
+    # WebKitGTK has no switch that keeps a call to the proxy, so there is none at all.
+    assert os.name == "nt" or not said["offered"], f"hidden pages are offered calls: {said}"
+
+
 def check_home_fetches(helper):
     """A site was let in, and its name leads home by the time a plugin asks for more."""
     port = helper.server.server_port
@@ -272,6 +378,16 @@ def check_home(options):
             server.asked = []
             Thread(target=server.serve_forever, daemon=True).start()
             run_helper(options, server, work, environment | {"CS_WEBVIEW2_EXTRA_ARGS": names})
+            server.shutdown()
+    with ThreadingHTTPServer((HOST, 0), Caller) as server:
+        server.said, server.calls = [], CallsAtHome()
+        Thread(target=server.serve_forever, daemon=True).start()
+        switches = (f'--host-resolver-rules="MAP {CALLER} {CALLER_ADDRESS}" '
+                    f"--proxy-server={HOST}:{server.server_port}")
+        try:
+            run_helper(options, server, check_call, environment | {"CS_WEBVIEW2_EXTRA_ARGS": switches})
+        finally:
+            server.calls.close()
             server.shutdown()
 
 

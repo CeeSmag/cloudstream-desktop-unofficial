@@ -182,6 +182,7 @@ fn webkit_page_settings_trim_unused_features_and_mute_non_interactive_views() {
             webaudio: true,
             muted: false,
             media_stream: false,
+            webrtc: true,
             gpu_policy: WebKitGpuPolicy::Never,
         }
     );
@@ -197,15 +198,21 @@ fn webkit_page_settings_trim_unused_features_and_mute_non_interactive_views() {
         webaudio: false,
         muted: true,
         media_stream: false,
+        webrtc: false,
         gpu_policy: WebKitGpuPolicy::Always,
     };
     assert_eq!(
         webkit_page_settings(WindowUse::Resolve, Gpu::On),
         expected_hidden
     );
+    // The window of a passed check, which may be asked for the next one.
+    let expected_quiet = WebKitPageSettings {
+        webrtc: true,
+        ..expected_hidden
+    };
     assert_eq!(
         webkit_page_settings(WindowUse::Quiet, Gpu::On),
-        expected_hidden
+        expected_quiet
     );
 }
 

@@ -123,6 +123,10 @@ was passed. None of these brings anything from the viewer's own network.
 - **Hidden pages** use it through a browser of their own (`webview2_environment::guarded_options`), started with the
   first page and gone with the last; on Linux through the ephemeral view's own network session. A guard for the
   shared browser would also carry the checks and take HTTP/3 from them, which a site can notice.
+- **Calls between browsers** (WebRTC) do not take a browser's proxy by themselves. On Windows a switch keeps them to it
+  (`HomeGuard::browser_switches`). WebKitGTK has none: a hidden page reached any address and port in the viewer's network
+  over UDP and TCP, and was told this computer's own addresses, so hidden pages have no WebRTC on Linux
+  (`WebKitPageSettings::webrtc`). A site's check keeps it: the site is asked directly anyway, and may look for it.
 - **Requests in a passed site's window** (`page_fetches.rs`) go straight, like the check. A name that leads home is
   refused before the request, and an answer that came from an address at home is not handed on. The browser itself
   names that address; nothing is added to the page.

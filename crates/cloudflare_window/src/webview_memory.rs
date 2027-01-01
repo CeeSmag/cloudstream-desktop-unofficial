@@ -236,6 +236,11 @@ pub struct WebKitPageSettings {
     /// that only lists the devices makes WebKit ask the desktop for the camera, before any permission
     /// signal the app could refuse.
     pub media_stream: bool,
+    /// Calls between browsers (WebRTC; off for plugins' hidden pages). WebKitGTK does not send them
+    /// through the page's proxy: a page that a plugin steers would go around `home_guard` to any
+    /// computer in the viewer's network, and learn this one's addresses there. A site's check keeps
+    /// them, as in an ordinary browser.
+    pub webrtc: bool,
     /// Hardware acceleration policy.
     pub gpu_policy: WebKitGpuPolicy,
 }
@@ -255,6 +260,7 @@ pub fn webkit_page_settings(use_: WindowUse, gpu: Gpu) -> WebKitPageSettings {
         webaudio: interactive,
         muted: !interactive,
         media_stream: false,
+        webrtc: !matches!(use_, WindowUse::Resolve),
         gpu_policy: webkit_gpu_policy(gpu),
     }
 }
