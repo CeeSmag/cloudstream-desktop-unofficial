@@ -113,8 +113,13 @@ fn the_page_s_picture_reaches_the_app_between_the_statuses() {
     let picture = rig.news(0).picture.expect("a picture");
     assert_eq!((picture.page, picture.width, picture.height), (1, 2, 2));
     assert_eq!(picture.rgb.as_slice(), b"\nquit\npassed");
-    // Verifying, shown and stands-still, and the picture.
-    assert!(wakes.load(Ordering::SeqCst) >= 4);
+    // Verifying, shown and stands-still, and the picture. The app is woken after each of them is there to be
+    // found, so the last call may come after this thread has seen them all.
+    let end = Instant::now() + LIMIT;
+    while wakes.load(Ordering::SeqCst) < 4 {
+        assert!(Instant::now() < end, "woken {wakes:?} times");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 #[test]
