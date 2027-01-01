@@ -9,8 +9,21 @@
 A desktop app for watching shows and movies through **plugins** you choose. It is a rewrite of [CloudStream](https://github.com/recloudstream/cloudstream) for Windows and Linux. Product builds ship the `cloudstream` binary from `app_shell` with a native **Slint** UI (`ui_slint`) and libmpv playback — no WebView / Tauri chrome.
 
 <p align="center">
-  <img src="docs/images/home-with-content.jpg" alt="CloudStream RS Home page with featured content and poster rows" width="800">
+  <img src="docs/images/home.jpg" alt="Home: a featured title and the row of titles to continue watching" width="800">
 </p>
+
+<table align="center">
+  <tr>
+    <td width="50%"><img src="docs/images/title-page.jpg" alt="A title's page with its seasons, episodes and a Resume button"></td>
+    <td width="50%"><img src="docs/images/player.jpg" alt="The player with a subtitle and its controls"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/library.jpg" alt="Library: saved titles"></td>
+    <td width="50%"><img src="docs/images/player-sources.jpg" alt="The player's Sources menu with checked sources"></td>
+  </tr>
+</table>
+
+<p align="center"><sub>Every title, poster, plugin and repository in these pictures is made up. The app comes with none.</sub></p>
 
 ---
 
@@ -40,7 +53,7 @@ Everything the app needs (video player, plugin runtime, and Java) is included. A
 CloudStream comes with **no shows or movies of its own**. Plugins bring them in, and your Home page is built from them.
 
 <p align="center">
-  <img src="docs/images/home-add-plugins.png" alt="Home page prompt: Add a plugin to fill your Home page" width="800">
+  <img src="docs/images/home-first-start.jpg" alt="Home on the first start: add a repository and install a plugin from it" width="800">
 </p>
 
 ### 1. Open Repositories
@@ -49,15 +62,19 @@ On first launch Home is empty and tells you where to start: **Settings → Repos
 
 ### 2. Add a repository
 
-Paste a repository link (a `repo.json` URL) and press **Add**.
+Press **Add repository**, paste its link (a `repo.json` address) or short code, and press **Add**.
 
 <p align="center">
-  <img src="docs/images/settings-repositories.png" alt="Settings → Repositories: add a repository by its address" width="800">
+  <img src="docs/images/settings-add-repository.jpg" alt="Settings → Repositories: add a repository by its address" width="800">
 </p>
 
 ### 3. Install plugins
 
-Open the repository (or **Settings → Plugins** for all of them at once), install one or more plugins, then pick a provider from the dropdown in the top bar. Home fills with shelves and a featured banner right away.
+Open the repository (or **Settings → Plugins** for all of them at once), install one or more plugins, then pick a provider from the dropdown in the top right. Home fills with rows and a featured title.
+
+<p align="center">
+  <img src="docs/images/settings-install-plugins.jpg" alt="An opened repository with its plugins and their Install buttons" width="800">
+</p>
 
 ---
 
@@ -67,7 +84,9 @@ Open the repository (or **Settings → Plugins** for all of them at once), insta
 - **Browse** — filter and explore the catalog  
 - **Search** — look up shows and movies across providers  
 - **Library** — bookmarks and continue watching  
-- **Player** — hardware-accelerated playback, subtitles, source switching, and skip intro when available  
+- **Player** — hardware-accelerated playback, source switching, and skip intro when available  
+- **Subtitles** — from your plugins or found online, and you can move them earlier or later while you watch  
+- **Site checks** — when a site asks for a Cloudflare check, it appears on a small card inside the app, and only if it needs you  
 - **Settings** — preferences, storage, updates, and extension management  
 
 ---
