@@ -32,10 +32,8 @@ pub struct PlayerOptions {
 const COMMON: &[(&str, &str)] = &[
     ("idle", "yes"),
     ("keep-open", "no"),
-    ("osc", "no"),
     ("input-default-bindings", "no"),
     ("hwdec", "auto-copy-safe"),
-    ("ytdl", "no"),
     // Prefer English audio when a stream offers several languages; see `preferred_audio`.
     ("alang", "eng,en"),
     // Progressive / proxied HTTP streams often omit a size, so mpv marks them non-seekable and
@@ -50,6 +48,10 @@ const COMMON: &[(&str, &str)] = &[
     ("demuxer-max-bytes", "64MiB"),
     ("demuxer-max-back-bytes", "16MiB"),
 ];
+
+/// Parts of mpv that are never wanted: its own controls and its yt-dlp script. The player in the
+/// AppImage is built without them (`scripts/build_libmpv.sh`) and does not know these switches.
+const SWITCHED_OFF: &[(&str, &str)] = &[("osc", "no"), ("ytdl", "no")];
 
 /// Options for drawing into a window the app owns (`wid`): GPU output with hardware decoding, and
 /// `force-window` so mpv's window, which paints solid black, stays when nothing plays. The app's
@@ -155,6 +157,7 @@ pub(crate) fn configure(
     for (name, value) in COMMON {
         handle.set_option(name, value)?;
     }
+    apply_optional_options(handle, SWITCHED_OFF);
     if std::env::var_os("CS_MPV_LOG").is_some() {
         // Developer aid: mpv's own log to the console for diagnosing stream failures.
         handle.set_option("terminal", "yes")?;
@@ -186,7 +189,7 @@ pub(crate) fn configure(
     } else {
         // A real mpv window; without `force-window` it opens only when a file starts playing.
         handle.set_option("vo", "gpu")?;
-        handle.set_option("osc", "yes")?;
+        apply_optional_options(handle, &[("osc", "yes")]);
         handle.set_option("input-default-bindings", "yes")?;
         handle.set_option("input-vo-keyboard", "yes")?;
     }
@@ -203,6 +206,14 @@ mod tests {
         assert!(options.wid.is_none());
         assert!(!options.headless);
         assert!(!options.embedded);
+    }
+
+    #[test]
+    fn a_player_without_its_own_controls_and_script_is_not_refused() {
+        let demanded: Vec<_> = COMMON.iter().map(|(name, _)| *name).collect();
+        for (name, _) in SWITCHED_OFF {
+            assert!(!demanded.contains(name), "{name} may be missing");
+        }
     }
 
     #[test]
