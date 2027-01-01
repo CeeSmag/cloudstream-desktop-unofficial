@@ -60,6 +60,19 @@ class DrawingLibraryTest {
         assertEquals(listOf("draw.dll"), namesIn(root.resolve("ab12cd34")))
     }
 
+    /** Windows lets nobody near a file while it is being replaced, so the faster process's file has to stay. */
+    @Test
+    fun raceAFileThatAppearsWhileUnpackingIsNotReplaced() {
+        val place = Files.createDirectories(root.resolve("ab12cd34")).resolve("draw.dll")
+        val faster = "the faster one's".toByteArray()
+        DrawingLibrary.unpack(root, "draw.dll", files) { name ->
+            if (name == "draw.dll") Files.write(place, faster)
+            packed(name)
+        }
+        assertContentEquals(faster, Files.readAllBytes(place))
+        assertEquals(files.sorted(), namesIn(place.parent))
+    }
+
     /** Every plugin has its own process and they start together; nobody may ever see half a file. */
     @Test
     fun raceManyUnpackAtOnceAndNobodySeesHalfAFile() {

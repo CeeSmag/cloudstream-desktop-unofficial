@@ -21,7 +21,10 @@ tasks.test {
     useJUnitPlatform()
     // The race tests run many threads for a few seconds; a hang must fail the build, not stall it.
     systemProperty("junit.jupiter.execution.timeout.default", "60 s")
-    testLogging { events("failed", "skipped", "passed") }
+    testLogging {
+        events("failed", "skipped", "passed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
     // What is shipped (`ShippedProgram`), without JUnit, Gradle and the tests, which are on the class path of the
     // tests too. In a file: a hundred paths are too much for a command line.
     val program = sourceSets["main"].runtimeClasspath

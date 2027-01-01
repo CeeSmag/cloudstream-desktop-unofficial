@@ -21,7 +21,10 @@ java {
 tasks.test {
     useJUnitPlatform()
     systemProperty("junit.jupiter.execution.timeout.default", "60 s")
-    testLogging { events("failed", "skipped") }
+    testLogging {
+        events("failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {

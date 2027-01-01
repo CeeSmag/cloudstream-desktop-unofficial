@@ -8,7 +8,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
@@ -56,10 +55,12 @@ internal object DrawingLibrary {
         val part = folder.resolve("$name.${UUID.randomUUID()}.part")
         try {
             packed(name).use { Files.copy(it, part) }
-            Files.move(part, folder.resolve(name), StandardCopyOption.ATOMIC_MOVE)
+            // In one folder this is a rename, so the file appears whole. Never ATOMIC_MOVE, which replaces: Windows
+            // lets nobody near a file while that happens, and another process may be loading it by now.
+            Files.move(part, folder.resolve(name))
             SidecarLog.info("unpacked $name")
         } catch (failed: IOException) {
-            // Another process was faster and already uses the file, so it cannot be replaced.
+            // Another process was faster: its file is the same, and it stays.
             if (!Files.exists(folder.resolve(name))) throw failed
         } finally {
             Files.deleteIfExists(part)
