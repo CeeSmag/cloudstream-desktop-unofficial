@@ -26,7 +26,14 @@ Routes Cloudflare verification between the Kotlin sidecar, Slint banner, and nat
 - **The card** (`card_placement.rs`, `WatchHandle::place_card`): where the app wants the check shown. It goes to
   the helper as the `card` command, first thing after every start. `checking` says that a check runs out of
   sight, or that its site works on the viewer's answer; `needs-input` that it cannot go on without the viewer, `shown`
-  which one is on the card. Checks run out of sight whether or not the app has room for its card.
+  which one is on the card. Checks run out of sight whether or not the app has room for its card. `CardHost` says how
+  the page gets there: in the helper's window on the app's (`AppWindow`, Windows), as a picture the app draws
+  (`Picture`, Linux), or not at all (`OwnWindow`).
+- **A page the app draws** (`CardHost::Picture`): between the status lines the helper writes pictures, a header line
+  (`picture_header.rs`) and the changed part's RGB bytes. `helper_output.rs` reads both, each with a limit on its size;
+  `check_picture.rs` keeps the newest whole picture for the interface (`WatchHandle::picture`). The viewer's mouse and
+  keys go back with `WatchHandle::page_input` (`page_input.rs`), at once instead of at the watcher's next round. A
+  picture and an input both name their page, so nothing meant for one page reaches the next.
 - **A check that is under way is not wasted** (`watch_expiry.rs`): it goes on after its search gave up. Its pass
   is kept, and `Passed { too_late: true }` tells the app to fetch again. But when it turns out to need the viewer
   and nobody waits for the site any more, it is dropped instead of asking them.

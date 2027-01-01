@@ -7,7 +7,7 @@ and talks to it over stdin and stdout.
 - One window checks one **origin** at a time (`waiters.rs`). The request whose challenged GET opened it owns
   it; requests for the same origin wait with it, and each gets exactly one answer file and one status.
   `cancel` retires one request and leaves the check running for the others; a viewer's retry asks for a
-  check of its own. Without a card the window starts concealed and may be shown only while the owner has a confirmed
+  check of its own. With a window of its own (`CS_VERIFY_WINDOW=own`) it starts concealed and may be shown only while the owner has a confirmed
   top-level challenge (Windows: the app's foreground grant is used at most once per presentation action).
 - **A check's page is left alone** (`webview2_protocol.rs`; `tests/check_pages_are_left_alone.rs` keeps it so): no
   script of ours runs in it, nothing in it is listened to, it is not scrolled, and it is not loaded again unless the
@@ -15,10 +15,10 @@ and talks to it over stdin and stdout.
   person met the same two sites in several versions of this program: with the script none of 4 visits got in; without
   it all 13 in which they came to see the box did, 9 with every page on the card and 4 with the first pages out of
   sight. So the place was not the reason.
-- **A check runs out of sight until it needs the viewer** (`check_course.rs`, Windows). In every visit of those tests
+- **A check runs out of sight until it needs the viewer** (`check_course.rs`). In every visit of those tests
   the first page loaded itself anew after about 3 s, the second brought a pass and did the same, and only the third,
-  after about 10 s, had the box. So the window of the first pages is open outside every screen (`window_place.rs`), and
-  the browser takes them for seen: hidden pages run at almost a standstill. A check that ends there is never seen. A
+  after about 10 s, had the box. So the window of the first pages is open outside every screen (`window_place.rs`; on Linux it is never on one),
+  and the browser takes them for seen: hidden pages run at almost a standstill. A check that ends there is never seen. A
   check is for the viewer from the first of these on, and for good: the site sends a challenge page although it was
   sent a pass that came during this check; a page stays for 8 s (the box is on it, as a rule); the check has run for
   30 s; the viewer asks to see it (`show`). A page that runs then comes onto the card as it is. The unseen part goes on
@@ -48,8 +48,20 @@ and talks to it over stdin and stdout.
   while it has a page or an answer to come, then the one they chose, then the oldest that waits. It is large enough for
   the box below Cloudflare's longest text (`ui_slint::check_card_layout::USUAL`); the viewer can scroll and enlarge it. The window has no border, belongs to the app's window (above it,
   never above other programs, hidden with it when minimised), follows it, and never takes the keyboard by itself.
-- **Linux**: Wayland does not let a program place its windows, so a check is a small ordinary window there, shown as
-  soon as its challenge has loaded: no part of it runs out of sight.
+- **Linux: the app draws the page** (`check_window.rs`, `picture_window.rs`). Wayland does not let a program place its
+  windows, so the page runs in a `gtk::OffscreenWindow`, which is never on the screen, and its picture goes to the app
+  over stdout: only while the page is on the card, only the part that changed (`picture_pixels.rs`), at most 30 a second,
+  none while the page is still. Everything else a check does is the same as on Windows.
+  - The window is as large as the card in the screen's own pixels and the page is enlarged by the app's scale
+    (`PictureWindow::fit_page`, for every new view), so text is sharp at 150 %.
+  - The viewer's mouse and keys come back as `input` commands and are given to the page as ordinary GTK events
+    (`picture_input.rs`): left button, wheel and keys, no context menu. Each names the page it was meant for, and one for
+    a page that is gone is dropped. A window-focus event is sent on Wayland only: on X11 a made-up one ends the program.
+  - A held response is let in from an idle callback (`webkit_navigation.rs`): WebKit tells the page's process a moment
+    later that it is visible, and the page would start hidden.
+  - One difference from a window that a page can see: `outerWidth` and `outerHeight` are 0. A person compared the two ways on
+    eight real sites: all eight let them in both ways, six of them without showing anything on the card.
+  - `CS_VERIFY_WINDOW=own` brings back the small ordinary window, shown as soon as its challenge has loaded.
 - **Dark** (`webview2_environment.rs::prefer_dark`, on Linux GTK's dark setting): pages are asked for their dark
   version, as the app around them is dark; the pages in plugins' settings too. A page that has none stays light.
 - Nothing in the page is clicked, typed or answered for the viewer: the tick is theirs.
@@ -134,6 +146,9 @@ lines: `PageOrder`s in, `PageEvent`s out. It ends when its input ends, after the
 
 Test: `cargo test -p cloudflare_window` (decision and race tests); `python3 scripts/check_verify_window.py
 <helper>` (Linux: X11 + `xdotool` + WM);
+`GDK_BACKEND=wayland|x11 python3 scripts/check_verify_picture.py <helper>` (Linux: the course of checks on the drawn
+card, and that pages are left alone); `scripts/check_no_camera_request.py <helper>` (Linux: no page has the desktop ask
+for the camera);
 `scripts/check_verify_card.py <helper>` (Windows: the course of checks on a stand-in app window, and that pages are left alone); `scripts/check_verify_log.py
 <helper>` (Windows: the detailed log, with marked secrets); `scripts/check_lab_try.py <helpers>`
 (Windows: the test window with made-up sites); `scripts/measure_site_checks.py`
