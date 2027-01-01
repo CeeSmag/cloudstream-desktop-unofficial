@@ -238,6 +238,9 @@ def run(helper):
     check_usual_course(helper)
     check_hands(helper)
     pages = check_pages(helper.server)
+    # WebKitGTK sends calls (WebRTC) to any computer in the viewer's network, beside every proxy.
+    calling = [name for name, began in helper.server.began.items() if any(page["hasCalls"] for page in began)]
+    assert not calling, f"Pages could start calls: {calling}"
     print(f"All {pages} pages started visible from their first script; {frames} frames in {MEASURE_SECS} s out of sight")
     print("No page was touched, scrolled or loaded again by the app; a page at rest sends no pictures")
     print("A press reaches the box in the page the viewer sees, and no other page")

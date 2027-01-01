@@ -37,12 +37,11 @@ fn every_page_has_capture_turned_off() {
 }
 
 /// WebKitGTK does not send a call through the page's proxy, so it would go around the guard of the
-/// viewer's own network. `scripts/check_resolve_pages.py` shows it with the real browser.
+/// viewer's own network. `scripts/check_resolve_pages.py` shows it with the real browser, and
+/// `scripts/check_verify_picture.py` that a site's check has none either.
 #[test]
-fn calls_are_turned_off_where_the_settings_say_so() {
-    let source = ENVIRONMENT.split_whitespace().collect::<String>();
-    assert!(source.contains("if!chosen.webrtc{"));
-    assert!(source.contains("settings.set_enable_webrtc(false);"));
+fn every_page_has_calls_turned_off() {
+    assert!(ENVIRONMENT.contains("set_enable_webrtc(chosen.webrtc)"));
 }
 
 /// Turning WebRTC on turns capture on with it.

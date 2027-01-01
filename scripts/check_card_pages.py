@@ -29,7 +29,8 @@ verifies you are not a bot.</p>"""
 # answered the words of Cloudflare's widget with a message to the app and scrolled the page to the box, so the page
 # says them; one that is back, or any other that scrolls or writes into the page, shows here.
 WATCH = """<script>
-const known = {bornAs: document.visibilityState, place: [screenX, screenY].map(side => side * devicePixelRatio)};
+const known = {bornAs: document.visibilityState, hasCalls: typeof RTCPeerConnection !== 'undefined',
+    place: [screenX, screenY].map(side => side * devicePixelRatio)};
 var isFramed = false;
 const touched = [], turns = [], own = document.documentElement;
 addEventListener('scroll', () => touched.push('scrolled'), true);

@@ -128,8 +128,9 @@ was passed. None of these brings anything from the viewer's own network.
   shared browser would also carry the checks and take HTTP/3 from them, which a site can notice.
 - **Calls between browsers** (WebRTC) do not take a browser's proxy by themselves. On Windows a switch keeps them to it
   (`HomeGuard::browser_switches`). WebKitGTK has none: a hidden page reached any address and port in the viewer's network
-  over UDP and TCP, and was told this computer's own addresses, so hidden pages have no WebRTC on Linux
-  (`WebKitPageSettings::webrtc`). A site's check keeps it: the site is asked directly anyway, and may look for it.
+  over UDP and TCP, and was told this computer's own addresses, so no page has WebRTC on
+  Linux (`WebKitPageSettings::webrtc`), a site's check neither: a plugin chooses the site, and its server can ask for a
+  check. A check's page can still send the ordinary requests any page in a browser can, without reading the answers.
 - **Requests in a passed site's window** (`page_fetches.rs`) go straight, like the check. A name that leads home is
   refused before the request, and an answer that came from an address at home is not handed on. The browser itself
   names that address; nothing is added to the page.

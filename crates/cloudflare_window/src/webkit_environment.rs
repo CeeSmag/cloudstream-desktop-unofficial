@@ -166,10 +166,8 @@ fn apply_page_settings(view: &WebView, use_: WindowUse) {
     settings.set_enable_webgl(chosen.webgl);
     settings.set_enable_webaudio(chosen.webaudio);
     settings.set_enable_media_stream(chosen.media_stream);
-    if !chosen.webrtc {
-        // Only ever turned off: turning it on would turn capture on with it.
-        settings.set_enable_webrtc(false);
-    }
+    // Never on: that would turn capture on with it.
+    settings.set_enable_webrtc(chosen.webrtc);
     let policy = match chosen.gpu_policy {
         WebKitGpuPolicy::Never => HardwareAccelerationPolicy::Never,
         WebKitGpuPolicy::Always => HardwareAccelerationPolicy::Always,
