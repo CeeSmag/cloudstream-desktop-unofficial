@@ -129,6 +129,10 @@ ANGLE's `libEGL.dll` + `libGLESv2.dll` on Windows, the extension sidecar and a J
   the licences; `AppRun` points `CS_LIBMPV_PATH` at it, and if it cannot load, the app uses the system's libmpv.
   `libva` (hardware decoding) is the system's, whose version fits its driver; a copy in `usr/lib/spare/` is used
   only where there is none.
+- **`usr/lib/spare/`** in the AppImage also has the nine small X11 libraries the window opens when it starts
+  (`build_release.sh` lists them). When one is missing, the app ends at once on X11, for example with
+  `Library libxkbcommon-x11.so could not be loaded`, and small desktops lack some. `AppRun` adds a spare only where
+  the system has none of its own; `libxkbcommon` comes along with a missing `libxkbcommon-x11`, never alone.
 - **Before every release, look for new versions of the player's parts**, above all FFmpeg and libxml2, which read
   what strangers send: nobody else updates them for us. Put the new tag and its commit into `SOURCES` at the top of
   `scripts/build_libmpv.sh` (`git ls-remote <url> 'refs/tags/<tag>^{}'`), build, and run

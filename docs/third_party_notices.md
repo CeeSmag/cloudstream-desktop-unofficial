@@ -19,7 +19,10 @@
   [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) (MIT) and OpenSSL 3 as Debian 12 ships it
   (Apache License 2.0). All unchanged. `sources.txt` beside it names the exact commit of each, `licences/` has their
   texts, and `scripts/build_libmpv.sh` is how it was built.
-- `usr/lib/spare`: [libva](https://github.com/intel/libva) (MIT) as Debian 12 ships it, unchanged.
+- `usr/lib/spare`: [libva](https://github.com/intel/libva) (MIT),
+  [libxkbcommon](https://github.com/xkbcommon/libxkbcommon) (MIT) and, from
+  [X.Org](https://gitlab.freedesktop.org/xorg/lib) (MIT), libXcursor, libXrender, libXfixes, libXi, libXext,
+  libX11-xcb and libxcb-xkb, as Debian 12 ships them, unchanged. Each one's licence lies beside it.
 
 ## ANGLE
 

@@ -41,7 +41,7 @@ install_deps() {
     # Slint: GTK3 + common X11/Wayland bits. WebKitGTK 4.1 for the Cloudflare verification helper.
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         build-essential pkg-config curl ca-certificates git rsync file xz-utils unzip python3 python3-pil \
-        libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+        libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-0 \
         libssl-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
         nasm ninja-build autoconf automake libtool hwdata libfontconfig-dev libfreetype-dev libfribidi-dev \
         libharfbuzz-dev libva-dev libdrm-dev libgbm-dev libgl-dev libegl-dev libasound2-dev libpulse-dev zlib1g-dev
@@ -246,6 +246,30 @@ mkdir -p "$APPDIR/usr/lib/mpv"
 cp "$MPV_BUILD/libmpv.so.2" "$MPV_BUILD/sources.txt" "$APPDIR/usr/lib/mpv/"
 cp -R "$MPV_BUILD/licences" "$APPDIR/usr/lib/mpv/licences"
 cp -R "$MPV_BUILD/spare" "$APPDIR/usr/lib/spare"
+# On X11 the window (winit, `x11/xdisplay.rs`) opens the libraries for pointer, touch and keyboard when it starts,
+# and the app ends at once when one is missing. Most desktops have all of them, small ones do not. They go along here,
+# with what they need in turn, as spares as well: see AppRun below. In each line: the library, its package, and the
+# one whose absence counts when that is another. libxkbcommon-x11 writes into libxkbcommon's own data, so it goes
+# with the one it was built with only: beside a newer one the app crashes (Arch, Fedora and openSUSE did).
+while read -r name package missing; do
+    folder="$APPDIR/usr/lib/spare/${missing:-$name}"
+    file="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p \
+        | awk -v name="$name" '$1 == name && $2 ~ /x86-64|AArch64/ && !found { print $NF; found = 1 }')"
+    [ -f "$file" ] || die "$name not found on this system. Run: scripts/build_release.sh --install-deps"
+    mkdir -p "$folder"
+    cp -L "$file" "$folder/$name"
+    if [ -f "/usr/share/doc/$package/copyright" ]; then
+        cp "/usr/share/doc/$package/copyright" "$folder/$package.copyright"
+    fi
+done <<< "libXcursor.so.1 libxcursor1
+libXrender.so.1 libxrender1
+libXfixes.so.3 libxfixes3
+libXi.so.6 libxi6
+libXext.so.6 libxext6
+libX11-xcb.so.1 libx11-xcb1
+libxkbcommon.so.0 libxkbcommon0 libxkbcommon-x11.so.0
+libxkbcommon-x11.so.0 libxkbcommon-x11-0
+libxcb-xkb.so.1 libxcb-xkb1"
 
 cp "$ICONS/256x256.png" "$APPDIR/CloudStream.png"
 cp "$ICONS/256x256.png" "$APPDIR/.DirIcon"
@@ -304,7 +328,7 @@ export PATH="$APPDIR/usr/bin:$APPDIR/usr/jre/bin:$PATH"
 export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export CS_SIDECAR_HOME="$APPDIR/usr/bin/sidecar"
 export CS_SIDECAR_JAVA_HOME="$APPDIR/usr/jre"
-# What the player needs and nearly every desktop has. Only what this one lacks is added, for the system's own
+# What the player and the window need and nearly every desktop has. Only what this one lacks is added, for the system's own
 # fits its graphics driver better.
 for spare in "$APPDIR"/usr/lib/spare/*/; do
     name="$(basename "$spare")"
