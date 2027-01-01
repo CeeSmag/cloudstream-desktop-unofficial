@@ -132,7 +132,10 @@ ANGLE's `libEGL.dll` + `libGLESv2.dll` on Windows, the extension sidecar and a J
   plugin sandbox inside, and `lib/library-seals`, by which the program recognises them: with any library changed,
   swapped, added or missing, untrusted plugins do not load. The release scripts then link a small Java runtime (`java`)
   from a JDK 21 of the PC, no download, and prove that nothing is missing in it; `-Jdk21 <folder>` names another JDK.
-  Without a JDK that has `jlink` and `jmods` they say so and ship the whole Temurin runtime, as before. Last comes the
+  Without a JDK that has `jlink` and `jmods` they say so and ship the whole Temurin runtime, as before. On Linux, `strip`
+  (binutils) then takes the debug data out of its native files, which some distributions leave in (`libjvm.so` of 690
+  instead of 26 MB); the names of functions stay, for the JVM's crash reports. Without `strip` the build says so and the
+  package is bigger. The runtime is linked anew in every build, so none of an older one is kept. Last comes the
   class archive (`archive`, `sidecar/classes.jsa`): Java only takes it with the very JARs and runtime it was made with,
   so nothing in `sidecar` or `jre` may be changed after it, their times included. An archive that does not fit costs
   0.5 s per plugin start and leaves a warning in the log ("the class archive is missing or does not fit").

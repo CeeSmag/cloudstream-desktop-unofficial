@@ -21,9 +21,10 @@
 
 ## Java
 
-- OpenJDK 21 (`jre` in every package): GNU General Public License 2 with the Classpath Exception. Without changes,
-  but only with the modules the sidecar uses: `scripts/sidecar_runtime.py` links it (`jlink`) out of the JDK 21 of the
-  computer that builds the release: Eclipse Temurin on GitHub, the
+- OpenJDK 21 (`jre` in every package): GNU General Public License 2 with the Classpath Exception. Without changes
+  to the code, but only with the modules the sidecar uses and without debug data:
+  `scripts/sidecar_runtime.py` links it (`jlink`) out of the JDK 21 of the computer that builds the release: Eclipse
+  Temurin on GitHub, the
   [Microsoft Build of OpenJDK](https://github.com/microsoft/openjdk) or another one where somebody builds it
   himself. The licences of all its parts are in `jre/legal`.
 

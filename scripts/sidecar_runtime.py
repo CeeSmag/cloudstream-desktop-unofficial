@@ -12,7 +12,8 @@ every way to build one ends with it. ``java.options`` in the folder holds what J
 
 ``java`` links the runtime out of a JDK 21 of this PC (``jlink``), without a download, and proves that nothing is
 missing: every part of Java the packed sidecar names is in it, and those that are only found by name while running
-work (``RuntimeCheck.java``). It exits with 3 when there is no JDK that can do it; the release scripts then ship
+work (``RuntimeCheck.java``). Some Linux distributions leave the debug data in their JDK's native libraries, hundreds
+of MB; it is left out. It exits with 3 when there is no JDK that can do it; the release scripts then ship
 the whole runtime from Adoptium, as before.
 
 ``archive`` has the runtime that is shipped load the classes every plugin needs, those in
@@ -47,6 +48,7 @@ PACKER = "com.lagradost.runtime.library.LibraryPacker"
 MAIN_CLASS = "sidecar.SidecarMainKt"
 JAVA_VERSION = "21"
 NO_JDK = 3
+ELF_MAGIC = b"\x7fELF"
 # More of the list than this may not be missing from the program.
 MOST_MISSING = 0.1
 
@@ -168,6 +170,48 @@ def link_runtime(jdk: pathlib.Path, target: pathlib.Path) -> None:
     (target / "lib/jvm.lib").unlink(missing_ok=True)
     says = release_of(jdk)
     print(f"Java runtime: linked from {jdk} ({says.get('IMPLEMENTOR')} {says.get('JAVA_VERSION')} of {says.get('JAVA_VERSION_DATE')})")
+    strip_native_debug_data(target)
+
+
+def strip_native_debug_data(runtime: pathlib.Path) -> None:
+    """Takes the debug data out of the runtime's own programs and libraries, where it can; never stops a build.
+
+    Not with jlink's --strip-native-debug-symbols: that one links no runtime at all without objcopy, and only
+    JDKs for Linux know it.
+    """
+    files = [file for file in sorted(runtime.rglob("*")) if is_elf(file)]
+    if not files:
+        print("Java runtime: no ELF files (not Linux), so no native debug data to leave out")
+        return
+    strip = shutil.which("strip")
+    if strip is None:
+        print("Java runtime: 'strip' (binutils) is missing, so native debug data stays in; the package may be far bigger")
+        return
+    saved = sum(strip_file(strip, file) for file in files)
+    print(f"Java runtime: {saved / 2**20:.1f} MiB of native debug data left out of {len(files)} files")
+
+
+def is_elf(file: pathlib.Path) -> bool:
+    if file.is_symlink() or not file.is_file():
+        return False
+    with file.open("rb") as content:
+        return content.read(len(ELF_MAGIC)) == ELF_MAGIC
+
+
+def strip_file(strip: str, file: pathlib.Path) -> int:
+    """Gives the bytes saved. The file stays as it was when `strip` cannot do it."""
+    stripped = file.with_name(file.name + ".stripped")
+    before = file.stat().st_size
+    try:
+        # Debug data only: the JVM names the functions in its crash reports from the symbol table.
+        run([strip, "--strip-debug", "-o", stripped, file])
+        shutil.copymode(file, stripped)
+        stripped.replace(file)
+    except (SystemExit, OSError) as error:
+        print(f"Java runtime: {file.name} keeps its native debug data: {error}")
+    finally:
+        stripped.unlink(missing_ok=True)
+    return before - file.stat().st_size
 
 
 def shipped_modules() -> list[str]:

@@ -143,6 +143,94 @@ class RuntimeTests(unittest.TestCase):
             sidecar_runtime.modules_missing(["Error: lib/main.jar is not readable", ""])
 
 
+class NativeDebugDataTests(unittest.TestCase):
+    """What `java` does with the native files of the JDK it links from."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.jdk = make_jdk(self.root / "jdk", "21.0.9")
+        self.runtime = self.root / "runtime"
+        self.library = self.runtime / "lib/server/libjvm.so"
+
+    def link(self, native: bytes, strip: str | None = "strip", strip_works: bool = True) -> tuple[list[list[str]], str]:
+        """Links with stand-ins for jlink and strip; gives the calls of strip and what was said."""
+        calls = []
+
+        def program(command: list) -> str:
+            if "--output" in command:
+                self.make_runtime(Path(command[-1]), native)
+                return ""
+            calls.append(list(map(str, command)))
+            stripped = Path(command[command.index("-o") + 1])
+            stripped.write_bytes(native[:8])
+            if not strip_works:
+                raise SystemExit("strip failed (1)")
+            return ""
+
+        said = io.StringIO()
+        with mock.patch.object(sidecar_runtime, "run", program), mock.patch("shutil.which", return_value=strip), redirect_stdout(said):
+            sidecar_runtime.link_runtime(self.jdk, self.runtime)
+        self.assertEqual(list(self.runtime.rglob("*.stripped")), [])
+        return calls, said.getvalue()
+
+    def make_runtime(self, folder: Path, native: bytes) -> None:
+        for name, content in (("lib/server/libjvm.so", native), ("bin/java", native), ("lib/modules", b"classes")):
+            file = folder / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(content)
+        # Windows finds it under another name.
+        sidecar_runtime.program(folder, "java").write_bytes(native)
+
+    def test_debug_data_is_left_out_and_the_symbol_table_stays(self) -> None:
+        calls, said = self.link(b"\x7fELF" + b"debug data" * 100)
+
+        self.assertEqual(self.library.stat().st_size, 8)
+        self.assertEqual((self.runtime / "lib/modules").read_bytes(), b"classes")
+        self.assertEqual({call[1] for call in calls}, {"--strip-debug"})
+        self.assertIn("MiB of native debug data left out", said)
+
+    def test_a_big_runtime_of_an_earlier_build_is_not_kept(self) -> None:
+        self.make_runtime(self.runtime, b"\x7fELF" + b"earlier" * 1000)
+        self.link(b"\x7fELF" + b"debug data" * 100)
+        self.assertEqual(self.library.stat().st_size, 8)
+
+    def test_without_strip_the_runtime_is_linked_all_the_same(self) -> None:
+        native = b"\x7fELF" + b"debug data" * 100
+        calls, said = self.link(native, strip=None)
+        self.assertEqual((calls, self.library.read_bytes()), ([], native))
+        self.assertIn("'strip' (binutils) is missing", said)
+
+    def test_a_file_that_cannot_be_stripped_stays_as_it_is(self) -> None:
+        native = b"\x7fELF" + b"debug data" * 100
+        _, said = self.link(native, strip_works=False)
+        self.assertEqual(self.library.read_bytes(), native)
+        self.assertIn("libjvm.so keeps its native debug data: strip failed", said)
+
+    def test_files_of_windows_are_left_alone(self) -> None:
+        native = b"MZ" + b"program" * 100
+        calls, said = self.link(native)
+        self.assertEqual((calls, self.library.read_bytes()), ([], native))
+        self.assertIn("no ELF files", said)
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc") and shutil.which("strip"), "needs cc and strip on Linux")
+    def test_the_real_strip_keeps_function_names_and_the_right_to_run(self) -> None:
+        source, built = self.root / "program.c", self.root / "program"
+        source.write_text("static __attribute__((noinline)) int named_only_in_symtab(int n) { return n * 3; }\n"
+                          "int main(int count, char **all) { (void)all; return named_only_in_symtab(count) - 3; }\n", encoding="utf-8")
+        sidecar_runtime.run(["cc", "-g", "-O0", "-o", built, source])
+        self.assertIn(b".debug_info", built.read_bytes())
+
+        with redirect_stdout(io.StringIO()):
+            sidecar_runtime.strip_native_debug_data(self.root)
+
+        content = built.read_bytes()
+        self.assertNotIn(b".debug_info", content)
+        self.assertIn(b"named_only_in_symtab", content)
+        sidecar_runtime.run([built])
+
+
 class ClassListTests(unittest.TestCase):
     def test_only_what_ships_is_kept(self) -> None:
         recorded = [
