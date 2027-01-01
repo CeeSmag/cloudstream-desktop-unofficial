@@ -8,6 +8,8 @@
 
 A desktop app for watching shows and movies through **plugins** you choose. It is a rewrite of [CloudStream](https://github.com/recloudstream/cloudstream) for Windows and Linux. Product builds ship the `cloudstream` binary from `app_shell` with a native **Slint** UI (`ui_slint`) and libmpv playback — no WebView / Tauri chrome.
 
+**This project focuses on being lightweight and optimized**, with older and low-end PCs in mind.
+
 <p align="center">
   <img src="docs/images/home.jpg" alt="Home: a featured title and the row of titles to continue watching" width="800">
 </p>
@@ -31,6 +33,20 @@ A desktop app for watching shows and movies through **plugins** you choose. It i
 > This is an independent, unofficial community project. It is **not** affiliated with, endorsed by, or maintained by the official CloudStream team.  
 >  
 > CloudStream RS does **not** host, scrape, bundle, or distribute media files or copyrighted material. You add your own plugin repositories. Plugins and repositories are made by other people — only add ones you trust.
+
+---
+
+## Lightweight and optimized
+
+Low memory use and smooth playback are goals of this project, and changes are measured against them.
+
+- **A native app, not a web page** — the interface is not drawn by a built-in browser  
+- **Little memory** — about 320 MB on Home with one plugin running, its Java included\*  
+- **Only what is needed runs** — plugins start when you use them, and the video player loads when you first play something  
+- **Easy on the processor** — the graphics card decodes and draws the video where it can. Drawing a 4K video there took 79 % less of the app's processor time\*  
+- **Fits your PC** — the app sets its limits by how much memory the PC has; you can change them in **Settings → Performance**  
+
+<sub>\* Measured on a fast Linux PC with version 0.5.2, the memory with the low-end profile. Your numbers depend on your PC, plugins and settings. Details: [docs/MEMORY.md](docs/MEMORY.md)</sub>
 
 ---
 
