@@ -252,6 +252,7 @@ cp "$ICONS/256x256.png" "$APPDIR/.DirIcon"
 mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/metainfo"
 cp "$ICONS/256x256.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/CloudStream.png"
 cp "$ICONS/256x256.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/com.cloudstream.desktop.png"
+# One .desktop file at the top, no more: the AppImage rules say so, and the AppImage catalog refuses two.
 cat > "$APPDIR/CloudStream.desktop" <<EOF
 [Desktop Entry]
 Name=CloudStream
@@ -265,7 +266,6 @@ StartupWMClass=CloudStream
 X-AppImage-Version=${VERSION}
 X-AppImage-Name=CloudStream
 EOF
-cp "$APPDIR/CloudStream.desktop" "$APPDIR/com.cloudstream.desktop.desktop"
 cp "$APPDIR/CloudStream.desktop" "$APPDIR/usr/share/applications/CloudStream.desktop"
 cp "$APPDIR/CloudStream.desktop" "$APPDIR/usr/share/applications/com.cloudstream.desktop.desktop"
 cat > "$APPDIR/usr/share/metainfo/com.cloudstream.desktop.metainfo.xml" <<EOF
