@@ -39,8 +39,10 @@ SIDECAR_GRACE = 3
 SIDECAR_WAIT = 30
 VIDEO_AFTER_MS = 1500
 SECRET = "S3CRET"
-# Names that lead to this computer. The public one exists only through a switch of WebView2's.
-HOME_NAMES = {"local": "router.localhost"} | ({"public": "shop.example"} if os.name == "nt" else {})
+# Names that lead to this computer. The public one is made up by a switch that the guard and WebView2 read.
+HOME_NAMES = {"local": "router.localhost", "public": "shop.example"}
+# A check's browser goes around the guard, and only WebView2 can be told of a made-up name.
+CHECKED_NAMES = {name: host for name, host in HOME_NAMES.items() if name == "local" or os.name == "nt"}
 
 # A site on the internet by its looks. The viewer's proxy, played here, answers for it; nobody asks the address.
 CALLER, CALLER_ADDRESS = "caller.example", "93.184.216.34"
@@ -304,7 +306,7 @@ def check_call(helper):
 def check_home_fetches(helper):
     """A site was let in, and its name leads home by the time a plugin asks for more."""
     port = helper.server.server_port
-    for request, host in HOME_NAMES.items():
+    for request, host in CHECKED_NAMES.items():
         helper.send("verify", request, host, f"http://{host}:{port}/check", "GET", "0")
         helper.expect("open", request, timeout=25, host=host)
         helper.expect("passed", request, timeout=25, host=host)
@@ -371,8 +373,8 @@ def check_home(options):
     """Without the permission these scripts have; only the name is made up, for the browser and the guard."""
     names = '--host-resolver-rules="MAP shop.example 127.0.0.1"'
     environment = {key: value for key, value in os.environ.items() if key != ALLOW_HOME}
-    if "public" not in HOME_NAMES:
-        print("Not checked here: a public name that leads home, which only WebView2 can be told")
+    if "public" not in CHECKED_NAMES:
+        print("Not checked here: a passed site whose public name leads home, which only WebView2 can be told")
     for work in (check_home_pages, check_home_fetches):
         with ThreadingHTTPServer((HOST, 0), Home) as server:
             server.asked = []
