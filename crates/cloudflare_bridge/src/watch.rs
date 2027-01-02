@@ -383,15 +383,18 @@ impl Watcher<'_> {
         }
         self.expire_requests();
         self.expire_resolves();
-        // Before the requests: one that follows a viewer's action must meet what it changed.
+        // A request that follows a viewer's action must meet what it changed. So requests are looked for
+        // first and routed last: whatever the viewer did before one was written has arrived by then.
+        let requests = pending_requests(&self.exchange, &mut self.seen_requests);
+        let resolves = pending_resolves(&self.exchange, &mut self.seen_resolves);
         let asked = std::mem::take(&mut self.asked);
         for action in asked.into_iter().chain(commands.try_iter()) {
             self.viewer_action(action);
         }
-        for request in pending_requests(&self.exchange, &mut self.seen_requests) {
+        for request in requests {
             self.route(request);
         }
-        for resolve in pending_resolves(&self.exchange, &mut self.seen_resolves) {
+        for resolve in resolves {
             self.route_resolve(resolve);
         }
         self.answer_orphan_fetches();
@@ -511,3 +514,7 @@ pub(super) fn published_status(
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "watch_order_tests.rs"]
+mod order_tests;
