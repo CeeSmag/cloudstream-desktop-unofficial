@@ -17,37 +17,7 @@ pub(crate) fn log_loadfile(request: &PlaybackRequest) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
-
     use super::*;
-
-    /// Collects what a test's log lines would have written.
-    #[derive(Clone, Default)]
-    struct CapturedLog(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for CapturedLog {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("log buffer").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn logged_by(run: impl FnOnce()) -> String {
-        let log = CapturedLog::default();
-        let writer = log.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, run);
-        let bytes = log.0.lock().expect("log buffer").clone();
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
 
     #[test]
     fn log_loadfile_signed_stream_address_logs_only_host_and_fingerprint() {
@@ -56,7 +26,8 @@ mod tests {
             url: url.to_owned(),
             ..PlaybackRequest::default()
         };
-        let logged = logged_by(|| log_loadfile(&request));
+        let ((), logged) = log_capture::captured(|| log_loadfile(&request));
+        let logged = logged.text;
         assert!(logged.contains("mpv loadfile"), "{logged}");
         assert!(logged.contains(&redact_url(url)), "{logged}");
         for secret in ["X-Amz-Signature", "deadbeef42", "/hub/d138"] {

@@ -7,4 +7,5 @@ that a secret never reaches a log line and that an expected answer is not report
 One global subscriber is installed once per test binary and always listens; each capturing thread
 collects only its own events. A scoped subscriber per test is not used: `tracing` caches per call site
 whether anyone listens, and a test running in parallel could leave a call site cached as "nobody
-listens" while another test's scoped subscriber is being set up, so a capture would miss events.
+listens" while another test's scoped subscriber is being set up, so a capture would miss events. The global
+one is set up next to a silent one for the same reason (see `silent`).
