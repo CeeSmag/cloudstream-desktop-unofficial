@@ -95,13 +95,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate:
-          - core_model
-          - skip_times
-          - title_cache
-          - subtitle_store
-          - stream_proxy
-          - playback_session
+        include:
+          - crate: core_model
+          - crate: skip_times
+          - crate: title_cache
+          - crate: subtitle_store
+          - crate: playback_session
+          # Its tests wait for real connections: one machine would need most of the time above.
+          - crate: stream_proxy
+            shard: 0/2
+            part: "-1"
+          - crate: stream_proxy
+            shard: 1/2
+            part: "-2"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -118,13 +124,15 @@ jobs:
           tool: cargo-mutants
 
       - name: Mutate ${{ matrix.crate }}
-        run: bash scripts/run_mutants.sh --crate "${{ matrix.crate }}"
+        run: |
+          bash scripts/run_mutants.sh --crate "${{ matrix.crate }}" \
+            ${{ matrix.shard && format('--shard {0} --sharding round-robin', matrix.shard) || '' }}
 
       - name: Upload mutation outcomes
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mutants-${{ matrix.crate }}
+          name: mutants-${{ matrix.crate }}${{ matrix.part }}
           path: target/mutants/${{ matrix.crate }}/
 
   metrics-and-static:

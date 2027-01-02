@@ -187,7 +187,7 @@ fn requests_that_wait_stop_at_once_when_the_stream_is_closed_replaced_or_shut_do
         }),
         ("shut down", StreamProxy::shutdown),
     ];
-    for (how, end) in endings {
+    let ends_every_wait = |how: &str, end: Ending| {
         let playing = open(Line::default(), LONG).drop_after_the_first_piece();
         let waiting: Vec<_> = (1..9).map(|n| playing.ask(n)).collect();
         // The fourth try of each comes after a pause of a second, the next after two.
@@ -202,7 +202,12 @@ fn requests_that_wait_stop_at_once_when_the_stream_is_closed_replaced_or_shut_do
         if how == "shut down" {
             assert_eq!(playing.proxy.open_connections(), 0);
         }
-    }
+    };
+    std::thread::scope(|scope| {
+        for (how, end) in endings {
+            scope.spawn(move || ends_every_wait(how, end));
+        }
+    });
 }
 
 /// The connection comes back just as the player gives up, over and over: whatever wins, once one
@@ -275,12 +280,13 @@ fn a_piece_that_never_comes_is_not_looked_for_again_with_every_try_of_the_player
 /// other, and the piece alone is skipped when it is over.
 #[test]
 fn a_drop_while_a_bad_piece_is_looked_for_is_waited_out() {
-    let playing = with_a_bad_piece(Duration::from_secs(20));
+    // A bad piece gets a tenth of this, and the drop lasts longer than that.
+    let playing = with_a_bad_piece(Duration::from_secs(5));
     let bad = playing.ask(5);
     playing.wait_for_failures(1);
     playing.line.is_down.store(true, Ordering::SeqCst);
     let next = playing.ask(6);
-    std::thread::sleep(Duration::from_millis(2_500));
+    std::thread::sleep(Duration::from_millis(600));
     assert!(!next.is_finished(), "the player was told of the drop");
     playing.line.is_down.store(false, Ordering::SeqCst);
     let next = next.join().expect("finished").expect("answered");

@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -147,6 +148,18 @@ struct SlowOrigin {
     release: mpsc::Sender<()>,
 }
 
+impl SlowOrigin {
+    /// Returns once `player`'s request has reached the origin. A player that was answered without it
+    /// fails the test at once: nobody would come any more.
+    fn wait_until_asked<T>(&self, player: &JoinHandle<T>) {
+        let limit = Instant::now() + TEST_LIMIT;
+        while self.arrived.recv_timeout(Duration::from_millis(5)).is_err() {
+            assert!(!player.is_finished(), "answered without asking the origin");
+            assert!(Instant::now() < limit, "the origin was not asked");
+        }
+    }
+}
+
 fn slow_origin() -> SlowOrigin {
     let (arrived_tx, arrived) = mpsc::channel();
     let (release, release_rx) = mpsc::channel::<()>();
@@ -187,9 +200,7 @@ fn a_busy_proxy_refuses_with_503_and_serves_again_as_soon_as_a_place_is_free() {
             let piece = piece.clone();
             std::thread::spawn(move || get(&piece))
         };
-        slow.arrived
-            .recv_timeout(TEST_LIMIT)
-            .expect("the origin was asked");
+        slow.wait_until_asked(&stuck);
         assert_eq!(get(&piece).status, 503, "the only place is taken");
         slow.release.send(()).expect("released");
         assert_eq!(stuck.join().expect("finished").body, b"SLOW-BODY");
@@ -218,9 +229,7 @@ fn a_busy_refusal_is_still_there_to_read_after_the_proxy_has_closed_the_connecti
             let piece = piece.clone();
             std::thread::spawn(move || get(&piece))
         };
-        slow.arrived
-            .recv_timeout(TEST_LIMIT)
-            .expect("the origin was asked");
+        slow.wait_until_asked(&stuck);
         let mut refused =
             std::net::TcpStream::connect(("127.0.0.1", proxy.port())).expect("connects");
         let host = format!("127.0.0.1:{}", proxy.port());
@@ -259,9 +268,7 @@ fn a_busy_refusal_waits_for_the_request_before_answering() {
             let piece = piece.clone();
             std::thread::spawn(move || get(&piece))
         };
-        slow.arrived
-            .recv_timeout(TEST_LIMIT)
-            .expect("the origin was asked");
+        slow.wait_until_asked(&stuck);
         // Timed from before the connection exists, so the proxy's wait cannot have started first.
         let started = Instant::now();
         let mut refused =
@@ -293,9 +300,7 @@ fn shutdown_waits_for_a_stuck_connection_only_as_long_as_configured() {
         let proxy = proxy_with(config);
         let piece = piece_of(&proxy, slow.origin.url("/p.m3u8"));
         let stuck = std::thread::spawn(move || request("GET", &piece, &[]));
-        slow.arrived
-            .recv_timeout(TEST_LIMIT)
-            .expect("the origin was asked");
+        slow.wait_until_asked(&stuck);
         let started = Instant::now();
         proxy.shutdown();
         assert!(
